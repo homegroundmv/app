@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v154';
+const VERSION = 'hg-facility-v156';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js'];
@@ -74,8 +74,13 @@ self.addEventListener('push', e => {
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   const url = (e.notification.data && e.notification.data.url) || self.registration.scope;
+  /* v155: the app is told which notification was tapped, by its tag alone, and opens what it is
+     about. Opened cold, the tag rides in the address; a hunter's number is taken off it first. */
+  const tag = e.notification.tag || '';
+  const safe = tag.replace(/^(hunter-(?:msg|wait|take)|confq)-.*$/, '$1');
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const open = list.find(w => w.url.indexOf(self.registration.scope) === 0);
-    return open ? open.focus() : self.clients.openWindow(url);
+    if (open) { try { open.postMessage({ hgTap: 1, tag: tag }); } catch (err) { /* a closing window */ } return open.focus(); }
+    return self.clients.openWindow(safe && url.indexOf('#') < 0 ? url + '#n=' + encodeURIComponent(safe) : url);
   }));
 });

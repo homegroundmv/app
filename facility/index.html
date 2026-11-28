@@ -13,7 +13,10 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root {
-    --green: #4B5320; --green-dark: #363C17; --brown: #B45F0C; --ink: #3A301D;
+    /* v156: --green is the sage, --brown is the orange in the logo. White text fails AA on both,
+       so what is written on them is --on-green and --on-brown. Green TEXT is --green-dark. */
+    --green: #8FA77F; --green-dark: #363C17; --brown: #DD7D14; --ink: #3A301D;
+    --on-green: #1F2613; --on-brown: #2A1803;
     --paper: #FAF7F0; --card: #FFFFFF; --line: #DDD5C6; --muted: #6B6255;
     --warn-bg: #FFF4DC; --warn: #8A5A00; --bad-bg: #FCE8E6; --bad: #A12A1F; --ok-bg: #EEF0E0;
   }
@@ -30,17 +33,17 @@
   h2 { font-size: 19px; margin: 22px 0 8px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
   .big { display: block; width: 100%; text-align: left; border: 0; border-radius: 14px; padding: 18px;
-    margin: 10px 0; background: var(--green); color: #fff; font-size: 19px; font-weight: 700; cursor: pointer; }
+    margin: 10px 0; background: var(--green); color: var(--on-green); font-size: 19px; font-weight: 700; cursor: pointer; }
   .big small { display: block; font-weight: 400; font-size: 14px; opacity: .9; margin-top: 2px; }
-  .big.alt { background: var(--brown); }
+  .big.alt { background: var(--brown); color: var(--on-brown); }
   .big:disabled { background: #B9B2A6; }
   /* v130: Back and Home. Big enough for a gloved thumb, and they stay put while the page scrolls. */
   .navrow { position: sticky; top: 0; z-index: 20; display: flex; gap: 10px; margin: 0 0 10px; padding: 8px 0; background: var(--paper); border-bottom: 1px solid var(--line); }
-  .navb { flex: 1; min-height: 52px; font: inherit; font-size: 18px; font-weight: 700; color: var(--green); background: var(--card); border: 2px solid var(--green); border-radius: 12px; cursor: pointer; }
-  .navb:active { background: var(--green); color: #fff; }
+  .navb { flex: 1; min-height: 52px; font: inherit; font-size: 18px; font-weight: 700; color: var(--green-dark); background: var(--card); border: 2px solid var(--green); border-radius: 12px; cursor: pointer; }
+  .navb:active { background: var(--green); color: var(--on-green); }
   .htban { display: block; width: 100%; margin: 0 0 8px; padding: 12px 14px; text-align: left; font: inherit; font-size: 17px; color: #fff; background: #B3261E; border: 0; border-radius: 12px; cursor: pointer; }
   .htban span { display: block; font-size: 15px; opacity: .95; }
-  button.plain { background: none; border: 0; color: var(--green); font-size: 16px; padding: 10px 0; cursor: pointer; text-decoration: underline; }
+  button.plain { background: none; border: 0; color: var(--green-dark); font-size: 16px; padding: 10px 0; cursor: pointer; text-decoration: underline; }
   label { display: block; font-weight: 600; margin: 16px 0 6px; }
   .hint { color: var(--muted); font-size: 14px; font-weight: 400; margin-top: 2px; }
   /* Every text-like input, named by what it is NOT rather than by a list of types (Joe, 10 November:
@@ -58,7 +61,7 @@
     border-radius: 10px; margin: 8px 0; background: #fff; font-weight: 400; }
   .choice input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; }
   .submit { width: 100%; border: 0; border-radius: 14px; padding: 18px; margin: 22px 0 8px;
-    background: var(--green); color: #fff; font-size: 19px; font-weight: 700; cursor: pointer; }
+    background: var(--green); color: var(--on-green); font-size: 19px; font-weight: 700; cursor: pointer; }
   .submit:disabled { opacity: .5; }
   .note { border-radius: 10px; padding: 12px 14px; margin: 12px 0; font-size: 15px; }
   /* Sits over the page, bottom of the viewport: visible wherever the person has scrolled to,
@@ -95,21 +98,23 @@
   [hidden] { display: none !important; }
   .tabs { display: flex; gap: 8px; margin: 4px 0 12px; flex-wrap: wrap; }
   .tabs button { flex: 1; min-width: 120px; border: 1px solid var(--line); background: #fff; border-radius: 12px; padding: 14px; font-size: 17px; font-weight: 700; color: var(--ink); cursor: pointer; }
-  .tabs button.on { background: var(--green); color: #fff; border-color: var(--green); }
+  .tabs button.on { background: var(--green); color: var(--on-green); border-color: var(--green); }
   .deer { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
   .deer .band { font-size: 20px; font-weight: 800; }
   .deer .hrs { font-size: 22px; font-weight: 800; text-align: right; }
   .card.amber { border-left: 8px solid #D99A00; } .card.red { border-left: 8px solid var(--bad); }
   .card.donated { background: #F3F8F3; }
   .tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 9px; border-radius: 99px; margin-right: 4px; background: #EEE7DA; }
-  .tag.don { background: var(--green); color: #fff; } .tag.prv { background: var(--brown); color: #fff; }
+  .tag.don { background: var(--green); color: var(--on-green); } .tag.prv { background: var(--brown); color: var(--on-brown); }
   .dot { display: inline-block; width: 18px; height: 18px; border-radius: 50%; vertical-align: -3px; border: 1px solid #0003; margin-right: 6px; }
   .actions button { margin: 8px 8px 0 0; }
-  .btn { border: 0; border-radius: 12px; padding: 14px 18px; font-size: 17px; font-weight: 700; background: var(--green); color: #fff; cursor: pointer; }
-  .btn.alt { background: var(--brown); } .btn.ghost { background: #fff; color: var(--green); border: 1px solid var(--green); }
+  .btn { border: 0; border-radius: 12px; padding: 14px 18px; font-size: 17px; font-weight: 700; background: var(--green); color: var(--on-green); cursor: pointer; }
+  .btn.alt { background: var(--brown); color: var(--on-brown); } .btn.ghost { background: #fff; color: var(--green-dark); border: 1px solid var(--green); }
+  /* A button given a red background in place (Need help, Pause, the red Send) keeps white text. */
+  .btn[style*="--bad"], .submit[style*="--bad"], .big[style*="--bad"] { color: #fff; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
   @media (max-width: 600px) { .grid2 { grid-template-columns: 1fr; } }
-  .big.red { background: var(--bad); }
+  .big.red { background: var(--bad); color: #fff; }
   .tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 10px 0 4px; }
   @media (min-width: 640px) { .tiles { grid-template-columns: repeat(4, 1fr); } }
   .tile { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; text-align: center; }
@@ -118,14 +123,14 @@
   .card.alert.amber { border-left: 8px solid #D99A00; background: var(--warn-bg); }
   .card.alert.red { border-left: 8px solid var(--bad); background: var(--bad-bg); }
   .slot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px; border-radius: 12px; margin: 8px 0; border: 1px solid var(--line); background: #fff; }
-  .slot.open { background: var(--ok-bg); } .slot.mine { background: var(--green); color: #fff; } .slot.mine .status { color: #EEF0E0; }
+  .slot.open { background: var(--ok-bg); } .slot.mine { background: var(--green); color: var(--on-green); } .slot.mine .status { color: var(--on-green); }
   .slot.full { background: var(--bad-bg); } .slot.past { opacity: .5; }
   .slot .btn { padding: 10px 14px; font-size: 15px; }
   .calc { background: var(--ok-bg); border-radius: 10px; padding: 10px 12px; margin: 12px 0 4px; font-size: 15px; }
   .row-btn { display: block; width: 100%; text-align: left; text-decoration: none; color: inherit; padding: 10px 0; }
   .msgs { max-height: 55vh; overflow-y: auto; }
   .bubble { max-width: 85%; padding: 10px 12px; border-radius: 14px; margin: 8px 0; white-space: pre-wrap; word-wrap: break-word; }
-  .bubble.mine { background: var(--green); color: #fff; margin-left: auto; border-bottom-right-radius: 4px; }
+  .bubble.mine { background: var(--green); color: var(--on-green); margin-left: auto; border-bottom-right-radius: 4px; }
   .bubble.theirs { background: #F3EFE6; border-bottom-left-radius: 4px; }
   .bubble .meta { font-size: 12px; opacity: .8; margin-top: 4px; }
   .scroll { overflow-x: auto; }
