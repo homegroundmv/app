@@ -956,7 +956,7 @@
     WHY_PRESETS[kind].map(r => '<button type="button" class="btn ghost" data-chip style="padding:12px 14px;min-height:48px;font-size:15px;font-weight:600">' + esc(r) + '</button>').join('') + '</div>';
   const paintChips = box => { const inp = document.getElementById(box.dataset.chips); if (!inp) return;
     box.querySelectorAll('[data-chip]').forEach(c => { const on = c.textContent === inp.value.trim();
-      c.style.background = on ? 'var(--green)' : ''; c.style.color = on ? '#fff' : ''; c.setAttribute('aria-pressed', on ? 'true' : 'false'); }); };
+      c.style.background = on ? 'var(--green)' : ''; c.style.color = on ? 'var(--on-green)' : ''; c.setAttribute('aria-pressed', on ? 'true' : 'false'); }); };
   document.addEventListener('click', e => {
     const c = e.target && e.target.closest && e.target.closest('[data-chip]'); if (!c) return;
     const box = c.closest('[data-chips]'), inp = box && document.getElementById(box.dataset.chips); if (!inp) return;
@@ -1021,7 +1021,11 @@
          the real answer arrives behind the cached one. Never while something is half typed. */
       // v130: a check-in opened from a drop-off card stays that drop-off's check-in when redrawn.
       else if (current === 'intake' && intakeDrop && !document.querySelector('input:focus, select:focus, textarea:focus')) showIntake(intakeDrop);
-      else if (GO[current] && !document.querySelector('input:focus, select:focus, textarea:focus')) GO[current]();
+      /* v155: not the board with a form open on one of its cards. "current === 'board' && !busy"
+         above was meant to hold it, but a held board fell through to here and was rebuilt anyway
+         whenever no field had the focus, throwing a half-filled form away. A redraw somebody
+         asked for (quiet is false) goes ahead as it always did. */
+      else if (GO[current] && !(quiet && busy && onCards) && !document.querySelector('input:focus, select:focus, textarea:focus')) GO[current]();
       /* Nothing repainted the strip, because nothing repainted — so say it here, or a held screen
          looks exactly like a screen with no news. */
       if (formPaused) status();
@@ -1077,7 +1081,7 @@
     const c = document.createElement('style'); c.id = 'mico-css';
     c.textContent = 'header.top .topmsg{margin-left:auto;display:flex;gap:6px;align-items:flex-start;flex:none}' +
       '.mico{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:54px;min-height:54px;padding:4px 4px 2px;border:0;border-radius:12px;background:transparent;font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}' +
-      '.mico.team{color:var(--green,#4B5320)}.mico.hunter{color:#B8600F}.mico.inquiry{color:#2B5F8A}' +
+      '.mico.team{color:var(--green-dark,#363C17)}.mico.hunter{color:#B8600F}.mico.inquiry{color:#2B5F8A}' +
       '.mico .mword{font-size:11.5px;font-weight:700;line-height:1.1;margin-top:1px}' +
       '.mico .mbadge{position:absolute;top:0;right:2px;min-width:21px;height:21px;padding:0 5px;box-sizing:border-box;border-radius:11px;background:#B3261E;color:#fff;font-size:13px;font-weight:700;line-height:21px;text-align:center;box-shadow:0 0 0 2px var(--paper,#F9F6EE)}' +
       '.mico:active{background:rgba(0,0,0,.06)}';
@@ -1089,7 +1093,10 @@
     if (!st.staff || isViewer()) return { team: null, hunter: null, inquiry: null };
     /* v152 (backend 136): Hunters is the drop-offs waiting, Inquiry the inquiries waiting. */
     const see = atDoor() || (ht && ht.mine), q = Math.min(n(ht && ht.inquiry), n(ht && ht.unanswered));
-    return { team: n(h.unread), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q : null };
+    /* v155: a number a hunter texted in, waiting for a manager, counts on Inquiry, which is
+       where the manager is sent to approve it. */
+    const ap = isMgr() ? n((h.conf || {}).approve) : 0;
+    return { team: n(h.unread), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q + ap : null };
   };
   function msgIconsHtml() {
     micoCss();
@@ -1134,7 +1141,7 @@
       if (current === 'home' || current === 'board') { if (!flushing) await refresh(true); }
       else {
         const out = await askHome();   // v150: shared with a refresh already in flight
-        if (st.staff && st.home) { st.home.unread = out.unread; st.home.hunterTexts = out.hunterTexts; save(); }
+        if (st.staff && st.home) { st.home.unread = out.unread; st.home.hunterTexts = out.hunterTexts; if (out.conf) st.home.conf = out.conf; save(); }
       }
       status();
     } catch (e) { /* the next one will try again */ }
@@ -1147,6 +1154,46 @@
   window.addEventListener('pageshow', () => freshCounts());
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener)
     navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgPush) freshCounts(); });
+
+  /* ---------- v155: a tap on a notification opens what it is about ----------
+     Until now a tap only brought the app to the front, and the person found the message through
+     a tile on Home. Those tiles are gone, so the tap does the finding. sw.js hands over the
+     notification's tag and nothing else. What each tag opens is what its icon would lead to:
+       msg-<channel>            that team or direct conversation
+       hunter-msg/wait/take-..  the hunter's conversation, for the people who see numbers;
+                                otherwise the one conversation waiting, or the right list
+       deer-msg-<band>          the conversation on that deer
+       drop-msg-<id>            the conversation on that drop-off
+       confq-.., conf-overdue   deer owing a number, and numbers to approve
+       drop-.., drop-esc-..     Home, where the drop-off card is
+     Anything else opens nothing. And nothing is opened over a form somebody is filling in. */
+  function openFromTag(tag) {
+    tag = String(tag || '');
+    if (!tag || !st.pin || !st.staff || isViewer()) return false;
+    const ht = (st.home || {}).hunterTexts || {}, sees = atDoor() || !!ht.mine;
+    let m;
+    if ((m = tag.match(/^msg-(.+)$/))) showThread(m[1]);
+    else if (/^(confq|conf-overdue)/.test(tag)) showConfOwed();
+    else if ((m = tag.match(/^deer-msg-(.+)$/))) showDropTexts(m[1], '', () => showHome());
+    else if ((m = tag.match(/^drop-msg-(.+)$/))) showDropTexts(m[1]);
+    else if ((m = tag.match(/^hunter-(?:msg|wait|take)-(\d{10})$/)) && atDoor()) showDropTexts(m[1], '', null, true);
+    else if (/^hunter-/.test(tag) && sees) {
+      if (ht.unanswered === 1 && ht.drop) showDropTexts(ht.drop);
+      else if (ht.unanswered === 1 && ht.band) showDropTexts(ht.band, '', () => showHome());
+      else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
+    }
+    else if (/^drop-/.test(tag)) showHome();
+    else return false;
+    return true;
+  }
+  function tapOpen(tag) {
+    if (!tag || tag === 'print') return false;
+    if (formInUse() || userEditing()) { toast('Finish what you are doing here. The message is under the icons at the top.'); return false; }
+    return openFromTag(tag);
+  }
+  window.__hgTap = tapOpen;   // so a test can tap a notification
+  if (navigator.serviceWorker && navigator.serviceWorker.addEventListener)
+    navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgTap) tapOpen(e.data.tag); });
 
   function status() {
     paintMsgIcons();
@@ -1418,7 +1465,7 @@
         const me = first.me; delete first.me;
         const out = me ? { staff: me } : await call({ action: 'login' });
         primeHome(first);
-        st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } }); flush(); }
+        st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } else if (pendingTap) { const t = pendingTap; pendingTap = null; openFromTag(t); } }); flush(); }
       catch (e) { st.pin = ''; save(); showLogin(e.offline ? 'No signal. Sign-in needs a connection.' : e.message); }
     };
     document.getElementById('go').onclick = go;
@@ -1515,8 +1562,9 @@
         big('board', 'Deer Board', inC + ' of ' + s.coolerCap + ' in the cooler' + (inC >= s.coolerCap ? ' · FULL' : ''), 'view') +
         big('status', 'Facility status', 'Cooler, oldest deer, temperatures, who\'s here', 'view') +
         big('records', 'Sanitation records', 'Pre-op, operational and corrective actions signed today', 'view') +
+        /* v155: the Donation report went; the W-9 count it showed a view-only sign-in is kept. */
         group('Office') +
-        big('martin', 'Donation report', 'Donated deer for Martin\'s sheet', 'alt'), true);
+        big('taxforms', 'Tax forms (W-9)', 'How many donating hunters have not had the form', 'view'), true);
       $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
       return;
     }
@@ -1607,36 +1655,37 @@
       (h.storage && h.storage.hanging ? ' · ' + h.storage.hanging + ' to collect' : '') +
       (bandColour(new Date()) ? ' · today’s band: ' + bandColour(new Date()) : ''), 'alt');
 
+    /* v155: this box is "Booking". Book skinning time went (Book your time has a Skinning tab),
+       Speed test went, and the two print screens are one, under Managers. What is left under
+       "Numbers and records" is not booking; it stays here until Joe says where it goes. */
     const more =
-      group('Booking') +
-      big('shifts', 'Book your time', 'Processing · up to ' + s.maxAtOnce + ' at once') +
-      big('skinning', 'Book skinning time', 'Skinned in MHU #1' + (h.skinRoom ? ' · hanging space for ' + h.skinRoom.room + ' more' : ''), 'alt') +
+      big('shifts', 'Book your time', 'Processing or skinning · up to ' + s.maxAtOnce + ' processors at once' +
+        (h.skinRoom ? ' · hanging space to skin ' + h.skinRoom.room + ' more' : '')) +
       big('oncall', 'On call', (h.drops && h.drops.onCall ? first(h.drops.onCall.name) + ' today' : 'Nobody on call today') + ' · who covers an unclaimed drop-off', (h.drops && h.drops.onCall) ? 'view' : 'red') +
       group('Numbers and records') +
       big('status', 'Facility status', 'Temperatures, who\'s here, the oldest deer', 'view') +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
       big('numbers', 'My numbers', 'Deer, pounds, hours and pay this week', 'view') +
       (isMgr() ? big('team', 'Team numbers', 'Every processor, this week and the season', 'view') : '') +
-      (isMgr() ? big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') : '') +
-      (isMgr() ? big('speed', 'Speed test', 'Where the waiting actually goes — run it if a screen feels slow', 'view') : '') +
-      // v144: the band print queue. The station tile is a manager's, and stays on a device that is one.
-      (isMgr() || stationOn() ? big('printstation', 'Print station', stationOn() ? 'On for this device · ' + (st.station.queued || 0) + ' waiting'
-        : 'Print the bands sent from phones and iPads on this laptop', 'view') : '') +
-      (isMgr() ? big('printqueue', 'Print queue', 'Bands sent to the printer, and what became of each', 'view') : '');
+      (isMgr() ? big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') : '');
 
     const isIntake = /intake/i.test((st.staff && st.staff.role) || '');
-    const office = (isMgr() || isIntake)
-      ? group('Managers') +
-        big('martin', 'Donation report', 'Rows for Martin’s sheet', 'alt') +
-        (isMgr() ? big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
+    /* v155 (Joe, 28 November): one Managers section, closed until it is tapped, and for
+       managers only. Donation report and Cold storage are gone from it; the two print screens
+       came into it as Band printing. Intake keeps the Log book and the W-9 list, under "Office",
+       and a device that is the print station shows Band printing whoever is signed in. */
+    const logTile = big('daily', 'Log book', 'Sanitizer, thermometer, complaints, cash');
+    const taxTile = big('taxforms', 'Tax forms (W-9)', 'Donating hunters who have not had the form', 'view');
+    const bandTile = big('printstation', 'Band printing', stationOn() ? 'Print station: on for this device · ' + (st.station.queued || 0) + ' waiting'
+      : 'The print station, and every band sent to the printer', 'view');
+    const office = isMgr()
+      ? '<button class="morebtn" id="mgrbtn"><span id="mgrarrow">' + (st.mgrOpen ? '▾' : '▸') + '</span> Managers</button>' +
+        '<div id="mgrbox"' + (st.mgrOpen ? '' : ' hidden') + '>' +
+        big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
-          s.privateOpen === false ? 'red' : 'view') : '') +
-        big('daily', 'Log book', 'Sanitizer, thermometer, complaints, tight tank, cash') +
-        /* Managers only, and moved here on 7 November: cold storage fees have not been approved or
-           announced yet (Joe), so what is owed is not a figure anyone at the counter should be
-           quoting to a hunter. */
-        (isMgr() ? big('fees', 'Cold storage', 'Cold-storage-only deer · what is owed, what is past collection', 'alt') : '')
-      : '';
+          s.privateOpen === false ? 'red' : 'view') +
+        logTile + bandTile + taxTile + '</div>'
+      : (isIntake || stationOn() ? group('Office') + (isIntake ? logTile + taxTile : '') + (stationOn() ? bandTile : '') : '');
 
     /* The tiles whose job is to reach another person, behind one tap so the work above them is not
        buried. The count rides on the header, because a group that hides an unread message is worse
@@ -1651,10 +1700,10 @@
        it. If this group is ever renamed, the word "help" has to survive the rename. */
     // v130: hunters' texts waiting on an answer (backend 117). Managers and intake are sent the count.
     const htWait = (h.hunterTexts && h.hunterTexts.unanswered) || 0;
-    const tellBadge = (h.unread ? ' (' + h.unread + ' new)' : '') + (htWait ? ' · ' + htWait + ' from hunters' : '') +
-      (h.openSupplies ? ' · ' + h.openSupplies + ' to order' : '');
+    // v155: the unread counts left this button with the two message tiles; they are on the icons.
+    const tellBadge = h.openSupplies ? ' (' + h.openSupplies + ' to order)' : '';
     const tell =
-      '<button class="morebtn" id="tellbtn"><span id="tellarrow">' + (st.tellOpen ? '▾' : '▸') + '</span> Need help, supplies, messages' + tellBadge + '</button>' +
+      '<button class="morebtn" id="tellbtn"><span id="tellarrow">' + (st.tellOpen ? '▾' : '▸') + '</span> Need help, supplies, corrective action' + tellBadge + '</button>' +
       '<div id="tellbox"' + (st.tellOpen ? '' : ' hidden') + '>' +
       /* First, always. See the note above: position and the button label are what replace being
          out in the open. */
@@ -1662,9 +1711,8 @@
       big('supplies', 'Running low on something?', h.openSupplies
         ? h.openSupplies + (h.openSupplies === 1 ? ' thing waiting' : ' things waiting') + ' · tell the managers what we need'
         : 'Bags, gloves, sanitizer — two taps and the managers know', h.openSupplies ? 'red' : 'alt') +
-      big('messages', 'Messages' + (h.unread ? ' (' + h.unread + ' new)' : ''), 'Team chat and direct messages') +
-      (atDoor() || (h.hunterTexts && h.hunterTexts.mine) ? big('hunterinbox', 'Messages from hunters' + (htWait ? ' (' + htWait + ' waiting)' : ''),
-        'Texts to the Home Ground line, and our replies', htWait ? 'red' : '') : '') +
+      /* v155: Messages and Messages from hunters went. The icons at the top of every screen
+         open both, with their counts. */
       /* Everybody, not just managers: the person who finds the problem is usually at the bench,
          and the operational sanitation screen sends them straight here. */
       big('corrective', 'Corrective action', 'Write up a problem and what you did about it', 'alt') +
@@ -1687,7 +1735,7 @@
       // work it has to come before. Once signed it drops into the day's run, ticked.
       (preopFirst ? group('Do this first') + big('preop', 'Pre-op sanitation', preopSub, preopCls) : '') +
 
-      group('The work') +
+      group('On the Floor') +
       /* A processor gets no Front desk (v97, with backend 76 behind it): that screen is the
          collection list, with hunters' names and what each owes, and the counter is not his job
          (Joe, 9 November). The one thing on it that IS anybody's job is saying a deer is on its
@@ -1720,7 +1768,7 @@
 
       tell +
       office +
-      '<button class="morebtn" id="morebtn"><span id="morearrow">' + (st.moreOpen ? '▾' : '▸') + '</span> Everything else</button>' +
+      '<button class="morebtn" id="morebtn"><span id="morearrow">' + (st.moreOpen ? '▾' : '▸') + '</span> Booking</button>' +
       '<div id="morebox"' + (st.moreOpen ? '' : ' hidden') + '>' + more + '</div>' +
       /* The last thing on Home, full width, and two taps (v99). The first says what signing out
          costs (signal and a PIN to get back in, and anything not yet sent) and arms the button;
@@ -1744,6 +1792,10 @@
     if (tb) tb.onclick = () => { st.tellOpen = !st.tellOpen; save();
       document.getElementById('tellbox').hidden = !st.tellOpen;
       document.getElementById('tellarrow').textContent = st.tellOpen ? '▾' : '▸'; };
+    const gb = document.getElementById('mgrbtn');
+    if (gb) gb.onclick = () => { st.mgrOpen = !st.mgrOpen; save();
+      document.getElementById('mgrbox').hidden = !st.mgrOpen;
+      document.getElementById('mgrarrow').textContent = st.mgrOpen ? '▾' : '▸'; };
     const mb = document.getElementById('morebtn');
     mb.onclick = () => { st.moreOpen = !st.moreOpen; save();
       document.getElementById('morebox').hidden = !st.moreOpen;
@@ -2224,7 +2276,9 @@
     const coolerInner =
       drop('Cooler/Donated', 'Donated', ofType('Donated')) +
       drop('Cooler/Private', 'Private', ofType('Private')) +
-      drop('Cooler/Cold storage', 'Cold storage only', ofType('Cold storage'));
+      /* v155: what is owed and who to call sits above the cold-storage deer. It had a screen. */
+      (cold => drop('Cooler/Cold storage', 'Cold storage only', cold,
+        coldFeesBox() + (cold.length ? byAge(cold).map(deerRow).join('') : '<p class="status">Nothing here.</p>')))(ofType('Cold storage'));
     frame('board', 'Deer Board',
       /* One line, and only for the people whose duty it is — the backend sends coolerDuty as null
          to anybody not on the counter, so a processor never sees this (Joe, 10 November). It lives
@@ -2272,6 +2326,7 @@
          only" note stays above the lists, so a filter left on cannot be missed. */
       bandKeyHtml());
     { const nx = document.getElementById('nextup'); if (nx) nx.onclick = () => showDeer(nx.dataset.next); }
+    coldFeesWire();
     document.getElementById('reload').onclick = () => refresh();
     $app.querySelectorAll('[data-bandkey]').forEach(r => r.onclick = () => {
       bandFilter = bandFilter === r.dataset.bandkey ? '' : r.dataset.bandkey; showBoard();
@@ -2549,7 +2604,7 @@
       : '<div class="note bad" id="dctext" style="font-size:17px"><b>Joe has NOT been texted.</b> ' + esc(out.textWhy ? 'Why: ' + out.textWhy + '. ' : '') + 'Ring or text him yourself now.</div>';
     const drafted = out.already || !donated ? '' : out.drafted
       ? '<div class="note ok" id="dcmail">The email to MassWildlife and Tick Free MV is saved as a draft in the Home Ground Gmail for Joe to read and send' +
-        (out.draftTo ? '' : ', with nobody on the To line yet') + '. Nothing has been sent, and nothing has changed on the Donation report.</div>'
+        (out.draftTo ? '' : ', with nobody on the To line yet') + '. Nothing has been sent, and nothing has changed on the Donations tab.</div>'
       : '<div class="note bad" id="dcmail" style="font-size:17px"><b>The email to MassWildlife and Tick Free MV was NOT drafted.</b> ' + esc(out.draftWhy ? 'Why: ' + out.draftWhy + '. ' : '') +
         'Tell Joe it has to be written by hand.</div>' +
         (out.email ? '<div class="card"><b>' + esc(out.email.subject || '') + '</b><div id="dcwords" style="white-space:pre-wrap;margin-top:8px">' + esc(out.email.body || '') + '</div></div>' : '');
@@ -2781,12 +2836,12 @@
         'For a check-in that was a mistake or a duplicate, use Void instead.</div>' +
         '<p class="status">Its record stays, marked discarded with your name and the reason. It comes off this board and out of the cooler count. ' +
         'Joe is texted straight away.' + (d.Type === 'Donated' ? ' Because it is a donated deer, an email to MassWildlife and Tick Free MV is drafted for Joe to read and send. ' +
-        'Nothing is sent to them by the app, and nothing changes on the Donation report.' : '') + '</p>' +
+        'Nothing is sent to them by the app, and nothing changes on the Donations tab.' : '') + '</p>' +
         (d['First pack #'] ? '<p class="note bad">This deer has package numbers' + (d['Last pack #'] ? ': <b>' + esc(d['First pack #']) + ' to ' + esc(d['Last pack #']) + '</b>' : ' from <b>' + esc(d['First pack #']) + '</b>') +
           '. They go in the email, so MassWildlife knows which packages it was.</p>' : '') +
         '<label for="dr">Why is it being discarded? <span class="hint">goes on the record, in the text to Joe' + (d.Type === 'Donated' ? ' and in the email' : '') + '</span></label>' +
         chips('discard', 'dr') + '<input id="dr" type="text" maxlength="300" placeholder="Or type what is wrong with it">',
-      void: () => '<p class="status">The row stays on the record and is marked voided, with your name and the reason on it. It stops counting in the cooler, on this board, in the totals and on the Donation report. Nothing is deleted.</p>' +
+      void: () => '<p class="status">The row stays on the record and is marked voided, with your name and the reason on it. It stops counting in the cooler, on this board, in the totals and on the Donations tab. Nothing is deleted.</p>' +
         (d['First pack #'] && d['Last pack #'] ? '<p class="note bad">This deer was packaged: <b>' + esc(d['First pack #']) + ' to ' + esc(d['Last pack #']) + '</b>. Voiding it frees those package numbers, and nothing renumbers the deer that came after. Fix the numbering by hand before the next drop-off.</p>' : '') +
         '<label for="vr">Why</label>' + chips('void', 'vr') + '<input id="vr" type="text" placeholder="Or type it: duplicate of 1017202601">',
       /* There used to be a warning here that a skin-on carcass should not go into MHU-2. That was
@@ -4064,7 +4119,7 @@
           'or it does not bind.</p>';
       } catch (e) {
         fb.innerHTML = '<p class="status">Couldn\'t check the cooler' + (e.offline ? ' (no signal)' : '') +
-          '. Take the deer — the charge is raised automatically and Cold storage will show it.</p>';
+          '. Take the deer — the charge is raised automatically and the Deer Board shows it under Cold storage only.</p>';
         feeState = null;
       }
     }
@@ -4506,9 +4561,13 @@
   setTimeout(stationWakeUp, 1500);
   window.__hgStation = { poll: stationPoll, drain: stationDrain };   // so a test can fire them without waiting a minute
 
-  function showPrintStation() {
-    frame('printstation', 'Print station', '<div id="psbox"></div>');
+  /* v155: one screen, Band printing: the station's card, and for a manager the queue under it.
+     Station mode does not depend on this screen being open (stationWakeUp, above). */
+  function showPrintStation(toQueue) {
+    frame('printstation', 'Band printing', '<div id="psbox"></div>' +
+      (isMgr() ? '<h3 id="pqhead" style="margin:18px 0 6px">Print queue</h3><div id="pqbox"><p class="status">Loading the queue…</p></div>' : ''));
     drawStation();
+    if (isMgr()) drawPrintQueue().then(() => { const q = toQueue && document.getElementById('pqhead'); if (q && q.scrollIntoView) q.scrollIntoView({ block: 'start' }); });
   }
   function drawStation() {
     const box = document.getElementById('psbox'); if (!box) return;
@@ -4534,7 +4593,7 @@
       '<div class="card" id="pssetup"><b>For silent printing</b>' +
       '<p class="status" style="margin-top:6px">Open Chrome from a dedicated shortcut: a separate Chrome profile used only for the station, with <b>--kiosk-printing</b> added to the end of the shortcut’s Target. ' +
       'Set the PDC as the Windows default printer. Then a band prints with no print window. Without it, each band opens the print window and waits for a click.</p></div>' +
-      (isMgr() ? '<button class="btn ghost" id="pstoq" style="width:100%">Print queue</button>' : '');
+      '';
     const tg = document.getElementById('pstoggle');
     if (tg) tg.onclick = async () => {
       tg.disabled = true;
@@ -4542,12 +4601,11 @@
       catch (e) { tg.disabled = false; document.getElementById('pserr2').textContent = e.offline ? 'Needs signal.' : e.message; }
     };
     const now = document.getElementById('psnow'); if (now) now.onclick = async () => { now.disabled = true; try { await stationBeat(); } catch (e) {} await stationDrain(); };
-    const q = document.getElementById('pstoq'); if (q) q.onclick = () => showPrintQueue();
   }
   /* The manager’s list: every band sent to the printer lately, what became of it, and two ways to put it right. */
-  async function showPrintQueue() {
-    frame('printqueue', 'Print queue', '<div id="pqbox"><p class="status">Loading…</p></div>');
-    const box = document.getElementById('pqbox');
+  function showPrintQueue() { showPrintStation(true); }
+  async function drawPrintQueue() {
+    const box = document.getElementById('pqbox'); if (!box) return;
     const draw = out => {
       if (!document.getElementById('pqbox')) return;
       const stn = out.station || {};
@@ -4657,6 +4715,9 @@
      out of the cooler (v110). Held by band, so it lasts through redraws and ends on another deer. */
   let rackView = null;
   if (pendingBand) { pendingBand = band(decodeURIComponent(pendingBand)); if (/[#&]r=1/.test(location.hash)) rackView = pendingBand; history.replaceState(null, '', location.pathname + location.search); }
+  /* v155: opened by a tap on a notification while the app was closed. sw.js adds #n=<tag>. */
+  let pendingTap = (location.hash.match(/[#&]n=([^&]+)/) || [])[1] || null;
+  if (pendingTap) { try { pendingTap = decodeURIComponent(pendingTap); } catch (e) { pendingTap = null; } history.replaceState(null, '', location.pathname + location.search); }
   let shownBand = null;
   /* What a scan is FOR, from 8 November: taking a deer out of the cooler (Joe). Urgency is read
      off the band colour and the board, so the scan no longer needs to be a lookup.
@@ -4753,7 +4814,7 @@
     const st_ = document.createElement('style'); st_.id = 'book-css';
     st_.textContent = '.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;margin:0 -2px}' +
       '.chips button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 10px;font-size:14px;cursor:pointer;color:var(--ink);text-align:center;line-height:1.2}' +
-      '.chips button.on{background:var(--green);color:#fff;border-color:var(--green)}.chips button small{display:block;font-size:11px;opacity:.8}' +
+      '.chips button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}.chips button small{display:block;font-size:11px;opacity:.8}' +
       '.tl{position:relative;height:34px;border-radius:8px;overflow:hidden;display:flex;border:1px solid var(--line);margin-top:6px}.tl i{flex:1;display:block}' +
       '.tl .win{position:absolute;top:0;bottom:0;border:3px solid var(--ink);border-radius:6px;pointer-events:none}' +
       '.tlx{position:relative;height:16px;font-size:11px;color:var(--muted)}.tlx span{position:absolute;transform:translateX(-50%)}' +
@@ -4769,7 +4830,7 @@
     bookCss();
     if (kind) bookKind = kind === 'Skinning' ? 'Skinning' : 'Processing';
     const skinning = bookKind === 'Skinning';
-    frame('shifts', skinning ? 'Book skinning time' : 'Book your time', '<div id="sched"><p class="status">Loading…</p></div>');
+    frame('shifts', 'Book your time', '<div id="sched"><p class="status">Loading…</p></div>');
     const box = document.getElementById('sched');
     try { if (!data) data = await call({ action: 'shifts', kind: bookKind }); }
     catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Booking needs signal.' : e.message) + '</div>'; return; }
@@ -4962,17 +5023,22 @@
        line sorted as not from a hunter: nobody was notified, and it is opened from the bottom
        of Inquiry by managers and intake. */
     const other = which === 'other', inq = which === 'inquiry';
+    /* v155: Numbers to approve is reached from here by a manager. On top when one is waiting. */
+    const nAp = inq && isMgr() ? Math.max(0, Math.round(Number(((st.home || {}).conf || {}).approve) || 0)) : 0;
     frame('hunterinbox', other ? 'Other messages' : inq ? 'Inquiries' : 'Messages from hunters',
+      (nAp ? '<button class="btn alt" id="hbox-n" style="width:100%;margin-bottom:10px">Numbers to approve (' + nAp + ')</button>' : '') +
       '<p class="status">' + (other ? 'Texts the line sorted as not from a hunter: vendors, landowners, press, wrong numbers, spam. Nobody was notified. ' +
         'Open one to move it if it was sorted wrong.'
         : (inq ? 'Questions hunters texted to the Home Ground line: hours, pickups, anything that is not a deer on its way. '
           : 'Hunters who texted the Home Ground line about a deer coming in. ') + 'A reply goes out from that number, never from your own. ' +
       'A conversation stays with whoever started it, and the hunter’s texts go to that one person.') + '</p>' +
       '<div id="hbox" class="card"><span class="status">Loading…</span></div>' +
+      (inq && isMgr() && !nAp ? '<button class="plain" id="hbox-n" style="display:block;margin:14px auto 0;padding:10px">Numbers to approve</button>' : '') +
       (inq && atDoor() ? '<button class="plain" id="hbox-o" style="display:block;margin:14px auto 0;padding:10px">Other messages</button>' : '') +
       (other ? '<button class="btn ghost" id="hbox-back" style="width:100%;margin-top:10px">Back to Inquiry</button>' : ''));
     const ho = document.getElementById('hbox-o'), hb = document.getElementById('hbox-back');
     if (ho) ho.onclick = () => showHunterInbox('other');
+    { const hn = document.getElementById('hbox-n'); if (hn) hn.onclick = () => showConfOwed(); }
     if (hb) hb.onclick = () => showHunterInbox('inquiry');
     const box = document.getElementById('hbox');
     try {
@@ -5807,32 +5873,39 @@
     };
   }
 
-  /* Cold storage, as money rather than as deer. One row per hanging hang-only deer: how long it
-     has been here, what the hunter owes today, and how close it is to being forfeited. Replaced
-     the Agricultural Society's season-fee screen on 6 Nov — their fee was for their cooler; this
-     is Home Ground's cooler, insured and staffed by Home Ground, so the charge is Home Ground's. */
-  async function showFees() {
-    frame('fees', 'Cold storage', '<div id="fb"><p class="status">Loading…</p></div>');
-    let d;
-    try { d = await call({ action: 'fees' }); }
-    catch (e) { document.getElementById('fb').innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
-    const box = document.getElementById('fb');
+  /* Cold storage, as money rather than as deer (6 Nov). v155 (Joe, 28 November: "That
+     information is on the Deer board"): it had a screen of its own, and is now the first thing
+     inside "Cold storage only" on the Deer Board. One button opens it, so the board does not
+     ask the backend for it on every redraw. Everything the screen did is here: the price, the
+     four totals, the cooler gate, each deer's days and what it owes, and for one deer at a time
+     logging a call, taking the storage charge and, a manager, forfeiting it.
+
+     Who reaches it is exactly who did: a manager had a tile for it on Home, so a manager has the
+     button here; intake had only the link on Facility status (the agreed price is not for the
+     counter to quote: Joe, 7 November), so intake sees it here only when sent by that link. */
+  let coldFees = null, coldFeesOpen = false, coldFeesAt = 0, coldFeesBusy = false;
+  function coldFeesBox() {
+    if (!seesCounter() || (!isMgr() && !coldFeesOpen)) return '';
+    return '<div id="coldfees" style="margin:4px 0 10px">' + (!coldFeesOpen
+      ? '<button class="btn ghost" id="cfopen" style="width:100%">Fees and collection: what is owed, who to call</button>'
+      : coldFees ? coldFeesHtml(coldFees) : '<p class="status">Loading the fees…</p>') + '</div>';
+  }
+  function coldFeesHtml(d) {
     const row = x => {
       const tone = x.forfeitDue ? 'bad' : x.overdue ? 'warn' : '';
-      const state = x.waived ? 'free — donated this season'
+      const state = x.waived ? 'free: donated this season'
         : x.settled ? 'paid'
         : x.overdue ? Math.floor(x.overdueDays) + ' day' + (Math.floor(x.overdueDays) === 1 ? '' : 's') + ' past collection'
         : 'collect by ' + x.collectBy;
-      return '<div class="trow' + (tone ? ' ' + tone : '') + '" data-band="' + esc(x.band) + '">' +
+      return '<div class="trow' + (tone ? ' ' + tone : '') + '" data-cband="' + esc(x.band) + '" style="cursor:pointer">' +
         '<div><b>' + esc(x.band) + '</b> · ' + esc(x.hunter || 'no name') +
         '<div class="status">in ' + x.daysHeld + ' day' + (x.daysHeld === 1 ? '' : 's') + ' · ' + esc(state) +
         (x.phone ? ' · <a href="tel:' + esc(String(x.phone).replace(/[^\d+]/g, '')) + '">' + esc(x.phone) + '</a>' : ' · no phone on file') +
         (x.attempts ? ' · ' + x.attempts + ' attempt' + (x.attempts === 1 ? '' : 's') + ' logged' : '') +
         '</div></div>' +
-        '<div class="tval" style="font-size:17px">' + (x.waived ? '—' : money(x.owing)) + '</div></div>';
+        '<div class="tval" style="font-size:17px">' + (x.waived ? '-' : money(x.owing)) + '</div></div>';
     };
-    box.innerHTML =
-      (d.charging
+    return (d.charging
         ? '<div class="card"><b>What cold storage costs</b><div class="status">' +
           money(d.fee) + ' a deer, covering ' + d.coldDays + ' days. ' + money(d.weekFee) +
           ' for each week after that, or part of one. The hunter is texted on day ' + d.remindDays +
@@ -5850,25 +5923,60 @@
           ? '<div class="note warn">The cooler is ' + d.gate.pct + '% full. A manager has to approve each cold-storage-only deer.</div>'
           : '') + '</div>' +
       (d.deer.length
-        ? '<div class="card"><b>In the cooler now (' + d.deer.length + ')</b>' +
-          '<div class="status">Longest first. Tap one to log a call, take payment or forfeit it.</div>' +
+        ? '<div class="card"><b>What each one owes (' + d.deer.length + ')</b>' +
+          '<div class="status">Longest first. ' + (isViewer() ? '' : 'Tap one to log a call, take payment or forfeit it.') + '</div>' +
           d.deer.map(row).join('') + '</div>'
-        : '<div class="card"><b>In the cooler now</b><p class="status">No cold-storage-only deer hanging.</p></div>') +
+        : '<div class="card"><b>What each one owes</b><p class="status">No cold-storage-only deer hanging.</p></div>') +
       (d.forfeitReady
         ? '<div class="note bad"><b>' + d.forfeitReady + ' deer can be forfeited.</b> Three logged attempts to reach the hunter are needed first, ' +
           'and it only binds because the drop-off slip says so.</div>'
         : '') +
-      '<div id="actbox"></div>';
-
-    // One row open at a time: the actions need the band and there is no sense in several forms.
-    box.querySelectorAll('.trow[data-band]').forEach(el => { el.onclick = () => openStorage(el.dataset.band, d); });
+      '<div class="form" id="actbox"></div>' +
+      '<button class="plain" id="cfclose" style="display:block;margin:4px auto 0">Hide fees and collection</button>';
+  }
+  function coldFeesWire() {
+    const box = document.getElementById('coldfees'); if (!box) return;
+    const o = document.getElementById('cfopen');
+    if (o) o.onclick = () => { coldFeesOpen = true; coldFees = null; box.innerHTML = '<p class="status">Loading the fees…</p>'; coldFeesLoad(); };
+    const c = document.getElementById('cfclose');
+    if (c) c.onclick = () => { coldFeesOpen = false; if (current === 'board') showBoard(); };
+    // One row open at a time: the actions need the band, and there is no sense in several forms.
+    if (!isViewer()) box.querySelectorAll('.trow[data-cband]').forEach(el => { el.onclick = e => { if (!(e.target && e.target.closest && e.target.closest('a'))) openStorage(el.dataset.cband); }; });
+    // Opened, and nothing in hand or what is in hand is two minutes old: ask again, behind what is showing.
+    if (coldFeesOpen && (!coldFees || Date.now() - coldFeesAt > 120000)) coldFeesLoad();
+  }
+  async function coldFeesLoad() {
+    if (coldFeesBusy) return;
+    coldFeesBusy = true;
+    try {
+      const d = await call({ action: 'fees', __fresh: true });
+      coldFees = d; coldFeesAt = Date.now();
+      const b = document.getElementById('coldfees');
+      // Not over a form somebody has open on one of the deer.
+      if (b && coldFeesOpen && !(document.getElementById('actbox') || {}).firstChild) { b.innerHTML = coldFeesHtml(d); coldFeesWire(); }
+    } catch (e) {
+      coldFeesAt = Date.now();   // so a failure is not asked again on every redraw
+      const b = document.getElementById('coldfees');
+      if (b && coldFeesOpen && !coldFees) b.innerHTML = '<div class="note bad" id="cferr">' + esc(e.offline ? 'The fees need signal.' : e.message) + '</div>' +
+        '<button class="plain" id="cfclose" style="display:block;margin:4px auto 0">Hide fees and collection</button>';
+      const c = document.getElementById('cfclose'); if (c) c.onclick = () => { coldFeesOpen = false; if (current === 'board') showBoard(); };
+    } finally { coldFeesBusy = false; }
+  }
+  /* Facility status, and anything that used to open the Cold storage screen, comes here. */
+  function showColdFees() {
+    boardOpen.add('Cooler'); boardOpen.add('Cooler/Cold storage');
+    // Asked for afresh, and nothing from an earlier look is shown meanwhile: the phone may have changed hands.
+    coldFeesOpen = true; coldFees = null; coldFeesAt = 0;
+    showBoard();
+    setTimeout(() => { const b = document.getElementById('coldfees'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'start' }); }, 60);
   }
 
-  function openStorage(band, d) {
-    const x = d.deer.filter(r => r.band === band)[0];
-    if (!x) return;
+  function openStorage(band) {
+    const d = coldFees, x = d && d.deer.filter(r => r.band === band)[0];
     const ab = document.getElementById('actbox');
-    ab.innerHTML = '<div class="card"><b>' + esc(band) + '</b> · ' + esc(x.hunter || 'no name') +
+    if (!x || !ab) return;
+    /* data-keep: while this is open the board is not redrawn under it (formInUse). */
+    ab.innerHTML = '<div class="card" data-keep data-cact="' + esc(band) + '"><b>' + esc(band) + '</b> · ' + esc(x.hunter || 'no name') +
       '<div class="status">In ' + x.daysHeld + ' days. ' +
       (x.waived ? 'Free: they donated this season.' : money(x.owing) + ' owing of ' + money(x.due) + '.') +
       ' Forfeiture at ' + x.forfeitAt + ' days.</div>' +
@@ -5882,11 +5990,13 @@
           '<input id="fwhy" type="text" placeholder="What happened">' +
           '<button class="submit" id="ff">Forfeit ' + esc(band) + ' to donation</button>'
         : x.forfeitDue ? '<p class="status">A manager forfeits a deer.</p>' : '') +
-      '<div class="err" id="serr"></div></div>';
+      '<div class="err" id="serr"></div><button class="btn ghost" id="sclose">Close</button></div>';
+    const done = () => { const a = document.getElementById('actbox'); if (a) a.innerHTML = ''; coldFeesAt = 0; coldFeesLoad(); };
+    document.getElementById('sclose').onclick = () => { const a = document.getElementById('actbox'); if (a) a.innerHTML = ''; };
     const go = async (fields, action) => {
       const e = document.getElementById('serr'); e.textContent = '';
-      try { await call({ action: action, fields: fields }); showFees(); }
-      catch (err) { e.textContent = err.offline ? 'Needs signal.' : err.message; }
+      try { await call({ action: action, fields: fields }); done(); }
+      catch (err) { const e2 = document.getElementById('serr'); if (e2) e2.textContent = err.offline ? 'Needs signal.' : err.message; }
     };
     document.getElementById('sc').onclick = () => go({ band: band, how: 'called' }, 'storagecontact');
     const sp = document.getElementById('sp');
@@ -5894,21 +6004,19 @@
       const m = document.getElementById('smeth').value;
       if (!m) { document.getElementById('serr').textContent = 'Say how they paid.'; return; }
       queue('payfee', { band: band, method: m }, 'Storage charge ' + band);
-      showFees();
+      done();
     };
     const ff = document.getElementById('ff');
     /* Two taps (v98). One tap used to take a hunter's deer: it becomes a donated deer, goes on
-       MassWildlife's sheet as a donation, and what he owes is written off. That is not a thing to
-       do with a thumb that landed in the wrong place. The first tap says exactly what will
-       happen and arms the button; the second does it. Same pattern as "Already sent" on the
-       tax-form card, so there is one way of being asked "sure?" in this app. */
+       MassWildlife's sheet as a donation, and what he owes is written off. The first tap says
+       exactly what will happen and arms the button; the second does it. */
     if (ff) ff.onclick = () => {
       if (ff.dataset.armed !== '1') {
         ff.dataset.armed = '1'; ff.textContent = 'Tap again to forfeit ' + band;
         document.getElementById('serr').innerHTML = '<div class="note warn" id="ffwarn"><b>This takes ' + esc(x.hunter || 'the hunter') +
-          '\u2019s deer.</b> ' + esc(band) + ' becomes a donated deer and goes on MassWildlife\u2019s sheet, and ' +
+          '’s deer.</b> ' + esc(band) + ' becomes a donated deer and goes on MassWildlife’s sheet, and ' +
           (x.waived ? 'the charge is closed' : money(x.owing) + ' owing is written off') +
-          '. Tap again only if that is what you mean. <button class="plain" id="ffno" style="padding:0">Don\u2019t forfeit</button></div>';
+          '. Tap again only if that is what you mean. <button class="plain" id="ffno" style="padding:0">Don’t forfeit</button></div>';
         const no = document.getElementById('ffno');
         if (no) no.onclick = () => { ff.dataset.armed = '0'; ff.textContent = 'Forfeit ' + band + ' to donation'; document.getElementById('serr').textContent = ''; };
         return;
@@ -5985,7 +6093,6 @@
     ['Sanitizer test', 'Test-strip reading (ppm). The SSOP requires the concentration, not just the temperature'],
     ['Thermometer check', 'Ice-point reading in °F (should be 32). Check the sensors against it too'],
     ['Complaint', 'Lot number, if known. Details in the note'],
-    ['Tight tank pumped', 'Company'],
     ['Cash deposit', 'Dollars in the envelope dropped in the safe. Note: number of payments and both sets of initials'],
     ['Bank deposit', 'Managers only. Dollars taken from the safe to the bank. Note: deposit slip number']];
   const myLogs = () => LOGS.filter(l => l[0] !== 'Bank deposit' || isMgr());
@@ -6118,12 +6225,11 @@
         '<div class="tiles">' + tile(x.storage.hanging, 'Hanging') + tile('$' + x.storage.owing, 'Owing') + '</div>' +
         (x.storage.overdue ? '<div class="note warn">' + x.storage.overdue + ' past collection' +
           (x.storage.forfeitReady ? ', ' + x.storage.forfeitReady + ' can be forfeited' : '') + '.</div>' : '') +
-        '<div class="status"><button class="plain" data-go2="fees" style="padding:0">Cold storage</button></div></div>' : '') +
+        '<div class="status"><button class="plain" data-go2="coldfees" style="padding:0">Fees and collection, on the Deer Board</button></div></div>' : '') +
       '<div class="card"><b>Cleaning and upkeep</b> <span class="status">last logged</span>' +
       up('Sanitizer test', x.upkeep.sanitizer) + up('Thermometer check', x.upkeep.thermometer) +
       // Nightly, and the one on this card that is a food safety step rather than housekeeping.
-      up('Waste out of cold storage', x.upkeep.wasteOut) +
-      up('Tight tank pumped', x.upkeep.tightTank) + '</div>';
+      up('Waste out of cold storage', x.upkeep.wasteOut) + '</div>';
   }
 
   function cashHtml(m) {
@@ -6140,240 +6246,25 @@
       (isViewer() ? '' : '<button class="plain" data-go2="daily">Log a cash deposit</button>') + '</div>';
   }
 
-  /* ---------- Martin's report: rows for his live MassWildlife sheet ---------- */
-  /* The guest share Martin sent Joe on 20 Oct. It is a Commonwealth SharePoint file: anyone
-     without a MassWildlife sign-in gets a wall, which is why the link says so on its face rather
-     than leaving somebody tapping it and wondering. Joe, 9 Nov: nobody knew what to do after
-     Copy rows, because the one hard step had no link behind it. */
-  const MARTIN_SHEET = 'https://massgov.sharepoint.com/:x:/r/sites/FWE-TEAMS-DFW-Wildlife/' +
-    'Shared%20Documents/Hunters%20Share%20the%20Harvest/HSH%20Logistics/Digital%20Data%20Forms/' +
-    '2026HomeGround_DataEntry.xlsx?d=w7b52c6aaa22641b7a6085371b21615c9' +
-    '&e=4%3Af75d6d83e75d44938d35d0b287b2580c&sharingv2=true&fromShare=true';
-  /* Managers only. Intake staff reach this screen and some of them \u2014 Ian \u2014 have no MassWildlife
-     sign-in at all, so the button would be a wall with their name on it. Joe, 9 Nov. */
-  const openSheetBtn = (top) => !isMgr() ? '' :
-    '<a class="btn ghost" data-mw="1" href="' + MARTIN_SHEET + '" target="_blank" ' +
-    'rel="noopener" style="display:block;width:100%;margin-top:' + top + 'px;text-align:center;' +
-    'box-sizing:border-box;text-decoration:none">Open MassWildlife Report</a>' +
-    '<p class="status" style="margin-top:6px">Opens in Chrome. Microsoft refuses a sign-in inside ' +
-    'an app\u2019s built-in browser, which is why it fails from here. ' +
-    '<button class="plain" data-mwcopy="1">Copy the link</button> to paste it yourself.</p>';
+  /* The Donation report was a screen here until v155 (Joe, 28 November: "Donations and Martin's
+     sheet are handled outside the app now"): the rows to copy to MassWildlife, the comparison
+     against Martin's sheet, the packaging to fill in, and a download of everything. All four are
+     gone from the app. The Donations tab, and the `martin`, `donations`, `reconcile`,
+     `martinsent`, `martinpackaged` and `rebuildtabs` actions, are all still in the backend.
 
-  /* Joe, 9 Nov: the Microsoft sign-in kept failing when the button opened the file inside the
-     app. Two separate reasons, same fix \u2014 get it into the real browser. Azure AD refuses to
-     authenticate in an embedded webview on purpose, and the in-app view has its own cookie jar,
-     so even where it is allowed Joe is signed in to nothing.
-
-     iOS has no general "open in the default browser" from a web page, so Chrome is asked for by
-     name through its own scheme (googlechromes: is the https one; googlechrome: is http). If
-     Chrome is not installed the scheme does nothing at all and no error is raised, so the only
-     way to know is to watch whether we got backgrounded. Still here after a moment means it did
-     not take, and we hand the URL to Safari instead: a plain navigation out of the app's scope
-     is the one thing iOS reliably passes to the real browser.
-
-     Everywhere else target="_blank" already lands in a proper browser window, so the anchor is
-     left to do its own job. */
-  const CHROME_WAIT = 1200;
-  /* An ordinary Safari tab is left alone on purpose. Sending it to Chrome would throw away a
-     Microsoft session that already works and ask Joe to sign in again — the opposite of the
-     point. navigator.standalone is exactly false in a real Safari tab, true in the home-screen
-     app, and undefined inside an embedded webview, which is the case that has to be diverted and
-     the one that cannot be identified any other way. */
-  const needsRealBrowser = () => {
-    const ua = navigator.userAgent || '';
-    const iOS = /iPad|iPhone|iPod/.test(ua) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (!iOS) return false;
-    if (navigator.standalone === false) {
-      try { if (matchMedia('(display-mode: browser)').matches) return false; } catch (err) {}
-    }
-    return true;
-  };
-  const openInChrome = (e) => {
-    if (!needsRealBrowser()) return;        // let the anchor open it normally
-    e.preventDefault();
-    let left = false;
-    const mark = () => { left = true; };
-    document.addEventListener('visibilitychange', mark, { once: true });
-    window.addEventListener('pagehide', mark, { once: true });
-    try { location.href = 'googlechromes://' + MARTIN_SHEET.slice(8); } catch (err) { left = false; }
-    setTimeout(() => {
-      document.removeEventListener('visibilitychange', mark);
-      window.removeEventListener('pagehide', mark);
-      if (!left && !document.hidden) location.href = MARTIN_SHEET;
-    }, CHROME_WAIT);
-  };
-
-  /* One delegated listener covers the button wherever it is drawn \u2014 the main card, the packaging
-     card, and the confirmation that is written in after a copy. */
-  const wireSheetBtns = (root) => {
-    if (!root || root.dataset.mwwired) return;
-    root.dataset.mwwired = '1';
-    root.addEventListener('click', async (e) => {
-      const open = e.target.closest && e.target.closest('[data-mw]');
-      if (open) { openInChrome(e); return; }
-      const cp = e.target.closest && e.target.closest('[data-mwcopy]');
-      if (!cp) return;
-      e.preventDefault();
-      try { await navigator.clipboard.writeText(MARTIN_SHEET); cp.textContent = 'Link copied'; }
-      catch (err) {
-        cp.insertAdjacentHTML('afterend',
-          '<textarea rows="3" style="width:100%">' + esc(MARTIN_SHEET) + '</textarea>');
-        cp.textContent = 'Select and copy:';
-      }
-    });
-  };
-
-  /* Which deer under "Packaging to fill in" somebody has checked (v115). Kept here, outside the
-     screen, because the screen redraws itself: after rows are marked as sent, after Compare marks
-     some as already there, after some packaging is marked done. Every redraw used to bring every
-     box back checked, so the two deer you had NOT typed in were one tap from being recorded as on
-     Martin's sheet, and off this list for good. Now a box is checked only because somebody
-     checked it, and stays that way until the app is closed. */
-  const pkTicked = {};
-  async function showMartin(data, note) {
-    frame('martin', 'Donation report', '<div id="mbox"><p class="status">Loading…</p></div>');
+     One card on it was not Martin's: the W-9 chase. TFMV cannot pay a donating hunter until he
+     has filed one, the form goes automatically at check-in only when an email was taken, and
+     nothing else in the app sends it or marks it sent. So it keeps a screen of its own. The list
+     still comes from the `martin` action, which is where the backend puts it (managers and
+     intake are sent the names; everyone else a count). */
+  async function showTax() {
+    frame('taxforms', 'Tax forms (W-9)', '<div id="mbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('mbox');
-    try { if (!data) data = await call({ action: 'martin' }); }
+    let data;
+    try { data = await call({ action: 'martin' }); }
     catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Try again when connected.' : e.message) + '</div>'; return; }
-    /* \r\n between rows, not \n (Joe, 10 November: pasting into Martin's sheet "would only paste in
-       one cell"). Desktop Excel accepts a bare newline; Excel for the web wants a carriage return
-       too and drops the whole block into the one selected cell without it. It has been \n since the
-       Copy button was built, so this has been true all along — nobody had pasted into the web
-       version on a machine that got that far. */
-    const n = data.rows.length, tsv = data.rows.map(r => r.join('\t')).join('\r\n');
-    /* And an actual HTML table alongside it. Excel prefers the text/html flavour of a clipboard and
-       lays it out in cells from the table structure, rather than guessing at delimiters — which
-       takes the whole question of tabs and newlines out of play wherever ClipboardItem is
-       supported. The tab-separated text stays as the other flavour, for everything that is not
-       Excel and for browsers that refuse the richer write. */
-    const esch = x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const html = '<table>' + data.rows.map(r => '<tr>' + r.map(c =>
-      // Everything goes over as text: a seal number like 3R4DN9 or a pack number like 0225 must not
-      // be re-read as a number or a date on the way in, and 0225 losing its leading zeros on a
-      // state record is exactly the kind of quiet damage this whole screen exists to prevent.
-      '<td style="mso-number-format:\'\\@\'">' + esch(c) + '</td>').join('') + '</tr>').join('') + '</table>';
-    box.innerHTML = (note ? '<div class="note ok">' + esc(note) + '</div>' : '') +
-      '<div class="card"><b>' + (n ? n + ' donated deer to send' : 'Nothing new to send') + '</b>' +
-      '<p class="status">Martin\'s sheet (2026HomeGround_DataEntry) is live: rows pasted in reach him right away. ' +
-      'These are in his order, oldest check-in first, so they append to the bottom of his sheet as they are. ' +
-      data.sentCount + ' already sent' + (data.waiting ? ' · ' + data.waiting + ' donated deer still hanging or being processed' : '') + '.</p>' +
-      (n ? '<div style="overflow-x:auto"><table class="mtab"><tr>' + data.header.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr>' +
-        data.rows.map(r => '<tr>' + r.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') + '</table></div>' +
-        (isViewer() ? '' :
-        '<ol class="status" style="padding-left:20px">' +
-          (isMgr()
-            ? '<li>Tap <b>Copy ' + n + ' and open MassWildlife</b>. It tidies our sheet, copies the rows and takes you there.</li>'
-            : '<li>Tap <b>Copy ' + n + ' row' + (n === 1 ? '' : 's') + '</b>, then hand it to Joe or the facility manager. Opening MassWildlife’s report needs a state sign-in.</li>') +
-          '<li><b>Check before you paste.</b> Patrick enters deer from his own paper system, so some of these may already be on there. Find each Seal # in column E first. Any that are already present, leave out.</li>' +
-          '<li>Click the Customer ID cell of the first empty row and paste.</li>' +
-          '<li>Come back and tap <b>Mark as sent</b> so they aren’t sent twice.</li></ol>' +
-        /* One tap for the three fiddly things, because they were three places: the spreadsheet's
-           own menu for the rebuild, this button for the copy, and the link for the report (Joe,
-           9 Nov). The order below is forced by iOS: the handoff to Chrome only works inside a
-           direct tap, so nothing may be awaited before it. The rebuild is fired and left to
-           finish — it rewrites both tabs from the Deer tab rather than appending, so running it
-           twice or losing one costs nothing, and it does not touch what is being copied. */
-        (isMgr()
-          /* "Copy 3 and open" read as a count of nothing in particular; it is rows (Joe, 10 Nov).
-             It deliberately does NOT say "and compare": this button copies OUR rows and opens his
-             sheet, and the comparison runs off HIS sheet on the clipboard, which is the opposite
-             direction and a separate tap. A button that promised to compare and did not would be
-             worse than one that reads plainly. */
-          ? '<button class="submit" id="mall">Copy ' + n + ' row' + (n === 1 ? '' : 's') + ' and open MassWildlife</button>'
-          : '<button class="submit" id="mcopy">Copy ' + n + ' row' + (n === 1 ? '' : 's') + '</button>') +
-        (isMgr() ? '<button class="btn ghost" id="mcopy" style="width:100%;margin-top:8px">Just copy the rows</button>' : '') +
-        openSheetBtn(8) +
-        (isMgr() ? '<button class="btn ghost" id="msent" style="width:100%;margin-top:8px">I\'ve pasted them: mark as sent</button>' : '<p class="status">A manager marks them as sent.</p>')) : '') +
-      '<div id="mout"></div></div>' +
-      /* Tribal deer were held off his sheet for about three hours on the evening of 10 November,
-         on the assumption that a row keyed on a customer ID and a seal number could not take an
-         animal that has neither.
-         Martin answered on the evening of the 10th: TRIBAL as the first name, town of harvest as
-         the last name, band number in the confirmation field. So they are on the sheet like
-         anything else, and the only thing that can hold one back now is a town nobody asked for.
-         Named rather than silently absent \u2014 a row that just vanishes is a row nobody chases. */
-      ((data.tribalNeedTown && data.tribalNeedTown.length)
-        ? '<div class="card"><b>Tribal deer missing the town (' + data.tribalNeedTown.length + ')</b>' +
-          '<p class="status">On a tribal row MassWildlife reads the town of harvest where the surname would be, so a blank one puts an incomplete row on a state sheet. Open the deer, Correct the record, and set the town \u2014 then it joins the block below.</p>' +
-          data.tribalNeedTown.map(x => '<div class="trow"><div><b>' + esc(x.hunter || 'no name') + '</b>' +
-            '<div class="status">' + esc(x.band) + ' \u00b7 in ' + esc(x.dateIn) +
-            (x.tag ? ' \u00b7 tribal band ' + esc(x.tag) : '') + '</div></div></div>').join('') +
-          '<p class="status"><b>Still open with TFMV, not Martin:</b> whether they pay their donation rate on a tribally harvested deer. Martin\u2019s answer covers the state report only.</p></div>'
-        : '') +
-      /* Check against his sheet, before anything is pasted into it. On 9 November a hand
-         reconciliation found TWELVE of sixteen deer our tab showed as never sent were already on
-         his, entered by Patrick from his own paper system — a block paste would have put twelve
-         duplicates on a state record.
-
-         The app cannot read his SharePoint file and does not need to: the seal numbers are the
-         whole comparison, and Joe can copy a column out of Excel even on a phone. It is pasting
-         IN that is impossible there, not out. */
-      (isMgr() ? '<div class="card"><b>Check against Martin’s sheet first</b>' +
-        '<p class="status">Patrick enters deer into that sheet too, so some of ours are already on ' +
-        'it. In his sheet press <b>Ctrl+A</b> to select everything, copy, and paste it below. ' +
-        'Nothing on his sheet is sent or changed by checking — and the paste is kept, word for ' +
-        'word, as a record of how his sheet stood before anybody typed into it.</p>' +
-        /* One tap, reading the clipboard itself (Joe, 10 November). Copying his sheet and then
-           tapping into a box and pasting is three fiddly steps on a phone, and the box is only
-           ever a staging post for something already on the clipboard. The textarea stays below as
-           the fallback: Safari and a locked-down Chrome both refuse clipboard reads, and a refused
-           read must leave somebody a way through rather than a dead button. */
-        '<button class="btn alt" id="rcclip" style="width:100%">Compare with what I just copied</button>' +
-        '<p class="status">Copy his sheet, come back, and tap that. If the browser will not let the ' +
-        'app read your clipboard, paste it in here instead.</p>' +
-        '<textarea id="rcin" rows="4" style="width:100%" placeholder="Paste his whole sheet here"></textarea>' +
-        '<button class="btn alt" id="rcgo" style="width:100%;margin-top:8px">Compare</button>' +
-        '<div id="rcout"></div></div>' : '') +
-      // Martin, 1 Nov: a deer goes on his sheet as it comes in, and "the rest of the data" is
-      // filled in after packaging. So the second pass is three cells on a row that is already
-      // there — F, G and H — not a row to paste. Without this card a deer sent at intake simply
-      // vanished from this screen and its packaging never reached him.
-      (() => {
-        const pk = data.packaging || [];
-        // A deer that has left the list takes its check with it (v115).
-        Object.keys(pkTicked).forEach(b => { if (!pk.some(x => x.band === b)) delete pkTicked[b]; });
-        if (!pk.length) return '<div class="card"><b>Packaging to fill in</b>' +
-          '<p class="status">Nothing waiting.' + (data.waiting ? ' ' + data.waiting + ' donated deer ' + (data.waiting === 1 ? 'is' : 'are') + ' on his sheet and not packaged yet — they appear here when they are finished.' : '') + '</p></div>';
-        /* Stacked (v103). The tickbox label lays its children out side by side, so the name, the
-           check-in line and the three values became four narrow columns: at phone width the
-           values wrapped a word at a time and ran past the edge of the box. Everything about the
-           deer is now one block beside the tickbox, and F, G and H are three lines, each with its
-           column letter, its heading as it reads on Martin's sheet, and the value to type. Same
-           values, same order. */
-        const val = (col, head, v) => '<div class="pkval" style="display:flex;gap:8px;align-items:baseline;padding:3px 0">' +
-          '<b style="min-width:18px">' + col + '</b> <span style="flex:1">' + head + '</span> <b style="font-size:17px">' + esc(v || '\u2014') + '</b></div>';
-        const row = x => '<div class="trow" style="display:block">' +
-          (isMgr() ? '<label class="choice" style="margin:0"><input type="checkbox" data-pk="' + esc(x.band) + '"' + (pkTicked[x.band] ? ' checked' : '') + '> ' : '<div>') +
-          '<span class="pkbody" style="flex:1;min-width:0;display:block">' +
-          '<b>' + esc(x.customerId || '(no Customer ID)') + '</b> ' + esc(x.hunter) +
-          '<div class="status">in ' + esc(x.dateIn) + ' \u00b7 seal ' + esc(x.confirmation || '\u2014') + ' \u00b7 on his sheet ' + esc(x.sent) + '</div>' +
-          '<div class="status" style="margin-top:6px;border-top:1px solid var(--line);padding-top:4px">' +
-          val('F', 'Date Packaged', x.datePackaged) + val('G', 'First Pack #', x.firstPack) + val('H', 'Last Pack #', x.lastPack) + '</div>' +
-          '</span>' +
-          (isMgr() ? '</label>' : '</div>') + '</div>';
-        return '<div class="card"><b>Packaging to fill in (' + pk.length + ')</b>' +
-          '<p class="status">These are already on Martin\'s sheet from check-in. Find each row by its Seal # in column E and type the three values into columns <b>F</b>, <b>G</b> and <b>H</b>. Don\'t paste the whole row again — it would go in twice.</p>' +
-          /* Joe, 10 November: "what do I do with the blue checkmarks?" Fair question — the card
-             explained F, G and H and said nothing about the ticks, and the button underneath
-             sounds like it does the filling in rather than recording that somebody else did.
-             Pressed early it takes the deer off this card for good while his sheet is still
-             blank, so say both things plainly: what the ticks select, and that typing comes
-             first. */
-          (isMgr() ? '<p class="status"><b>Check each one as you type it in</b>, then press the button at the bottom — it records that his sheet is up to date, it does not fill it in for you. Anything left unchecked stays on this list.</p>' : '') +
-          pk.map(row).join('') +
-          (isViewer() ? '' : openSheetBtn(8)) +
-          (isViewer() ? '' : isMgr()
-            ? '<button class="btn ghost" id="pksent" style="width:100%;margin-top:8px">Check the ones you have filled in</button>'
-            : '<p class="status">A manager marks them as filled in.</p>') +
-          '<div id="pkout"></div></div>';
-      })() +
-      /* The W-9 chase, moved here on 7 November when Hunter payments was retired. TFMV cannot pay
-         a donating hunter until he has filed one, and the form goes automatically at check-in —
-         but only when an email was taken, and a deer dropped off out of hours arrives without its
-         hunter. So the ones nobody can email are listed separately: that is a phone call, not a
-         button, and lumping the two together is how the second kind never gets done. */
-      (() => {
+    if (document.getElementById('mbox') !== box) return;
+    box.innerHTML = (() => {
         /* v118: the list is names with an email and a phone number against each, so backend 96
            sends it to managers and intake only. Everyone else is told how many are outstanding. */
         if (data.taxHidden) return '<div class="card" id="taxcard"><b>Tax forms</b><p class="status">' +
@@ -6384,9 +6275,8 @@
         const tx = data.tax || [];
         if (!tx.length) return '<div class="card"><b>Tax forms</b><p class="status">Every donating hunter has had the W-9. Nothing to chase.</p></div>';
         const can = tx.filter(x => x.email), cant = tx.filter(x => !x.email);
-        /* One line a hunter, counted in hunters. It counted deer until 10 November, which put a
-           man with nine donated deer on the list nine times and turned 24 phone calls into 44.
-           The number in the heading is the number of people somebody has to deal with. */
+        /* One line a hunter, counted in hunters: the number in the heading is the number of
+           people somebody has to deal with. */
         const deerNote = x => (x.deer > 1 ? x.deer + ' deer' : esc(x.bands && x.bands[0] || x.band));
         return '<div class="card" id="taxcard"><b>W-9 not sent (<span id="txn">' + tx.length +
           (tx.length === 1 ? ' hunter' : ' hunters') + '</span>)</b>' +
@@ -6394,10 +6284,8 @@
           (can.length
             ? can.map(x => '<div class="trow"><div><b>' + esc(x.hunter || 'no name') + '</b>' +
                 '<div class="status">' + deerNote(x) + ' · since ' + esc(x.dateIn) + ' · ' + esc(x.email) + '</div></div>' +
-                /* Blake sends the W-9 for TFMV, so a hunter can already have it without anything
-                   on our side saying so, and the chase list was naming people who had had it
-                   (Joe, 7 November). Two taps, because the rows are a list of names and a mis-tap
-                   on the wrong one takes a hunter off the chase who still needs chasing. */
+                /* Two taps, because the rows are a list of names and a mis-tap on the wrong one
+                   takes a hunter off the chase who still needs chasing. */
                 (isViewer() ? '' : '<button class="btn ghost" data-tax="' + esc(x.band) + '">Send it</button>' +
                   ' <button class="btn ghost" data-taxdone="' + esc(x.band) + '" data-armed="0">Already sent</button>') + '</div>').join('')
             : '') +
@@ -6409,22 +6297,9 @@
                 (x.phone ? ' · ' + esc(x.phone) : ' · no phone either') + '</div>').join('') + '</div>'
             : '') +
           '<div id="taxout"></div></div>';
-      })() +
-      '<div class="card"><b>Everything</b><p class="status">All donated deer in Martin\'s layout, as a file that opens in Excel.</p><button class="btn ghost" id="dl">Download all</button></div>';
-    if (!document.getElementById('mtab-css')) { const st_ = document.createElement('style'); st_.id = 'mtab-css';
-      st_.textContent = '.mtab{border-collapse:collapse;font-size:13px;margin:8px 0;white-space:nowrap}.mtab th,.mtab td{border:1px solid var(--line);padding:4px 6px;text-align:left}.mtab th{background:var(--ok-bg)}';
-      document.head.appendChild(st_); }
-    const out = document.getElementById('mout');
-    wireSheetBtns(box);
-    // Each hunter is sent his own form, one tap at a time, so a failure names the hunter it
-    // failed for rather than leaving a batch half done with no way to tell which half.
-    /* A hunter who has had the form comes OFF the list, there and then (Joe, 10 November: "can we
-       have them removed from the screen after the sends have gone through? page can get cluttered
-       otherwise"). It used to leave the row sitting there reading "Sent", which on a long list is
-       indistinguishable from one still to do, and the count in the heading stayed wrong until the
-       screen was reloaded.
-
-       Only on a CONFIRMED send. A row removed optimistically is a hunter nobody chases again. */
+      })();
+    /* A hunter who has had the form comes OFF the list, there and then, and only on a CONFIRMED
+       send: a row removed optimistically is a hunter nobody chases again. */
     const taxDrop = (btn, note) => {
       const row = btn.closest('.trow');
       if (row) row.remove();
@@ -6436,7 +6311,7 @@
         n.textContent = left + (left === 1 ? ' hunter' : ' hunters');
       }
       const card = document.getElementById('taxcard');
-      // Nobody left at all — say so rather than leaving a heading over an empty card.
+      // Nobody left at all: say so rather than leaving a heading over an empty card.
       if (card && !card.querySelectorAll('.trow').length && !card.querySelector('.note.warn')) {
         card.innerHTML = '<b>Tax forms</b><p class="status">Every donating hunter has had the W-9. Nothing to chase.</p>' +
           '<div class="note ok">' + note + '</div>';
@@ -6445,8 +6320,7 @@
     $app.querySelectorAll('[data-tax]').forEach(b => b.onclick = async () => {
       const tout = document.getElementById('taxout');
       /* Two taps (v98): this sends an email to a hunter with Tick Free MV copied in, and a sent
-         email cannot be called back. The first tap arms this one button and disarms any other;
-         the second sends. Backend 77 refuses a second send for the same hunter in any case. */
+         email cannot be called back. Backend 77 refuses a second send for the same hunter. */
       if (b.dataset.armed !== '1') {
         $app.querySelectorAll('[data-tax]').forEach(o => { o.dataset.armed = '0'; o.textContent = 'Send it'; });
         $app.querySelectorAll('[data-taxdone]').forEach(o => { o.dataset.armed = '0'; o.textContent = 'Already sent'; });
@@ -6458,9 +6332,6 @@
       b.disabled = true; b.textContent = 'Sending…';
       try {
         const r = await call({ action: 'taxform', band: b.dataset.tax, clientId: 'tax-' + b.dataset.tax + '-' + Date.now() });
-        /* Say how many deer it took off the chase. One form covers the season, so a hunter with
-           nine of them drops nine rows on the next load, and a message that said only "sent"
-           would leave somebody wondering whether to send it again. */
         const cl = Number(r.cleared || 0);
         const msg = 'W-9 sent to ' + esc(r.to || 'the hunter') + '.' +
           (cl > 1 ? ' That covers all ' + cl + ' of their donated deer.' : '');
@@ -6472,7 +6343,7 @@
       }
     });
     /* Marking it already sent writes the same column the email writes, so the hunter drops off
-       the chase either way — but the row records which of the two happened and who said so. */
+       the chase either way, but the row records which of the two happened and who said so. */
     $app.querySelectorAll('[data-taxdone]').forEach(b => b.onclick = async () => {
       const tout = document.getElementById('taxout');
       if (b.dataset.armed !== '1') {
@@ -6495,190 +6366,6 @@
         if (tout) tout.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>';
       }
     });
-    /* Copy on its own. Returns whether it worked, so the all-in-one button below can say so
-       rather than claiming a clipboard it did not get. */
-    const copyRows = async () => {
-      /* Write both flavours where the browser allows it, so Excel takes the table and everything
-         else takes the text. Falls back to plain text, then to a box to copy by hand — each step
-         down is a browser that refused the one above, not a failure worth reporting. */
-      try {
-        if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
-          await navigator.clipboard.write([new ClipboardItem({
-            'text/html': new Blob([html], { type: 'text/html' }),
-            'text/plain': new Blob([tsv], { type: 'text/plain' }),
-          })]);
-          return true;
-        }
-      } catch (e) { /* fall through to plain text */ }
-      try { await navigator.clipboard.writeText(tsv); return true; }
-      catch (e) {
-        out.innerHTML = '<p class="status">Copy didn\'t work on this device. Select the text below and copy it:</p><textarea id="mtsv" rows="4" style="width:100%">' + esc(tsv) + '</textarea>';
-        const t = document.getElementById('mtsv'); t.focus(); t.select();
-        return false;
-      }
-    };
-    const cp = document.getElementById('mcopy');
-    if (cp) cp.onclick = async () => {
-      if (await copyRows()) out.innerHTML = '<div class="note ok">Copied. Check each Seal # against column E first — then paste at the Customer ID cell of the first empty row.</div>' + openSheetBtn(8);
-    };
-
-    /* The one-tap version. Order matters and is not negotiable:
-         1. the rebuild is FIRED, never awaited — iOS treats a tap as spent the moment anything is
-            awaited, and the handoff to Chrome then silently does nothing. Both tabs are rebuilt
-            from the Deer tab rather than appended to, so a lost or repeated request costs nothing,
-            and neither tab feeds what is being copied
-         2. the copy, from the rows already in hand, so there is nothing to wait for
-         3. the open, last and still inside the tap. */
-    const all = document.getElementById('mall');
-    if (all) all.onclick = async () => {
-      let rebuilt = null;
-      call({ action: 'rebuildtabs' }).then(r => { rebuilt = r; }).catch(() => { rebuilt = false; });
-      const ok = await copyRows();
-      if (!ok) return;                       // the textarea fallback is already on screen
-      out.innerHTML = '<div class="note ok"><b>' + n + ' row' + (n === 1 ? '' : 's') + ' copied.</b> ' +
-        'Check each Seal # against column E, then paste at the Customer ID cell of the first empty row. ' +
-        'Our sheet is being tidied in the background.</div>';
-      openInChrome({ preventDefault: () => {} });
-      if (!needsRealBrowser()) window.open(MARTIN_SHEET, '_blank', 'noopener');
-      // Said after the fact rather than waited on, so it can never hold up the handoff.
-      setTimeout(() => {
-        const o = document.getElementById('mout');
-        if (!o || !o.firstChild) return;
-        if (rebuilt && rebuilt.rebuilt) o.insertAdjacentHTML('beforeend', '<p class="status">Donations and Processor Totals rebuilt at ' + esc(rebuilt.at) + '.</p>');
-        else if (rebuilt === false) o.insertAdjacentHTML('beforeend', '<p class="status">The rows copied, but our own sheet did not get tidied — run it from the sheet’s Home Ground menu when you are next in there.</p>');
-      }, 4000);
-    };
-    /* The comparison. Four answers come back and the order they are shown in is the order they
-       matter: what actually needs sending, what is already there and should stop being offered,
-       what we believe went across and is NOT on his sheet, and what is on his and not ours. The
-       third one is the answer nobody was checking for, and the only one that cannot be noticed by
-       reading either sheet on its own. */
-    /* Read his sheet off the clipboard and run the same comparison, so the textarea is skipped
-       entirely. It drops what it reads into the box first: the reconcile keeps a verbatim snapshot
-       of his sheet, and it must be possible to see what was actually compared rather than take the
-       app's word for it. */
-    const rcclip = document.getElementById('rcclip');
-    if (rcclip) rcclip.onclick = async () => {
-      const inp = document.getElementById('rcin'), rout = document.getElementById('rcout');
-      let txt0 = '';
-      try { txt0 = await navigator.clipboard.readText(); }
-      catch (e) {
-        rout.innerHTML = '<div class="note warn"><b>This browser will not let the app read your clipboard.</b> ' +
-          'Paste his sheet into the box below and tap Compare instead.</div>';
-        if (inp) inp.focus();
-        return;
-      }
-      if (!String(txt0).trim()) {
-        rout.innerHTML = '<div class="note warn">Nothing on the clipboard. Go to his sheet, press <b>Ctrl+A</b> then copy, and tap this again.</div>';
-        return;
-      }
-      if (inp) inp.value = txt0;
-      const go = document.getElementById('rcgo');
-      if (go) go.click();
-    };
-    const rcgo = document.getElementById('rcgo');
-    if (rcgo) rcgo.onclick = async () => {
-      const inp = document.getElementById('rcin'), rout = document.getElementById('rcout');
-      const raw = (inp && inp.value || '').trim();
-      if (!raw) { rout.innerHTML = '<div class="note warn">Paste his Seal # column in first.</div>'; return; }
-      rcgo.disabled = true; rcgo.textContent = 'Comparing…';
-      try {
-        const r = await call({ action: 'reconcile', seals: raw });
-        const rows = (list, extra) => list.map(x => '<div class="trow"><div><b>' + esc(x.seal || '(no seal)') + '</b> ' +
-          esc(x.hunter || '') + '<div class="status">in ' + esc(x.dateIn) + ' · ' + esc(x.band) +
-          (x.customerId ? ' · ID ' + esc(x.customerId) : ' · no Customer ID') +
-          (x.note ? ' · ' + esc(x.note) : '') + '</div></div></div>').join('') + (extra || '');
-        /* The snapshot line leads, because it is the thing that is true before anything else is
-           decided: a copy of his sheet is now on the record. */
-        let h = (r.snapshot && !r.snapshot.failed
-          ? '<div class="note ok" style="margin-top:10px"><b>His sheet is saved.</b> ' +
-            r.snapshot.rows + ' row' + (r.snapshot.rows === 1 ? '' : 's') + ' kept word for word at ' +
-            esc(r.snapshot.at) + ', in the <b>Martin Snapshots</b> tab — so anything changed on his ' +
-            'sheet from here can be put back.</div>'
-          : '<div class="note bad"><b>The snapshot did NOT save</b>' +
-            (r.snapshot && r.snapshot.failed ? ' (' + esc(r.snapshot.failed) + ')' : '') +
-            '. Nothing has been changed on his sheet, but there is no record of how it stood. ' +
-            'Copy it somewhere yourself before typing into it.</div>') +
-          '<div class="note ok" style="margin-top:10px">Compared <b>' + r.counts.ours +
-          '</b> donated deer of ours against <b>' + r.counts.theirs + '</b> seal numbers on his sheet.' +
-          (r.counts.ignored ? ' ' + r.counts.ignored + ' pasted line' + (r.counts.ignored === 1 ? '' : 's') +
-            ' did not look like a seal number and ' + (r.counts.ignored === 1 ? 'was' : 'were') + ' ignored (' +
-            esc((r.ignoredSample || []).join(', ')) + ').' : '') + '</div>';
-
-        h += r.missing.length
-          ? '<div class="card"><b>' + r.missing.length + ' to send — not on his sheet</b>' +
-            '<p class="status">These are the ones to paste. Everything else below is already handled.</p>' + rows(r.missing) + '</div>'
-          : '<div class="card"><b>Nothing to send</b><p class="status">Every donated deer we hold is on his sheet.</p></div>';
-
-        if (r.already.length) h += '<div class="card"><b>' + r.already.length +
-          ' already on his sheet, but we never marked them sent</b>' +
-          '<p class="status">Someone else entered these — Patrick keeps his own paper system. ' +
-          'Sending them again would duplicate them on a state record. Mark them so they stop being offered.</p>' +
-          rows(r.already) + '<button class="btn" id="rcmark" style="width:100%;margin-top:8px">Mark these ' +
-          r.already.length + ' as already sent</button></div>';
-
-        if (r.ghost.length) h += '<div class="card"><b>' + r.ghost.length +
-          ' we think went across and are NOT on his sheet</b>' +
-          '<p class="status">We marked these sent and they are not there. Either the row never landed, ' +
-          'or a seal number differs between the two sheets. Worth looking at one by one — nothing here ' +
-          'changes them.</p>' + rows(r.ghost) + '</div>';
-
-        if (r.dupeTheirs.length) h += '<div class="note bad">His sheet carries the same seal twice: <b>' +
-          esc(r.dupeTheirs.join(', ')) + '</b>. That is a duplicate on a state record.</div>';
-        if (r.dupeOurs.length) h += '<div class="note bad">We hold the same seal twice: <b>' +
-          esc(r.dupeOurs.map(x => x.seal + ' (' + x.band + ')').join(', ')) + '</b>.</div>';
-
-        if (r.extra.length) h += '<div class="card"><b>' + r.extra.length +
-          ' on his sheet that we do not hold</b><p class="status">Patrick’s own entries, most likely. ' +
-          'Leave them alone — but a seal here that should be one of ours means it was mis-keyed on one ' +
-          'side, and his is the one to trust.</p><p class="status">' + esc(r.extra.join(', ')) + '</p></div>';
-
-        rout.innerHTML = h;
-        const mk = document.getElementById('rcmark');
-        if (mk) mk.onclick = async () => {
-          mk.disabled = true; mk.textContent = 'Marking…';
-          try { const res = await call({ action: 'martinsent', bands: r.alreadyBands }); showMartin(res, res.marked + ' marked as already on his sheet.'); }
-          catch (e) { mk.disabled = false; mk.textContent = 'Mark these as already sent'; toast(e.offline ? 'Needs signal.' : e.message); }
-        };
-      } catch (e) {
-        rout.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Comparing needs signal.' : e.message) + '</div>';
-      } finally { rcgo.disabled = false; rcgo.textContent = 'Compare'; }
-    };
-
-    const ms = document.getElementById('msent');
-    if (ms) ms.onclick = async () => {
-      ms.disabled = true;
-      try { const r = await call({ action: 'martinsent', bands: data.bands }); showMartin(r, r.marked + ' marked as sent to Martin.'); }
-      catch (e) { ms.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
-    };
-    const pks = document.getElementById('pksent');
-    /* The button says what it is about to do (v115): how many deer it will record as filled in. */
-    const pkLabel = () => { if (!pks) return; const k = box.querySelectorAll('[data-pk]:checked').length;
-      pks.textContent = k ? 'Mark ' + k + ' as filled in on his sheet' : 'Check the ones you have filled in'; };
-    Array.prototype.forEach.call(box.querySelectorAll('[data-pk]'), c => {
-      c.onchange = () => { if (c.checked) pkTicked[c.dataset.pk] = 1; else delete pkTicked[c.dataset.pk]; pkLabel(); };
-    });
-    pkLabel();
-    if (pks) pks.onclick = async () => {
-      const bands = Array.prototype.map.call(box.querySelectorAll('[data-pk]:checked'), c => c.dataset.pk);
-      if (!bands.length) { document.getElementById('pkout').innerHTML = '<div class="note warn">Check the ones you filled in first.</div>'; return; }
-      pks.disabled = true;
-      try { const r = await call({ action: 'martinpackaged', bands: bands }); showMartin(r, r.marked + ' marked as filled in on Martin\'s sheet.'); }
-      catch (e) { pks.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
-    };
-    document.getElementById('dl').onclick = async () => {
-      out.innerHTML = '<p class="status">Getting the latest…</p>';
-      try {
-        const all = await call({ action: 'donations' });
-        const q = x => '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"';
-        const csv = [all.header].concat(all.rows).map(r => r.map(q).join(',')).join('\r\n');
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
-        a.download = 'Home Ground donations ' + stamp().split(' ')[0].replace(/\//g, '-') + '.csv';
-        document.body.appendChild(a); a.click(); a.remove();
-        out.innerHTML = '<div class="note ok">' + all.rows.length + ' donated deer downloaded.</div>';
-      } catch (e) { out.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Try again when connected.' : e.message) + '</div>'; }
-    };
   }
 
   /* Hunter payments was a screen here: what TFMV owed each donating hunter, and whether the
@@ -6738,55 +6425,9 @@
       .catch(e => { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Try again when connected.' : e.message) + '</div>'; });
   }
 
-  /* ---------- where the waiting actually goes ----------
-
-     Three times on 6 November I named a cause for a slow screen before measuring one, and was
-     wrong three times. This measures instead.
-
-     `ping` reaches the backend and returns without touching the spreadsheet, so its round trip is
-     everything outside our control: the trip to Google, the redirect an Apps Script web app
-     answers with, and the time Apps Script spends loading and compiling the backend before a line
-     of it runs. A real screen's time, minus that, is the only part worth working on. The two
-     numbers say which of us to blame, and there is no arguing with them. */
-  async function showSpeed() {
-    frame('speed', 'Speed test', '<div id="sp"><p class="status">Timing the connection…</p></div>');
-    const box = document.getElementById('sp');
-    const ms = async body => { const t = Date.now(); let server = 0;
-      try { const o = await call(Object.assign({ __fresh: true }, body)); server = Number(o.ms) || 0; }
-      catch (e) { return { err: e.message }; }
-      return { total: Date.now() - t, server: server }; };
-    const s = n => (n / 1000).toFixed(1) + 's';
-
-    // Twice each: the first of anything pays for waking the script up, and that is not the
-    // number anybody experiences all day.
-    const warm = await ms({ action: 'ping' });
-    if (warm.err) { box.innerHTML = '<div class="note bad">' + esc(warm.err) + '</div>'; return; }
-    const pingR = await ms({ action: 'ping' });
-    await ms({ action: 'desk' });
-    const deskR = await ms({ action: 'desk' });
-    await ms({ action: 'home' });
-    const homeR = await ms({ action: 'home' });
-
-    const overhead = pingR.total;
-    const row = (what, r) => '<div class="trow"><div><b>' + esc(what) + '</b>' +
-      '<div class="status">' + s(r.server) + ' of work in the script</div></div>' +
-      '<div class="tval" style="font-size:17px">' + s(r.total) + '</div></div>';
-    const ourShare = Math.max(0, (deskR.total - overhead));
-
-    box.innerHTML =
-      '<div class="card"><b>A round trip that does nothing</b>' +
-      '<div class="status">Reaches the backend and comes straight back without opening the spreadsheet. ' +
-      'This is the floor: the trip to Google, the redirect, and Apps Script loading the code. Nothing we write can go below it.</div>' +
-      '<div class="trow"><div><b>Doing nothing at all</b></div><div class="tval" style="font-size:19px">' + s(overhead) + '</div></div></div>' +
-      '<div class="card"><b>Real screens</b>' + row('Front desk', deskR) + row('Home', homeR) +
-      '<div class="status" style="margin-top:8px">Of the front desk’s ' + s(deskR.total) + ', <b>' + s(overhead) +
-      '</b> is the floor above and <b>' + s(ourShare) + '</b> is ours — the spreadsheet work and the data coming back.</div></div>' +
-      '<div class="note ' + (overhead > ourShare ? 'warn' : 'ok') + '">' +
-      (overhead > ourShare
-        ? '<b>Most of the wait is the platform, not the app.</b> Making the app do less would save at most ' + s(ourShare) +
-          ', and the ' + s(overhead) + ' floor would remain. Tell Joe this number rather than that a screen feels slow.'
-        : '<b>Most of the wait is the app, and that can be worked on.</b> Send Joe these figures.') + '</div>';
-  }
+  /* Speed test was a screen here until v155: it timed `ping`, the front desk and Home, to say
+     whether a slow screen was the platform or the app. A diagnostic only; tests/perf.js and
+     tests/perfui.js print the same figures. */
 
   /* Pause or resume private processing (v108, backend 86). One switch, read by the public Deer
      Dashboard, the drop-off form, the text replies and this app's own check-in. */
@@ -6920,13 +6561,12 @@
     try { draw(await call({ action: 'confowed' }), said); }
     catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
   }
-  const GO = { confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, speed: showSpeed, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
-    numbers: showNumbers, daily: showDaily, team: showTeam, martin: () => showMartin(), scan: () => showScan(),
+  const GO = { confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+    numbers: showNumbers, daily: showDaily, team: showTeam, taxforms: () => showTax(), scan: () => showScan(),
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
-    skinning: () => showShifts(null, null, 'Skinning'),
     sensors: showSensors, temprecord: () => showTempRecord(),
-    raisedrop: showRaiseDrop, oncall: showOnCall, fees: showFees, desk: showDesk };
+    raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
 
 
   /* ---------- the three sanitation records ----------
@@ -6995,7 +6635,7 @@
       '.seg{display:flex;gap:5px;flex:none}' +
       '.seg button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:44px;height:42px;' +
       'font-size:15px;font-weight:800;color:var(--muted);cursor:pointer;padding:0 6px}' +
-      '.seg button.on.good{background:var(--green);color:#fff;border-color:var(--green)}' +
+      '.seg button.on.good{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
       '.seg button.on.bad{background:var(--bad);color:#fff;border-color:var(--bad)}' +
       '.seg button.on.na{background:#8A8372;color:#fff;border-color:#8A8372}' +
       '.fix{background:var(--bad-bg);border-radius:10px;padding:6px 12px 12px;margin:0 0 8px}' +
@@ -7009,7 +6649,7 @@
       '.part>h3{font-size:17px;margin:14px 0 2px}.part>p.why{font-size:14px;color:var(--muted);margin:2px 0 0}' +
       '.yn{display:flex;gap:8px;margin:8px 0 0}' +
       '.yn button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:64px;height:42px;font-size:16px;font-weight:700;color:var(--muted);cursor:pointer}' +
-      '.yn button.on{background:var(--green);color:#fff;border-color:var(--green)}' +
+      '.yn button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
       '.rec{border-top:1px solid var(--line);padding:10px 0}.rec b{font-size:16px}' +
       '.rec .ln{font-size:15px;color:var(--muted)}.rec .ln.n{color:var(--bad);font-weight:700}';
     document.head.appendChild(c);
@@ -7388,7 +7028,7 @@
   if (st.pin && st.staff) {
     if (sqBack) { showDesk(); refresh(true); setTimeout(() => squareFinish(sqBack), 400); }
     else if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); refresh(true); }
-    else { showHome(); refresh(true); }
+    else { showHome(); refresh(true); if (pendingTap) { const t = pendingTap; pendingTap = null; openFromTag(t); } }
     flush();
   } else showLogin(pendingBand ? 'Sign in to see band ' + pendingBand + '.' : '');
   window.addEventListener('hashchange', () => { const m = location.hash.match(/[#&]d=([^&]+)/); if (m && st.staff) { rackView = /[#&]r=1/.test(location.hash) ? band(decodeURIComponent(m[1])) : null; history.replaceState(null, '', location.pathname); showDeer(decodeURIComponent(m[1])); } });
