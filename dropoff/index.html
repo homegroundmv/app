@@ -17,6 +17,7 @@
 <link rel="preconnect" href="https://script.google.com">
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 <!-- v14: the font sheet no longer holds up the first paint. The fonts swap in when they arrive, as they already did. -->
+<!-- v15: a hunter who has no confirmation number is told, with his code, that the deer cannot be skinned or processed until he texts it in. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&family=Zilla+Slab:wght@500;600;700&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&family=Zilla+Slab:wght@500;600;700&display=swap"></noscript>
 <style>
@@ -430,6 +431,7 @@ footer a{color:var(--orange)}
       <div class="code" id="code">----</div>
       <p id="doneMsg">Show this code at the counter.</p>
       <p id="doneTag" role="status" hidden></p>
+      <p id="doneConf" role="status" hidden></p>
       <ol>
         <li>Pull up to the facility and show your code.</li>
         <li>We check your tag and the deer, and band it.</li>
@@ -851,6 +853,11 @@ $("f").addEventListener("submit", function(e){
     var t = pick("type");
     $("doneMsg").textContent = (j.inHours === false ? "We’re closed right now (open 8 am to 8 pm). Text (508) 687-6255 to arrange drop-off. " : "") + "Show this code at the counter.";
     $("doneLast").textContent = t === "Private" ? "Sign your cut sheet. We’ll call when your meat is ready." : t === "Donated" ? "Take a copy of your record. Tick Free MV mails your check." : "Pick it up within 7 days.";
+    /* v15 (Joe, 27 November): no confirmation number yet, on a deer we would skin or process. Said
+       here, with his code, so he has it in writing before he reaches the door. */
+    var owes = $("cfna").checked && (t === "Private" || t === "Donated");
+    $("doneConf").textContent = owes ? "We can’t skin or process your deer until we have its MassWildlife confirmation number. Text it to (508) 687-6255 when you have it." : "";
+    $("doneConf").hidden = !owes;
     $("textCode").href = "sms:+15086876255?&body=" + encodeURIComponent("Drop-off code " + j.ref);
     $("f").hidden = true; $("progWrap").hidden = true; $("done").hidden = false;
     clearDraft(); toTop(); tellParent();
@@ -864,7 +871,7 @@ $("again").onclick = function(){
   pts = 0; drawPts(); $("cf").disabled = false;
   shots = { tag: "", screen: "" }; scrNudged = false;
   ["tagPrev", "scrPrev"].forEach(function(id){ $(id).hidden = true; $(id).removeAttribute("src"); });
-  $("tagFileTxt").textContent = "Take or choose a photo"; $("scrFileTxt").textContent = "Take or choose a screenshot"; $("doneTag").hidden = true;
+  $("tagFileTxt").textContent = "Take or choose a photo"; $("scrFileTxt").textContent = "Take or choose a screenshot"; $("doneTag").hidden = true; $("doneConf").hidden = true;
   syncPlan(); syncDeer(); syncTag(); drawPrices();
   $("f").hidden = false; $("progWrap").hidden = false; $("done").hidden = true; show(0);
 };
