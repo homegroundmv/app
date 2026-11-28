@@ -1561,10 +1561,7 @@
         group('Check on things') +
         big('board', 'Deer Board', inC + ' of ' + s.coolerCap + ' in the cooler' + (inC >= s.coolerCap ? ' · FULL' : ''), 'view') +
         big('status', 'Facility status', 'Cooler, oldest deer, temperatures, who\'s here', 'view') +
-        big('records', 'Sanitation records', 'Pre-op, operational and corrective actions signed today', 'view') +
-        /* v155: the Donation report went; the W-9 count it showed a view-only sign-in is kept. */
-        group('Office') +
-        big('taxforms', 'Tax forms (W-9)', 'How many donating hunters have not had the form', 'view'), true);
+        big('records', 'Sanitation records', 'Pre-op, operational and corrective actions signed today', 'view'), true);
       $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
       return;
     }
@@ -1656,26 +1653,28 @@
       (bandColour(new Date()) ? ' · today’s band: ' + bandColour(new Date()) : ''), 'alt');
 
     /* v155: this box is "Booking". Book skinning time went (Book your time has a Skinning tab),
-       Speed test went, and the two print screens are one, under Managers. What is left under
-       "Numbers and records" is not booking; it stays here until Joe says where it goes. */
+       Speed test went, and the two print screens are one, under Managers.
+       v157 (Joe: "Split them"): it holds booking and nothing else. Facility status, Today's
+       records and My numbers have a closed section of their own; Team numbers and Sensors,
+       managers-only already, are under Managers. */
     const more =
       big('shifts', 'Book your time', 'Processing or skinning · up to ' + s.maxAtOnce + ' processors at once' +
         (h.skinRoom ? ' · hanging space to skin ' + h.skinRoom.room + ' more' : '')) +
-      big('oncall', 'On call', (h.drops && h.drops.onCall ? first(h.drops.onCall.name) + ' today' : 'Nobody on call today') + ' · who covers an unclaimed drop-off', (h.drops && h.drops.onCall) ? 'view' : 'red') +
-      group('Numbers and records') +
+      big('oncall', 'On call', (h.drops && h.drops.onCall ? first(h.drops.onCall.name) + ' today' : 'Nobody on call today') + ' · who covers an unclaimed drop-off', (h.drops && h.drops.onCall) ? 'view' : 'red');
+    const numbers =
+      '<button class="morebtn" id="numbtn"><span id="numarrow">' + (st.numOpen ? '▾' : '▸') + '</span> Numbers and records</button>' +
+      '<div id="numbox"' + (st.numOpen ? '' : ' hidden') + '>' +
       big('status', 'Facility status', 'Temperatures, who\'s here, the oldest deer', 'view') +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
-      big('numbers', 'My numbers', 'Deer, pounds, hours and pay this week', 'view') +
-      (isMgr() ? big('team', 'Team numbers', 'Every processor, this week and the season', 'view') : '') +
-      (isMgr() ? big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') : '');
+      big('numbers', 'My numbers', 'Deer, pounds, hours and pay this week', 'view') + '</div>';
 
     const isIntake = /intake/i.test((st.staff && st.staff.role) || '');
     /* v155 (Joe, 28 November): one Managers section, closed until it is tapped, and for
        managers only. Donation report and Cold storage are gone from it; the two print screens
-       came into it as Band printing. Intake keeps the Log book and the W-9 list, under "Office",
-       and a device that is the print station shows Band printing whoever is signed in. */
+       came into it as Band printing. Intake keeps the Log book, under "Office", and a device
+       that is the print station shows Band printing whoever is signed in.
+       v157: the W-9 list went (Joe: "Remove it too"), and Team numbers and Sensors came in. */
     const logTile = big('daily', 'Log book', 'Sanitizer, thermometer, complaints, cash');
-    const taxTile = big('taxforms', 'Tax forms (W-9)', 'Donating hunters who have not had the form', 'view');
     const bandTile = big('printstation', 'Band printing', stationOn() ? 'Print station: on for this device · ' + (st.station.queued || 0) + ' waiting'
       : 'The print station, and every band sent to the printer', 'view');
     const office = isMgr()
@@ -1684,8 +1683,10 @@
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
           s.privateOpen === false ? 'red' : 'view') +
-        logTile + bandTile + taxTile + '</div>'
-      : (isIntake || stationOn() ? group('Office') + (isIntake ? logTile + taxTile : '') + (stationOn() ? bandTile : '') : '');
+        logTile + bandTile +
+        big('team', 'Team numbers', 'Every processor, this week and the season', 'view') +
+        big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') + '</div>'
+      : (isIntake || stationOn() ? group('Office') + (isIntake ? logTile : '') + (stationOn() ? bandTile : '') : '');
 
     /* The tiles whose job is to reach another person, behind one tap so the work above them is not
        buried. The count rides on the header, because a group that hides an unread message is worse
@@ -1770,6 +1771,7 @@
       office +
       '<button class="morebtn" id="morebtn"><span id="morearrow">' + (st.moreOpen ? '▾' : '▸') + '</span> Booking</button>' +
       '<div id="morebox"' + (st.moreOpen ? '' : ' hidden') + '>' + more + '</div>' +
+      numbers +
       /* The last thing on Home, full width, and two taps (v99). The first says what signing out
          costs (signal and a PIN to get back in, and anything not yet sent) and arms the button;
          the second signs out. Same "sure?" pattern as Forfeit and the W-9. */
@@ -1796,6 +1798,10 @@
     if (gb) gb.onclick = () => { st.mgrOpen = !st.mgrOpen; save();
       document.getElementById('mgrbox').hidden = !st.mgrOpen;
       document.getElementById('mgrarrow').textContent = st.mgrOpen ? '▾' : '▸'; };
+    const nb = document.getElementById('numbtn');
+    if (nb) nb.onclick = () => { st.numOpen = !st.numOpen; save();
+      document.getElementById('numbox').hidden = !st.numOpen;
+      document.getElementById('numarrow').textContent = st.numOpen ? '▾' : '▸'; };
     const mb = document.getElementById('morebtn');
     mb.onclick = () => { st.moreOpen = !st.moreOpen; save();
       document.getElementById('morebox').hidden = !st.moreOpen;
@@ -6248,125 +6254,11 @@
 
   /* The Donation report was a screen here until v155 (Joe, 28 November: "Donations and Martin's
      sheet are handled outside the app now"): the rows to copy to MassWildlife, the comparison
-     against Martin's sheet, the packaging to fill in, and a download of everything. All four are
-     gone from the app. The Donations tab, and the `martin`, `donations`, `reconcile`,
-     `martinsent`, `martinpackaged` and `rebuildtabs` actions, are all still in the backend.
-
-     One card on it was not Martin's: the W-9 chase. TFMV cannot pay a donating hunter until he
-     has filed one, the form goes automatically at check-in only when an email was taken, and
-     nothing else in the app sends it or marks it sent. So it keeps a screen of its own. The list
-     still comes from the `martin` action, which is where the backend puts it (managers and
-     intake are sent the names; everyone else a count). */
-  async function showTax() {
-    frame('taxforms', 'Tax forms (W-9)', '<div id="mbox"><p class="status">Loading…</p></div>');
-    const box = document.getElementById('mbox');
-    let data;
-    try { data = await call({ action: 'martin' }); }
-    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Try again when connected.' : e.message) + '</div>'; return; }
-    if (document.getElementById('mbox') !== box) return;
-    box.innerHTML = (() => {
-        /* v118: the list is names with an email and a phone number against each, so backend 96
-           sends it to managers and intake only. Everyone else is told how many are outstanding. */
-        if (data.taxHidden) return '<div class="card" id="taxcard"><b>Tax forms</b><p class="status">' +
-          (data.taxCount
-            ? '<b>' + data.taxCount + (data.taxCount === 1 ? ' donating hunter has' : ' donating hunters have') +
-              ' not been sent the W-9.</b> A manager or whoever is on intake sees the list and sends them.'
-            : 'Every donating hunter has had the W-9. Nothing to chase.') + '</p></div>';
-        const tx = data.tax || [];
-        if (!tx.length) return '<div class="card"><b>Tax forms</b><p class="status">Every donating hunter has had the W-9. Nothing to chase.</p></div>';
-        const can = tx.filter(x => x.email), cant = tx.filter(x => !x.email);
-        /* One line a hunter, counted in hunters: the number in the heading is the number of
-           people somebody has to deal with. */
-        const deerNote = x => (x.deer > 1 ? x.deer + ' deer' : esc(x.bands && x.bands[0] || x.band));
-        return '<div class="card" id="taxcard"><b>W-9 not sent (<span id="txn">' + tx.length +
-          (tx.length === 1 ? ' hunter' : ' hunters') + '</span>)</b>' +
-          '<p class="status">Tick Free MV cannot pay a hunter until this is filed. One form covers the season, so sending it clears every deer of theirs at once.</p>' +
-          (can.length
-            ? can.map(x => '<div class="trow"><div><b>' + esc(x.hunter || 'no name') + '</b>' +
-                '<div class="status">' + deerNote(x) + ' · since ' + esc(x.dateIn) + ' · ' + esc(x.email) + '</div></div>' +
-                /* Two taps, because the rows are a list of names and a mis-tap on the wrong one
-                   takes a hunter off the chase who still needs chasing. */
-                (isViewer() ? '' : '<button class="btn ghost" data-tax="' + esc(x.band) + '">Send it</button>' +
-                  ' <button class="btn ghost" data-taxdone="' + esc(x.band) + '" data-armed="0">Already sent</button>') + '</div>').join('')
-            : '') +
-          (cant.length
-            ? '<div class="note warn" style="margin-top:8px"><b>' + cant.length +
-              (cant.length === 1 ? ' hunter has' : ' hunters have') + ' no email on file.</b> Nothing can be sent to them — ' +
-              'call them, or catch them at the counter, and put the address on the record with <b>Correct the record</b>.' +
-              cant.map(x => '<div class="status">' + esc(x.hunter || 'no name') + ' · ' + deerNote(x) +
-                (x.phone ? ' · ' + esc(x.phone) : ' · no phone either') + '</div>').join('') + '</div>'
-            : '') +
-          '<div id="taxout"></div></div>';
-      })();
-    /* A hunter who has had the form comes OFF the list, there and then, and only on a CONFIRMED
-       send: a row removed optimistically is a hunter nobody chases again. */
-    const taxDrop = (btn, note) => {
-      const row = btn.closest('.trow');
-      if (row) row.remove();
-      const n = document.getElementById('txn');
-      if (n) {
-        // What is left is what is still on screen: the rows with buttons plus the no-email list.
-        const left = $app.querySelectorAll('#taxcard .trow').length +
-                     $app.querySelectorAll('#taxcard .note.warn .status').length;
-        n.textContent = left + (left === 1 ? ' hunter' : ' hunters');
-      }
-      const card = document.getElementById('taxcard');
-      // Nobody left at all: say so rather than leaving a heading over an empty card.
-      if (card && !card.querySelectorAll('.trow').length && !card.querySelector('.note.warn')) {
-        card.innerHTML = '<b>Tax forms</b><p class="status">Every donating hunter has had the W-9. Nothing to chase.</p>' +
-          '<div class="note ok">' + note + '</div>';
-      }
-    };
-    $app.querySelectorAll('[data-tax]').forEach(b => b.onclick = async () => {
-      const tout = document.getElementById('taxout');
-      /* Two taps (v98): this sends an email to a hunter with Tick Free MV copied in, and a sent
-         email cannot be called back. Backend 77 refuses a second send for the same hunter. */
-      if (b.dataset.armed !== '1') {
-        $app.querySelectorAll('[data-tax]').forEach(o => { o.dataset.armed = '0'; o.textContent = 'Send it'; });
-        $app.querySelectorAll('[data-taxdone]').forEach(o => { o.dataset.armed = '0'; o.textContent = 'Already sent'; });
-        b.dataset.armed = '1'; b.textContent = 'Sure? Send';
-        if (tout) tout.innerHTML = '<div class="note warn">Tap again to email this hunter the W-9. Tick Free MV is copied on it, and it cannot be unsent.</div>';
-        return;
-      }
-      b.dataset.armed = '0';
-      b.disabled = true; b.textContent = 'Sending…';
-      try {
-        const r = await call({ action: 'taxform', band: b.dataset.tax, clientId: 'tax-' + b.dataset.tax + '-' + Date.now() });
-        const cl = Number(r.cleared || 0);
-        const msg = 'W-9 sent to ' + esc(r.to || 'the hunter') + '.' +
-          (cl > 1 ? ' That covers all ' + cl + ' of their donated deer.' : '');
-        taxDrop(b, msg);
-        if (tout) tout.innerHTML = '<div class="note ok">' + msg + '</div>';
-      } catch (e) {
-        b.disabled = false; b.textContent = 'Send it';
-        if (tout) tout.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>';
-      }
-    });
-    /* Marking it already sent writes the same column the email writes, so the hunter drops off
-       the chase either way, but the row records which of the two happened and who said so. */
-    $app.querySelectorAll('[data-taxdone]').forEach(b => b.onclick = async () => {
-      const tout = document.getElementById('taxout');
-      if (b.dataset.armed !== '1') {
-        $app.querySelectorAll('[data-taxdone]').forEach(o => { o.dataset.armed = '0'; o.textContent = 'Already sent'; });
-        $app.querySelectorAll('[data-tax]').forEach(o => { o.dataset.armed = '0'; o.textContent = 'Send it'; });
-        b.dataset.armed = '1'; b.textContent = 'Sure?';
-        if (tout) tout.innerHTML = '<div class="note warn">Tap again to take this hunter off the chase. Only do it if you know they have had the W-9 — from Blake, or at the counter.</div>';
-        return;
-      }
-      b.disabled = true; b.textContent = 'Marking…';
-      try {
-        const r = await call({ action: 'taxsent', band: b.dataset.taxdone });
-        const cl2 = Number(r.cleared || 0);
-        const msg2 = esc(r.to || 'That hunter') + ' taken off the chase — marked as already having the form.' +
-          (cl2 > 1 ? ' All ' + cl2 + ' of their donated deer.' : '');
-        taxDrop(b, msg2);
-        if (tout) tout.innerHTML = '<div class="note ok">' + msg2 + '</div>';
-      } catch (e) {
-        b.disabled = false; b.dataset.armed = '0'; b.textContent = 'Already sent';
-        if (tout) tout.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>';
-      }
-    });
-  }
+     against Martin's sheet, the packaging to fill in, a download of everything, and the W-9
+     chase. v155 kept the W-9 chase as a screen of its own; v157 took that out as well (Joe:
+     "Remove it too"). The Donations tab, and the `martin`, `donations`, `reconcile`,
+     `martinsent`, `martinpackaged`, `rebuildtabs`, `taxform` and `taxsent` actions, are all
+     still in the backend, and check-in still emails the W-9 when its box is ticked. */
 
   /* Hunter payments was a screen here: what TFMV owed each donating hunter, and whether the
      check had gone out. Retired 7 November. Home Ground does not make those payments and has
@@ -6562,7 +6454,7 @@
     catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
   }
   const GO = { confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
-    numbers: showNumbers, daily: showDaily, team: showTeam, taxforms: () => showTax(), scan: () => showScan(),
+    numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(),
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
     sensors: showSensors, temprecord: () => showTempRecord(),
