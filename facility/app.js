@@ -273,7 +273,7 @@
     'hunter', 'hunters', 'drops', 'oncall', 'fees', 'coldgate', 'priority', 'undostate', 'desk',
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
-    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed'];
+    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues'];
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -1722,6 +1722,7 @@
     frame('home', '',
       (note ? '<div class="note ok">' + note + '</div>' : '') +
       '<div id="alerts">' + alertsHtml() + dropCardsHtml() + '</div><div id="push"></div>' +
+      issuesHtml() + tasksHtml() +
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
         '. Donated deer and cold storage are open as usual.</div>' : '') +
       (lead ? leadCard(lead) : '') + clockStrip +
@@ -1729,7 +1730,8 @@
          "Need help, supplies, messages" group on 8 November and stays first in it; but that made
          it a scroll and two taps at the one moment nobody has time for either. This is a single
          line, not the big tile coming back, so the work below it is not pushed down a screen. */
-      '<button class="btn" id="helpnow" data-go="help" style="width:100%;margin:10px 0;background:var(--bad)">Need help</button>' +
+      /* v158 (Joe, 28 November): that button is gone. It was a second Need help; the one that is
+         first in its group below is the one, and what it sends is unchanged. */
       mine +
 
       // Pre-op is a gate: until it is signed it IS the start of the day, and it sits above the
@@ -1744,6 +1746,8 @@
       (doorFirst ? deskTile + boardTile
         : boardTile + (seesCounter() ? deskTile
           : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt'))) +
+      /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
+      big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
       confTile() +
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
@@ -1767,10 +1771,12 @@
       group('Before you lock up') +
       big('closeout', 'Close-out' + (closeout.done && !closeoutLeft ? ' \u2713' : ''), closeoutSub, closeoutCls) +
 
-      tell +
-      office +
+      /* v158: Booking sits directly under Close-out. Need help, supplies and corrective action
+         come after it, then Managers, then Numbers and records. */
       '<button class="morebtn" id="morebtn"><span id="morearrow">' + (st.moreOpen ? '▾' : '▸') + '</span> Booking</button>' +
       '<div id="morebox"' + (st.moreOpen ? '' : ' hidden') + '>' + more + '</div>' +
+      tell +
+      office +
       numbers +
       /* The last thing on Home, full width, and two taps (v99). The first says what signing out
          costs (signal and a PIN to get back in, and anything not yet sent) and arms the button;
@@ -1790,6 +1796,7 @@
 
     $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
     wireDrops(document.getElementById('alerts'));
+    wireHomeExtras();
     const tb = document.getElementById('tellbtn');
     if (tb) tb.onclick = () => { st.tellOpen = !st.tellOpen; save();
       document.getElementById('tellbox').hidden = !st.tellOpen;
@@ -2626,6 +2633,8 @@
   function act(kind, d, box, after) {
     // v154: the buttons are disabled; this is for any other way into the three forms.
     if ((kind === 'skin' || kind === 'skindone' || kind === 'start') && owesConf(d)) { toast(CONF_BLOCK); return; }
+    // v158 (backend 139): an equipment issue logged with "Stop processing until fixed". The backend refuses it too.
+    if (kind === 'start' && stopIssue()) { toast(stopText()); return; }
     if ((kind === 'skin' || kind === 'start') && !isViewer() && !st.home.clockedIn && !clockNudged && box) {
       box.innerHTML = '<div class="note warn" style="font-size:17px"><b>You\'re not clocked in.</b> Clock in now and carry on?</div>' +
         '<div class="err" id="cnerr"></div>' +
@@ -4742,17 +4751,86 @@
     return '';
   };
 
+  /* ---------- v158: what a deer needs, said when its band is scanned ----------
+     Joe, 28 November: "Every scan shows a Needs attention checklist at the top, most urgent
+     first, each with a button to fix it right there." Read off the deer's own row and the few
+     facts backend 139 adds (`d.flags`). A button opens the fix on the card underneath; where the
+     person signed in may not do that, the line is there without a button. */
+  const hrsSince = t => { const x = parse(t); return x ? Math.max(0, (Date.now() - x) / 36e5) : 0; };
+  const ago = h => h >= 48 ? Math.floor(h / 24) + ' days' : Math.floor(h) + ' hour' + (Math.floor(h) === 1 ? '' : 's');
+  function attention(d) {
+    const s = S(), f = d.flags || {}, out = [], isCold = d.Type === 'Cold storage';
+    const add = (sev, text, a, label) => out.push({ sev: sev, text: text, a: a || '', label: label || '' });
+    if (d.Status === 'Voided') return [{ sev: 0, voided: true, text: 'VOIDED. This check-in was voided' + (d['Void reason'] ? ': ' + d['Void reason'] : '') +
+      (d['Voided by'] ? ' (' + d['Voided by'] + ')' : '') + '. Do not skin, process or release it on this band.' }];
+    if (d.Status === 'Discarded' || d.Status === 'Released') return [];
+    const live = d.Status === 'Hanging' || d.Status === 'Processing', h = hoursHung(d);
+    if (owesConf(d)) add(1, 'No MassWildlife confirmation number, ' + ago(h) + ' after check-in. It cannot be skinned or processed.', 'edit', 'Enter the number');
+    if (live && !isCold && h >= s.maxHold) add(1, 'Over the maximum hold: ' + ago(h) + ' in the cooler (the limit is ' + s.maxHold + ' hours). Tell a manager.', 'start', 'Start it');
+    else if (d.Status === 'Hanging' && !isCold && h >= s.startBy) add(2, 'Hanging ' + ago(h) + ': past its start-by of ' + s.startBy + ' hours.', d['Skinner'] ? 'start' : 'skin', d['Skinner'] ? 'Start it' : 'Skin it');
+    if (d.Status === 'Processing' && s.procStuck > 0 && hrsSince(d['Processing started']) >= s.procStuck)
+      add(2, 'Marked Processing for ' + ago(hrsSince(d['Processing started'])) + ' (the limit is ' + s.procStuck + ' hours)' + (d.Butcher ? ', started by ' + d.Butcher : '') + '. Finish it, or undo the start.', 'finish', 'Finish it');
+    if (isCold && f.coldOverdue) add(2, 'Cold storage: ' + f.coldOverdue + ' day' + (f.coldOverdue === 1 ? '' : 's') + ' past collection' + (f.coldCollectBy ? ' (due ' + f.coldCollectBy + ')' : '') + '.', 'release', 'Hunter collected it');
+    if (isCold && f.coldOwing) add(3, 'Cold storage: $' + f.coldOwing + ' owing.', 'release', 'Collect and take payment');
+    if (isCold && f.coldOverdue && f.coldText !== 'sent') add(3, 'The collection reminder text ' + (f.coldText === 'failed' ? 'failed to send' : 'has not gone') + '.', 'msg', 'Message hunter');
+    const owe = owedOn(d);
+    if (owe && !owe.settled && !owe.free) add(3, '$' + owe.owing + ' owing on this deer.', 'pay', 'Take payment');
+    if (d.Status === 'Ready' && d.Type === 'Donated' && !d['First pack #']) add(2, 'Finished, but it has no package numbers.', '', '');
+    if (d.Status === 'Ready' && d.Type === 'Donated' && !d['Sent to Martin']) add(3, 'Donated and not yet marked as on Martin\'s sheet. That is done outside the app.', '', '');
+    if (d.Status === 'Ready' && d.Type === 'Private' && f.readyText !== 'sent') add(3, 'The ready-for-pickup text ' + (f.readyText === 'failed' ? 'failed to send' : 'has not gone') + ' to the hunter.', 'msg', 'Message hunter');
+    if (d['Skull kept'] === 'Yes' && d['Skinner'] && !isCold) {
+      if (!d['Skull in cooler']) add(2, 'Keep the skull: the head is not marked as placed in the original deer cooler.', 'skullplaced', 'It is in the cooler');
+      if (f.skullText !== 'sent') add(3, 'The skull-ready text ' + (f.skullText === 'failed' ? 'failed to send' : 'has not gone') + ' to the hunter.', 'msg', 'Message hunter');
+    }
+    if (live && !num(d['Intake weight (lb)'])) add(3, 'No intake weight.', 'edit', 'Add the weight');
+    if (d['Skinner'] && !isCold && !num(d['Carcass weight (lb)'])) add(3, 'Skinned, with no carcass weight.', 'cw', 'Add carcass weight');
+    const noTag = d['Has tag photo'] === 'No' || (d['Has tag photo'] === undefined && !d['Tag photo']);
+    if (noTag && !pendingPhoto(d.Band, 'tag')) add(3, d['Tag lost'] === 'Yes' ? 'The hunter did not have his tag, and nothing has been added since.' : 'No tag photo' + (d['Tag photo note'] ? ': ' + d['Tag photo note'] : '.'), 'tagadd', 'Add the tag photo');
+    if (d['Has hunter phone'] === 'No') add(4, 'No mobile number: we cannot text the hunter.', 'edit', 'Add a number');
+    else if (d['Text consent'] !== undefined && !String(d['Text consent'] || '').trim()) add(4, 'The hunter has not agreed to texts, so none will go.', 'edit', 'Correct the record');
+    return out.sort((a, b) => a.sev - b.sev);
+  }
+  function attentionHtml(d) {
+    if (isViewer()) return '';
+    const list = attention(d), where = whereOf(d), canMove = d.Type !== 'Cold storage' && (d.Status === 'Hanging' || d.Status === 'Processing');
+    const loc = where ? '<div class="attrow" data-attloc><div>Recorded in <b>' + esc(where) + '</b>' + (d['Moved at'] ? ' <span class="status">since ' + esc(when(d['Moved at'])) + '</span>' : '') + '</div>' +
+      (canMove ? '<button class="btn ghost" data-att="move">Moved here</button>' : '') + '</div>' : '';
+    if (list.length && list[0].voided) return '<div class="card" id="att" data-voided style="background:var(--bad);color:#fff;font-size:20px;font-weight:800;text-align:center;padding:20px 14px">' + esc(list[0].text) + '</div>';
+    return '<div class="card" id="att"><b>' + (list.length ? 'Needs attention (' + list.length + ')' : 'Needs attention') + '</b>' +
+      (list.length ? list.map(x => '<div class="attrow' + (x.sev <= 1 ? ' bad' : x.sev === 2 ? ' warn' : '') + '" data-attitem="' + esc(x.a || 'info') + '"><div>' + esc(x.text) + '</div>' +
+          (x.a ? '<button class="btn' + (x.sev <= 2 ? '' : ' ghost') + '" data-att="' + esc(x.a) + '">' + esc(x.label) + '</button>' : '') + '</div>').join('')
+        : '<div class="note ok" id="attok" style="margin:8px 0 0"><b>All set.</b> Nothing is missing on this deer.</div>') + loc + '</div>';
+  }
+  function attCss() {
+    if (document.getElementById('att-css')) return;
+    const c = document.createElement('style'); c.id = 'att-css';
+    c.textContent = '.attrow{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}' +
+      '.attrow>div{flex:1}.attrow.bad>div{color:var(--bad);font-weight:700}.attrow.warn>div{color:var(--warn);font-weight:600}' +
+      '.attrow .btn{flex:none;padding:10px 12px;font-size:15px}';
+    document.head.appendChild(c);
+  }
+  /* The deer scanned this session, newest first, so any of them is one tap back. */
+  let scanSeen = [];
+  const seenAdd = d => { const b = band(d.Band); scanSeen = [{ band: b, who: d['Hunter name'] || '', type: d.Type || '', at: Date.now() }].concat(scanSeen.filter(x => x.band !== b)).slice(0, 40); };
+  const seenHtml = skip => { const l = scanSeen.filter(x => x.band !== skip);
+    return l.length ? '<div class="card" id="seen"><b>Scanned this session</b>' + l.map(x => '<button class="plain row-btn" data-seen="' + esc(x.band) + '" style="text-decoration:none;border-top:1px solid var(--line)"><b>' +
+      esc(x.band) + '</b> ' + esc(x.who) + ' <span class="status">' + esc(x.type) + ' · ' + esc(sinceWords(x.at)) + '</span></button>').join('') + '</div>' : ''; };
+  const wireSeen = () => $app.querySelectorAll('[data-seen]').forEach(x => x.onclick = () => { stopScan(); showDeer(x.dataset.seen); });
+
   function showDeer(b, fromScan) {
     b = band(b); shownBand = b;
     if (rackView && rackView !== b) rackView = null;
     const d = deerList().filter(x => band(x.Band) === b).pop();
     if (!d) {
       frame('deer', 'Band ' + esc(b), '<div class="card"><div class="note warn">This band isn\'t in the app\'s list. It may have been released over a week ago, or the list needs refreshing.</div>' +
-        '<button class="btn" id="dr">Refresh and try again</button> <button class="btn ghost" id="ds">Scan another</button></div>', false, b);
+        '<button class="btn" id="dr">Refresh and try again</button> <button class="btn ghost" id="ds">Scan next</button></div>' + seenHtml(b), false, b);
       document.getElementById('dr').onclick = async () => { await refresh(); showDeer(b); };
       document.getElementById('ds').onclick = () => showScan();
+      wireSeen();
       return;
     }
+    if (fromScan) seenAdd(d);
+    attCss();
     const u = d.Status === 'Hanging' ? urgency(d) : null;
     const head = u ? '<div class="card" style="background:' + u.colour + ';color:#fff;text-align:center;padding:18px 12px">' +
         '<div style="font-size:34px;font-weight:800;letter-spacing:2px">' + u.level.toUpperCase() + '</div>' +
@@ -4762,10 +4840,27 @@
     /* The band is the screen's identity, so moving from one deer to another is a navigation and
        lands at the top, while redrawing the same deer keeps the scroll. */
     const rack = rackView === b && antlerBandFor(d);
-    frame('deer', 'Band ' + esc(band(d.Band)), (rack ? rackBanner(d) : head) + deerCard(d) + '<button class="btn ghost" id="ds" style="width:100%;margin-top:8px">Scan another band</button>', false, band(d.Band));
+    frame('deer', 'Band ' + esc(band(d.Band)), attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
+      '<button class="btn" id="ds" style="width:100%;margin-top:8px">Scan next</button>' + seenHtml(band(d.Band)), false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
     document.getElementById('ds').onclick = () => showScan();
+    wireSeen();
+    /* A checklist button opens the fix on the card below and brings it into view. One the person
+       signed in has no button for on the card is taken off the line. */
+    $app.querySelectorAll('[data-att]').forEach(x => {
+      const a = x.dataset.att;
+      if (a === 'skullplaced') {
+        x.onclick = async () => {
+          try { const out = await call({ action: 'skullplaced', band: d.Band }); d['Skull in cooler'] = out.placed; ((st.home || {}).deer || []).forEach(x => { if (band(x.Band) === b) x['Skull in cooler'] = out.placed; }); save(); toast('Recorded: the head is in the original deer cooler.', true); showDeer(b); }
+          catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+        };
+        return;
+      }
+      const target = c.querySelector('[data-a="' + a + '"]') || (a === 'skin' ? c.querySelector('[data-a="skindone"]') : null);
+      if (!target || target.disabled) { x.remove(); return; }
+      x.onclick = () => { target.click(); const f = c.querySelector('.form'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' }); };
+    });
     // The band's QR code opens this view. The tag is what gets compared with the deer at checkout,
     // so it is put on screen without a tap (v105).
     if (!rack) { const tb = c.querySelector('[data-a="tagshow"]'); if (tb) tb.click(); }
@@ -4780,31 +4875,50 @@
   }
   let scanStream = null;
   function stopScan() { if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } }
+  /* What a decoded code does. A band's link opens that deer here, in the app; nothing is ever
+     handed to the browser. Anything else is said to be not a band, and the camera keeps looking. */
+  function scanned(text) {
+    const m = String(text || '').match(/[#&]d=([^&]+)/);
+    if (!m) { const el = document.getElementById('sm'); if (el) el.innerHTML = '<div class="note warn">That QR code isn\'t a Home Ground band.</div>'; return false; }
+    stopScan();
+    let rb = m[1]; try { rb = decodeURIComponent(rb); } catch (e) { /* as it is */ }
+    const isRack = /[#&]r=1/.test(String(text));
+    rackView = isRack ? band(rb) : null;
+    showDeer(rb, true);
+    return true;
+  }
+  window.__hgScan = scanned;   // so a test can scan a band without a camera
   async function showScan() {
-    frame('scan', 'Scan a band', '<div class="card"><p class="status">Point the camera at the QR code on the band. For a deer coming out of the cooler this opens the move straight away; a cold-storage-only deer opens the collection form. Check the name before you save \u2014 bands hang close together.</p>' +
+    frame('scan', 'Scan a band', '<div class="card"><p class="status">Point the camera at the QR code on the band. It opens the deer here, with what it needs at the top. Check the name before you save anything: bands hang close together.</p>' +
       '<video id="sv" playsinline muted style="width:100%;border-radius:12px;background:#000"></video><canvas id="sc" hidden></canvas><div id="sm"></div>' +
-      '<label for="sb">Or type the band number</label><input id="sb" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric"><button class="btn" id="sg" style="margin-top:8px">Open</button></div>');
-    const msg = h => { document.getElementById('sm').innerHTML = h; };
+      '<label for="sb">Or type the band number</label><input id="sb" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric"><button class="btn" id="sg" style="margin-top:8px">Open</button></div>' +
+      seenHtml(''));
+    wireSeen();
+    const msg = h => { const el = document.getElementById('sm'); if (el) el.innerHTML = h; };
     document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (v) { stopScan(); showDeer(v, true); } };
+    /* The browser's own reader where it has one (Android, and recent Safari); the bundled jsQR
+       everywhere else. Either way the picture never leaves the phone. */
+    let det = null;
+    try { if ('BarcodeDetector' in window) det = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { det = null; }
     try {
-      await loadQR();
+      if (!det) await loadQR();
       scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-    } catch (e) { msg('<div class="note warn">' + esc(/Permission|NotAllowed/i.test(e.name + e.message) ? 'Allow the camera for this app, or type the band number.' : e.message || 'No camera here: type the band number.') + '</div>'); return; }
+    } catch (e) { msg('<div class="note warn" id="scamno">' + esc(/Permission|NotAllowed/i.test(e.name + e.message) ? 'Allow the camera for this app in the phone settings, or type the band number below.' : 'The camera did not start on this device. Type the band number below.') + '</div>'); return; }
     const v = document.getElementById('sv'), cv = document.getElementById('sc'), cx = cv.getContext('2d', { willReadFrequently: true });
     v.srcObject = scanStream; await v.play().catch(() => {});
-    const tick = () => {
+    let busy = false;
+    const tick = async () => {
       if (current !== 'scan' || !scanStream) return stopScan();
-      if (v.readyState >= 2 && v.videoWidth) {
-        cv.width = v.videoWidth; cv.height = v.videoHeight; cx.drawImage(v, 0, 0);
-        const r = window.jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
-        const m = r && String(r.data).match(/[#&]d=([^&]+)/);
-        if (m) {
-          stopScan();
-          const rb = decodeURIComponent(m[1]), isRack = /[#&]r=1/.test(String(r.data));
-          rackView = isRack ? band(rb) : null;
-          return showDeer(rb, !isRack);
-        }
-        if (r) msg('<div class="note warn">That QR code isn\'t a Home Ground band.</div>');
+      if (!busy && v.readyState >= 2 && v.videoWidth) {
+        busy = true;
+        try {
+          let text = '';
+          if (det) { const got = await det.detect(v); text = got && got[0] ? got[0].rawValue : ''; }
+          else { cv.width = v.videoWidth; cv.height = v.videoHeight; cx.drawImage(v, 0, 0);
+            const r = window.jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' }); text = r ? String(r.data) : ''; }
+          if (text && scanned(text)) return;
+        } catch (e) { if (det) { det = null; try { await loadQR(); } catch (x) { /* the next frame says so */ } } }
+        busy = false;
       }
       requestAnimationFrame(tick);
     };
@@ -6095,12 +6209,15 @@
      sanitizer CONCENTRATION, which the SSOP requires in writing but its forms only record as a
      temperature, and complaints. Bank deposit is managers only — the cash chain is
      taken at release → into the safe → safe to bank, and Facility Status reconciles all three. */
+  const ISSUE_LOG = 'Equipment or facility issue';
   const LOGS = [
     ['Sanitizer test', 'Test-strip reading (ppm). The SSOP requires the concentration, not just the temperature'],
     ['Thermometer check', 'Ice-point reading in °F (should be 32). Check the sensors against it too'],
     ['Complaint', 'Lot number, if known. Details in the note'],
     ['Cash deposit', 'Dollars in the envelope dropped in the safe. Note: number of payments and both sets of initials'],
-    ['Bank deposit', 'Managers only. Dollars taken from the safe to the bank. Note: deposit slip number']];
+    ['Bank deposit', 'Managers only. Dollars taken from the safe to the bank. Note: deposit slip number'],
+    // v158: not a line in the Daily Log. Choosing it opens the equipment issue screen.
+    [ISSUE_LOG, '']];
   const myLogs = () => LOGS.filter(l => l[0] !== 'Bank deposit' || isMgr());
   /* Which keyboard the reading gets (v101). A test-strip reading, an ice-point temperature and a
      dollar amount are numbers, and were being typed on the letter keyboard; a complaint's lot
@@ -6125,7 +6242,10 @@
       document.getElementById('unitbox').hidden = !units.length;
       document.getElementById('lu').innerHTML = units.map(u => '<option>' + esc(u) + '</option>').join('');
     };
-    sel.onchange = hint; hint();
+    sel.onchange = () => { if (sel.value === ISSUE_LOG) return showIssues(true); hint(); }; hint();
+    { const open = (st.home.issues || []).length, lk = document.createElement('button');
+      lk.className = 'plain'; lk.id = 'toissues'; lk.textContent = 'Equipment and facility issues' + (open ? ' (' + open + ' open)' : '');
+      lk.onclick = () => showIssues(); $app.querySelector('.card').appendChild(lk); }
     document.getElementById('save').onclick = () => {
       const type = sel.value, value = document.getElementById('lv').value.trim(), note = document.getElementById('ln').value.trim();
       if (/deposit/.test(type) && !(Number(value) > 0)) { document.getElementById('err').textContent = 'Enter the amount in dollars.'; return; }
@@ -6453,7 +6573,7 @@
     try { draw(await call({ action: 'confowed' }), said); }
     catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
   }
-  const GO = { confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+  const GO = { issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(),
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
@@ -6637,8 +6757,8 @@
         '<input type="text" data-note placeholder="What was wrong?" maxlength="200">',
       done: (bad, held) => showHome(!bad.length ? 'Pre-op record signed. Nothing unacceptable.'
         : held.length ? 'Record saved. <b>' + held.length + ' line' + (held.length === 1 ? '' : 's') + ' not released yet: ' + esc(held.join(', ')) +
-          '.</b> Do not use it until it is recleaned, resanitized, reinspected and released, and fill in a corrective action record.'
-        : 'Record saved. ' + bad.length + ' line' + (bad.length === 1 ? '' : 's') + ' recleaned and released. Fill in a corrective action record for it.'),
+          '.</b> Do not use it until it is recleaned, resanitized, reinspected and released, and fill in a corrective action record.' + corrBtn('Pre-op: ' + held.join(', '))
+        : 'Record saved. ' + bad.length + ' line' + (bad.length === 1 ? '' : 's') + ' recleaned and released. Fill in a corrective action record for it.' + corrBtn('Pre-op: ' + bad.join(', '))),
     });
   }
 
@@ -6655,7 +6775,7 @@
       fixHtml: () => '<b>Noncompliant</b><p class="status" style="margin:2px 0 0">Say what you found, then fill in a corrective action record.</p>' +
         '<input type="text" data-note placeholder="What did you find?" maxlength="200">',
       done: bad => showHome(!bad.length ? 'Operational sanitation record signed. All compliant.'
-        : 'Record saved. <b>' + bad.length + ' noncompliant: ' + esc(bad.join(', ')) + '.</b> Fill in a corrective action record now.'),
+        : 'Record saved. <b>' + bad.length + ' noncompliant: ' + esc(bad.join(', ')) + '.</b> Fill in a corrective action record now.' + corrBtn('Operational: ' + bad.join(', '))),
     });
   }
 
@@ -6684,30 +6804,45 @@
     });
   }
 
-  /* Sanitation Corrective Action Form: Parts I, II and III, as on the paper. */
-  function showCorrective(linked) {
+  /* Corrective Action. It was the Sanitation Corrective Action Form, Parts I, II and III as on the
+     paper. v158 (Joe, 28 November): any kind of issue. Sanitation keeps its three parts and its
+     link to the sanitation record line, which may be needed for the Board of Health. */
+  const CA_KINDS = ['Sanitation', 'Food safety or temperature', 'Equipment', 'Facility (water, power, septic)', 'Safety or injury', 'Hunter or intake', 'Other'];
+  const CA_PARTIES = ['TFMV', 'MVAS', 'Board of Health', 'MassWildlife'];
+  /* Who is suggested for each kind. The person can change it; nobody is told who was not ticked. */
+  const caSuggest = k => k === 'Sanitation' || k === 'Food safety or temperature' ? ['foodlead', 'managers']
+    : k === 'Equipment' || k === 'Facility (water, power, septic)' ? ['facility', 'owner']
+    : k === 'Safety or injury' ? ['managers', 'owner'] : k === 'Hunter or intake' ? ['managers'] : [];
+  const caRoleLabel = k => { const r = (S().roles || {}), nm = r[k];
+    return k === 'managers' ? 'The managers' : (k === 'foodlead' ? 'Food safety lead' : k === 'facility' ? 'Facility manager' : 'Owner') + (nm ? ': ' + nm : k === 'owner' ? '' : ' (nobody named: the managers)'); };
+  /* A sanitation record that failed a line offers the form with the line already on it. */
+  const corrBtn = line => ' <button class="btn alt" data-corr="' + esc(line) + '" style="display:block;margin-top:8px">Fill in the corrective action</button>';
+  document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('[data-corr]'); if (b) { homeNote = null; showCorrective(b.dataset.corr); } });
+
+  function showCorrective(linked, issue) {
     ssopCss();
     const ta = (id, ph) => '<textarea id="' + id + '" maxlength="1000" placeholder="' + esc(ph || '') + '"></textarea>';
     const yn = id => '<div class="yn" data-yn="' + id + '"><button type="button" data-v="Yes">Yes</button><button type="button" data-v="No">No</button></div>';
+    const kind0 = linked ? 'Sanitation' : issue ? 'Food safety or temperature' : '';
     frame('corrective', '',
-      '<div class="card">' + masthead('Sanitation Corrective Action Form') + '<div class="sign"><div><label for="cd">Date</label><input id="cd" type="text" value="' + esc(stamp().split(' ')[0]) + '" readonly></div>' +
+      '<div class="card">' + masthead('Corrective Action') + '<div class="sign"><div><label for="cd">Date</label><input id="cd" type="text" value="' + esc(stamp().split(' ')[0]) + '" readonly></div>' +
       '<div><label for="ct">Time</label><input id="ct" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
       '<label for="ci">Your initials</label><input id="ci" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '" autocorrect="off" autocomplete="off" spellcheck="false">' +
-      /* The form asked what you did about it and never what it was. The SOP has named this since
-         5 November: Part 1 records "what was found, what was done, what prevents it returning".
-         It sits above the parts because it is the first thing you know (Joe, 7 November). */
+      '<label for="ck">What kind of issue?</label><select id="ck"><option value="">Choose…</option>' + CA_KINDS.map(k => '<option' + (k === kind0 ? ' selected' : '') + '>' + esc(k) + '</option>').join('') + '</select>' +
+      '<div class="note warn" id="cinj" hidden><b>An injury may need a workers\' comp report.</b> Tell a manager now, whatever else you write here.</div>' +
       '<label for="cf">What was found?</label><p class="why">The problem itself, in your words. Where it was and what you saw.</p>' +
-      '<textarea id="cf" maxlength="1000" placeholder="Mouse droppings behind the hand sink"></textarea>' +
-      '<label>Which part of the form is this?</label>' +
+      '<textarea id="cf" maxlength="1000" placeholder="Mouse droppings behind the hand sink">' + esc(issue && issue.found ? issue.found : '') + '</textarea>' +
+      '<label for="cdone">What was done or is being done to correct it?</label>' + ta('cdone', 'Cleaned and sanitized the area, set two traps') +
+      '<label>Where does it stand?</label><div class="seg" id="cst" style="display:flex;gap:6px;flex-wrap:wrap">' + ['Fixed', 'In progress', 'Needs follow-up'].map(x => '<button type="button" data-st="' + x + '">' + x + '</button>').join('') + '</div>' +
+      /* Sanitation only: the three parts of the paper form, and the record line it came from. */
+      '<div id="csan" hidden><label>Which part of the form is this?</label>' +
       '<label class="choice"><input type="checkbox" id="pI"> <span><b>Part I</b> — the building and the site<div class="hint">Walls, floors, ceilings and other surfaces food does not touch</div></span></label>' +
       '<label class="choice"><input type="checkbox" id="pII"> <span><b>Part II</b> — pre-op sanitation, no product involved<div class="hint">Found before any deer was on the table</div></span></label>' +
       '<label class="choice"><input type="checkbox" id="pIII"> <span><b>Part III</b> — operational sanitation, or pre-op with product involved<div class="hint">Meat may have been affected</div></span></label>' +
-      (linked ? '<p class="status">Linked to ' + esc(linked) + '.</p>' : '') + '</div>' +
+      (linked ? '<p class="status" id="clinked">Sanitation record line: <b>' + esc(linked) + '</b></p>' : '') + '</div></div>' +
       '<div class="part" id="bI" hidden><h3>Part I — building and site</h3>' +
-      '<label>Immediate corrective measures</label><p class="why">What did you do to correct it?</p>' + ta('i1') +
       '<label>Further planned actions</label><p class="why">How do you prevent it happening again?</p>' + ta('i2') + '</div>' +
       '<div class="part" id="bII" hidden><h3>Part II — pre-op, no product involved</h3>' +
-      '<label>Immediate corrective measures</label><p class="why">What did you do to correct it?</p>' + ta('ii1') +
       '<label>Further planned actions</label><p class="why">How do you prevent it happening again?</p>' + ta('ii2') + '</div>' +
       '<div class="part" id="bIII" hidden><h3>Part III — product may be involved</h3>' +
       '<label>1. What is the final disposition of the product?</label>' + ta('iii1', 'Held, re-worked, condemned, released…') +
@@ -6717,26 +6852,41 @@
       '<label>What were the measures?</label>' + ta('iii5') +
       '<label>4. Was the SSOP re-evaluated and modified?</label>' + yn('iii6') +
       '<label>Explain</label>' + ta('iii7') + '</div>' +
+      '<div class="card" id="cnot"><b>Does anyone need to be notified?</b><p class="status">Suggested from the kind of issue. Change it if that is wrong. Whoever is ticked gets a notification on their phone.</p>' +
+      ['managers', 'foodlead', 'facility', 'owner'].map(k => '<label class="choice"><input type="checkbox" data-nt="' + k + '"> <span>' + esc(caRoleLabel(k)) + '</span></label>').join('') +
+      '<p class="status" style="margin-top:12px"><b>Outside Home Ground.</b> The app never contacts these. Ticking one puts a task in front of the managers: "A manager needs to notify …", until one of them marks it done.</p>' +
+      CA_PARTIES.map(p => '<label class="choice"><input type="checkbox" data-pt="' + esc(p) + '"> <span>' + esc(p) + '</span></label>').join('') + '</div>' +
       '<div class="err" id="cerr"></div><button class="submit" id="csave">Sign and save the record</button>' +
-      '<p class="status">Joe and the other managers get this on their phones as soon as it is saved.</p>');
-    const ynv = {};
+      '<div id="copen"></div>');
+    const ynv = {}; let status = '', touched = false;
     $app.querySelectorAll('[data-yn]').forEach(g => g.querySelectorAll('[data-v]').forEach(b => {
       b.onclick = () => { const k = g.dataset.yn; ynv[k] = ynv[k] === b.dataset.v ? '' : b.dataset.v;
         g.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === ynv[k])); };
     }));
-    const show = () => { ['I', 'II', 'III'].forEach(k => { document.getElementById('b' + k).hidden = !document.getElementById('p' + k).checked; }); };
+    $app.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { status = b.dataset.st; $app.querySelectorAll('[data-st]').forEach(x => { x.classList.toggle('on', x === b); x.classList.toggle('good', x === b); }); });
+    $app.querySelectorAll('[data-nt]').forEach(c => c.onchange = () => { touched = true; });
+    const kindEl = document.getElementById('ck');
+    const show = () => {
+      const k = kindEl.value, san = k === 'Sanitation';
+      document.getElementById('csan').hidden = !san;
+      ['I', 'II', 'III'].forEach(p => { document.getElementById('b' + p).hidden = !(san && document.getElementById('p' + p).checked); });
+      document.getElementById('cinj').hidden = k !== 'Safety or injury';
+      if (!touched) { const sug = caSuggest(k); $app.querySelectorAll('[data-nt]').forEach(c => { c.checked = sug.indexOf(c.dataset.nt) >= 0; }); }
+    };
+    kindEl.onchange = show;
     ['I', 'II', 'III'].forEach(k => { document.getElementById('p' + k).onchange = show; });
     show();
     document.getElementById('csave').onclick = () => {
       const err = m => { document.getElementById('cerr').textContent = m; };
       const v = id => (document.getElementById(id).value || '').trim();
-      const initials = v('ci').toUpperCase();
+      const initials = v('ci').toUpperCase(), kind = kindEl.value;
       if (!initials) return err('Put your initials on the record.');
+      if (!kind) return err('Choose what kind of issue this is.');
       if (!v('cf')) return err('Say what was found. The record has to state the problem, not only the fix.');
-      const parts = ['I', 'II', 'III'].filter(k => document.getElementById('p' + k).checked);
-      if (!parts.length) return err('Choose which part of the form this is.');
-      if (parts.indexOf('I') >= 0 && !v('i1')) return err('Part I: say what you did to correct it.');
-      if (parts.indexOf('II') >= 0 && !v('ii1')) return err('Part II: say what you did to correct it.');
+      if (!v('cdone')) return err('Say what was done, or is being done, to correct it.');
+      if (!status) return err('Say where it stands: Fixed, In progress or Needs follow-up.');
+      const parts = kind === 'Sanitation' ? ['I', 'II', 'III'].filter(k => document.getElementById('p' + k).checked) : [];
+      if (kind === 'Sanitation' && !parts.length) return err('Choose which part of the form this is.');
       if (parts.indexOf('III') >= 0) {
         if (!v('iii1')) return err('Part III: give the final disposition of the product.');
         if (!ynv.iii2) return err('Part III: were sanitary conditions restored?');
@@ -6745,12 +6895,160 @@
         if (ynv.iii4 === 'Yes' && !v('iii5')) return err('Part III: say what the measures were.');
         if (!ynv.iii6) return err('Part III: was the SSOP re-evaluated and modified?');
       }
-      queue('corrective', { initials, time: v('ct'), parts, linked: linked || '', found: v('cf'),
-        i1: v('i1'), i2: v('i2'), ii1: v('ii1'), ii2: v('ii2'),
+      const notify = Array.prototype.map.call($app.querySelectorAll('[data-nt]:checked'), c => c.dataset.nt);
+      const parties = Array.prototype.map.call($app.querySelectorAll('[data-pt]:checked'), c => c.dataset.pt);
+      queue('corrective', { initials, time: v('ct'), kind, found: v('cf'), done: v('cdone'), status, notify, parties,
+        parts, linked: kind === 'Sanitation' ? (linked || '') : '', issue: issue && issue.id ? issue.id : '',
+        i2: v('i2'), ii2: v('ii2'),
         iii1: v('iii1'), iii2: ynv.iii2 || '', iii3: v('iii3'), iii4: ynv.iii4 || '', iii5: v('iii5'),
         iii6: ynv.iii6 || '', iii7: v('iii7') }, 'Corrective action');
-      showHome('Corrective action record saved. The managers have it.');
+      showHome('Corrective action saved' + (notify.length ? ', and the people you ticked are being told' : '') + '.' +
+        (parties.length ? ' A manager has a task to notify ' + esc(parties.join(' and ')) + '.' : '') +
+        (status !== 'Fixed' ? ' It stays open on the Corrective action screen until it is closed.' : ''));
     };
+    correctiveOpenList();
+  }
+  /* The records still open, under the form: update one, or close it. */
+  async function correctiveOpenList(said) {
+    const box = document.getElementById('copen'); if (!box) return;
+    let out;
+    try { out = await call({ action: 'correctiveopen' }); } catch (e) { return; }
+    if (document.getElementById('copen') !== box || current !== 'corrective') return;
+    const list = out.open || [];
+    box.innerHTML = '<div class="card" id="copencard"><b>Still open (' + list.length + ')</b>' + (said ? '<div class="note ok">' + esc(said) + '</div>' : '') +
+      (list.length ? list.map(x => '<div class="trow" data-co="' + esc(x.id) + '"><div><b>' + esc(x.kind) + '</b> <span class="pill wait">' + esc(x.status) + '</span>' +
+          '<div class="status">' + esc(x.date) + ' · ' + esc(String(x.staff || '').replace(/^\S+\s/, '')) + (x.parties ? ' · to notify: ' + esc(x.parties) : '') + '</div>' +
+          '<div>' + esc(x.found) + '</div><div class="status">Done so far: ' + esc(x.done) + (x.updates ? ' · ' + esc(x.updates.split('\n').pop()) : '') + '</div>' +
+          (x.canUpdate ? '<button class="btn ghost" data-coup="' + esc(x.id) + '" style="margin-top:6px">Update or close</button>' : '') + '</div></div>').join('')
+        : '<p class="status">Nothing is waiting on a follow-up.</p>') + '<div class="form" id="coform"></div></div>';
+    box.querySelectorAll('[data-coup]').forEach(b => b.onclick = () => {
+      const f = document.getElementById('coform'); let st2 = '';
+      f.innerHTML = '<div data-keep><label for="conote">What was done since?</label><textarea id="conote" maxlength="600"></textarea>' +
+        '<div class="seg" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + ['Fixed', 'In progress', 'Needs follow-up'].map(x => '<button type="button" data-cos="' + x + '">' + (x === 'Fixed' ? 'Fixed: close it' : x) + '</button>').join('') + '</div>' +
+        '<div class="err" id="coerr"></div><button class="btn" id="cosave" style="margin-top:8px">Save the update</button> <button class="btn ghost" id="cox">Cancel</button></div>';
+      f.scrollIntoView({ block: 'center' });
+      f.querySelectorAll('[data-cos]').forEach(x => x.onclick = () => { st2 = x.dataset.cos; f.querySelectorAll('[data-cos]').forEach(y => { y.classList.toggle('on', y === x); y.classList.toggle('good', y === x); }); });
+      document.getElementById('cox').onclick = () => { f.innerHTML = ''; };
+      document.getElementById('cosave').onclick = async () => {
+        const note = document.getElementById('conote').value.trim(), er = m => { document.getElementById('coerr').textContent = m; };
+        if (!note) return er('Say what was done since.');
+        if (!st2) return er('Say where it stands now.');
+        try { await call({ action: 'correctiveupdate', fields: { id: b.dataset.coup, status: st2, note: note } }); correctiveOpenList(st2 === 'Fixed' ? 'Closed.' : 'Updated.'); }
+        catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+      };
+    });
+  }
+
+  /* ---------- v158 (backend 139): equipment and facility issues ---------- */
+  const ISSUE_AFFECTED = ['Water', 'Power', 'Cooler or refrigeration', 'Mobile harvest unit', 'Septic or tight tank', 'Grinder', 'Band printer', 'Other'];
+  const ISSUE_IMPACT = ['Processing stopped', 'Processing slowed', 'No impact'];
+  const stopIssue = () => ((st.home || {}).issues || []).filter(x => x.stop)[0] || null;
+  const stopText = () => { const x = stopIssue(); return x ? 'Processing is stopped until this is fixed: ' + x.affected + '. Mark the issue fixed in the Log book, or a manager can clear the stop.' : ''; };
+  /* Home: one banner an open issue, until it is fixed. */
+  function issuesHtml() {
+    const l = (st.home || {}).issues || [];
+    return l.map(x => '<button class="note ' + (x.stop || x.risk ? 'bad' : 'warn') + '" data-issue="' + esc(x.id) + '" style="display:block;width:100%;text-align:left;border:0;font:inherit;cursor:pointer">' +
+      '<b>' + esc(x.affected) + ': ' + esc(String(x.impact || '').toLowerCase()) + '</b>' + (x.stop ? ' · <b>no deer can be started</b>' : '') + (x.risk ? ' · product at risk' : '') +
+      '<div style="font-size:14px">Since ' + esc(x.started) + (x.by ? ' · logged by ' + esc(x.by) : '') + ' · tap to see it or mark it fixed</div></button>').join('');
+  }
+  /* Home, managers: the outside parties somebody has to tell. The app tells nobody outside. */
+  function tasksHtml() {
+    const l = isMgr() ? ((st.home || {}).tasks || []) : [];
+    return l.map(x => '<div class="card alert amber" data-task="' + esc(x.id) + '"><b>' + esc(x.task) + '</b><div class="status">' + esc(x.about) + (x.by ? ' · raised by ' + esc(x.by) : '') + '</div>' +
+      '<button class="btn" data-taskdone="' + esc(x.id) + '" style="margin-top:8px">Done: ' + esc(x.party) + ' has been told</button></div>').join('');
+  }
+  function wireHomeExtras() {
+    $app.querySelectorAll('[data-issue]').forEach(b => b.onclick = () => showIssues());
+    $app.querySelectorAll('[data-taskdone]').forEach(b => b.onclick = async () => {
+      try { const out = await call({ action: 'taskdone', id: b.dataset.taskdone }); st.home.tasks = out.tasks || []; save(); showHome('Marked done.'); }
+      catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+    });
+  }
+  async function showIssues(openForm, said) {
+    let photo = '';
+    const opts = l => l.map(x => '<option>' + esc(x) + '</option>').join('');
+    frame('issues', 'Equipment and facility issues',
+      (said ? '<div class="note ok" id="iqsaid">' + said + '</div>' : '') +
+      '<button class="btn" id="iqnew" style="width:100%"' + (openForm ? ' hidden' : '') + '>Log an equipment or facility issue</button>' +
+      '<div class="card" id="iqform"' + (openForm ? '' : ' hidden') + '><b>Equipment or facility issue</b>' +
+      '<label for="iqa">What is affected?</label><select id="iqa"><option value="">Choose…</option>' + opts(ISSUE_AFFECTED) + '</select>' +
+      '<label for="iqs">When did it start?</label><input id="iqs" type="text" value="' + esc(stamp()) + '">' +
+      '<label for="iqi">What has it done to processing?</label><select id="iqi"><option value="">Choose…</option>' + opts(ISSUE_IMPACT) + '</select>' +
+      '<label>Is product at risk?</label><div class="yn" id="iqr"><button type="button" data-v="Yes">Yes</button><button type="button" data-v="No">No</button></div>' +
+      '<label for="iqt">Cooler temperature (°F) <span class="hint">if it matters here</span></label><input id="iqt" type="text" inputmode="decimal">' +
+      '<label for="iqc">Who was called? <span class="hint">the plumber, the electrician, the vendor</span></label><input id="iqc" type="text" maxlength="120">' +
+      '<label for="iqca">When were they called?</label><input id="iqca" type="text" maxlength="40" placeholder="' + esc(stamp()) + '">' +
+      '<label>Photo <span class="hint">optional</span></label>' + camBtn('iqcam') + '<div id="iqprev"></div>' +
+      '<label for="iqn">Notes</label><textarea id="iqn" maxlength="1000"></textarea>' +
+      '<label for="iqcost">Cost or invoice note <span class="hint">optional; can be added later</span></label><input id="iqcost" type="text" maxlength="300">' +
+      '<label class="choice"><input type="checkbox" id="iqstop"> <span><b>Stop processing until fixed</b><div class="hint">No deer can be started while this is open. A manager can clear it.</div></span></label>' +
+      '<div class="err" id="iqerr"></div><button class="submit" id="iqsave">Log the issue</button></div>' +
+      '<div id="iqlist"><p class="status">Loading…</p></div>');
+    document.getElementById('iqnew').onclick = e => { e.target.hidden = true; document.getElementById('iqform').hidden = false; };
+    let risk = '';
+    $app.querySelectorAll('#iqr [data-v]').forEach(b => b.onclick = () => { risk = b.dataset.v; $app.querySelectorAll('#iqr [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
+    onCam('iqcam', async file => {
+      try { photo = await shrinkPhoto(file); document.getElementById('iqprev').innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + photo + '">'; }
+      catch (x) { document.getElementById('iqerr').textContent = x.message; }
+    });
+    const cid = 'iss-' + uid();
+    document.getElementById('iqsave').onclick = async () => {
+      const v = id => (document.getElementById(id).value || '').trim(), er = m => { document.getElementById('iqerr').textContent = m; };
+      if (!v('iqa')) return er('Say what is affected.');
+      if (!v('iqi')) return er('Say what it has done to processing.');
+      if (!risk) return er('Say whether product is at risk.');
+      if (v('iqt') && !isFinite(Number(v('iqt')))) return er('Enter the cooler temperature as a number.');
+      try {
+        const out = await call({ action: 'issuelog', clientId: cid, data: photo, fields: { affected: v('iqa'), started: v('iqs'), impact: v('iqi'), risk: risk, temp: v('iqt'),
+          called: v('iqc'), calledAt: v('iqca'), notes: v('iqn'), cost: v('iqcost'), stop: document.getElementById('iqstop').checked } });
+        st.home.issues = out.open || []; save();
+        const found = v('iqa') + ': ' + v('iqi').toLowerCase() + (v('iqn') ? '. ' + v('iqn') : '');
+        showIssues(false, 'Logged. The facility manager and the owner are being told.' +
+          (out.offerCorrective ? ' <b>Product is at risk:</b> <button class="btn alt" id="iqcorr" style="display:block;margin-top:8px">Open a corrective action for it</button>' : ''));
+        const cb = document.getElementById('iqcorr'); if (cb) cb.onclick = () => showCorrective('', { id: out.id, found: found });
+      } catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+    };
+    let data;
+    try { data = await call({ action: 'issues' }); } catch (e) { const b = document.getElementById('iqlist'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The list needs signal.' : e.message) + '</div>'; return; }
+    const draw = d2 => {
+      const box = document.getElementById('iqlist'); if (!box || current !== 'issues') return;
+      st.home.issues = d2.open || []; save();
+      const row = (x, open) => '<div class="card' + (open ? (x.stop || x.risk ? ' alert red' : ' alert amber') : '') + '" data-iq="' + esc(x.id) + '"><b>' + esc(x.affected) + '</b> <span class="pill' + (open ? ' wait' : '') + '">' + (open ? 'Open' : 'Fixed') + '</span>' +
+        '<div class="status">' + esc(x.impact) + (x.risk ? ' · product at risk' : '') + (x.temp ? ' · cooler ' + esc(x.temp) + '°F' : '') + ' · since ' + esc(x.started) + (x.by ? ' · logged by ' + esc(x.by) : '') + '</div>' +
+        (x.called ? '<div class="status">Called: ' + esc(x.called) + (x.calledAt ? ' at ' + esc(x.calledAt) : '') + '</div>' : '') +
+        (x.notes ? '<div>' + esc(x.notes) + '</div>' : '') + (x.photo ? '<div class="status">A photo is saved with it.</div>' : '') +
+        (x.cost ? '<div class="status">Cost or invoice: ' + esc(x.cost) + '</div>' : '') +
+        (open && x.stop ? '<div class="note bad" data-iqstop><b>Processing is stopped until this is fixed.</b>' + (isMgr() ? ' <button class="btn ghost" data-iqclear="' + esc(x.id) + '" style="display:block;margin-top:6px">Clear the stop (processing can go on)</button>' : ' A manager can clear it.') + '</div>' : '') +
+        (open && x.stopCleared ? '<div class="status">Stop cleared by ' + esc(x.stopCleared) + '</div>' : '') +
+        (open ? '<button class="btn" data-iqfix="' + esc(x.id) + '" style="margin-top:8px">Mark it fixed</button> <button class="btn ghost" data-iqcost="' + esc(x.id) + '" style="margin-top:8px">Add a cost or invoice note</button>'
+          : '<div class="status">Fixed ' + esc(x.fixedAt) + (x.fixedBy ? ' by ' + esc(x.fixedBy) : '') + ': ' + esc(x.done) + '</div>' +
+            '<button class="btn ghost" data-iqcost="' + esc(x.id) + '" style="margin-top:8px">Add a cost or invoice note</button>') +
+        '<div class="form" data-iqf="' + esc(x.id) + '"></div></div>';
+      box.innerHTML = '<h2>Open (' + d2.open.length + ')</h2>' + (d2.open.length ? d2.open.map(x => row(x, true)).join('') : '<p class="status" id="iqnone">Nothing is open.</p>') +
+        (d2.fixed.length ? '<h2>Fixed lately</h2>' + d2.fixed.map(x => row(x, false)).join('') : '');
+      const send = async (fields, er) => { try { draw(await call({ action: 'issueupdate', fields: fields })); refresh(true); } catch (e) { (er || toast)(e.offline ? 'This needs signal. Try again in a moment.' : e.message); } };
+      box.querySelectorAll('[data-iqclear]').forEach(b => b.onclick = () => send({ id: b.dataset.iqclear, unblock: true }));
+      box.querySelectorAll('[data-iqfix]').forEach(b => b.onclick = () => {
+        const f = box.querySelector('[data-iqf="' + b.dataset.iqfix + '"]');
+        f.innerHTML = '<div data-keep><label>What was done to fix it?</label><textarea id="iqdone" maxlength="1000"></textarea>' +
+          '<label>Fixed at</label><input id="iqfat" type="text" value="' + esc(stamp()) + '"><label>Cost or invoice note <span class="hint">optional</span></label><input id="iqfcost" type="text" maxlength="300">' +
+          '<div class="err" id="iqferr"></div><button class="btn" id="iqfsave" style="margin-top:8px">It is fixed</button> <button class="btn ghost" id="iqfx">Cancel</button></div>';
+        document.getElementById('iqfx').onclick = () => { f.innerHTML = ''; };
+        document.getElementById('iqfsave').onclick = () => { const done = document.getElementById('iqdone').value.trim(), er = m => { document.getElementById('iqferr').textContent = m; };
+          if (!done) return er('Say what was done to fix it.');
+          send({ id: b.dataset.iqfix, fix: true, done: done, fixedAt: document.getElementById('iqfat').value.trim(), cost: document.getElementById('iqfcost').value.trim() }, er); };
+      });
+      box.querySelectorAll('[data-iqcost]').forEach(b => b.onclick = () => {
+        const f = box.querySelector('[data-iqf="' + b.dataset.iqcost + '"]');
+        f.innerHTML = '<div data-keep><label>Cost or invoice note</label><input id="iqcnote" type="text" maxlength="300"><div class="err" id="iqcerr"></div>' +
+          '<button class="btn" id="iqcsave" style="margin-top:8px">Save the note</button> <button class="btn ghost" id="iqcx">Cancel</button></div>';
+        document.getElementById('iqcx').onclick = () => { f.innerHTML = ''; };
+        document.getElementById('iqcsave').onclick = () => { const c = document.getElementById('iqcnote').value.trim(), er = m => { document.getElementById('iqcerr').textContent = m; };
+          if (!c) return er('Type the cost or the invoice number.');
+          send({ id: b.dataset.iqcost, cost: c }, er); };
+      });
+    };
+    draw(data);
   }
 
   /* Read the day's records back: what an inspector asks to see. */
