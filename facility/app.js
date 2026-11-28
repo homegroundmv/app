@@ -34,6 +34,12 @@
   });
   /* Taken under tribal authority: no state customer ID, no seal number, a band the tribe issues.
      Reads the flag, falling back to the tag for any row entered before the column existed. */
+  /* v154 (backend 137; Joe, 27 November): no deer is skinned or processed without its MassWildlife
+     confirmation number. A deer owes one when it is donated or private, not tribal, and has none. */
+  const CONF_BLOCK = "Can't skin or process yet: no MassWildlife confirmation number. Enter it here, or approve one from Numbers to approve.";
+  const CONF_TELL = "We can't skin or process your deer until we have its MassWildlife confirmation number. Text it to this number when you have it.";
+  const owesConf = d => !!d && (d.Type === 'Donated' || d.Type === 'Private') && d.Status !== 'Voided' &&
+    !(/^y/i.test(String(d['Tribal deer'] || '')) || String(d['Tribal tag'] || '').trim()) && !String(d['MassWildlife confirmation'] || '').trim();
   const isTribalDeer = d => /^y/i.test(String((d && d['Tribal deer']) || '')) || !!String((d && d['Tribal tag']) || '').trim();
   /* Martin, 10 November: on a tribal row his Last Name field holds the town of harvest. The six
      Island towns, because that is what every deer through this door has been taken in; the backend
@@ -267,7 +273,7 @@
     'hunter', 'hunters', 'drops', 'oncall', 'fees', 'coldgate', 'priority', 'undostate', 'desk',
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
-    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending'];
+    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed'];
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -1457,9 +1463,15 @@
   }
   /* v129 (Joe, 21 November): skinning is started, then finished. "Skin it" takes the lug number;
      "Finished skinning" takes the two checks. Which button a deer gets is whether it was started. */
+  /* v154: on a deer that owes its confirmation number the three buttons are drawn disabled, and
+     the reason is said under them with the way out. Nobody can override it. */
+  const confOff = d => owesConf(d) ? ' disabled aria-disabled="true" data-confoff style="opacity:.38;filter:grayscale(1);cursor:not-allowed" title="' + esc(CONF_BLOCK) + '"' : '';
+  const confHold = d => !owesConf(d) ? '' : '<div class="note bad" data-confhold style="margin:8px 0 0;flex-basis:100%;font-size:16px">' +
+    'Can’t skin or process yet: no MassWildlife confirmation number. <a href="#" role="button" data-cfgo="' + esc(d.Band) + '" style="color:inherit;text-decoration:underline;font-weight:700">Enter it here</a>, ' +
+    'or approve one from <a href="#" role="button" data-cfgo="" style="color:inherit;text-decoration:underline;font-weight:700">Numbers to approve</a>.</div>';
   const skinBtn = (d, attr) => d['Skinning started']
-    ? '<button class="btn alt" data-' + attr + '="skindone">Finished skinning</button> '
-    : '<button class="btn alt" data-' + attr + '="skin">Skin it</button> ';
+    ? '<button class="btn alt" data-' + attr + '="skindone"' + confOff(d) + '>Finished skinning</button> '
+    : '<button class="btn alt" data-' + attr + '="skin"' + confOff(d) + '>Skin it</button> ';
   function leadCard(lead) {
     const d = lead.d, u = urgency(d), s = S();
     const donatedNoPack = d.Type === 'Donated' && !d['First pack #'];
@@ -1468,7 +1480,7 @@
         '<button class="btn" data-la="finish">Finished</button>'
       // v124: skinning is its own job, so it is offered here too and not only on the deer's card.
       : (d['Skinner'] || isViewer() ? '' : skinBtn(d, 'la')) +
-        '<button class="btn" data-la="start">Start processing</button>';
+        '<button class="btn" data-la="start"' + confOff(d) + '>Start processing</button>' + confHold(d);
     return '<div class="lead' + (lead.kind === 'mine' ? ' on' : '') + '" data-band="' + esc(d.Band) + '">' +
       '<div class="lh">' + (lead.kind === 'mine' ? 'On your table' : 'Start this one next') + '</div>' +
       '<div class="lb">' + esc(d.Band) + ' <span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span>' +
@@ -1683,6 +1695,7 @@
       (doorFirst ? deskTile + boardTile
         : boardTile + (seesCounter() ? deskTile
           : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt'))) +
+      confTile() +
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
          morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
@@ -2168,6 +2181,7 @@
         : !isCold && urgentDeer(d) ? '<span class="tag red">NEAR MAX HOLD</span>'
         : !isCold && h >= s.startBy ? '<span class="tag amb">START NEXT</span>' : '') +
       (owe && !owe.settled ? '<span class="tag red">UNPAID</span>' : '') +
+      (owesConf(d) ? '<span class="tag red" data-owes>OWES CONFIRMATION #</span>' + (d['Confirmation overdue'] ? '<span class="tag red" data-overdue>OVERDUE</span>' : '') : '') +
       (d['Skull kept'] === 'Yes' ? '<span class="tag skull">SKULL</span>' : '') +
       (d.pending ? '<span class="pill wait">not sent yet</span>' : '');
     const open = boardDeer.has(d.Band);
@@ -2338,7 +2352,7 @@
       ' is done by a manager or whoever is on intake. Get Joe, the facility manager or the person ' +
       'on the door — or tap <b>Need help</b> if nobody is here.</div>';
     const act = isViewer() ? '' : d.Status === 'Hanging' ? (isCold ? (counter ? '<button class="btn" data-a="release">Hunter collected it</button>' : getSomeone('Handing a deer back'))
-      : (d['Skinner'] ? '' : skinBtn(d, 'a')) + '<button class="btn" data-a="start">Start processing</button>')
+      : (d['Skinner'] ? '' : skinBtn(d, 'a')) + '<button class="btn" data-a="start"' + confOff(d) + '>Start processing</button>' + confHold(d))
       : d.Status === 'Processing' ? (mineOrMgr ? (d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind">Get package numbers</button> ' : '') + '<button class="btn" data-a="finish">Finished</button>' : '')
       : d.Status === 'Ready' ? (counter ? '<button class="btn alt" data-a="release">Release</button>' : getSomeone('Releasing a deer')) : '';
     // A duplicate or a mistaken entry is not deleted, it is voided: the row stays and says so.
@@ -2549,6 +2563,8 @@
     document.getElementById('dcback').onclick = () => (after ? after() : showBoard());
   }
   function act(kind, d, box, after) {
+    // v154: the buttons are disabled; this is for any other way into the three forms.
+    if ((kind === 'skin' || kind === 'skindone' || kind === 'start') && owesConf(d)) { toast(CONF_BLOCK); return; }
     if ((kind === 'skin' || kind === 'start') && !isViewer() && !st.home.clockedIn && !clockNudged && box) {
       box.innerHTML = '<div class="note warn" style="font-size:17px"><b>You\'re not clocked in.</b> Clock in now and carry on?</div>' +
         '<div class="err" id="cnerr"></div>' +
@@ -3493,8 +3509,11 @@
       /* v128 (Joe, 21 November): asked on every check-in, right under the number. It used to show
          only for a private deer or a kept skull, so cold-storage and donated hunters were never
          asked and every collection reminder was logged "no consent on file". */
-      '<div id="txtbox" style="grid-column:1/-1"><label class="choice" style="margin:0"><input id="txtok" type="checkbox"> <span><b>OK to text him about this deer</b> \u2014 ask him. ' +
-        'Ready for pickup and collection reminders, from the Home Ground number. He can reply STOP any time.</span></label></div>' +
+      /* v154: the wording now covers what is needed to finish check-in, and a yes is sent as
+         wording 2 (textConsentV), because texts about a missing confirmation number go only to
+         a hunter who agreed to THIS wording. */
+      '<div id="txtbox" style="grid-column:1/-1"><label class="choice" style="margin:0"><input id="txtok" type="checkbox"> <span><b>“Text me about my deer: pickup, or anything needed to finish check-in, like my confirmation number.”</b> ' +
+        'Read it to him and tick it only on a yes. Texts come from the Home Ground number, and he can reply STOP any time.</span></label></div>' +
       /* UP HERE, beside the phone, and asked for EVERY deer (Joe, 10 November: "I just noticed
          we're not collecting an email address from hunters during check-in").
 
@@ -3517,7 +3536,9 @@
          Martin's Confirmation/Seal # cell is blank until then — Joe's decision, same day — and
          nothing else about his row changes. */
       '<div id="cfbox"><label for="cf">MassWildlife confirmation number</label><input id="cf" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false">' +
-        '<label class="choice" style="margin-top:6px"><input id="cfna" type="checkbox"> <span><b>Hunter unable to obtain number</b><br><span class="hint">The state system would not give one. Add it later with Fix the record.</span></span></label></div>' +
+        '<label class="choice" style="margin-top:6px"><input id="cfna" type="checkbox"> <span><b>Hunter unable to obtain number</b><br><span class="hint">The state system would not give one. The deer is checked in owing its confirmation number and cannot be skinned or processed until it is in. It needs his mobile number: we text, we do not phone.</span></span></label>' +
+        '<div id="cftell" class="note warn" hidden style="margin-top:8px"><b>Tell the hunter:</b> “' + esc(CONF_TELL) + '”' +
+          (S().textLine ? ' The number to text is <b>' + esc(S().textLine) + '</b>.' : '') + '</div></div>' +
       '<div><label for="sd">Date of the shot</label><input id="sd" type="date" value="' + isoDate(now) + '" max="' + isoDate(now) + '"></div>' +
       // Every deer from v106 (Joe, 14 November). A tribal deer keeps its own town field above.
       '<div id="htownbox"><label for="htown">Town of harvest</label><select id="htown">' + townOptions('') + '</select></div>' +
@@ -3918,6 +3939,9 @@
     };
     // No number to be had: the box is cleared and greyed, so nothing half-typed goes on the record.
     const cfna = document.getElementById('cfna');
+    // v154: the line to say to the hunter shows while the box is ticked.
+    { const tellNow = () => { const t = document.getElementById('cftell'); if (t && cfna) t.hidden = !cfna.checked; };
+      if (cfna) { cfna.addEventListener('change', tellNow); cfna.addEventListener('click', tellNow); } tellNow(); }
     if (cfna) cfna.onchange = () => {
       const c = document.getElementById('cf');
       if (c) { if (cfna.checked) c.value = ''; c.disabled = cfna.checked; }
@@ -4088,6 +4112,10 @@
       if ((v('tw') === 'Shotgun slug' || v('tw') === 'Muzzleloader') && !v('am')) return err('Lead or non-lead? Ask the hunter \u2014 it changes how the meat is trimmed.');
       const noCf = !tribal && !!(document.getElementById('cfna') || {}).checked;
       if (!tribal && !noCf && !v('cf')) return err('Enter the MassWildlife confirmation number, or check "Hunter unable to obtain number" if the state system would not give one.');
+      /* v154: a deer with no confirmation number is asked for it by text, so it needs a mobile number. */
+      if (noCf && type !== 'Cold storage' && String(v('ph')).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) {
+        return err('No confirmation number: enter his mobile number. We text him for it; we do not phone hunters.');
+      }
       /* The confirmation number is the state's seal for one animal. Backfilling a season off another
          processor's sheet is where this goes wrong: a hunter's name appears several times, the first
          number under it gets used twice, and nobody finds out until packages have shipped under a
@@ -4128,6 +4156,7 @@
         skull: skullAsked() ? skullPick === 'Yes' : undefined,
         permitYear: pyAsked() ? v('py') : undefined,                                  // v146: '' is "no answer", which is 2027
         textConsent: txtYes || undefined,
+        textConsentV: txtYes ? 2 : undefined,                                          // v154: which wording he said yes to
         notCallout: !!(noCall && noCall.checked),
         cuts: type === 'Private' ? readCuts() : '',
         address: (type === 'Donated' && !noAddr) ? v('ad1') + ', ' + v('adt') + ', ' + (v('ads') || 'MA').toUpperCase() + ' ' + v('adz') : '',
@@ -4188,7 +4217,7 @@
       }
       printBand(inRow, true);
       showBoard();
-      toast('Band ' + b + ' checked in.', true);
+      toast('Band ' + b + ' checked in.' + (noCf && type !== 'Cold storage' ? ' It owes its confirmation number: tell him to text it to the Home Ground line.' : ''), true);
     };
     if (intakeDrop) {
       /* Only what the drop-off knows, and only into fields still empty. A name that came in as one
@@ -4225,8 +4254,20 @@
      band ran 0.16 in. past the black mark, which the printer reports as a paper jam (its own
      self-test band prints cleanly). The page is the length of the stock now, in this one place. */
   const BAND_H = 11.34;
+  /* v153 (Joe, 27 November): the intake band's print is moved toward the FRONT of the band, the
+     end that feeds out of the printer first (the top of the page, where "Band print offset (in)"
+     is measured from), so more of the tail is left to wrap round the hind shank. How far is the
+     Settings row "Intake band offset (in)" (backend 137): 1 in. unless it says otherwise, and 0
+     is an answer. Never nearer the front than BAND_FRONT_MIN, which is where the antler band
+     starts. */
+  const BAND_FRONT_MIN = 0.5;
+  function intakeBandTop() {
+    const s = S(), off = Number(s.bandOffset == null ? 2.5 : s.bandOffset);
+    const v = s.intakeOffset == null || s.intakeOffset === '' ? NaN : Number(s.intakeOffset), sh = isFinite(v) && v >= 0 ? v : 1;
+    return Math.round(Math.max(BAND_FRONT_MIN, (isFinite(off) ? off : 2.5) - sh) * 100) / 100;
+  }
   function bandCss() {
-    const s = S(), off = Number(s.bandOffset == null ? 2.5 : s.bandOffset), rot = s.bandRotate !== false;
+    const s = S(), off = intakeBandTop(), rot = s.bandRotate !== false;
     /* v145: the antler band has its own offset (Settings "Antler band offset (in)", backend 130),
        so its short print sits near one end and the rest of the band is blank for wrapping. 0 is
        an answer; a backend that does not send it yet gives 0.5. */
@@ -4253,6 +4294,8 @@
       '#label .bc{display:flex;flex-direction:column;align-items:flex-start;gap:.03in;width:2.1in;overflow:hidden}' +
       '#label .bi{font-size:24pt;font-weight:800;line-height:1;white-space:nowrap}' +
       '#label .bx{font-size:10pt;font-weight:700;line-height:1.25;white-space:nowrap}#label .bq{width:.95in;height:.95in;flex:0 0 auto}' +
+      /* v153: the logo, 1-bit, 199 x 193 dots at the printer's 203 to the inch (the QR code's height), drawn dot for dot rather than smoothed into grays. */
+      '#label .bl{display:block;flex:0 0 auto;width:.9803in;height:.9507in;image-rendering:pixelated}' +
       '#label .bwa .bi{font-size:22pt}#label .bq.bqa{width:.75in;height:.75in}#label .bq svg{width:100%;height:100%}}';
   }
   /* v145 (Joe, 24 November): DONATED and SAVE FOR HUNTER printed gray, because a black background
@@ -4267,6 +4310,20 @@
       '<text x="' + (w / 2) + '" y="' + (h / 2) + '" text-anchor="middle" dominant-baseline="central" font-family="Arial,Helvetica,sans-serif" font-weight="900" font-size="' + size +
       '" fill="' + (solid ? '#fff' : '#000') + '" textLength="' + len + '" lengthAdjust="spacingAndGlyphs">' + esc(text) + '</text></svg>';
   }
+  /* v153 (Joe, 27 November): the intake band's type word, turned to read ACROSS the band: a block
+     the full height of the print and narrow along the band's length. Drawn the same way as
+     bandBlock (SVG, so it always prints solid). The words are turned a quarter turn clockwise, so
+     their tops face the QR end of the band. */
+  function bandBlockV(text, w, h, solid, size, len) {
+    return '<svg class="bk bkv" xmlns="http://www.w3.org/2000/svg" width="' + (w / 100) + 'in" height="' + (h / 100) + 'in" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(text) + '">' +
+      (solid ? '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="#000"/>'
+        : '<rect x="1.5" y="1.5" width="' + (w - 3) + '" height="' + (h - 3) + '" fill="#fff" stroke="#000" stroke-width="3"/>') +
+      '<text x="' + (w / 2) + '" y="' + (h / 2) + '" transform="rotate(90 ' + (w / 2) + ' ' + (h / 2) + ')" text-anchor="middle" dominant-baseline="central" font-family="Arial,Helvetica,sans-serif" font-weight="900" font-size="' + size +
+      '" fill="' + (solid ? '#fff' : '#000') + '" textLength="' + len + '" lengthAdjust="spacingAndGlyphs">' + esc(text) + '</text></svg>';
+  }
+  /* The Home Ground mark, with no name and no tagline: a 1-bit PNG, 199 x 193 dots (see the v153
+     patch for how it was made from logo.png). Kept here so a band prints with no signal. */
+  const BAND_LOGO = 'data:image/png;base64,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';
   /* v113: one print job, one window.print(). v109 to v112 opened a second print window for the
      antler band once the first had closed, which only works where window.print() holds the page
      until the dialog shuts. On an iPhone or iPad it returns at once, the second request landed on
@@ -4540,7 +4597,9 @@
     const w = parse(d.Intake), bc = colourOf(d), who = bandName(d);
     const qr = window.qrcode(0, 'M'); qr.addData(deerLink(d.Band)); qr.make();
     return '<div class="bw">' +
-      (d.Type === 'Donated' ? bandBlock('DONATED', 109, 34, true, 15.3, 89) : '<div class="bt">PRIVATE</div>') +   /* v145: the black block is drawn, at the size it had */
+      /* v153: the type word reads across the band, at the end away from the QR code; then the logo. */
+      (d.Type === 'Donated' ? bandBlockV('DONATED', 36, 105, true, 24, 96) : bandBlockV('PRIVATE', 36, 105, false, 24, 90)) +
+      '<img class="bl" alt="Home Ground" src="' + BAND_LOGO + '">' +
       '<div><div class="bi">' + esc(band(d.Band)) + '</div>' +
       (who ? '<div class="bx bn">' + esc(who) + '</div>' : '') +
       '<div class="bx">IN ' + (w ? w.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase() + ' ' + (w.getMonth() + 1) + '/' + w.getDate() : '') +
@@ -6758,7 +6817,110 @@
       }
     };
   }
-  const GO = { printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, speed: showSpeed, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+  /* ---------- v154 (backend 137): deer owing a confirmation number, and numbers texted in ---------- */
+  /* The count where staff will see it: a Home tile whenever a deer owes a number, or a number a
+     hunter texted is waiting for a manager. Red when one is overdue or waiting. */
+  function confTile() {
+    const c = (st.home || {}).conf;
+    if (!c || isViewer() || !(c.owed || c.approve)) return '';
+    return '<button class="big ' + (c.overdue || c.approve ? 'red' : 'alt') + '" data-go="confowed" id="conftile">Owes a confirmation number ' +
+      '<span id="confn" style="display:inline-block;min-width:26px;padding:1px 7px;border-radius:13px;background:#fff;color:#B3261E;font-weight:800;text-align:center;vertical-align:middle">' + c.owed + '</span>' +
+      '<small>' + (c.approve ? c.approve + ' texted in, waiting for a manager to approve · ' : '') + (c.overdue ? c.overdue + ' overdue · ' : '') +
+      'Cannot be skinned or processed until the number is in</small></button>';
+  }
+  document.addEventListener('click', e => {
+    const b = e.target && e.target.closest && e.target.closest('[data-cfgo]'); if (!b) return;
+    e.preventDefault(); confNote = null; showConfOwed(b.dataset.cfgo || '');
+  });
+  /* What was just done stays up for 20 seconds, through the background refresh that redraws
+     this screen (it is on GO), as Home's own note does. And that refresh leaves the screen alone
+     while somebody is part way through a number. */
+  let confNote = null, confAt = '';
+  const confSay = t => { confNote = { text: t, at: Date.now() }; return t; };
+  async function showConfOwed(focus, said) {
+    const up = document.getElementById('cfo');
+    if (up && focus === undefined && said === undefined && (
+      Array.from(up.querySelectorAll('.cfdnum, .cfqnum')).some(i => i.value !== (i.defaultValue || '')) ||
+      Array.from(up.querySelectorAll('select.cfqband')).some(x => x.selectedIndex > 0 && !x.options[x.selectedIndex].defaultSelected))) return;
+    if (focus !== undefined) confAt = focus || '';
+    focus = confAt;
+    if (said === undefined && confNote && Date.now() - confNote.at < 20000) said = confNote.text;
+    frame('confowed', 'Owes a confirmation number',
+      '<p class="status">No deer is skinned or processed without its MassWildlife confirmation number. A hunter who agreed to it at the counter is texted a reminder and then a deadline notice. We do not phone hunters.</p>' +
+      '<div id="cfo"><div class="card"><span class="status">Loading…</span></div></div>');
+    const box = document.getElementById('cfo');
+    const ago = h => h < 48 ? h + ' h ago' : Math.floor(h / 24) + ' days ago';
+    const pill = (text, cls, attr) => '<span class="pill' + (cls ? ' ' + cls : '') + '"' + (attr ? ' ' + attr : '') + ' style="margin:0 6px 4px 0;display:inline-block">' + esc(text) + '</span>';
+    const sent = (v, word, attr) => !v ? '' : /^failed/i.test(v) ? pill(word + ' text failed', 'wait', attr + '="failed"') : pill(word + ' text sent ' + when(v.replace(/^failed\s*/i, '')), '', attr + '="sent"');
+    const draw = (out, note) => {
+      if (!document.getElementById('cfo')) return;
+      const pend = out.pending || [], h2 = 'style="font-size:19px;margin:16px 0 6px"';
+      box.innerHTML = (note ? '<div class="note ok" id="cfsaid">' + esc(note) + '</div>' : '') +
+        (out.canApprove ? '<h2 ' + h2 + ' id="cfqh">Numbers to approve' + (pend.length ? ' <span class="tag red" id="cfqn">' + pend.length + '</span>' : '') + '</h2>' +
+          (pend.length ? pend.map(q => '<div class="card" data-cfq="' + esc(q.id) + '">' +
+            '<b>' + esc(q.hunter || q.phone) + '</b>' + (q.hunter ? ' <span class="status">' + esc(q.phone) + '</span>' : '') + ' <span class="status">· texted ' + esc(when(q.received)) + '</span>' +
+            '<div class="note" style="margin:6px 0">“' + esc(q.text) + '”</div>' +
+            (q.note ? '<div class="status" data-cfwhy>' + esc(q.note.charAt(0).toUpperCase() + q.note.slice(1)) + '.</div>' : '') +
+            '<label>Confirmation number <span class="hint">read from his text; correct it if it is wrong</span></label>' +
+            '<input type="text" class="cfqnum" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(q.number) + '">' +
+            (q.others.length ? '<div class="status">Also in the text: ' + esc(q.others.join(', ')) + '</div>' : '') +
+            '<label>For which deer</label><select class="cfqband">' + (q.band ? '' : '<option value="">Choose the deer…</option>') +
+              q.choices.map(c => '<option value="' + esc(c.band) + '"' + (c.band === q.band ? ' selected' : '') + '>Band ' + esc(c.band) + ' · ' + esc(c.type) + (c.deer ? ' · ' + esc(c.deer) : '') + '</option>').join('') + '</select>' +
+            '<div class="err"></div>' +
+            '<div class="actions"><button class="btn" data-cfok="' + esc(q.id) + '">Approve</button> <button class="btn ghost" data-cfno="' + esc(q.id) + '">Reject</button></div>' +
+            '<div class="status">Approve writes the number to the deer’s record and texts the hunter “Thanks, we’ve got it.” Nothing is on the record until then.</div></div>').join('')
+            : '<div class="card"><span class="status">No number is waiting.</span></div>') : '') +
+        '<h2 ' + h2 + ' id="cfdh">Deer owing a number' + (out.deer.length ? ' <span class="tag red" id="cfdn">' + out.deer.length + '</span>' : '') + '</h2>' +
+        (out.deer.length ? out.deer.map(d => '<div class="card" data-cfd="' + esc(d.band) + '"' + (d.band === focus ? ' style="outline:3px solid #B3261E"' : '') + '>' +
+          '<b>Band ' + esc(d.band) + '</b> <span class="tag ' + (d.type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span>' +
+          (d.overdue ? ' <span class="tag red" data-overdue>OVERDUE</span>' : '') +
+          '<div>' + esc(d.hunter || 'No name on the deer') + (d.phone ? ' <span class="status">' + esc(d.phone) + '</span>' : '') + '</div>' +
+          '<div class="status">' + esc(d.kind || 'Deer') + ' · checked in ' + esc(when(d.intake)) + ' · <span data-hours>' + ago(d.hours) + '</span>' + (d.status === 'Processing' ? ' · on the table' : '') + '</div>' +
+          '<div style="margin-top:6px">' +
+            (d.canText ? (sent(d.nudge, 'Reminder', 'data-nudge') || (d.overdue || d.deadline ? '' : pill('Reminder text at ' + d.nudgeAt + ' h', 'wait', 'data-nudge="due"'))) +
+                (sent(d.deadline, 'Deadline', 'data-deadline') || (d.overdue ? '' : pill('Deadline text at ' + d.deadlineAt + ' h', 'wait', 'data-deadline="due"')))
+              : sent(d.nudge, 'Reminder', 'data-nudge') + sent(d.deadline, 'Deadline', 'data-deadline') + pill('Can’t text: ' + d.cantWhy, 'wait', 'data-cant')) +
+          '</div>' +
+          (out.canEnter
+            ? '<label>MassWildlife confirmation number</label><input type="text" class="cfdnum" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false">' +
+              '<div class="err"></div><div class="actions"><button class="btn" data-cfsave="' + esc(d.band) + '">Save the number</button></div>'
+            : '<div class="status" style="margin-top:6px">A manager or whoever is on intake enters the number.</div>') +
+          '</div>').join('')
+          : '<div class="card"><span class="status">No deer in the building owes a confirmation number.</span></div>');
+      const f = focus && box.querySelector('[data-cfd="' + focus.replace(/"/g, '') + '"]');
+      if (f && f.scrollIntoView) { try { f.scrollIntoView({ block: 'center' }); } catch (x) {} }
+    };
+    box.onclick = async e => {
+      const b = e.target && e.target.closest ? e.target.closest('[data-cfsave],[data-cfok],[data-cfno]') : null;
+      if (!b || b.dataset.pressing) return;
+      const card = b.closest('.card'), err = m => { const x = card.querySelector('.err'); if (x) x.textContent = m; };
+      const clean = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      err('');
+      try {
+        if (b.dataset.cfsave) {
+          const num = clean(card.querySelector('.cfdnum').value);
+          if (!/^[A-Z0-9]{4,10}$/.test(num)) return err('Type the confirmation number: 4 to 10 letters and digits.');
+          await call({ action: 'editdeer', band: b.dataset.cfsave, changes: { confirmation: num }, reason: 'Confirmation number added later', clientId: 'conf-' + b.dataset.cfsave + '-' + Date.now() });
+          draw(await call({ action: 'confowed' }), confSay('Band ' + b.dataset.cfsave + ' has its confirmation number, ' + num + '. It can be skinned and processed.'));
+        } else if (b.dataset.cfok) {
+          const num = clean(card.querySelector('.cfqnum').value), bandNo = card.querySelector('.cfqband').value;
+          if (!bandNo) return err('Choose which deer this number is for.');
+          if (!/^[A-Z0-9]{4,10}$/.test(num)) return err('A confirmation number is 4 to 10 letters and digits.');
+          const out = await call({ action: 'confapprove', id: b.dataset.cfok, band: bandNo, confirmation: num });
+          draw(out, confSay('Approved: band ' + out.approved + ' has its confirmation number, ' + out.number + '. ' +
+            (out.thanked ? 'The hunter was texted “Thanks, we’ve got it.”' : 'The thank-you text could not go.')));
+        } else {
+          if (!confirm('Reject this number?\n\nNothing is written to the deer. It still owes its confirmation number, and the hunter is not told: message him if he needs to send it again.')) return;
+          lastTap = { el: b, at: Date.now() };
+          draw(await call({ action: 'confreject', id: b.dataset.cfno }), confSay('Rejected. Nothing was written to the deer; it still owes its number.'));
+        }
+        refresh(true);
+      } catch (x) { err(x.offline ? 'This needs signal.' : x.message); }
+    };
+    try { draw(await call({ action: 'confowed' }), said); }
+    catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
+  }
+  const GO = { confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, speed: showSpeed, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, martin: () => showMartin(), scan: () => showScan(),
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
