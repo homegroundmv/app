@@ -273,7 +273,7 @@
     'hunter', 'hunters', 'drops', 'oncall', 'fees', 'coldgate', 'priority', 'undostate', 'desk',
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
-    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues'];
+    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups'];
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -5187,23 +5187,81 @@
       box.querySelectorAll('[data-hb]').forEach(b => b.onclick = () => showDropTexts(b.dataset.hb, '', () => showHunterInbox(which)));
     } catch (e) { box.innerHTML = '<span class="status">' + esc(e.offline ? 'Hunters’ messages need signal.' : e.message) + '</span>'; }
   }
+  /* v160 (backend 141): the list is who to write to. The whole team, then groups with how many
+     each reaches, then people. "Messages from hunters" is no longer here: the Hunters icon opens
+     that list, and nothing was reachable only from this button. */
   async function showMessages() {
-    frame('messages', 'Messages', (atDoor() || (st.home.hunterTexts || {}).mine ? '<button class="btn alt" id="tohunters" style="width:100%;margin-bottom:10px">Messages from hunters' +
-      (msgCounts().hunter ? ' (' + msgCounts().hunter + ' waiting)' : '') + '</button>' : '') +
-      '<p class="status">Messages stay on the facility record. Keep them about the work.</p><div id="threads" class="card"><span class="status">Loading…</span></div>');
-    const th = document.getElementById('tohunters'); if (th) th.onclick = () => showHunterInbox();
+    frame('messages', 'Messages',
+      '<p class="status">Messages stay on the facility record. Keep them about the work.</p><div id="threads"><div class="card"><span class="status">Loading…</span></div></div>' +
+      (isMgr() ? '<button class="btn ghost" id="grpman" style="width:100%">Make or change groups</button>' : ''));
+    const gm = document.getElementById('grpman'); if (gm) gm.onclick = () => showGroups();
     const box = document.getElementById('threads');
     try {
       const out = await call({ action: 'threads' });
-      box.innerHTML = out.threads.map((t, i) => '<button class="plain row-btn" data-ch="' + esc(t.channel) + '"' + (i ? ' style="border-top:1px solid var(--line)"' : '') + '>' +
-        '<b>' + esc(t.label) + '</b>' + (t.unread ? ' <span class="pill wait">' + t.unread + ' new</span>' : '') +
-        '<br><span class="status">' + (t.last ? esc(t.last) : 'No messages yet') + '</span></button>').join('');
+      const row = (t, i) => '<button class="plain row-btn" data-ch="' + esc(t.channel) + '"' + (i ? ' style="border-top:1px solid var(--line)"' : '') + '>' +
+        '<b>' + esc(t.kind === 'team' ? 'Whole team' : t.label) + '</b>' +
+        (t.kind === 'group' || t.kind === 'team' ? ' <span class="status" data-count>' + (t.count || 0) + ' people</span>' : '') +
+        (t.unread ? ' <span class="pill wait">' + t.unread + ' new</span>' : '') +
+        '<br><span class="status">' + (t.last ? esc(t.last) : 'No messages yet') + '</span></button>';
+      const part = (title, list, id) => list.length ? '<div class="card" id="' + id + '"><b>' + title + '</b>' + list.map(row).join('') + '</div>' : '';
+      const all = out.threads || [];
+      box.innerHTML = part('Whole team', all.filter(t => t.kind === 'team' || (!t.kind && t.channel === 'team')), 'th-team') +
+        part('Groups', all.filter(t => t.kind === 'group'), 'th-groups') +
+        part('People', all.filter(t => t.kind === 'person' || (!t.kind && t.channel !== 'team')), 'th-people');
       box.querySelectorAll('[data-ch]').forEach(b => b.onclick = () => showThread(b.dataset.ch));
-    } catch (e) { box.innerHTML = '<span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span>'; }
+    } catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span></div>'; }
+  }
+  /* v160: the groups. Built-in ones follow the Staff roles and are not edited here; custom ones
+     are a manager's to make, rename, change and delete. */
+  async function showGroups(said) {
+    frame('groups', 'Groups', (said ? '<div class="note ok">' + esc(said) + '</div>' : '') + '<div id="grbox"><div class="card"><span class="status">Loading…</span></div></div>');
+    let g;
+    try { g = await call({ action: 'groups' }); }
+    catch (e) { const b = document.getElementById('grbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Groups need signal.' : e.message) + '</div>'; return; }
+    const box = document.getElementById('grbox'); if (!box) return;
+    const names = l => l.map(m => esc(first(m.name))).join(', ');
+    const form = grp => '<div class="card" data-keep id="grform"><b>' + (grp ? 'Change ' + esc(grp.name) : 'New group') + '</b>' +
+      '<label for="grname">Name</label><input id="grname" type="text" maxlength="40" value="' + esc(grp ? grp.name : '') + '" placeholder="Weekend crew">' +
+      '<label>Who is in it</label>' + g.staff.map(p => '<label class="choice"><input type="checkbox" data-gm="' + esc(p.number) + '"' +
+        (grp && grp.members.some(m => m.number === p.number) ? ' checked' : '') + '> <span>' + esc(p.name) + ' <span class="status">' + esc(p.role) + '</span></span></label>').join('') +
+      '<div class="err" id="grerr"></div><button class="btn" id="grsave" style="margin-top:8px">Save the group</button> <button class="btn ghost" id="grx">Cancel</button></div>';
+    const draw = () => {
+      box.innerHTML = '<div class="card" id="gr-built"><b>From the Staff roles</b><p class="status">These follow the Staff tab by themselves.</p>' +
+        (g.builtIn.length ? g.builtIn.map(x => '<div class="trow"><div><b>' + esc(x.name) + '</b> <span class="status">' + x.members.length + ' people</span><div class="status">' + names(x.members) + '</div></div></div>').join('') : '<p class="status">None.</p>') + '</div>' +
+        '<div class="card" id="gr-custom"><b>Made by a manager</b>' +
+        (g.custom.length ? g.custom.map(x => '<div class="trow" data-gr="' + esc(x.id) + '"><div><b>' + esc(x.name) + '</b> <span class="status">' + x.members.length + ' people</span><div class="status">' + names(x.members) + '</div>' +
+          (g.canEdit ? '<button class="btn ghost" data-gedit="' + esc(x.id) + '" style="margin-top:6px">Change</button> <button class="btn ghost" data-gdel="' + esc(x.id) + '" style="margin-top:6px">Delete</button>' : '') + '</div></div>').join('')
+          : '<p class="status">None yet.</p>') +
+        (g.canEdit ? '<button class="btn" id="grnew" style="margin-top:8px">New group</button>' : '') + '</div><div id="grf"></div>';
+      const open = grp => {
+        document.getElementById('grf').innerHTML = form(grp);
+        document.getElementById('grx').onclick = () => { document.getElementById('grf').innerHTML = ''; };
+        document.getElementById('grsave').onclick = async () => {
+          const name = document.getElementById('grname').value.trim(), er = m => { document.getElementById('grerr').textContent = m; };
+          const members = Array.prototype.map.call($app.querySelectorAll('[data-gm]:checked'), c => c.dataset.gm);
+          if (!name) return er('Give the group a name.');
+          if (!members.length) return er('Choose at least one person.');
+          try { g = await call({ action: 'groupsave', fields: { id: grp ? grp.id : '', name: name, members: members } }); showGroups(grp ? 'Saved.' : name + ' made.'); }
+          catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+        };
+        document.getElementById('grname').focus();
+      };
+      const nb = document.getElementById('grnew'); if (nb) nb.onclick = () => open(null);
+      box.querySelectorAll('[data-gedit]').forEach(b => b.onclick = () => open(g.custom.find(x => x.id === b.dataset.gedit)));
+      box.querySelectorAll('[data-gdel]').forEach(b => b.onclick = async () => {
+        // Two taps. Its messages stay on the record; the group goes from the list.
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
+        try { g = await call({ action: 'groupdelete', id: b.dataset.gdel }); showGroups('Deleted. Its messages stay on the record.'); }
+        catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); b.dataset.armed = '0'; b.textContent = 'Delete'; }
+      });
+    };
+    draw();
   }
   async function showThread(ch) {
-    frame('thread', '<span id="th-title">Messages</span>', '<div id="msgs" class="card msgs"><span class="status">Loading…</span></div>' +
-      '<textarea id="msg-text" maxlength="1000" placeholder="Write a message"></textarea><div id="err" class="err"></div><button class="submit" id="send">Send</button>' +
+    frame('thread', '<span id="th-title">Messages</span>', '<p class="status" id="th-who"></p><div id="msgs" class="card msgs"><span class="status">Loading…</span></div>' +
+      '<textarea id="msg-text" maxlength="1000" placeholder="Write a message"></textarea>' +
+      '<label class="choice" style="margin-top:8px"><input type="checkbox" id="needsreply"> <span><b>Needs a reply</b><div class="hint">Anybody who has not tapped Got it after a while gets one reminder, and you get a list of who has not.</div></span></label>' +
+      '<div id="err" class="err"></div><button class="submit" id="send">Send</button>' +
       '<p class="center"><button class="plain" id="back">Back to messages</button></p>');
     document.getElementById('back').onclick = () => showMessages();
     /* v137: a message appears in the thread the moment Send is tapped, marked "sending…", and the
@@ -5211,7 +5269,51 @@
        answered; it is drawn under whatever the server last sent, so the ten-second poll landing
        in between does not make it vanish. If it does not get through, it comes out of the thread
        and goes back in the box with the reason, exactly where it would have been before. */
-    let pending = [], lastHtml = '', chain = Promise.resolve(), failed = null;
+    let pending = [], lastHtml = '', chain = Promise.resolve(), failed = null, lastOut = null;
+    /* v160: what a message's receipts say, and whose eyes they are for. The backend sends
+       `receipt` to a recipient and `status` to the sender or a manager; a message from before
+       backend 141 has neither, and nothing is drawn. */
+    const openLists = new Set();
+    const at12 = st2 => { const m2 = /(\d{1,2}):(\d{2})/.exec(String(st2 || '')); if (!m2) return ''; const h = +m2[1]; return (h % 12 || 12) + ':' + m2[2] + ' ' + (h >= 12 ? 'PM' : 'AM'); };
+    const receiptHtml = (m, kind) => {
+      let h = '';
+      if (m.receipt && !m.mine) h += m.receipt.got
+        ? '<div class="status rcpt" data-gotdone="' + esc(m.id) + '">You confirmed you read this at ' + at12(m.receipt.got) + '.</div>'
+        : '<div class="rcpt" data-gotwrap="' + esc(m.id) + '"><button class="btn ghost" data-got="' + esc(m.id) + '" style="padding:8px 14px;font-size:15px">Got it</button> ' +
+          '<span class="status">Tap Got it so ' + esc(first(m.from || '')) + ' knows you\'ve read this.</span></div>';
+      const s3 = m.status;
+      if (s3 && s3.total) {
+        if (kind === 'person' && s3.total === 1) {
+          const p = s3.list[0], nm = esc(first(p.name));
+          h += '<div class="status rcpt' + (m.mine ? ' mine' : '') + '" data-st="' + esc(m.id) + '">' +
+            (p.got ? 'Got it from ' + nm + ' · ' + at12(p.got) : p.seen ? 'Seen by ' + nm + ' · ' + at12(p.seen) : 'Not seen yet') + '</div>';
+        } else {
+          const open = openLists.has(m.id), list = s3.list;
+          const got = list.filter(x => x.got), seen = list.filter(x => x.seen), none = list.filter(x => !x.seen);
+          h += '<div class="rcpt' + (m.mine ? ' mine' : '') + '"><button class="plain" data-st="' + esc(m.id) + '" style="padding:2px 0;font-size:14px">' +
+            'Got it: ' + s3.got + ' of ' + s3.total + ' · Seen: ' + s3.seen + ' of ' + s3.total + '</button>' +
+            (open ? '<div class="stlist" data-stlist="' + esc(m.id) + '">' +
+              '<div><b>Got it:</b> ' + (got.length ? got.map(x => esc(first(x.name)) + ' ' + at12(x.got)).join(', ') : 'nobody yet') + '</div>' +
+              '<div><b>Seen by:</b> ' + (seen.length ? seen.map(x => esc(first(x.name)) + ' ' + at12(x.seen)).join(', ') : 'nobody yet') + '</div>' +
+              '<div><b>Not opened yet:</b> ' + (none.length ? none.map(x => esc(first(x.name))).join(', ') : 'nobody') + '</div></div>' : '') + '</div>';
+        }
+      }
+      return h;
+    };
+    if (!document.getElementById('rcpt-css')) { const c = document.createElement('style'); c.id = 'rcpt-css';
+      c.textContent = '.rcpt{margin:-4px 0 10px;font-size:14px}.rcpt.mine{text-align:right}.stlist{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:4px;text-align:left}.stlist div{margin:2px 0}';
+      document.head.appendChild(c); }
+    // Got it and the status list, wired once on the box: the box is redrawn under them every ten seconds.
+    document.getElementById('msgs').addEventListener('click', async e => {
+      const g2 = e.target.closest && e.target.closest('[data-got]');
+      if (g2) {
+        try { await call({ action: 'gotit', id: g2.dataset.got }); await draw(); }
+        catch (x) { toast(x.offline ? 'No signal: Got it was not sent. Try again.' : x.message); }
+        return;
+      }
+      const s4 = e.target.closest && e.target.closest('button[data-st]');
+      if (s4) { if (openLists.has(s4.dataset.st)) openLists.delete(s4.dataset.st); else openLists.add(s4.dataset.st); lastHtml = ''; if (lastOut) await draw(); }
+    });
     const pendHtml = () => pending.map(m => '<div class="bubble mine" data-pending="1" style="opacity:.6">' + esc(m.text) + '<div class="meta">You · sending…</div></div>').join('');
     const paint = () => {
       const box = document.getElementById('msgs'); if (!box) return;
@@ -5230,9 +5332,14 @@
         const box = document.getElementById('msgs');
         if (!box) return stopThread();
         document.getElementById('th-title').textContent = out.label;
+        // v160: who a message here reaches, before anything is sent.
+        { const who = out.members || [], el = document.getElementById('th-who');
+          if (el) el.textContent = who.length ? (out.kind === 'person' ? 'Just you and ' + who[0] + '.' : 'Sends to ' + who.length + (who.length === 1 ? ' person: ' : ' people: ') + who.join(', ') + '.') : ''; }
+        lastOut = out;
         const was = lastHtml;
         lastHtml = out.messages.map(m => m.system ? '<p class="status center">' + esc(m.text) + '</p>'
-          : '<div class="bubble ' + (m.mine ? 'mine' : 'theirs') + '">' + esc(m.text) + '<div class="meta">' + (m.mine ? 'You' : esc(m.from)) + ' · ' + esc(when(m.at)) + '</div></div>').join('');
+          : '<div class="bubble ' + (m.mine ? 'mine' : 'theirs') + '" data-mid="' + esc(m.id || '') + '">' + esc(m.text) +
+            '<div class="meta">' + (m.needsReply ? '<b>Needs a reply</b> · ' : '') + (m.mine ? 'You' : esc(m.from)) + ' · ' + esc(when(m.at)) + '</div></div>' + receiptHtml(m, out.kind)).join('');
         if (!(quiet && lastHtml === was)) paint();
       } catch (e) { if (pending.length) return; const box = document.getElementById('msgs'); if (box) box.innerHTML = '<span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span>'; }
       finally { rereading = false; }
@@ -5243,13 +5350,15 @@
       if (!text) return;
       /* The same words sent again after a failure keep the same ID. A send that timed out may have
          landed, and the server drops a second copy of an ID it has already written. */
-      const m = { text: text, id: failed && failed.text === text ? failed.id : uid() };
+      const nr = document.getElementById('needsreply');
+      const m = { text: text, id: failed && failed.text === text ? failed.id : uid(), needsReply: !!(nr && nr.checked) };
+      if (nr) nr.checked = false;
       failed = null;
       pending.push(m); ta.value = ''; document.getElementById('err').textContent = ''; paint();
       // One at a time and in the order tapped, so two quick messages cannot land the wrong way round.
       chain = chain.then(async () => {
         try {
-          await call({ action: 'send', channel: ch, text: m.text, clientId: m.id });
+          await call({ action: 'send', channel: ch, text: m.text, clientId: m.id, needsReply: !!m.needsReply });
           pending = pending.filter(x => x !== m);
           await draw();
         } catch (e) {
@@ -6577,7 +6686,7 @@
     try { draw(await call({ action: 'confowed' }), said); }
     catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
   }
-  const GO = { issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+  const GO = { groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(),
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
