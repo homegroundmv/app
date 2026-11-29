@@ -402,7 +402,10 @@
     const total = Date.now() - t0;
     if (total > 2500) {
       st.slow = { action: body.action || '?', total: total, ms: Number(out.ms) || 0,
-        lockMs: Number(out.lockMs) || 0, at: Date.now() };
+        lockMs: Number(out.lockMs) || 0, at: Date.now(),
+        // v159 (backend 140): the three parts of the server's time that cost the most.
+        steps: out.steps && typeof out.steps === 'object' ? Object.keys(out.steps).map(k => [k, Number(out.steps[k]) || 0])
+          .filter(x => x[1] >= 50).sort((a, b) => b[1] - a[1]).slice(0, 3) : [] };
       try { save(); } catch (e) {}
     }
     if (body && CACHEABLE.indexOf(body.action) >= 0) cachePut(body, out, t0, by);
@@ -980,7 +983,7 @@
      screens; the home poll did not. (The test stub sends no timing fields, which is how every
      suite missed it.) */
   const money = n => '$' + (Math.round(n * 100) / 100);   // v150: one copy; four screens each had their own
-  const sansTiming = o => { const c = Object.assign({}, o); delete c.ms; delete c.lockMs; delete c.fromCache; return c; };
+  const sansTiming = o => { const c = Object.assign({}, o); delete c.ms; delete c.lockMs; delete c.fromCache; delete c.steps; return c; };   // v159: steps are timings too
   // Cheap, order-independent enough for "did anything change?", and far cheaper than diffing.
   const sigOf = o => { const s = JSON.stringify(o) || ''; let h = 5381;
     for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
@@ -1271,7 +1274,8 @@
         ? '<div class="note warn" style="margin-top:6px;font-size:13px">Last slow screen: <b>' + esc(st.slow.action) + '</b> took ' +
           (st.slow.total / 1000).toFixed(1) + 's · server ' + (st.slow.ms / 1000).toFixed(1) + 's' +
           (st.slow.lockMs > 300 ? ' (waiting on another request ' + (st.slow.lockMs / 1000).toFixed(1) + 's)' : '') +
-          ' · connection ' + (Math.max(0, st.slow.total - st.slow.ms) / 1000).toFixed(1) + 's</div>'
+          ' · connection ' + (Math.max(0, st.slow.total - st.slow.ms) / 1000).toFixed(1) + 's' +
+          ((st.slow.steps || []).length ? ' <span id="slowsteps">· most of it: ' + st.slow.steps.map(x => esc(x[0]) + ' ' + (x[1] / 1000).toFixed(1) + 's').join(', ') + '</span>' : '') + '</div>'
         : '');
     el.querySelectorAll('[data-rbprint]').forEach(b => b.onclick = () => {
       const r = (st.reband || []).find(x => x.id === b.dataset.rbprint);
