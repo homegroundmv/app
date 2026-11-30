@@ -4236,6 +4236,14 @@
           ' days and the deer is donated. It is on the drop-off slip and they have to agree to it, ' +
           'or it does not bind.</p>';
       } catch (e) {
+        /* v164: "not taking cold storage" comes back as a refusal, which used to land here as
+           "couldn't check the cooler". It is an answer: say it. */
+        if (e.fatal) {
+          feeState = { ok: false };
+          fb.innerHTML = '<div class="note bad" data-coldfull><b>The cooler is not taking cold-storage-only deer right now.</b> Donated and privately processed deer still come in. ' +
+            'Offer them donation or private processing, or ask them to come back. If they say no, log it as turned away.</div>';
+          return;
+        }
         fb.innerHTML = '<p class="status">Couldn\'t check the cooler' + (e.offline ? ' (no signal)' : '') +
           '. Take the deer — the charge is raised automatically and the Deer Board shows it under Cold storage only.</p>';
         feeState = null;
@@ -6830,7 +6838,7 @@
      deer the confirmation number, donated or private, and doe or buck. The rest is owed (above).
      Kept in `qd`, not read back from the screen, so a redraw cannot lose a half-typed batch. */
   let qd = null;
-  const qdNew = () => ({ name: '', phone: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
+  const qdNew = () => ({ name: '', phone: '', txt: false, deer: [{ cf: '', type: '', kind: '', skull: '' }] });
   const QKINDS = ['Doe', 'Button buck', 'Sub-legal adult male', 'Antlered buck'];
   function nextBands(k) {
     const t = new Date(), pre = ('0' + (t.getMonth() + 1)).slice(-2) + ('0' + t.getDate()).slice(-2) + t.getFullYear();
@@ -6857,21 +6865,34 @@
     const s = S(), todayBand = bandColour(new Date()), bands = nextBands(qd.deer.length);
     const seg = (i, key, opts, labels) => '<div class="qseg" role="radiogroup">' + opts.map((o, j) =>
       '<label class="' + (qd.deer[i][key] === o ? 'on' : '') + '"><input type="radio" name="q' + key + i + '" value="' + esc(o) + '" data-qf="' + key + '"' + (qd.deer[i][key] === o ? ' checked' : '') + '>' + esc(labels ? labels[j] : o) + '</label>').join('') + '</div>';
-    const antlers = qd.deer.filter(x => x.kind === 'Antlered buck' && x.skull).length;
+    /* v164: the antler band rule is antlerBandFor(): an antlered buck, not cold storage, with a skull
+       answer. So only those are asked, and only those print a second band. */
+    const asksSkull = x => x.kind === 'Antlered buck' && x.type !== 'Cold storage';
+    const antlers = qd.deer.filter(x => asksSkull(x) && x.skull).length;
+    const paused = s.privateOpen === false;
+    const coldWords = s.coldCharging
+      ? 'Cold storage: $' + esc(nz(s.coldFee, 50)) + ' covers ' + esc(s.coldDays || 7) + ' days, then $' + esc(nz(s.coldWeekFee, 50)) + ' a week, due when they collect. Free if they donate a deer this season.'
+      : 'Cold storage: free at the moment. They still collect it within ' + esc(s.coldDays || 7) + ' days.';
     frame('quick', 'Quick check-in',
       (todayBand ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
       '<p class="status">For a hunter bringing in several deer. Take the name, phone and each deer’s confirmation number now; the rest of each check-in is owed and can be finished later from the deer’s card. Nothing waits on it.</p>' +
       '<div class="card"><div class="grid2">' +
         '<div><label for="qname">Hunter name</label><input id="qname" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.name) + '"></div>' +
-        '<div><label for="qphone">Hunter phone</label><input id="qphone" type="tel" value="' + esc(qd.phone) + '"></div></div></div>' +
+        '<div><label for="qphone">Hunter phone</label><input id="qphone" type="tel" value="' + esc(qd.phone) + '"></div></div>' +
+        // v164: so pickup and collection texts can go, in the full form's words (wording 2).
+        '<label class="choice" style="margin-top:8px"><input id="qtxt" type="checkbox"' + (qd.txt ? ' checked' : '') + '> <span><b>“Text me about my deer: pickup, or anything needed to finish check-in, like my confirmation number.”</b> ' +
+        'Read it to him and tick it only on a yes.</span></label></div>' +
       qd.deer.map((x, i) => '<div class="card qdeer" data-qi="' + i + '">' +
         (qd.deer.length > 1 ? '<button class="plain qx" data-qdel="' + i + '" aria-label="Remove deer ' + (i + 1) + '">Remove</button>' : '') +
         '<h3>Deer ' + (i + 1) + ' <span class="status" style="font-size:15px">· band <b class="qband">' + esc(bands[i]) + '</b></span></h3>' +
         '<label for="qcf' + i + '">Confirmation number <span class="hint">or the number on the state’s metal tag</span></label>' +
         '<input id="qcf' + i + '" data-qf="cf" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(x.cf) + '">' +
-        seg(i, 'type', ['Donated', 'Private'], ['Donated', s.privateOpen === false ? 'Private (paused)' : 'Private']) +
+        // v164: cold storage, and private only while it is open; the note from Settings in its place when paused.
+        (paused ? seg(i, 'type', ['Donated', 'Cold storage']) + '<div class="status" data-qpaused>Private processing is paused' + (s.privateNote ? ': ' + esc(s.privateNote) : '') + '.</div>'
+          : seg(i, 'type', ['Donated', 'Cold storage', 'Private'])) +
+        (x.type === 'Cold storage' ? '<div class="status" data-qcold>' + coldWords + '</div>' : '') +
         seg(i, 'kind', QKINDS, ['Doe', 'Button buck', 'Sub-legal male', 'Antlered buck']) +
-        (x.kind === 'Antlered buck' ? '<div class="qskull"><label>Does he want the skull and antlers back?</label>' +
+        (asksSkull(x) ? '<div class="qskull"><label>Does he want the skull and antlers back?</label>' +
           seg(i, 'skull', ['Yes', 'No'], ['Yes, keep the head', 'No, discard it']) + '</div>' : '') +
         '</div>').join('') +
       '<button class="btn ghost" id="qadd" style="width:100%">Add another deer</button>' +
@@ -6881,11 +6902,12 @@
     const box = $app;
     box.querySelector('#qname').oninput = e => { qd.name = e.target.value; };
     box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; };
+    box.querySelector('#qtxt').onchange = e => { qd.txt = e.target.checked; };
     box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => el.oninput = () => { qd.deer[+el.closest('.qdeer').dataset.qi].cf = el.value; });
     box.querySelectorAll('.qdeer input[type=radio]').forEach(el => el.onchange = () => {
       const x = qd.deer[+el.closest('.qdeer').dataset.qi];
       x[el.dataset.qf] = el.value;
-      if (el.dataset.qf === 'kind' && el.value !== 'Antlered buck') x.skull = '';
+      if (!asksSkull(x)) x.skull = '';   // v164: a cold-storage deer is never asked
       showQuick();
     });
     box.querySelectorAll('[data-qdel]').forEach(b => b.onclick = () => { qd.deer.splice(+b.dataset.qdel, 1); showQuick(); });
@@ -6895,7 +6917,8 @@
     };
     box.querySelector('#qfull').onclick = () => showIntake();
     const err = m => { document.getElementById('qerr').textContent = m; return false; };
-    box.querySelector('#qsave').onclick = e => {
+    const txtOk = () => !qd.txt ? null : String(qd.phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10;
+    box.querySelector('#qsave').onclick = async e => {
       const btn = e.currentTarget;
       const name = String(qd.name || '').trim(), phone = String(qd.phone || '').trim();
       if (!name) return err('Enter the hunter’s name.');
@@ -6908,19 +6931,31 @@
         seen[cf] = i;
         const clash = deerList().find(d => String(d['MassWildlife confirmation'] || '').trim().toUpperCase() === cf);
         if (clash) return err(w + cf + ' is already on band ' + band(clash.Band) + ' (' + (clash['Hunter name'] || 'no name recorded') + '). A number belongs to one deer. If this one really is a second use, check it in with the full form.');
-        if (!x.type) return err(w + 'donated or private?');
+        if (!x.type || (x.type === 'Private' && paused)) return err(w + (paused ? 'donated or cold storage?' : 'donated, cold storage or private?'));
         if (!x.kind) return err(w + 'doe or buck?');
-        if (x.kind === 'Antlered buck' && !x.skull) return err(w + 'ask him whether he wants the skull and antlers back. Once the head goes out with the waste it is gone.');
+        if (asksSkull(x) && !x.skull) return err(w + 'ask him whether he wants the skull and antlers back. Once the head goes out with the waste it is gone.');
       }
-      const paused = S().privateOpen === false, anyPriv = qd.deer.some(x => x.type === 'Private');
-      if (anyPriv && paused && !isMgr()) return err('Private processing is paused' + (S().privateNote ? ' (' + S().privateNote + ')' : '') + '. Offer donation, or ask a manager to check it in.');
-      if (anyPriv && coolerCount() + qd.deer.length > S().coolerCap) return err('The cooler is full. Hold private deer until there’s room; donated deer are never turned away.');
+      const notDonated = qd.deer.filter(x => x.type !== 'Donated').length;
+      if (notDonated && coolerCount() + notDonated > S().coolerCap) return err('The cooler is full. Hold private and cold-storage deer until there\u2019s room; donated deer are never turned away.');
+      if (txtOk() === false) return err('He said yes to texts: enter his mobile number, or untick the box.');
       btn.disabled = true;   // one tap: the bands are numbered and queued below, and a second tap would number them again
+      /* v164: the cooler gate for cold storage, as the full form asks it. Too full refuses; nearly
+         full needs a manager. No signal: the server decides when it lands. */
+      let mgrOk = false;
+      if (qd.deer.some(x => x.type === 'Cold storage')) {
+        try {
+          const g = await call({ action: 'coldgate', type: 'Cold storage' });
+          if (g && g.gated) { if (!isMgr()) { btn.disabled = false; return err((g.reason || 'The cooler is nearly full.') + ' Ask a manager to check the cold-storage deer in.'); } mgrOk = true; }
+        } catch (x) {
+          if (x.fatal) { btn.disabled = false; return err('The cooler is too full for cold-storage-only deer. Donated and privately processed deer still come in; offer donation, or log it as turned away.'); }
+        }
+      }
       const bands = nextBands(qd.deer.length), rows = [];
       qd.deer.forEach((x, i) => {
         const b = bands[i], cf = String(x.cf || '').trim();
         const f = { band: b, quick: true, hunterName: name, hunterPhone: phone, confirmation: cf, type: x.type, deer: x.kind,
-          skull: x.kind === 'Antlered buck' ? x.skull === 'Yes' : undefined, privateOverride: (x.type === 'Private' && paused) || undefined, notes: '' };
+          skull: asksSkull(x) ? x.skull === 'Yes' : undefined, managerOk: (x.type === 'Cold storage' && mgrOk) || undefined,
+          textConsent: qd.txt || undefined, textConsentV: qd.txt ? 2 : undefined, notes: '' };
         const inRow = { Band: b, Intake: stamp(), Type: x.type, Deer: x.kind, 'MassWildlife confirmation': cf.toUpperCase(), 'Hunter name': name,
           'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '' };
         queue('intake', f, 'Quick check-in ' + b, { print: inRow });
