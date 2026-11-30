@@ -40,6 +40,22 @@
   const CONF_TELL = "We can't skin or process your deer until we have its MassWildlife confirmation number. Text it to this number when you have it.";
   const owesConf = d => !!d && (d.Type === 'Donated' || d.Type === 'Private') && d.Status !== 'Voided' &&
     !(/^y/i.test(String(d['Tribal deer'] || '')) || String(d['Tribal tag'] || '').trim()) && !String(d['MassWildlife confirmation'] || '').trim();
+  /* v163 (backend 142; Joe, 30 November): a deer taken on the quick check-in owes the rest of its
+     check-in until the full form is sent for it. A reminder only: nothing waits on it. */
+  const quickOwed = d => !!d && !!String(d['Quick check-in'] || '').trim() && !String(d['Check-in finished'] || '').trim() &&
+    d.Status !== 'Voided' && d.Status !== 'Discarded';
+  const quickMissing = d => {
+    const t = x => String((d && d[x]) || '').trim(), out = [];
+    if (!t('Customer ID') && !isTribalDeer(d)) out.push('customer ID');
+    if (!t('Town of harvest')) out.push('town of harvest');
+    if (!t('Shot at')) out.push('date of the shot');
+    if (!t('Taken with')) out.push('how it was taken');
+    out.push('field dressed');
+    if (/antlered/i.test(t('Deer')) && !t('Antler points')) out.push('points');
+    if (d && d.Type === 'Donated' && !t('Hunter mailing address')) out.push('mailing address');
+    if (!t('Tag photo') && !t('Tag photo note')) out.push('tag photo');
+    return out;
+  };
   const isTribalDeer = d => /^y/i.test(String((d && d['Tribal deer']) || '')) || !!String((d && d['Tribal tag']) || '').trim();
   /* Martin, 10 November: on a tribal row his Last Name field holds the town of harvest. The six
      Island towns, because that is what every deer through this door has been taken in; the backend
@@ -1043,7 +1059,7 @@
       /* The fetched screens redraw themselves by being opened again, which is what happens when
          the real answer arrives behind the cached one. Never while something is half typed. */
       // v130: a check-in opened from a drop-off card stays that drop-off's check-in when redrawn.
-      else if (current === 'intake' && intakeDrop && !document.querySelector('input:focus, select:focus, textarea:focus')) showIntake(intakeDrop);
+      else if (current === 'intake' && (intakeDrop || intakeFin) && !document.querySelector('input:focus, select:focus, textarea:focus')) showIntake(intakeDrop, intakeFin);
       /* v155: not the board with a form open on one of its cards. "current === 'board' && !busy"
          above was meant to hold it, but a held board fell through to here and was rebuilt anyway
          whenever no field had the focus, throwing a half-filled form away. A redraw somebody
@@ -1367,13 +1383,14 @@
       if (['preop', 'opssop', 'corrective', 'log', 'reject'].indexOf(x.action) >= 0) return;
       if (!b) return;
       const d = by(b);
-      if (x.action === 'intake' && !d) list.push({ Band: b, Intake: x.at, 'Hunter number': f.hunterNumber, 'Hunter name': f.hunterName || ((f.firstName || '') + ' ' + (f.lastName || '')).trim(), 'MassWildlife confirmation': f.confirmation, Deer: f.deer, Type: f.type, 'Intake weight (lb)': f.intakeWeight, 'Weighed as': f.weighedAs, 'Pork fat added': f.porkFat ? 'Yes' : (f.type === 'Donated' ? 'Yes' : 'No'),
+      if (x.action === 'intake' && !d) list.push({ Band: b, Intake: x.at, 'Quick check-in': f.quick ? x.at : '', 'Hunter number': f.hunterNumber, 'Hunter name': f.hunterName || ((f.firstName || '') + ' ' + (f.lastName || '')).trim(), 'MassWildlife confirmation': f.confirmation, Deer: f.deer, Type: f.type, 'Intake weight (lb)': f.intakeWeight, 'Weighed as': f.weighedAs, 'Pork fat added': f.porkFat ? 'Yes' : (f.type === 'Donated' ? 'Yes' : 'No'),
         // Carried so a check-in made with no signal still shouts about the rack on the card the
         // skinner is about to read — that is the whole point of asking at the door.
         'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '',
         Status: 'Hanging', pending: true });
       if (!d) return;
       d.pending = true;
+      if (x.action === 'intake' && f.completes) d['Check-in finished'] = x.at;   // v163
       if (x.action === 'move') { d.Location = f.to; }
       const lugOf = n => num(n) >= 1 ? ('0' + Math.round(num(n))).slice(-2) : '';
       // v129: skinning started, with its lug. Not "skinned" until the finish below.
@@ -1806,7 +1823,7 @@
           : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt')) + colorsTile) +
       /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
       big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
-      confTile() +
+      confTile() + quickTile() +
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
          morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
@@ -2317,6 +2334,7 @@
       (owe && !owe.settled ? '<span class="tag red">UNPAID</span>' : '') +
       (owesConf(d) ? '<span class="tag red" data-owes>OWES CONFIRMATION #</span>' + (d['Confirmation overdue'] ? '<span class="tag red" data-overdue>OVERDUE</span>' : '') : '') +
       (d['Skull kept'] === 'Yes' ? '<span class="tag skull">SKULL</span>' : '') +
+      (quickOwed(d) ? '<span class="tag amb" data-quickowes>DETAILS OWED</span>' : '') +   // v163
       (d.pending ? '<span class="pill wait">not sent yet</span>' : '');
     const open = boardDeer.has(d.Band);
     return '<div class="drow' + (open ? ' open' : '') + '"><button type="button" class="drowbtn" data-row="' + esc(d.Band) + '">' +
@@ -2592,6 +2610,7 @@
       (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)</div>'
         : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Label the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …</div>' : '') +
       (d.Status === 'Released' ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
+      quickNote(d, live) +   /* v163 */
       tagPhotoRow(d) +
       '<div class="actions">' + payBtn + act + moveBtn + (live && !isViewer() ? '<button class="btn ghost" data-a="print">Print band</button>' : '') +
       (live && !isViewer() && antlerBandFor(d) ? '<button class="btn ghost" data-a="antlerprint">Print antler band</button>' : '') + msgBtn + noteBtn + cwBtn + editBtn + chargeBtn + undoBtn + discardBtn + voidBtn + '</div><div class="form"></div></div>';
@@ -2699,7 +2718,17 @@
       '<button class="btn" id="dcback" style="width:100%">Back to the board</button>', false, b);
     document.getElementById('dcback').onclick = () => (after ? after() : showBoard());
   }
+  /* v163: what a quick check-in still owes, on the deer's card, with the way to finish it. */
+  function quickNote(d, live) {
+    if (!quickOwed(d)) return '';
+    const miss = quickMissing(d);
+    return '<div class="note warn" data-quicknote style="font-size:16px"><b>Quick check-in: details owed.</b> ' +
+      (miss.length ? 'Still to take: ' + esc(miss.join(', ')) + '. ' : '') +
+      '<span class="status">Nothing waits on it; finish it while the hunter is here if you can.</span>' +
+      (live && atDoor() ? '<div style="margin-top:8px"><button class="btn" data-a="finishin">Finish check-in</button></div>' : '') + '</div>';
+  }
   function act(kind, d, box, after) {
+    if (kind === 'finishin') { showIntake(null, d); return; }   // v163
     // v154: the buttons are disabled; this is for any other way into the three forms.
     if ((kind === 'skin' || kind === 'skindone' || kind === 'start') && owesConf(d)) { toast(CONF_BLOCK); return; }
     // v158 (backend 139): an equipment issue logged with "Stop processing until fixed". The backend refuses it too.
@@ -3562,9 +3591,10 @@
   /* v130 (Joe, 21 November): "Hunter is here: check in" on a drop-off card opens this form with
      the hunter's name and number already in it, and the check-in then says which drop-off it was,
      so that card closes whoever raised or claimed it (backend 116). */
-  let intakeDrop = null;
-  function showIntake(fromDrop) {
+  let intakeDrop = null, intakeFin = null;
+  function showIntake(fromDrop, fin) {
     intakeDrop = fromDrop || null;
+    intakeFin = fin || null;   // v163: finishing a quick check-in
     const s = S(), now = new Date();
     const todayBand = bandColour(new Date());
     /* Stop here rather than at the end. The backend refuses a check-in from a processor (v76), and
@@ -3580,8 +3610,11 @@
       $app.querySelectorAll('[data-go2]').forEach(b => { b.onclick = () => GO[b.dataset.go2](); });
       return;
     }
-    frame('intake', 'Check in a deer',
-      (todayBand ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
+    frame('intake', intakeFin ? 'Finish check-in' : 'Check in a deer',
+      (intakeFin ? '<div class="note warn" id="finnote" style="font-size:17px">Finishing the quick check-in of band <b>' + esc(band(intakeFin.Band)) + '</b>' +
+        (intakeFin['Hunter name'] ? ' (' + esc(intakeFin['Hunter name']) + ')' : '') + '. What is known is filled in. Nothing prints: the band is already on the deer.</div>'
+        : '<div style="margin:0 0 10px"><button class="plain" id="toquick" style="padding:0">Several deer from one hunter? Quick check-in</button></div>') +
+      (todayBand && !intakeFin ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
       (intakeDrop ? '<div class="note ok" id="fromdrop">Checking in the deer <b>' + esc(intakeDrop.hunter || intakeDrop.phone || 'a hunter') +
         '</b> said was coming. Saving this closes that drop-off.</div>' : '') +
       // Hunters who filled in the drop-off form on the Deer Dashboard (v106). Filled in after load.
@@ -3759,6 +3792,7 @@
       return /^\d{4}-\d{2}-\d{2}/.test(arr) ? arr.slice(0, 10) : isoDate(new Date());
     };
     const genId = () => {
+      if (intakeFin) return band(intakeFin.Band);   // v163: its band is already on the deer
       const [y, m, d] = checkInDay().split('-'), pre = m + d + y;
       const used = deerList().map(x => band(x.Band)).concat(st.outbox.map(x => band((x.fields || {}).band)))
         .filter(x => x.length === 10 && x.indexOf(pre) === 0).map(x => parseInt(x.slice(8), 10) || 0);
@@ -3790,7 +3824,7 @@
       const pb = document.getElementById('pybox');
       if (pb) { pb.hidden = !pyAsked(); if (pb.hidden) document.getElementById('py').value = ''; }
       const sv = document.getElementById('save');
-      if (sv) sv.textContent = show ? 'Check in and print 2 bands' : 'Check in and print band';
+      if (sv) sv.textContent = intakeFin ? 'Finish check-in' : show ? 'Check in and print 2 bands' : 'Check in and print band';
       syncTxt();
     };
     document.querySelectorAll('input[name=skull]').forEach(r => r.addEventListener('change', syncTxt));
@@ -4216,11 +4250,11 @@
       if (!iap) return err('Say whether it\'s an Island Access Program (IAP) deer.');
       if (!v('sd')) return err('Enter the date of the shot.');
       const b = genId();
-      if (deerList().some(d => band(d.Band) === b && d.Status !== 'Released')) return err('Band ' + b + ' is already in the cooler.');
+      if (!intakeFin && deerList().some(d => band(d.Band) === b && d.Status !== 'Released')) return err('Band ' + b + ' is already in the cooler.');
       if (!type) return err('Choose donated, private or cold storage only.');
       const privPaused = type === 'Private' && S().privateOpen === false;
-      if (privPaused && !isMgr()) return err('Private processing is paused' + (S().privateNote ? ' (' + S().privateNote + ')' : '') + '. Offer donation or cold storage, or ask a manager to check it in.');
-      if (privPaused && !(document.getElementById('privover') || {}).checked) return err('Private processing is paused. Tick the manager override to take this one anyway.');
+      if (privPaused && !isMgr() && !intakeFin) return err('Private processing is paused' + (S().privateNote ? ' (' + S().privateNote + ')' : '') + '. Offer donation or cold storage, or ask a manager to check it in.');
+      if (privPaused && !intakeFin && !(document.getElementById('privover') || {}).checked) return err('Private processing is paused. Tick the manager override to take this one anyway.');
       if (!v('deer')) return err('Choose doe, button buck, sub-legal adult male or antlered buck.');
       const pts = parseInt(v('pts'), 10);
       if (v('deer') === 'Antlered buck' && !(pts >= 1 && pts <= 40)) return err('Count the points 1 inch and longer and enter the number.');
@@ -4264,7 +4298,7 @@
       const cfdup = document.getElementById('cfdup'), cfbox = document.getElementById('cfdupbox');
       // Only when there is a number to compare: a blank one (a tribal deer) would "match" every
       // other deer on the board that has no confirmation number.
-      const clash = cfv ? deerList().find(d => String(d['MassWildlife confirmation'] || '').trim().toUpperCase() === cfv) : null;
+      const clash = cfv ? deerList().find(d => band(d.Band) !== b && String(d['MassWildlife confirmation'] || '').trim().toUpperCase() === cfv) : null;
       if (clash && !(cfdup && cfdup.checked)) {
         if (cfbox) cfbox.hidden = false;
         return err('Confirmation ' + v('cf') + ' is already on band ' + band(clash.Band) + ' (' +
@@ -4272,7 +4306,7 @@
           'if this hunter brought in more than one, each has its own number.');
       }
       if (type === 'Donated' && !document.getElementById('fd').checked) return err('Donated deer must be field dressed within 4 hours of the shot.');
-      if (type !== 'Donated' && coolerCount() >= S().coolerCap) return err('The cooler is full. Hold private and cold-storage deer until there\'s room.');
+      if (!intakeFin && type !== 'Donated' && coolerCount() >= S().coolerCap) return err('The cooler is full. Hold private and cold-storage deer until there\'s room.');
       /* The tag step. Required, with an escape: no photo means a reason, so a dead camera never
          stops the door (Joe, 14 November). A lost tag needs no camera for its record, only for the
          phone photo. */
@@ -4291,7 +4325,7 @@
         ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.'
         : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box and say why.');
       const noCall = document.getElementById('nocallout');
-      const f = { band: b, iap: iap === 'Yes', type, deer: v('deer'), points: v('deer') === 'Antlered buck' ? pts : '', firstName: v('fn'), lastName: v('ln'), customerId: lic, hunterPhone: v('ph'), confirmation: tribal ? '' : v('cf'), takenWith: v('tw'), ammunition: v('am'),
+      const f = { band: b, completes: intakeFin ? b : undefined, iap: iap === 'Yes', type, deer: v('deer'), points: v('deer') === 'Antlered buck' ? pts : '', firstName: v('fn'), lastName: v('ln'), customerId: lic, hunterPhone: v('ph'), confirmation: tribal ? '' : v('cf'), takenWith: v('tw'), ammunition: v('am'),
         skull: skullAsked() ? skullPick === 'Yes' : undefined,
         permitYear: pyAsked() ? v('py') : undefined,                                  // v146: '' is "no answer", which is 2027
         textConsent: txtYes || undefined,
@@ -4328,7 +4362,7 @@
       const inRow = { Band: b, Intake: stamp(), Type: type, Deer: f.deer, 'MassWildlife confirmation': f.confirmation,
         'Antler points': f.points, 'Hunter name': (f.firstName + ' ' + f.lastName).trim(),
         'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '' };
-      queue('intake', f, 'Check-in ' + b, { print: inRow });   // v116: kept so the band can be printed again if the server renumbers it
+      queue('intake', f, (intakeFin ? 'Finish check-in ' : 'Check-in ') + b, intakeFin ? {} : { print: inRow });   // v116: kept so the band can be printed again if the server renumbers it
       if (tagLost) enqueuePhoto(b, 'tag', lostTagImage(lostFields(b)));
       else if (tagShot) enqueuePhoto(b, 'tag', tagShot);
       if (tagLost && scrShot) enqueuePhoto(b, 'screen', scrShot);
@@ -4354,6 +4388,7 @@
       if (type === 'Private' && pmeth && pmeth.value) {
         queue('paydeer', { band: b, method: pmeth.value.replace(/^.*—\s*/, '') }, 'Processing payment ' + b);
       }
+      if (intakeFin) { intakeFin = null; showDeer(b); toast('Band ' + b + ': check-in finished.', true); return; }   // v163
       printBand(inRow, true);
       showBoard();
       toast('Band ' + b + ' checked in.' + (noCf && type !== 'Cold storage' ? ' It owes its confirmation number: tell him to text it to the Home Ground line.' : ''), true);
@@ -4365,6 +4400,23 @@
       const nm = String(intakeDrop.hunter || '').trim(), cut = nm.lastIndexOf(' ');
       put('fn', cut > 0 ? nm.slice(0, cut) : nm); put('ln', cut > 0 ? nm.slice(cut + 1) : '');
       put('ph', intakeDrop.phone || '');
+    }
+    /* v163: the way to the quick check-in, and the form filled in for a quick deer being finished. */
+    const tq = document.getElementById('toquick'); if (tq) tq.onclick = () => showQuick();
+    if (intakeFin) {
+      const d = intakeFin, sp = splitName(d['Hunter name'] || '');
+      setCheck('input[name=type][value="' + d.Type + '"]', true);
+      if (d['IAP deer'] === 'Yes' || d['IAP deer'] === 'No') setCheck('input[name=iap][value="' + d['IAP deer'] + '"]', true);
+      setVal('deer', d.Deer); setVal('pts', d['Antler points']);
+      if (d['Skull kept'] === 'Yes' || d['Skull kept'] === 'No') setCheck('input[name=skull][value="' + d['Skull kept'] + '"]', true);
+      setVal('fn', d['Hunter first name'] || sp.first); setVal('ln', d['Hunter last name'] || sp.last);
+      setVal('ph', d['Hunter phone']); setVal('hem', d['Hunter email']); setVal('cf', d['MassWildlife confirmation']);
+      setVal('lic', String(d['Customer ID'] || '').replace(/\D/g, '')); setVal('htown', d['Town of harvest']); setVal('tw', d['Taken with']);
+      const sdEl = document.getElementById('sd'); if (sdEl) sdEl.value = /^\d{4}-\d\d-\d\d$/.test(String(d['Shot at'] || '')) ? d['Shot at'] : '';
+      const ea = document.getElementById('earlier'); if (ea && ea.closest('label')) ea.closest('label').hidden = true;
+      const aw = document.getElementById('away'); if (aw) aw.hidden = true;
+      const gi = document.getElementById('genid'); if (gi) gi.textContent = band(d.Band);
+      const sv = document.getElementById('save'); if (sv) sv.textContent = 'Finish check-in';
     }
     document.getElementById('away').onclick = () => {
       const box = document.getElementById('awaybox');
@@ -6115,7 +6167,8 @@
       group('2 · At the door') +
       '<div class="card"><b>A deer is here</b>' +
       '<div class="status">Donated and privately processed deer are never turned away. Only cold-storage-only deer wait for space.</div>' +
-      '<div class="deskrow"><button class="btn" data-go2="intake">Check a deer in</button></div></div>' +
+      '<div class="deskrow"><button class="btn" data-go2="intake">Check a deer in</button>' +
+      '<button class="btn alt" data-go2="quick">Quick check-in: several deer</button></div></div>' +   // v163
 
       /* Money still out on deer that are here. It sits above the collection list because this is
          the one the counter can do something about while the hunter is still in front of them. */
@@ -6748,6 +6801,139 @@
   /* ---------- v154 (backend 137): deer owing a confirmation number, and numbers texted in ---------- */
   /* The count where staff will see it: a Home tile whenever a deer owes a number, or a number a
      hunter texted is waiting for a manager. Red when one is overdue or waiting. */
+  /* v163: quick check-ins still owing their details. Managers and intake, the people who finish them. */
+  function quickTile() {
+    if (isViewer() || !atDoor()) return '';
+    const k = deerList().filter(quickOwed).length;
+    if (!k) return '';
+    return big('quickowed', 'Check-in details owed (' + k + ')', 'Quick check-ins · finish each one from here or from its card', 'alt');
+  }
+  function showQuickOwed() {
+    const list = deerList().filter(quickOwed).sort((a, b) => String(a.Band).localeCompare(String(b.Band)));
+    frame('quickowed', 'Check-in details owed',
+      '<p class="status">Deer taken on the quick check-in. Nothing waits on these: they can be skinned and processed. Finish each one when the hunter is here or calls back.</p>' +
+      (list.length ? list.map(d => '<div class="card" data-qo="' + esc(band(d.Band)) + '">' +
+        '<b>Band ' + esc(band(d.Band)) + '</b> <span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span>' +
+        '<div>' + esc(d['Hunter name'] || 'No name on the deer') + (d['Hunter phone'] ? ' <span class="status">' + esc(d['Hunter phone']) + '</span>' : '') + '</div>' +
+        '<div class="status">' + esc(d.Deer || 'Deer') + ' · ' + esc(d['MassWildlife confirmation'] || 'no confirmation #') + ' · checked in ' + esc(when(d.Intake)) + '</div>' +
+        '<div class="status">Still to take: ' + esc(quickMissing(d).join(', ')) + '</div>' +
+        '<div class="actions"><button class="btn" data-qfin="' + esc(band(d.Band)) + '">Finish check-in</button> ' +
+        '<button class="btn ghost" data-qopen="' + esc(band(d.Band)) + '">Open the deer</button></div></div>').join('')
+        : '<div class="card"><span class="status">Nothing owed. Every quick check-in has been finished.</span></div>'));
+    $app.querySelectorAll('[data-qfin]').forEach(b => b.onclick = () => {
+      const d = deerList().find(x => band(x.Band) === b.dataset.qfin); if (d) showIntake(null, d); });
+    $app.querySelectorAll('[data-qopen]').forEach(b => b.onclick = () => showDeer(b.dataset.qopen));
+  }
+
+  /* ---------- v163 (backend 142): quick check-in, one hunter and several deer ----------
+     Joe, 30 November: "shotgunners bringing in multiple deer". The name and phone once, then per
+     deer the confirmation number, donated or private, and doe or buck. The rest is owed (above).
+     Kept in `qd`, not read back from the screen, so a redraw cannot lose a half-typed batch. */
+  let qd = null;
+  const qdNew = () => ({ name: '', phone: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
+  const QKINDS = ['Doe', 'Button buck', 'Sub-legal adult male', 'Antlered buck'];
+  function nextBands(k) {
+    const t = new Date(), pre = ('0' + (t.getMonth() + 1)).slice(-2) + ('0' + t.getDate()).slice(-2) + t.getFullYear();
+    const used = deerList().map(x => band(x.Band)).concat(st.outbox.map(x => band((x.fields || {}).band)))
+      .filter(x => x.length === 10 && x.indexOf(pre) === 0).map(x => parseInt(x.slice(8), 10) || 0);
+    const from = Math.max(0, ...used) + 1, out = [];
+    for (let i = 0; i < k; i++) out.push(pre + ('0' + (from + i)).slice(-2));
+    return out;
+  }
+  async function printBandsHere(list) {
+    try { await loadQR(); } catch (e) { toast(e.message); return; }
+    bandCss();
+    const pages = [];
+    list.forEach(d => { pages.push(intakeBandHtml(d)); if (antlerBandFor(d)) pages.push(antlerBandHtml(d)); });
+    printPages(pages);
+  }
+  function showQuick() {
+    if (!qd) qd = qdNew();
+    if (!atDoor()) { showIntake(); return; }   // the same "managers and intake" screen the full form shows
+    if (!document.getElementById('qcss')) { const c = document.createElement('style'); c.id = 'qcss';
+      c.textContent = '.qseg{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}.qseg label{flex:1 1 auto;position:relative;border:1.5px solid var(--green);border-radius:10px;padding:10px 12px;text-align:center;font-weight:700;cursor:pointer;color:var(--green);background:#fff}' +
+        '.qseg input{position:absolute;opacity:0;pointer-events:none}.qseg label.on{background:var(--green);color:#fff}.qdeer h3{margin:0 0 4px;font-size:18px}.qdeer .qx{float:right}';
+      document.head.appendChild(c); }
+    const s = S(), todayBand = bandColour(new Date()), bands = nextBands(qd.deer.length);
+    const seg = (i, key, opts, labels) => '<div class="qseg" role="radiogroup">' + opts.map((o, j) =>
+      '<label class="' + (qd.deer[i][key] === o ? 'on' : '') + '"><input type="radio" name="q' + key + i + '" value="' + esc(o) + '" data-qf="' + key + '"' + (qd.deer[i][key] === o ? ' checked' : '') + '>' + esc(labels ? labels[j] : o) + '</label>').join('') + '</div>';
+    const antlers = qd.deer.filter(x => x.kind === 'Antlered buck' && x.skull).length;
+    frame('quick', 'Quick check-in',
+      (todayBand ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
+      '<p class="status">For a hunter bringing in several deer. Take the name, phone and each deer’s confirmation number now; the rest of each check-in is owed and can be finished later from the deer’s card. Nothing waits on it.</p>' +
+      '<div class="card"><div class="grid2">' +
+        '<div><label for="qname">Hunter name</label><input id="qname" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.name) + '"></div>' +
+        '<div><label for="qphone">Hunter phone</label><input id="qphone" type="tel" value="' + esc(qd.phone) + '"></div></div></div>' +
+      qd.deer.map((x, i) => '<div class="card qdeer" data-qi="' + i + '">' +
+        (qd.deer.length > 1 ? '<button class="plain qx" data-qdel="' + i + '" aria-label="Remove deer ' + (i + 1) + '">Remove</button>' : '') +
+        '<h3>Deer ' + (i + 1) + ' <span class="status" style="font-size:15px">· band <b class="qband">' + esc(bands[i]) + '</b></span></h3>' +
+        '<label for="qcf' + i + '">Confirmation number <span class="hint">or the number on the state’s metal tag</span></label>' +
+        '<input id="qcf' + i + '" data-qf="cf" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(x.cf) + '">' +
+        seg(i, 'type', ['Donated', 'Private'], ['Donated', s.privateOpen === false ? 'Private (paused)' : 'Private']) +
+        seg(i, 'kind', QKINDS, ['Doe', 'Button buck', 'Sub-legal male', 'Antlered buck']) +
+        (x.kind === 'Antlered buck' ? '<div class="qskull"><label>Does he want the skull and antlers back?</label>' +
+          seg(i, 'skull', ['Yes', 'No'], ['Yes, keep the head', 'No, discard it']) + '</div>' : '') +
+        '</div>').join('') +
+      '<button class="btn ghost" id="qadd" style="width:100%">Add another deer</button>' +
+      '<div class="err" id="qerr"></div>' +
+      '<button class="submit" id="qsave">Check in ' + qd.deer.length + ' deer and print ' + (qd.deer.length + antlers) + ' band' + (qd.deer.length + antlers === 1 ? '' : 's') + '</button>' +
+      '<button class="btn ghost" id="qfull" style="width:100%">Use the full check-in instead</button>');
+    const box = $app;
+    box.querySelector('#qname').oninput = e => { qd.name = e.target.value; };
+    box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; };
+    box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => el.oninput = () => { qd.deer[+el.closest('.qdeer').dataset.qi].cf = el.value; });
+    box.querySelectorAll('.qdeer input[type=radio]').forEach(el => el.onchange = () => {
+      const x = qd.deer[+el.closest('.qdeer').dataset.qi];
+      x[el.dataset.qf] = el.value;
+      if (el.dataset.qf === 'kind' && el.value !== 'Antlered buck') x.skull = '';
+      showQuick();
+    });
+    box.querySelectorAll('[data-qdel]').forEach(b => b.onclick = () => { qd.deer.splice(+b.dataset.qdel, 1); showQuick(); });
+    box.querySelector('#qadd').onclick = () => {
+      qd.deer.push({ cf: '', type: '', kind: '', skull: '' }); showQuick();
+      const last = document.getElementById('qcf' + (qd.deer.length - 1)); if (last) last.focus();
+    };
+    box.querySelector('#qfull').onclick = () => showIntake();
+    const err = m => { document.getElementById('qerr').textContent = m; return false; };
+    box.querySelector('#qsave').onclick = e => {
+      const btn = e.currentTarget;
+      const name = String(qd.name || '').trim(), phone = String(qd.phone || '').trim();
+      if (!name) return err('Enter the hunter’s name.');
+      if (String(phone).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) return err('Enter the hunter’s phone number, 10 digits.');
+      const seen = {};
+      for (let i = 0; i < qd.deer.length; i++) {
+        const x = qd.deer[i], w = 'Deer ' + (i + 1) + ': ', cf = String(x.cf || '').trim().toUpperCase();
+        if (!cf) return err(w + 'enter the confirmation number, or the number on the state’s metal tag.');
+        if (seen[cf] != null) return err(w + 'that number is also on deer ' + (seen[cf] + 1) + '. Each deer has its own number.');
+        seen[cf] = i;
+        const clash = deerList().find(d => String(d['MassWildlife confirmation'] || '').trim().toUpperCase() === cf);
+        if (clash) return err(w + cf + ' is already on band ' + band(clash.Band) + ' (' + (clash['Hunter name'] || 'no name recorded') + '). A number belongs to one deer. If this one really is a second use, check it in with the full form.');
+        if (!x.type) return err(w + 'donated or private?');
+        if (!x.kind) return err(w + 'doe or buck?');
+        if (x.kind === 'Antlered buck' && !x.skull) return err(w + 'ask him whether he wants the skull and antlers back. Once the head goes out with the waste it is gone.');
+      }
+      const paused = S().privateOpen === false, anyPriv = qd.deer.some(x => x.type === 'Private');
+      if (anyPriv && paused && !isMgr()) return err('Private processing is paused' + (S().privateNote ? ' (' + S().privateNote + ')' : '') + '. Offer donation, or ask a manager to check it in.');
+      if (anyPriv && coolerCount() + qd.deer.length > S().coolerCap) return err('The cooler is full. Hold private deer until there’s room; donated deer are never turned away.');
+      btn.disabled = true;   // one tap: the bands are numbered and queued below, and a second tap would number them again
+      const bands = nextBands(qd.deer.length), rows = [];
+      qd.deer.forEach((x, i) => {
+        const b = bands[i], cf = String(x.cf || '').trim();
+        const f = { band: b, quick: true, hunterName: name, hunterPhone: phone, confirmation: cf, type: x.type, deer: x.kind,
+          skull: x.kind === 'Antlered buck' ? x.skull === 'Yes' : undefined, privateOverride: (x.type === 'Private' && paused) || undefined, notes: '' };
+        const inRow = { Band: b, Intake: stamp(), Type: x.type, Deer: x.kind, 'MassWildlife confirmation': cf.toUpperCase(), 'Hunter name': name,
+          'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '' };
+        queue('intake', f, 'Quick check-in ' + b, { print: inRow });
+        rows.push(inRow);
+      });
+      if (stationOn() || !queueOn()) printBandsHere(rows); else rows.forEach(r => printBand(r, true));
+      st.hunters.at = 0;
+      qd = null;
+      showBoard();
+      toast(rows.length + (rows.length === 1 ? ' deer' : ' deer') + ' checked in for ' + name + ': band' + (rows.length === 1 ? ' ' + rows[0].Band : 's ' + rows[0].Band + ' to ' + rows[rows.length - 1].Band) +
+        '. Their details are owed: finish each from its card.', true);
+    };
+  }
   function confTile() {
     const c = (st.home || {}).conf;
     if (!c || isViewer() || !(c.owed || c.approve)) return '';
@@ -6848,7 +7034,7 @@
     try { draw(await call({ action: 'confowed' }), said); }
     catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
   }
-  const GO = { groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+  const GO = { quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
