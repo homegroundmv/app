@@ -4370,7 +4370,9 @@
       '#label .bx{font-size:10pt;font-weight:700;line-height:1.25;white-space:nowrap}#label .bq{width:.95in;height:.95in;flex:0 0 auto}' +
       /* v153: the logo, 1-bit, 199 x 193 dots at the printer's 203 to the inch (the QR code's height), drawn dot for dot rather than smoothed into grays. */
       '#label .bl{display:block;flex:0 0 auto;width:.9803in;height:.9507in;image-rendering:pixelated}' +
-      '#label .bwa .bi{font-size:22pt}#label .bq.bqa{width:.75in;height:.75in}#label .bq svg{width:100%;height:100%}}';
+      '#label .bwa .bi{font-size:22pt}#label .bq.bqa{width:.75in;height:.75in}#label .bq svg{width:100%;height:100%}' +
+      // v161: the new QR sets its own size in whole printer dots; the box is only where it sits.
+      '#label .bq.bq2{width:auto;height:auto;display:flex;align-items:center}#label .bq.bq2 svg{width:auto;height:auto}}';
   }
   /* v145 (Joe, 24 November): DONATED and SAVE FOR HUNTER printed gray, because a black background
      is something Chrome leaves out unless "Background graphics" is ticked. So a block is drawn:
@@ -4670,9 +4672,20 @@
     const f = String((d && d['Hunter first name']) || sp.first || '').trim(), l = String((d && d['Hunter last name']) || sp.last || '').trim();
     return (f && l ? f.charAt(0) + '. ' + l : f || l).toUpperCase();
   }
+  /* v161: a band's QR code with each square a whole number of the printer's dots (203 to the
+     inch) and a white border round it. Until v160 it was stretched to fill its box with no
+     border: squares 5.85 dots wide printed uneven, and with a leg or a hand right up against the
+     code the weaker readers lost it. What it says is unchanged. */
+  function bandQrSvg(text, dots, quiet) {
+    const qr = window.qrcode(0, 'M'); qr.addData(text); qr.make();
+    const n = qr.getModuleCount(), all = n + quiet * 2, inch = (all * dots / 203).toFixed(4);
+    let p = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) p += 'M' + (c + quiet) + ' ' + (r + quiet) + 'h1v1h-1z';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + all + ' ' + all + '" shape-rendering="crispEdges" data-qr-dots="' + dots + '" data-qr-n="' + n +
+      '" style="width:' + inch + 'in;height:' + inch + 'in;display:block"><rect width="' + all + '" height="' + all + '" fill="#fff"/><path d="' + p + '" fill="#000"/></svg>';
+  }
   function intakeBandHtml(d) {
     const w = parse(d.Intake), bc = colourOf(d), who = bandName(d);
-    const qr = window.qrcode(0, 'M'); qr.addData(deerLink(d.Band)); qr.make();
     return '<div class="bw">' +
       /* v153: the type word reads across the band, at the end away from the QR code; then the logo. */
       (d.Type === 'Donated' ? bandBlockV('DONATED', 36, 105, true, 24, 96) : bandBlockV('PRIVATE', 36, 105, false, 24, 90)) +
@@ -4682,7 +4695,7 @@
       '<div class="bx">IN ' + (w ? w.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase() + ' ' + (w.getMonth() + 1) + '/' + w.getDate() : '') +
       (bc ? ' · ' + esc(bc.toUpperCase()) : '') + '</div>' +
       '<div class="bx">' + esc((d.Deer || '').toUpperCase()) + (d['MassWildlife confirmation'] ? ' · ' + (/^mw/i.test(d['MassWildlife confirmation']) ? '' : 'MW ') + esc(d['MassWildlife confirmation']) : '') + '</div></div>' +
-      '<div class="bq">' + qr.createSvgTag({ cellSize: 2, margin: 0, scalable: true }) + '</div></div>';
+      '<div class="bq bq2">' + bandQrSvg(deerLink(d.Band), 5, 3) + '</div></div>';
   }
 
   /* The antler band (Joe, 14 November). Same roll, same printer, straight after the intake band,
@@ -4720,12 +4733,11 @@
        near one end (bandCss, .bwa), so the rest is blank to wrap round the antlers. The points,
        the intake date, the band color and "HUNTER GAVE UP THE HEAD" are gone. */
     const keep = d['Skull kept'] === 'Yes', who = keep ? bandName(d) : '';
-    const qr = window.qrcode(0, 'M'); qr.addData(deerLink(d.Band) + '&r=1'); qr.make();
     return '<div class="bw bwa"><div class="bc">' +
       bandBlock(keep ? 'SAVE FOR HUNTER' : 'OK TO DISCARD', 210, 42, keep, 21, keep ? 194 : 168) +
       '<div class="bi">' + esc(band(d.Band)) + '</div>' +
       (who ? '<div class="bx bn">' + esc(who) + '</div>' : '') + '</div>' +
-      '<div class="bq bqa">' + qr.createSvgTag({ cellSize: 2, margin: 0, scalable: true }) + '</div></div>';
+      '<div class="bq bqa bq2">' + bandQrSvg(deerLink(d.Band) + '&r=1', 4, 2) + '</div></div>';
   }
 
   /* ---------- scan a band: QR from the band opens that deer with its processing urgency ---------- */
@@ -4819,7 +4831,7 @@
   const seenHtml = skip => { const l = scanSeen.filter(x => x.band !== skip);
     return l.length ? '<div class="card" id="seen"><b>Scanned this session</b>' + l.map(x => '<button class="plain row-btn" data-seen="' + esc(x.band) + '" style="text-decoration:none;border-top:1px solid var(--line)"><b>' +
       esc(x.band) + '</b> ' + esc(x.who) + ' <span class="status">' + esc(x.type) + ' · ' + esc(sinceWords(x.at)) + '</span></button>').join('') + '</div>' : ''; };
-  const wireSeen = () => $app.querySelectorAll('[data-seen]').forEach(x => x.onclick = () => { stopScan(); showDeer(x.dataset.seen); });
+  const wireSeen = () => $app.querySelectorAll('[data-seen]').forEach(x => x.onclick = () => { pauseScan(); showDeer(x.dataset.seen); });
 
   function showDeer(b, fromScan) {
     b = band(b); shownBand = b;
@@ -4877,14 +4889,24 @@
       if (btn) btn.click();
     }
   }
-  let scanStream = null;
-  function stopScan() { if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } }
+  /* ---------- v161: the scanner ----------
+     One camera stream for the session (scanStream). Scanning a band, "Scan next" and the list of
+     deer scanned all use it without asking again; it is only closed when the person leaves the
+     scanner and the deer it opened, or the app goes to the background. Decoding runs only while
+     the scanner is showing. */
+  let scanStream = null, scanLoop = null, scanAudio = null, scanTorch = false, scanLast = '', scanGen = 0;
+  const streamLive = () => !!(scanStream && scanStream.getVideoTracks().some(t => t.readyState === 'live'));
+  function pauseScan() { if (scanLoop) { clearTimeout(scanLoop); scanLoop = null; } }
+  function stopScan() { pauseScan(); if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } scanTorch = false; }
+  window.__hgScanStream = () => ({ live: streamLive(), tracks: scanStream ? scanStream.getTracks().length : 0 });   // for the tests
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
+  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer') stopScan(); }, 1000);
   /* What a decoded code does. A band's link opens that deer here, in the app; nothing is ever
      handed to the browser. Anything else is said to be not a band, and the camera keeps looking. */
   function scanned(text) {
     const m = String(text || '').match(/[#&]d=([^&]+)/);
     if (!m) { const el = document.getElementById('sm'); if (el) el.innerHTML = '<div class="note warn">That QR code isn\'t a Home Ground band.</div>'; return false; }
-    stopScan();
+    pauseScan(); scanLast = String(text);
     let rb = m[1]; try { rb = decodeURIComponent(rb); } catch (e) { /* as it is */ }
     const isRack = /[#&]r=1/.test(String(text));
     rackView = isRack ? band(rb) : null;
@@ -4892,41 +4914,116 @@
     return true;
   }
   window.__hgScan = scanned;   // so a test can scan a band without a camera
+  /* It worked: a buzz where the phone can, a short beep, and the frame held still for a moment. */
+  function scanCheer(v) {
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+    try { if (scanAudio) { const o = scanAudio.createOscillator(), g = scanAudio.createGain(); o.frequency.value = 1320; g.gain.value = 0.08;
+      o.connect(g); g.connect(scanAudio.destination); o.start(); o.stop(scanAudio.currentTime + 0.09); } } catch (e) {}
+    try { const fz = document.getElementById('sfreeze'); if (fz && v && v.videoWidth) { fz.width = v.videoWidth; fz.height = v.videoHeight;
+      fz.getContext('2d').drawImage(v, 0, 0); fz.hidden = false; document.getElementById('sbox').classList.add('ok'); } } catch (e) {}
+  }
+  const SCAN_HELP = '<div class="card" id="scamhelp"><b>Let the app use the camera</b>' +
+    '<p class="status" style="margin-top:6px"><b>Safari:</b> tap <b>aA</b> at the left of the address bar, then <b>Website Settings</b>, then <b>Camera</b>, and choose <b>Allow</b>. ' +
+    'For every site at once: iPhone <b>Settings</b> &rsaquo; <b>Apps</b> &rsaquo; <b>Safari</b> &rsaquo; <b>Camera</b> &rsaquo; <b>Allow</b>.</p>' +
+    '<p class="status"><b>The app on your Home Screen:</b> it follows the Safari setting above. If it still asks, it asks once each time the app is opened, not for every band.</p>' +
+    '<p class="status"><b>Chrome:</b> iPhone <b>Settings</b> &rsaquo; <b>Apps</b> &rsaquo; <b>Chrome</b> &rsaquo; turn <b>Camera</b> on. Then in Chrome tap the icon at the left of the address bar, <b>Permissions</b>, and turn <b>Camera</b> on.</p>' +
+    '<p class="status">Then come back and tap Scan a band again. Or use <b>Take a photo</b> or type the band number, below.</p></div>';
+  async function cameraState() {
+    try { if (navigator.permissions && navigator.permissions.query) return (await navigator.permissions.query({ name: 'camera' })).state; } catch (e) {}
+    return '';
+  }
+  async function openCamera() {
+    if (streamLive()) return scanStream;
+    const want = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false };
+    try { scanStream = await navigator.mediaDevices.getUserMedia(want); }
+    catch (e) { if (/Overconstrained/i.test(e.name || '')) scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); else throw e; }
+    // Keep refocusing on whatever is in front of it, where the phone lets the page ask.
+    try { const t = scanStream.getVideoTracks()[0], c = t.getCapabilities ? t.getCapabilities() : {};
+      if (c.focusMode && c.focusMode.indexOf('continuous') >= 0) await t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    return scanStream;
+  }
   async function showScan() {
-    frame('scan', 'Scan a band', '<div class="card"><p class="status">Point the camera at the QR code on the band. It opens the deer here, with what it needs at the top. Check the name before you save anything: bands hang close together.</p>' +
-      '<video id="sv" playsinline muted style="width:100%;border-radius:12px;background:#000"></video><canvas id="sc" hidden></canvas><div id="sm"></div>' +
+    pauseScan();
+    const gen = ++scanGen;   // a later opening of the scanner wins; an earlier one still waiting stops
+    const gone = () => gen !== scanGen || current !== 'scan';
+    if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
+    try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
+    frame('scan', 'Scan a band', '<div class="card"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000">' +
+      '<video id="sv" playsinline muted autoplay style="width:100%;display:block"></video>' +
+      '<canvas id="sfreeze" hidden style="position:absolute;inset:0;width:100%;height:100%"></canvas>' +
+      '<div id="sbox" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div>' +
+      '<button type="button" id="storch" hidden class="btn ghost" style="position:absolute;right:8px;bottom:8px;padding:8px 12px;font-size:14px">Flashlight</button></div>' +
+      '<p class="status center" id="stip" style="margin:8px 0 0">Hold the band flat, about 4 to 6 inches away.</p><div id="sm"></div>' +
+      '<div id="snoread" hidden class="note warn">Not reading? <b>Take a photo</b> of the band instead.</div>' +
+      '<label class="btn alt" for="sphoto" id="sphotobtn" style="display:block;text-align:center;margin-top:8px">Take a photo</label>' +
+      '<input id="sphoto" type="file" accept="image/*" capture="environment" hidden>' +
       '<label for="sb">Or type the band number</label><input id="sb" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric"><button class="btn" id="sg" style="margin-top:8px">Open</button></div>' +
       seenHtml(''));
+    if (!document.getElementById('scan-css')) { const c = document.createElement('style'); c.id = 'scan-css'; c.textContent = '#sbox.ok{border-color:#2fbf4f;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}'; document.head.appendChild(c); }
     wireSeen();
     const msg = h => { const el = document.getElementById('sm'); if (el) el.innerHTML = h; };
-    document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (v) { stopScan(); showDeer(v, true); } };
-    /* The browser's own reader where it has one (Android, and recent Safari); the bundled jsQR
-       everywhere else. Either way the picture never leaves the phone. */
-    let det = null;
-    try { if ('BarcodeDetector' in window) det = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { det = null; }
-    try {
-      if (!det) await loadQR();
-      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-    } catch (e) { msg('<div class="note warn" id="scamno">' + esc(/Permission|NotAllowed/i.test(e.name + e.message) ? 'Allow the camera for this app in the phone settings, or type the band number below.' : 'The camera did not start on this device. Type the band number below.') + '</div>'); return; }
-    const v = document.getElementById('sv'), cv = document.getElementById('sc'), cx = cv.getContext('2d', { willReadFrequently: true });
+    // Each of these may run after a wait, when the person has already gone to another screen.
+    const offer = () => { const el = document.getElementById('snoread'); if (el) el.hidden = false; };
+    document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (v) { pauseScan(); showDeer(v, true); } };
+    // Take a photo: the phone's own camera, read at full size with the same passes.
+    document.getElementById('sphoto').onchange = async e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      msg('<p class="status">Reading the photo…</p>');
+      try {
+        const r = await window.HGScanDecode.still(f);
+        e.target.value = '';
+        if (r.text && scanned(r.text)) return;
+        if (!r.text) msg('<div class="note warn" id="sphotono">No band code found in that photo. Try again closer, with the band flat and in good light, or type the band number.</div>');
+      } catch (x) { msg('<div class="note warn">That photo could not be read: ' + esc(x.message) + '</div>'); }
+    };
+    if (!window.HGScanDecode) { msg('<div class="note warn">The band reader is not on this phone yet. Type the band number below.</div>'); return; }
+    window.HGScanDecode.ready().catch(() => {});
+    // Asking again when the answer is already no only shows a dead prompt: say how to change it.
+    const state = await cameraState();
+    if (gone()) return;
+    if (state === 'denied' && !streamLive()) { msg(SCAN_HELP); offer(); return; }
+    try { await openCamera(); }
+    catch (e) {
+      const no = /Permission|NotAllowed|Security/i.test((e.name || '') + (e.message || ''));
+      msg(no ? SCAN_HELP : '<div class="note warn" id="scamno">The camera did not start on this device. Take a photo or type the band number below.</div>');
+      offer(); return;
+    }
+    if (gone()) return;
+    const v = document.getElementById('sv');
     v.srcObject = scanStream; await v.play().catch(() => {});
+    if (gone()) return;
+    // The guide box is the square that is read: 70% of the picture's shorter side.
+    const sizeBox = () => { const b = document.getElementById('sbox'); if (!b || !v.videoWidth) return; const side = Math.min(v.videoWidth, v.videoHeight) * 0.7;
+      b.style.width = (side / v.videoWidth * 100) + '%'; b.style.height = (side / v.videoHeight * 100) + '%'; };
+    if (v.readyState >= 1) sizeBox(); v.onloadedmetadata = sizeBox;
+    // A flashlight button, only where the phone lets a page turn the torch on.
+    try { const t = scanStream.getVideoTracks()[0], c = t.getCapabilities ? t.getCapabilities() : {};
+      if (c.torch) { const tb = document.getElementById('storch'); tb.hidden = false; tb.textContent = scanTorch ? 'Flashlight off' : 'Flashlight';
+        tb.onclick = async () => { try { scanTorch = !scanTorch; await t.applyConstraints({ advanced: [{ torch: scanTorch }] }); tb.textContent = scanTorch ? 'Flashlight off' : 'Flashlight'; } catch (x) { scanTorch = false; tb.hidden = true; } }; } } catch (e) {}
+    const started = Date.now();
     let busy = false;
     const tick = async () => {
-      if (current !== 'scan' || !scanStream) return stopScan();
+      scanLoop = null;
+      if (gone() || !streamLive()) return;
+      const t0 = Date.now();
       if (!busy && v.readyState >= 2 && v.videoWidth) {
         busy = true;
         try {
-          let text = '';
-          if (det) { const got = await det.detect(v); text = got && got[0] ? got[0].rawValue : ''; }
-          else { cv.width = v.videoWidth; cv.height = v.videoHeight; cx.drawImage(v, 0, 0);
-            const r = window.jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' }); text = r ? String(r.data) : ''; }
-          if (text && scanned(text)) return;
-        } catch (e) { if (det) { det = null; try { await loadQR(); } catch (x) { /* the next frame says so */ } } }
+          const r = await window.HGScanDecode.frame(v, 0.7);
+          /* "Scan next" with the last band still in front of the camera would open it again at
+             once: for two seconds the band just opened is not taken again. */
+          if (r.text && current === 'scan' && !(r.text === scanLast && Date.now() - started < 2000)) {
+            if (/[#&]d=/.test(r.text)) { scanCheer(v); setTimeout(() => { if (current === 'scan') scanned(r.text); }, 350); return; }
+            scanned(r.text);
+          }
+        } catch (e) { /* the next frame tries again */ }
         busy = false;
       }
-      requestAnimationFrame(tick);
+      if (Date.now() - started > 4000) offer();
+      // About twelve frames a second, whatever a frame cost.
+      scanLoop = setTimeout(tick, Math.max(10, 83 - (Date.now() - t0)));
     };
-    requestAnimationFrame(tick);
+    tick();
   }
 
   /* ---------- booking your time (start and end, first come first served) ---------- */
