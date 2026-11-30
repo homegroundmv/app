@@ -1,9 +1,11 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v160';
+const VERSION = 'hg-facility-v161';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
-  'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js'];
+  'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
+  // v161: the band reader, saved with the rest so a scan in the cooler with no signal still reads.
+  'scandecode.js', 'zxing/zxing-reader.js', 'zxing/zxing_reader.wasm'];
 // v150: icon-512.png is not in the set. Only the manifest names it, the browser fetches it when the
 // app is installed, and every release was making every phone download its 95 KB again.
 
