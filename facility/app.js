@@ -56,6 +56,26 @@
     return list[((days % list.length) + list.length) % list.length];
   }
   const colourOf = d => d['Band colour'] || bandColour(d.Intake);
+  /* v162: the band colour for a day `off` days from today (noon, so a clock change cannot move it). */
+  const bandDay = off => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + off); return { d, iso: isoDate(d), name: bandColour(d) }; };
+  /* From 3 PM the roll for tomorrow is what matters: it goes in the printer tonight. */
+  const tomorrowLine = () => { if (new Date().getHours() < 15) return ''; const t = bandDay(1); if (!t.name) return '';
+    return '<button type="button" class="tmrband" id="tmrband" data-go="bandcolors"><span class="dot" style="background:' + hexFor(t.name) + '"></span>' +
+      '<span>Tomorrow’s band: <b>' + esc(t.name) + '</b> · load tonight</span></button>'; };
+  function showBandColors() {
+    const s = S(), list = s.bandColours && s.bandColours.length ? s.bandColours : ['Aqua', 'Yellow', 'Orange', 'Day Glow Green', 'Day Glow Pink'];
+    let rows = '';
+    for (let i = -7; i <= 7; i++) {
+      const b = bandDay(i), wk = b.d.toLocaleDateString('en-US', { weekday: 'long' }), dt = b.d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      rows += '<div class="bcrow' + (i < 0 ? ' past' : i === 0 ? ' today' : i === 1 ? ' tmr' : '') + '" data-bcday="' + b.iso + '" data-bcoff="' + i + '">' +
+        '<span class="bcday">' + esc(wk) + '<br><span class="status" style="font-weight:400">' + esc(dt) + '</span></span>' +
+        '<span class="bcsw" style="background:' + hexFor(b.name) + '"></span><span class="bcmid"><span class="bcname">' + esc(b.name) + '</span>' +
+        (i === 0 ? '<span class="bctag">Today</span>' : i === 1 ? '<span class="bctag">Load tonight</span>' : '') + '</span></div>';
+    }
+    frame('bandcolors', 'Band colors', '<div class="card"><p class="status" style="margin:0 0 8px">The intake band roll changes every day: ' + esc(list.join(', ')) +
+      ', in turn, from ' + esc(dayName(String(s.bandStart || '2026-11-01'))) + '. Change the colors or the start in Settings ("Band colours (5-day cycle)", "Band colour cycle starts").</p>' +
+      '<div id="bclist">' + rows + '</div></div>');
+  }
   const swatch = name => name ? '<span class="dot" style="background:' + hexFor(name) + '"></span>' + esc(name) + ' band' : '';
   /* The roll in the printer changes every day, so on a band a colour IS a date. Standing at the
      cooler holding a band, the question is the other way round from intake: not "what colour today"
@@ -1394,6 +1414,36 @@
       showHome();
     } finally { navBacking = false; }
   }
+  /* v162 (Joe, 29 November): the drop-off line, slim, at the top of every screen. Hunters ring and
+     text that one number, so whoever is holding a phone or standing at the print station can
+     read it off or hand it on. From the Settings row "Drop-off phone" (backend `textLine`). */
+  function dropLineHtml() {
+    const line = String(S().textLine || '').trim();
+    if (!line) return '';
+    const digits = line.replace(/\D/g, ''), tel = digits.length === 10 ? '+1' + digits : digits;
+    return '<div class="dropline" id="dropline"><button type="button" id="droplinebtn" aria-expanded="false" aria-controls="droplinemenu">Drop-off line: <b>' + esc(line) + '</b></button>' +
+      '<div class="droplinemenu" id="droplinemenu" hidden><a class="btn" id="dropcall" href="tel:' + esc(tel) + '">Call</a>' +
+      '<button type="button" class="btn alt" id="dropcopy">Copy</button></div></div>';
+  }
+  function wireDropLine() {
+    const bt = document.getElementById('droplinebtn'), menu = document.getElementById('droplinemenu');
+    if (!bt || !menu) return;
+    const line = String(S().textLine || '').trim();
+    const shut = () => { menu.hidden = true; bt.setAttribute('aria-expanded', 'false'); };
+    bt.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; bt.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true'); };
+    document.getElementById('dropcall').onclick = () => setTimeout(shut, 300);
+    document.getElementById('dropcopy').onclick = async e => {
+      e.stopPropagation();
+      let ok = false;
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(line); ok = true; } } catch (x) {}
+      if (!ok) { try { const t = document.createElement('textarea'); t.value = line; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+        document.body.appendChild(t); t.select(); ok = document.execCommand('copy'); t.remove(); } catch (x) {} }
+      shut();
+      toast(ok ? 'Copied ' + line : 'Could not copy. The number is ' + line, ok);
+    };
+  }
+  document.addEventListener('click', e => { const m = document.getElementById('droplinemenu');
+    if (m && !m.hidden && !(e.target.closest && e.target.closest('#dropline'))) { m.hidden = true; const b = document.getElementById('droplinebtn'); if (b) b.setAttribute('aria-expanded', 'false'); } });
   function frame(name, title, body, noBack, ident) {
     stopThread();
     const key = name + (ident == null ? '' : '|' + ident);
@@ -1405,7 +1455,7 @@
     current = name;
     honestNav(name);
     touchedEl = null;   // a screen being drawn is a save, a cancel or a navigation: nothing entered yet
-    $app.innerHTML =
+    $app.innerHTML = dropLineHtml() +
       '<header class="top"><img src="icon-192.png" alt=""><div><div class="who">' + esc(st.staff && st.staff.name) + ' · ' + esc(st.staff && st.staff.number) + '</div>' +
       /* Sign out left the header in v99. It was a 59 by 18 px link beside the version number, at
          the top of every screen, acting on one touch: a gloved thumb reaching for Home signed
@@ -1418,6 +1468,7 @@
       (title ? '<h1>' + title + '</h1>' : '') +
       (st.staff && st.staff.demo ? '<div class="note warn"><b>Demo sign-in.</b> Practice data: nothing here goes into the real Facility Log.</div>' : '') +
       '<div id="sync" class="status"></div><div id="msg"></div>' + body;
+    wireDropLine();
     const hb = document.getElementById('home-btn');
     if (hb) hb.onclick = () => showHome();
     const bb = document.getElementById('back-btn');
@@ -1655,6 +1706,7 @@
       'Deer in, deer out, drop-offs and money — everything at the counter' +
       (h.storage && h.storage.hanging ? ' · ' + h.storage.hanging + ' to collect' : '') +
       (bandColour(new Date()) ? ' · today’s band: ' + bandColour(new Date()) : ''), 'alt');
+    const colorsTile = big('bandcolors', 'Band colors', 'Today ' + (bandDay(0).name || '?') + ' · tomorrow ' + (bandDay(1).name || '?') + ' · the past and next week', 'view');
 
     /* v155: this box is "Booking". Book skinning time went (Book your time has a Skinning tab),
        Speed test went, and the two print screens are one, under Managers.
@@ -1747,9 +1799,11 @@
          collection list, with hunters' names and what each owes, and the counter is not his job
          (Joe, 9 November). The one thing on it that IS anybody's job is saying a deer is on its
          way, because a hunter may text or ring anyone, so that takes the tile's place. */
-      (doorFirst ? deskTile + boardTile
+      // v162: from 3 PM, tomorrow's band; and Band colors right under the Front desk.
+      tomorrowLine() +
+      (doorFirst ? deskTile + colorsTile + boardTile
         : boardTile + (seesCounter() ? deskTile
-          : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt'))) +
+          : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt')) + colorsTile) +
       /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
       big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
       confTile() +
@@ -1971,6 +2025,17 @@
       '.trow[data-out]:active,.trow[data-pay]:active{background:var(--ok-bg,#EEF0E0)}' +
       '.big,.btn,.submit,.plain,.morebtn,.seasonline{transition:transform .06s ease,filter .06s ease,opacity .06s ease}' +
       '.big.view{background:var(--card);color:var(--green-dark);border:2px solid var(--green)}.big.view small{opacity:.8}' +
+      // v162: the drop-off line and the Band colors screen
+      '.dropline{margin:-4px 0 6px;text-align:center}' +
+      '#droplinebtn{width:100%;border:0;border-radius:0 0 10px 10px;background:var(--green-dark);color:#fff;font-size:13px;line-height:1.2;padding:5px 10px;letter-spacing:.01em}' +
+      '#droplinebtn b{font-weight:700;white-space:nowrap}' +
+      '.droplinemenu{display:flex;gap:8px;justify-content:center;padding:8px 0 2px}.droplinemenu[hidden]{display:none}.droplinemenu .btn{flex:0 1 140px;margin:0;text-align:center;text-decoration:none}' +
+      '.bcrow{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px}.bcrow+.bcrow{border-top:1px solid var(--line,#E4E0D4)}' +
+      '.bcrow .bcday{flex:0 0 7.2em;font-weight:600}.bcrow .bcsw{flex:0 0 28px;height:28px;border-radius:7px;border:1px solid rgba(0,0,0,.25)}' +
+      '.bcrow .bcmid{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:3px}.bcrow.past{opacity:.62}.bcrow.today{background:var(--ok-bg,#EEF0E0);font-weight:700}' +
+      '.bcrow.tmr{background:#FFF4D6;border:2px solid #B8600F;font-weight:700}.bcrow .bctag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--green-dark);color:#fff;white-space:nowrap}' +
+      '.bcrow.tmr .bctag{background:#B8600F}' +
+      '.tmrband{display:flex;align-items:center;gap:8px;width:100%;text-align:left;margin:4px 0 8px;padding:8px 10px;border:1px solid #B8600F;border-radius:10px;background:#FFF4D6;color:inherit;font-size:15px}' +
       // the lead card: the one thing to do now, with its own button, so the commonest action is one tap
       '.lead{background:#fff;border:3px solid var(--green);border-radius:16px;padding:14px 16px 16px;margin:12px 0}' +
       '.lead.on{border-color:var(--brown)}' +
@@ -6784,7 +6849,7 @@
     catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
   }
   const GO = { groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
-    numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(),
+    numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
     sensors: showSensors, temprecord: () => showTempRecord(),
