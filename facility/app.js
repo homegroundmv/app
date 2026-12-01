@@ -2931,8 +2931,10 @@
       for (const k of out) { const h = lugHolderD(k, d.Band); if (h) { err(lugBusyText(k, h)); return null; } }
       return out.sort((a, b) => a - b);
     };
-    const skinLug = () => lugPick('klug', 'Lugs');
-    const skinLugAsked = err => lugsAsked('klug', err);
+    // v167 (Joe, 30 November): optional at skinning. One that is given is checked as everywhere else.
+    const skinLug = () => lugPick('klug', 'Lugs (optional at skinning)');
+    const skinLugAsked = err => lugsAsked('klug', err, true);
+    const lugSend = L => (L && L.length ? { lug: L[0], lugs: L } : {});   // none given: the deer's lugs are left as they are
     const forms = {
       /* Only what was said at the door. The band is absent on purpose: it is printed on the
          carcass and every lot number is built from it, so a wrong band is a void and a fresh
@@ -3393,8 +3395,8 @@
         const lugK = skinLugAsked(err); if (!lugK) return;
         const who = isMgr() ? v('sk') : st.staff.number;
         const wn = ((st.home.staff || []).find(x => x.number === who) || st.staff).name;
-        q('skinbegin', { band: d.Band, skinner: who, skinnerName: wn, lug: lugK[0], lugs: lugK }, 'Skinning ' + d.Band);
-        say('Skinning started, band ' + d.Band + ', lug' + (lugK.length > 1 ? 's ' : ' ') + lugTxt(lugK) + '. Tap Finished skinning when it is done.', true);
+        q('skinbegin', Object.assign({ band: d.Band, skinner: who, skinnerName: wn }, lugSend(lugK)), 'Skinning ' + d.Band);
+        say('Skinning started, band ' + d.Band + (lugK.length ? ', lug' + (lugK.length > 1 ? 's ' : ' ') + lugTxt(lugK) : '') + '. Tap Finished skinning when it is done.', true);
       }
       if (kind === 'skindone') {
         if (!document.getElementById('k1').checked) return err('Skin it and remove the head inside MHU #1, then check the box.');
@@ -3405,7 +3407,7 @@
         const lugK = skinLugAsked(err); if (!lugK) return;
         const who = isMgr() ? v('sk') : st.staff.number;
         const wn = ((st.home.staff || []).find(x => x.number === who) || st.staff).name;
-        q('skin', { band: d.Band, skinner: who, skinnerName: wn, antimicrobial: true, lug: lugK[0], lugs: lugK, weight: v('kw') }, 'Skin ' + d.Band);
+        q('skin', Object.assign({ band: d.Band, skinner: who, skinnerName: wn, antimicrobial: true, weight: v('kw') }, lugSend(lugK)), 'Skin ' + d.Band);
       }
       if (kind === 'cw') {
         const cw = num(v('cwv'));
