@@ -322,7 +322,7 @@
     'hunter', 'hunters', 'drops', 'oncall', 'fees', 'coldgate', 'priority', 'undostate', 'desk',
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
-    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs'];
+    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory'];
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -736,7 +736,14 @@
     if (!has && d['Tag photo note']) h += '<div class="note warn">No tag photo: ' + esc(d['Tag photo note']) + '</div>';
     if (has) h += '<button class="btn ghost" data-a="tagshow">' + (lost ? 'Show the replacement tag record' : 'Show the tag photo') + '</button> ';
     if (scr) h += '<button class="btn ghost" data-a="scrshow">Show the hunter\u2019s phone</button> ';
-    if (!has && atDoor() && d.Status !== 'Voided' && d.Status !== 'Released') h += '<button class="btn ghost" data-a="tagadd">Add a tag photo</button>';
+    /* v168 (backend 145): change or add either photo after check-in. Intake and managers; a released
+       or discarded deer is a manager's, with a reason; a voided deer is left alone. */
+    if (photoCan(d)) {
+      h += '<button class="btn ghost" data-a="tagadd">' + (has ? (lost ? 'Change the replacement record' : 'Change the tag photo') : 'Add a tag photo') + '</button> ';
+      if (scr || lost) h += '<button class="btn ghost" data-a="scradd">' + (scr ? 'Change the phone photo' : 'Add a photo of his phone') + '</button> ';
+    }
+    const nPrev = parseInt(d['Photo changes'], 10) || 0;
+    if (nPrev) h += '<button class="btn ghost" data-a="taghist">Previous photos (' + nPrev + ')</button>';
     return h + '<div class="tagimg"></div></div>';
   }
   async function showTagImg(d, kind, box) {
@@ -753,14 +760,67 @@
         : '<img class="tagpic" alt="' + (kind === 'tag' ? 'Tag photo' : 'Hunter\u2019s phone') + '" src="data:' + esc(r.mime) + ';base64,' + r.data + '">';
     } catch (e) { out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; }
   }
-  function addTagPhoto(d, box, after) {
+  /* v168 (backend 145): who may change a deer's photos after check-in. */
+  const photoLocked = d => d.Status === 'Released' || d.Status === 'Discarded';
+  const photoCan = d => !!d && atDoor() && d.Status !== 'Voided' && (!photoLocked(d) || isMgr());
+  /* v168: a photo added or replaced after check-in. Sent now, not queued, so the card only shows a
+     photo the backend has; the one it replaces is kept on the Photo History tab, never binned. */
+  function addTagPhoto(d, box, after, kind) {
     tagCss();
-    box.innerHTML = '<p class="status">Photograph the hunter\u2019s tag on band ' + esc(band(d.Band)) + ', close enough to read.</p>' +
-      camBtn('addcam') + '<div class="err" id="adderr"></div>';
+    kind = kind === 'screen' ? 'screen' : 'tag';
+    const has = kind === 'tag' ? (!!d['Tag photo'] || d['Has tag photo'] === 'Yes') : !!d['Harvest screenshot'];
+    const locked = photoLocked(d);
+    if (!photoCan(d)) { box.innerHTML = '<div class="note warn">' + (d.Status === 'Voided' ? 'A voided deer\u2019s photos are left as they are.' : 'Band ' + esc(band(d.Band)) + ' is ' + esc(String(d.Status || '').toLowerCase()) + ': a manager changes its photo.') + '</div>'; return; }
+    box.innerHTML = '<p class="status">' + (kind === 'screen' ? 'Photograph the hunter\u2019s phone showing his confirmed deer' : 'Photograph the hunter\u2019s tag on band ' + esc(band(d.Band)) + ', close enough to read') +
+        '. Take a photo, or choose one from the phone.</p>' +
+      (has ? '<p class="status" data-photokeep>The photo there now is kept under Previous photos, with your name and the time.</p>' : '') +
+      (has || locked ? '<label for="tagwhy">Why ' + (has ? 'is it being changed' : 'is it being added now') + '? <span class="hint">' +
+          (locked ? 'required: this deer is ' + esc(String(d.Status || '').toLowerCase()) : 'optional') + '</span></label><input id="tagwhy" type="text" maxlength="200">' : '') +
+      camBtn('addcam') + '<div id="addstate" class="status"></div><div class="err" id="adderr"></div>';
+    const errEl = () => document.getElementById('adderr'), stEl = () => document.getElementById('addstate');
+    const busy = on => box.querySelectorAll('.camtwo .btn').forEach(l => { l.style.pointerEvents = on ? 'none' : ''; l.style.opacity = on ? '.5' : ''; l.setAttribute('aria-disabled', on ? 'true' : 'false'); });
     onCam('addcam', async file => {
-      try { await enqueuePhoto(d.Band, 'tag', await shrinkPhoto(file)); toast('Tag photo saved for band ' + band(d.Band) + '.', true); if (after) after(); }
-      catch (x) { document.getElementById('adderr').textContent = x.message; }
+      const why = String((document.getElementById('tagwhy') || {}).value || '').trim();
+      errEl().textContent = '';
+      if (locked && !why) { errEl().textContent = 'Say why the photo is being ' + (has ? 'changed' : 'added') + '. This deer is ' + String(d.Status || '').toLowerCase() + ', so the reason is the record.'; return; }
+      busy(true); stEl().textContent = 'Saving the photo\u2026';
+      try {
+        const data = await shrinkPhoto(file);
+        await call({ action: 'tagphoto', band: d.Band, kind: kind, data: data, reason: why, clientId: uid() });
+        tagImgDrop(d.Band);
+        // The deer is marked as having it now, so the card and Scan a band's checklist are right before the refresh lands.
+        ((st.home || {}).deer || []).concat(farHits.deer || []).forEach(x => { if (band(x.Band) !== band(d.Band)) return;
+          if (kind === 'tag') { x['Tag photo'] = x['Tag photo'] || 'saved'; x['Has tag photo'] = 'Yes'; } else x['Harvest screenshot'] = x['Harvest screenshot'] || 'saved';
+          if (has) x['Photo changes'] = (parseInt(x['Photo changes'], 10) || 0) + 1; });
+        save();
+        toast((kind === 'screen' ? 'Phone photo' : 'Tag photo') + (has ? ' changed' : ' saved') + ' for band ' + band(d.Band) + '.' + (has ? ' The earlier one is under Previous photos.' : ''), true);
+        refresh(true).catch(() => {});
+        if (after) after();
+      } catch (x) {
+        busy(false); stEl().textContent = '';
+        errEl().textContent = (x.offline ? 'No signal: the photo did not save.' : 'The photo did not save: ' + x.message) + ' ' + (has ? 'The old photo is unchanged.' : 'There is still no photo on this deer.') + ' Try again.';
+      }
     });
+  }
+  /* v168: the photos replaced on a deer, newest first, each with who, when and why. */
+  async function showTagHist(d, box) {
+    box.innerHTML = '<div class="status">Loading the earlier photos\u2026</div>';
+    try {
+      const out = await call({ action: 'taghistory', band: d.Band });
+      const list = out.photos || [];
+      box.innerHTML = '<b>Previous photos</b>' + (list.length ? list.map(p => '<div class="phist" data-phist="' + esc(p.id) + '" style="border-top:1px solid var(--line);padding:8px 0">' +
+          '<div><b>' + (p.kind === 'screen' ? 'Phone photo' : 'Tag photo') + '</b> <span class="status">replaced ' + esc(when(p.at)) + ' by ' + esc(p.by || 'staff') + '</span></div>' +
+          (p.reason ? '<div class="status">Why: ' + esc(p.reason) + '</div>' : '') +
+          '<button class="btn ghost" data-phshow="' + esc(p.id) + '" data-phkind="' + esc(p.kind) + '" style="margin-top:6px">Show it</button><div class="phimg"></div></div>').join('')
+        : '<p class="status">No photo on this deer has been replaced.</p>');
+      box.querySelectorAll('[data-phshow]').forEach(b => b.onclick = async () => {
+        const slot = b.parentNode.querySelector('.phimg');
+        slot.innerHTML = '<div class="status">Loading the photo\u2026</div>';
+        try { const r = await call({ action: 'tagimg', band: d.Band, kind: b.dataset.phkind, hist: b.dataset.phshow });
+          slot.innerHTML = '<img class="tagpic" alt="An earlier photo" src="data:' + esc(r.mime) + ';base64,' + r.data + '">'; }
+        catch (e) { slot.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; }
+      });
+    } catch (e) { box.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The earlier photos need signal.' : e.message) + '</div>'; }
   }
   /* ---- v133: a photo and a comment on a deer (backend 121) ----
      What somebody saw, on the deer's own record: the comment, who, when, and a photo if there is
@@ -2814,6 +2874,8 @@
     if (kind === 'antlerprint') return printAntlerBand(d);
     if (kind === 'tagshow' || kind === 'scrshow') return showTagImg(d, kind === 'tagshow' ? 'tag' : 'screen', box);
     if (kind === 'tagadd') return addTagPhoto(d, box, after);
+    if (kind === 'scradd') return addTagPhoto(d, box, after, 'screen');   // v168
+    if (kind === 'taghist') return showTagHist(d, box);                  // v168
     if (kind === 'grind') return grind(d, box, after);
     if (kind === 'undo') return askUndo(d, box, after);
     const s = S();
