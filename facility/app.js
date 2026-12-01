@@ -3781,6 +3781,8 @@
          nothing else about his row changes. */
       '<div id="cfbox"><label for="cf">MassWildlife confirmation number</label><input id="cf" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false">' +
         '<label class="choice" style="margin-top:6px"><input id="cfna" type="checkbox"> <span><b>Hunter unable to obtain number</b><br><span class="hint">The state system would not give one. The deer is checked in owing its confirmation number and cannot be skinned or processed until it is in. It needs his mobile number: we text, we do not phone.</span></span></label>' +
+        // v166: a hunter with no mobile is not a dead end.
+        '<label class="choice" id="nomobrow" hidden style="margin-top:6px"><input id="nomob" type="checkbox"> <span><b>No mobile phone</b><br><span class="hint">Check it in anyway. It goes on the Owes a confirmation number list as can\u2019t text.</span></span></label>' +
         '<div id="cftell" class="note warn" hidden style="margin-top:8px"><b>Tell the hunter:</b> “' + esc(CONF_TELL) + '”' +
           (S().textLine ? ' The number to text is <b>' + esc(S().textLine) + '</b>.' : '') + '</div></div>' +
       '<div><label for="sd">Date of the shot</label><input id="sd" type="date" value="' + isoDate(now) + '" max="' + isoDate(now) + '"></div>' +
@@ -4185,7 +4187,8 @@
     // No number to be had: the box is cleared and greyed, so nothing half-typed goes on the record.
     const cfna = document.getElementById('cfna');
     // v154: the line to say to the hunter shows while the box is ticked.
-    { const tellNow = () => { const t = document.getElementById('cftell'); if (t && cfna) t.hidden = !cfna.checked; };
+    { const tellNow = () => { const t = document.getElementById('cftell'); if (t && cfna) t.hidden = !cfna.checked;
+        const nm = document.getElementById('nomobrow'); if (nm && cfna) { nm.hidden = !cfna.checked; if (!cfna.checked) { const x = document.getElementById('nomob'); if (x) x.checked = false; } } };   // v166
       if (cfna) { cfna.addEventListener('change', tellNow); cfna.addEventListener('click', tellNow); } tellNow(); }
     if (cfna) cfna.onchange = () => {
       const c = document.getElementById('cf');
@@ -4366,8 +4369,9 @@
       const noCf = !tribal && !!(document.getElementById('cfna') || {}).checked;
       if (!tribal && !noCf && !v('cf')) return err('Enter the MassWildlife confirmation number, or check "Hunter unable to obtain number" if the state system would not give one.');
       /* v154: a deer with no confirmation number is asked for it by text, so it needs a mobile number. */
-      if (noCf && type !== 'Cold storage' && String(v('ph')).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) {
-        return err('No confirmation number: enter his mobile number. We text him for it; we do not phone hunters.');
+      const noMob = noCf && !!(document.getElementById('nomob') || {}).checked;   // v166
+      if (noCf && type !== 'Cold storage' && !noMob && String(v('ph')).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) {
+        return err('No confirmation number: enter his mobile number. We text him for it; we do not phone hunters. If he has no mobile, tick "No mobile phone".');
       }
       /* The confirmation number is the state's seal for one animal. Backfilling a season off another
          processor's sheet is where this goes wrong: a hunter's name appears several times, the first
@@ -4435,7 +4439,8 @@
         arrived: document.getElementById('earlier').checked ? v('arr') : '',
         dressed4h: document.getElementById('fd').checked, ddp: document.getElementById('ddp').checked, skinned: false,
         notes: (v('nt') + (clash ? ' [confirmation also on band ' + band(clash.Band) + ', entered on purpose]' : '') +
-          (noCf ? ' [no MassWildlife confirmation number at check-in: hunter unable to obtain one]' : '')).trim(),
+          (noCf ? ' [no MassWildlife confirmation number at check-in: hunter unable to obtain one]' : '') +
+          (noMob ? ' [no mobile phone]' : '')).trim(),   // v166
         intakeWeight: v('iw'), weighedAs: document.getElementById('wa').value,
         porkFat: type === 'Private' && !!document.getElementById('pork') && document.getElementById('pork').checked,
         privateOverride: privPaused || undefined };
@@ -6963,7 +6968,16 @@
      deer the confirmation number, donated or private, and doe or buck. The rest is owed (above).
      Kept in `qd`, not read back from the screen, so a redraw cannot lose a half-typed batch. */
   let qd = null;
-  const qdNew = () => ({ name: '', phone: '', txt: false, deer: [{ cf: '', type: '', kind: '', skull: '' }] });
+  const qdNew = () => ({ name: '', phone: '', txt: false, nomob: false, phAuto: '', found: null, notHim: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
+  /* v166: a hunter already on file, by the name typed, exactly and only one. The quick screen takes no
+     customer ID, so the name is what there is to match on. */
+  const qFind = name => {
+    const k = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (k.length < 3) return null;
+    const hits = (st.hunters.list || []).filter(h => String(h.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === k);
+    return hits.length === 1 ? hits[0] : null;
+  };
+  const q10 = p => String(p || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10;
   const QKINDS = ['Doe', 'Button buck', 'Sub-legal adult male', 'Antlered buck'];
   function nextBands(k) {
     const t = new Date(), pre = ('0' + (t.getMonth() + 1)).slice(-2) + ('0' + t.getDate()).slice(-2) + t.getFullYear();
@@ -6979,6 +6993,11 @@
     const pages = [];
     list.forEach(d => { pages.push(intakeBandHtml(d)); if (antlerBandFor(d)) pages.push(antlerBandHtml(d)); });
     printPages(pages);
+  }
+  function qFoundHtml() {   // v166
+    const f = qd && qd.found;
+    return f ? '<div class="note ok" style="margin:8px 0 0">Mobile on file for <b>' + esc(f.name) + '</b>' + (f.lastSeen ? ' from his last deer (' + esc(f.lastSeen) + ')' : '') +
+      ': <b>' + esc(f.phone) + '</b>. Check it with him. <button type="button" class="plain" id="qnothim" style="padding:0">Not him</button></div>' : '';
   }
   function showQuick() {
     if (!qd) qd = qdNew();
@@ -7000,17 +7019,23 @@
       : 'Cold storage: free at the moment. They still collect it within ' + esc(s.coldDays || 7) + ' days.';
     frame('quick', 'Quick check-in',
       (todayBand ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
-      '<p class="status">For a hunter bringing in several deer. Take the name, phone and each deer’s confirmation number now; the rest of each check-in is owed and can be finished later from the deer’s card. Nothing waits on it.</p>' +
-      '<div class="card"><div class="grid2">' +
+      '<p class="status">For a hunter bringing in several deer. Take the name, mobile and each deer’s confirmation number now; the rest of each check-in is owed and can be finished later from the deer’s card. Nothing waits on it.</p>' +
+      '<div class="card" id="qhunter"><div class="grid2">' +
         '<div><label for="qname">Hunter name</label><input id="qname" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.name) + '"></div>' +
-        '<div><label for="qphone">Hunter phone</label><input id="qphone" type="tel" value="' + esc(qd.phone) + '"></div></div>' +
+        // v166: "mobile", because it is texted; needed only when a deer has no confirmation number.
+        '<div><label for="qphone">Hunter mobile <span class="hint">needed when a deer has no confirmation number</span></label>' +
+          '<input id="qphone" type="tel" inputmode="tel" autocomplete="off" value="' + esc(qd.phone) + '"' + (qd.nomob ? ' disabled' : '') + '></div></div>' +
+        '<div id="qfound">' + qFoundHtml() + '</div>' +
         // v164: so pickup and collection texts can go, in the full form's words (wording 2).
-        '<label class="choice" style="margin-top:8px"><input id="qtxt" type="checkbox"' + (qd.txt ? ' checked' : '') + '> <span><b>“Text me about my deer: pickup, or anything needed to finish check-in, like my confirmation number.”</b> ' +
-        'Read it to him and tick it only on a yes.</span></label></div>' +
+        '<label class="choice" style="margin-top:8px"><input id="qtxt" type="checkbox"' + (qd.txt ? ' checked' : '') + (qd.nomob ? ' disabled' : '') + '> <span><b>“Text me about my deer: pickup, or anything needed to finish check-in, like my confirmation number.”</b> ' +
+        'Read it to him and tick it only on a yes.</span></label>' +
+        // v166: so a hunter with no mobile is never stuck.
+        '<label class="choice"><input id="qnomob" type="checkbox"' + (qd.nomob ? ' checked' : '') + '> <span><b>No mobile phone</b><br><span class="hint">Check in anyway. A deer with no confirmation number then shows on the Owes a confirmation number list as can\u2019t text.</span></span></label>' +
+        '<div class="err" id="qherr"></div></div>' +
       qd.deer.map((x, i) => '<div class="card qdeer" data-qi="' + i + '">' +
         (qd.deer.length > 1 ? '<button class="plain qx" data-qdel="' + i + '" aria-label="Remove deer ' + (i + 1) + '">Remove</button>' : '') +
         '<h3>Deer ' + (i + 1) + ' <span class="status" style="font-size:15px">· band <b class="qband">' + esc(bands[i]) + '</b></span></h3>' +
-        '<label for="qcf' + i + '">Confirmation number <span class="hint">or the number on the state’s metal tag</span></label>' +
+        '<label for="qcf' + i + '">Confirmation number <span class="hint">or the number on the state’s metal tag. Blank if he has none yet: the deer owes it</span></label>' +
         '<input id="qcf' + i + '" data-qf="cf" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(x.cf) + '">' +
         // v164: cold storage, and private only while it is open; the note from Settings in its place when paused.
         (paused ? seg(i, 'type', ['Donated', 'Cold storage']) + '<div class="status" data-qpaused>Private processing is paused' + (s.privateNote ? ': ' + esc(s.privateNote) : '') + '.</div>'
@@ -7025,9 +7050,25 @@
       '<button class="submit" id="qsave">Check in ' + qd.deer.length + ' deer and print ' + (qd.deer.length + antlers) + ' band' + (qd.deer.length + antlers === 1 ? '' : 's') + '</button>' +
       '<button class="btn ghost" id="qfull" style="width:100%">Use the full check-in instead</button>');
     const box = $app;
-    box.querySelector('#qname').oninput = e => { qd.name = e.target.value; };
-    box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; };
+    /* v166: the roster fills the mobile in for a hunter already on file. Only into an empty box, or
+       over what it filled itself; "Not him" takes it back out and stops it for that name. */
+    const qFill = () => {
+      const h = qd.notHim === String(qd.name || '').trim().toLowerCase() ? null : qFind(qd.name);
+      const pin = document.getElementById('qphone');
+      if (h && h.phone && !qd.nomob && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = qd.phAuto = h.phone; qd.found = { name: h.name, lastSeen: h.lastSeen || '', phone: h.phone }; }
+      else if (!h && qd.phAuto && qd.phone === qd.phAuto) { qd.phone = qd.phAuto = ''; qd.found = null; }
+      else if (!h) qd.found = null;
+      if (pin && pin.value !== qd.phone) pin.value = qd.phone;
+      const fb = document.getElementById('qfound'); if (fb) { fb.innerHTML = qFoundHtml(); wireNotHim(); }
+    };
+    const wireNotHim = () => { const nh = document.getElementById('qnothim'); if (nh) nh.onclick = () => {
+      qd.notHim = String(qd.name || '').trim().toLowerCase(); if (qd.phone === qd.phAuto) qd.phone = ''; qd.phAuto = ''; qd.found = null; qFill(); }; };
+    wireNotHim();
+    box.querySelector('#qname').oninput = e => { qd.name = e.target.value; qFill(); };
+    box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; if (qd.phone !== qd.phAuto) { qd.found = null; const fb = document.getElementById('qfound'); if (fb) fb.innerHTML = ''; } };
     box.querySelector('#qtxt').onchange = e => { qd.txt = e.target.checked; };
+    box.querySelector('#qnomob').onchange = e => { qd.nomob = e.target.checked; if (qd.nomob) { qd.txt = false; qd.phone = qd.phAuto = ''; qd.found = null; } showQuick(); };
+    loadHunters().then(() => { if (current === 'quick' && qd) qFill(); }).catch(() => {});
     box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => el.oninput = () => { qd.deer[+el.closest('.qdeer').dataset.qi].cf = el.value; });
     box.querySelectorAll('.qdeer input[type=radio]').forEach(el => el.onchange = () => {
       const x = qd.deer[+el.closest('.qdeer').dataset.qi];
@@ -7042,19 +7083,21 @@
     };
     box.querySelector('#qfull').onclick = () => showIntake();
     const err = m => { document.getElementById('qerr').textContent = m; return false; };
+    // v166: what is missing about the hunter is said beside the hunter's fields too, not only down at the button.
+    const herr = m => { const h = document.getElementById('qherr'); if (h) { h.textContent = m; h.scrollIntoView({ block: 'center' }); }
+      const p = document.getElementById('qphone'); if (p && !p.disabled) p.focus(); return err(m); };
     const txtOk = () => !qd.txt ? null : String(qd.phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10;
     box.querySelector('#qsave').onclick = async e => {
       const btn = e.currentTarget;
       const name = String(qd.name || '').trim(), phone = String(qd.phone || '').trim();
+      { const he = document.getElementById('qherr'); if (he) he.textContent = ''; }
       if (!name) return err('Enter the hunter’s name.');
-      if (String(phone).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) return err('Enter the hunter’s phone number, 10 digits.');
       const seen = {};
       for (let i = 0; i < qd.deer.length; i++) {
         const x = qd.deer[i], w = 'Deer ' + (i + 1) + ': ', cf = String(x.cf || '').trim().toUpperCase();
-        if (!cf) return err(w + 'enter the confirmation number, or the number on the state’s metal tag.');
-        if (seen[cf] != null) return err(w + 'that number is also on deer ' + (seen[cf] + 1) + '. Each deer has its own number.');
-        seen[cf] = i;
-        const clash = deerList().find(d => String(d['MassWildlife confirmation'] || '').trim().toUpperCase() === cf);
+        if (cf && seen[cf] != null) return err(w + 'that number is also on deer ' + (seen[cf] + 1) + '. Each deer has its own number.');
+        if (cf) seen[cf] = i;
+        const clash = cf ? deerList().find(d => String(d['MassWildlife confirmation'] || '').trim().toUpperCase() === cf) : null;
         if (clash) return err(w + cf + ' is already on band ' + band(clash.Band) + ' (' + (clash['Hunter name'] || 'no name recorded') + '). A number belongs to one deer. If this one really is a second use, check it in with the full form.');
         if (!x.type || (x.type === 'Private' && paused)) return err(w + (paused ? 'donated or cold storage?' : 'donated, cold storage or private?'));
         if (!x.kind) return err(w + 'doe or buck?');
@@ -7062,7 +7105,12 @@
       }
       const notDonated = qd.deer.filter(x => x.type !== 'Donated').length;
       if (notDonated && coolerCount() + notDonated > S().coolerCap) return err('The cooler is full. Hold private and cold-storage deer until there\u2019s room; donated deer are never turned away.');
-      if (txtOk() === false) return err('He said yes to texts: enter his mobile number, or untick the box.');
+      /* v166: the mobile is needed only to chase a missing confirmation number (cold storage is never
+         chased), and "No mobile phone" lets that through. One that is typed must be a real one. */
+      const owes = qd.deer.map((x, i) => (!String(x.cf || '').trim() && x.type !== 'Cold storage') ? i + 1 : 0).filter(Boolean);
+      if (!qd.nomob && phone && !q10(phone)) return herr('Check the mobile number: it should be 10 digits.');
+      if (txtOk() === false) return herr('He said yes to texts: enter his mobile number, or untick the box.');
+      if (owes.length && !qd.nomob && !q10(phone)) return herr('Deer ' + owes.join(' and ') + (owes.length > 1 ? ' have' : ' has') + ' no confirmation number, so we text him for it: enter his mobile number, or tick "No mobile phone".');
       btn.disabled = true;   // one tap: the bands are numbered and queued below, and a second tap would number them again
       /* v164: the cooler gate for cold storage, as the full form asks it. Too full refuses; nearly
          full needs a manager. No signal: the server decides when it lands. */
@@ -7078,9 +7126,11 @@
       const bands = nextBands(qd.deer.length), rows = [];
       qd.deer.forEach((x, i) => {
         const b = bands[i], cf = String(x.cf || '').trim();
-        const f = { band: b, quick: true, hunterName: name, hunterPhone: phone, confirmation: cf, type: x.type, deer: x.kind,
+        const owesCf = !cf && x.type !== 'Cold storage';
+        const f = { band: b, quick: true, hunterName: name, hunterPhone: qd.nomob ? '' : phone, confirmation: cf, type: x.type, deer: x.kind,
           skull: asksSkull(x) ? x.skull === 'Yes' : undefined, managerOk: (x.type === 'Cold storage' && mgrOk) || undefined,
-          textConsent: qd.txt || undefined, textConsentV: qd.txt ? 2 : undefined, notes: '' };
+          textConsent: qd.txt || undefined, textConsentV: qd.txt ? 2 : undefined,
+          notes: ((owesCf ? '[no MassWildlife confirmation number at check-in]' : '') + (qd.nomob ? ' [no mobile phone]' : '')).trim() };
         const inRow = { Band: b, Intake: stamp(), Type: x.type, Deer: x.kind, 'MassWildlife confirmation': cf.toUpperCase(), 'Hunter name': name,
           'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '' };
         queue('intake', f, 'Quick check-in ' + b, { print: inRow });
@@ -7091,7 +7141,8 @@
       qd = null;
       showBoard();
       toast(rows.length + (rows.length === 1 ? ' deer' : ' deer') + ' checked in for ' + name + ': band' + (rows.length === 1 ? ' ' + rows[0].Band : 's ' + rows[0].Band + ' to ' + rows[rows.length - 1].Band) +
-        '. Their details are owed: finish each from its card.', true);
+        '. Their details are owed: finish each from its card.' +
+        (owes.length ? ' ' + (owes.length === 1 ? 'One owes its' : owes.length + ' owe their') + ' confirmation number' + (owes.length === 1 ? '' : 's') + ': ' + CONF_TELL : ''), true);
     };
   }
   function confTile() {
