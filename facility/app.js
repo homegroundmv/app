@@ -1733,7 +1733,24 @@
     save();
     return out;
   }
-  function coolerCount() { return deerList().filter(d => d.Status === 'Hanging' || d.Status === 'Processing').length; }
+  /* v170 (backend 147): deer in the receiving cooler. Skinned deer in MHU-1 and MHU-2 have their own
+     capacity rows and used to fill this count too. */
+  function coolerCount() { return deerList().filter(d => (d.Status === 'Hanging' || d.Status === 'Processing') && placeOf(d) === 'Cooler').length; }
+  /* v170: the cooler warns, never blocks (Joe, 2 December 2026: "We always accept deer and make
+     room"). The same levels as the server's coolerWarn_: the alert %, the squeeze %, capacity. */
+  function coolerWarn(n) {
+    const s = S(), cap = Math.max(1, s.coolerCap || 100), pct = Math.round(n / cap * 100);
+    const level = n >= cap ? 'full' : pct >= (s.coldSqueezePct || 95) ? 'squeeze' : pct >= (s.coolerAlert || 80) ? 'alert' : '';
+    const head = level === 'full' ? 'Cooler ' + (n > cap ? 'over' : 'at') + ' capacity: ' + n + ' of ' + cap + '.' : level ? 'Cooler ' + pct + '% full: ' + n + ' of ' + cap + '.' : '';
+    const more = level === 'full' ? 'Check-ins still go through: make room.' : level === 'squeeze' ? 'Offer donation or private processing first; a cold-storage deer still comes in.' : level ? 'Process the oldest deer first.' : '';
+    return { level: level, head: head, more: more };
+  }
+  function coolerBanner() {
+    const w = coolerWarn(coolerCount());
+    return w.level ? '<div class="note ' + (w.level === 'full' ? 'bad' : 'warn') + '" data-coolerwarn="' + w.level + '" style="font-size:17px"><b>' + esc(w.head) + '</b> ' + esc(w.more) + '</div>' : '';
+  }
+  // The server's warning, where a screen has it (coldgate, desk, fees): never a refusal.
+  const gateWarn = g => g && g.warn ? '<div class="note ' + (g.full ? 'bad' : 'warn') + '">' + esc(g.warn) + '</div>' : '';
 
   /* ---------- home: what needs doing, then the day, then everything else ----------
    * The three commonest actions (start, finish, release) live on the Cooler board, so a home
@@ -1800,7 +1817,7 @@
     if (isViewer()) {
       frame('home', '', '<div class="note ok">View-only sign-in: you can look at everything below, but nothing can be changed from this sign-in.</div>' +
         group('Check on things') +
-        big('board', 'Deer Board', inC + ' of ' + s.coolerCap + ' in the cooler' + (inC >= s.coolerCap ? ' · FULL' : ''), 'view') +
+        big('board', 'Deer Board', inC + ' of ' + s.coolerCap + ' in the cooler' + (inC >= s.coolerCap ? ' · ' + (inC > s.coolerCap ? 'OVER' : 'AT') + ' CAPACITY' : ''), 'view') +
         big('status', 'Facility status', 'Cooler, oldest deer, temperatures, who\'s here', 'view') +
         big('records', 'Sanitation records', 'Pre-op, operational and corrective actions signed today', 'view'), true);
       $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
@@ -1884,7 +1901,7 @@
     const doorFirst = atDoor() && !isMgr();      // Intake: the counter IS the job
     const boardTile = big('board', 'Deer Board',
       (preop.done ? '' : 'After pre-op · ') + inC + ' of ' + s.coolerCap + ' in the cooler' +
-      (inC >= s.coolerCap ? ' · FULL' : '') + ' · skin, start, package, finish');
+      (inC >= s.coolerCap ? ' · ' + (inC > s.coolerCap ? 'over' : 'at') + ' capacity' : '') + ' · skin, start, package, finish');
     /* The door is one job even though it is four actions, so it gets one tile and holds all four.
        Whoever is covering the counter should not have to work out which of four screens the hunter
        standing in front of them belongs to. */
@@ -2563,7 +2580,7 @@
        that disappears reads as a category that does not exist (Joe, 7 November). */
     const released = all.filter(d => d.Status === 'Released')
       .sort((a, b) => (parse(b.Released) || 0) - (parse(a.Released) || 0));
-    const n = all.filter(d => d.Status === 'Hanging' || d.Status === 'Processing').length, full = n >= s.coolerCap;
+    const n = coolerCount();   // v170: the receiving cooler, not the MHUs
     const ofType = t => cooler.filter(d => d.Type === t);
     const coolerInner =
       drop('Cooler/Donated', 'Donated', ofType('Donated')) +
@@ -2577,9 +2594,7 @@
          on the check-in page; this is the pointer to it, because the board is the screen that shows
          the cooler. */
       coolerDutyCard(true) +
-      '<div class="card"><b>In the cooler and MHUs: ' + n + ' of ' + s.coolerCap + '</b>' +
-      (full ? '<div class="note bad">Cooler is full. Hold private intakes until a deer is processed.</div>'
-        : n >= Math.ceil(s.coolerCap * s.coolerAlert / 100) ? '<div class="note warn">Getting full. Process the oldest deer first.</div>' : '') +
+      '<div class="card"><b>In the cooler: ' + n + ' of ' + s.coolerCap + '</b>' + coolerBanner() +
       (() => {
         const up = hanging.filter(d => d.Type !== 'Cold storage')[0];
         if (!up) return '<div class="status">Nothing waiting to be processed.</div>';
@@ -3847,6 +3862,7 @@
       (intakeFin ? '<div class="note warn" id="finnote" style="font-size:17px">Finishing the quick check-in of band <b>' + esc(band(intakeFin.Band)) + '</b>' +
         (intakeFin['Hunter name'] ? ' (' + esc(intakeFin['Hunter name']) + ')' : '') + '. What is known is filled in. Nothing prints: the band is already on the deer.</div>'
         : '<div style="margin:0 0 10px"><button class="plain" id="toquick" style="padding:0">Several deer from one hunter? Quick check-in</button></div>') +
+      (intakeFin ? '' : coolerBanner()) +
       (todayBand && !intakeFin ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
       (intakeDrop ? '<div class="note ok" id="fromdrop">Checking in the deer <b>' + esc(intakeDrop.hunter || intakeDrop.phone || 'a hunter') +
         '</b> said was coming. Saving this closes that drop-off.</div>' : '') +
@@ -4440,13 +4456,7 @@
       try {
         const out = await call({ action: 'coldgate' });
         feeState = out;
-        const gate = !out.ok
-          ? '<div class="note bad"><b>The cooler is ' + out.pct + '% full and is not taking cold-storage-only deer.</b> ' +
-            'Donated and privately processed deer still come in. Offer them donation or private processing, ' +
-            'or ask them to come back. If they say no, log it as turned away.</div>'
-          : out.gated
-            ? '<div class="note warn"><b>The cooler is ' + out.pct + '% full.</b> A manager has to approve a cold-storage-only deer at this point.</div>'
-            : '';
+        const gate = gateWarn(out);   // v170: a warning, never a refusal
         const forfeitAt = (s.coldDays || 7) + (s.coldForfeitDays || 7);
         const late = out.open === false;
         /* Charging is held until the TFMV agreement is reached (Joe, 9 Nov). While it is, nothing
@@ -4483,12 +4493,6 @@
       } catch (e) {
         /* v164: "not taking cold storage" comes back as a refusal, which used to land here as
            "couldn't check the cooler". It is an answer: say it. */
-        if (e.fatal) {
-          feeState = { ok: false };
-          fb.innerHTML = '<div class="note bad" data-coldfull><b>The cooler is not taking cold-storage-only deer right now.</b> Donated and privately processed deer still come in. ' +
-            'Offer them donation or private processing, or ask them to come back. If they say no, log it as turned away.</div>';
-          return;
-        }
         fb.innerHTML = '<p class="status">Couldn\'t check the cooler' + (e.offline ? ' (no signal)' : '') +
           '. Take the deer — the charge is raised automatically and the Deer Board shows it under Cold storage only.</p>';
         feeState = null;
@@ -4560,7 +4564,6 @@
           'if this hunter brought in more than one, each has its own number.');
       }
       if (type === 'Donated' && !document.getElementById('fd').checked) return err('Donated deer must be field dressed within 4 hours of the shot.');
-      if (!intakeFin && type !== 'Donated' && coolerCount() >= S().coolerCap) return err('The cooler is full. Hold private and cold-storage deer until there\'s room.');
       /* The tag step. Required, with an escape: no photo means a reason, so a dead camera never
          stops the door (Joe, 14 November). A lost tag needs no camera for its record, only for the
          phone photo. */
@@ -6514,11 +6517,7 @@
           (d.nextWindow ? ' Next open: ' + esc(d.nextWindow.day + ' ' + d.nextWindow.start) + '.' : '') + '</div>') +
       '<div class="tiles">' + tile(d.today.in, 'In today') + tile(d.today.out, 'Out today') +
       tile(d.cooler.inCooler + '/' + d.cooler.cap, 'Cooler') + tile(d.collect.length, 'To collect') + '</div>' +
-      (d.gate && !d.gate.ok
-        ? '<div class="note bad">Cooler at ' + d.gate.pct + '% — <b>no more cold-storage-only deer.</b> Donated and private still come in.</div>'
-        : d.gate && d.gate.gated
-          ? '<div class="note warn">Cooler at ' + d.gate.pct + '% — a manager has to approve a cold-storage-only deer.</div>'
-          : '') +
+      gateWarn(d.gate) +
       '</div>' +
 
       /* From here down, the screen runs in the order the counter meets it: somebody on their way,
@@ -6745,11 +6744,7 @@
           'The hunter is still texted on day ' + d.remindDays + ' to collect within 48 hours.</div>') +
       '<div class="tiles">' + tile(d.deer.length, 'Hanging now') + tile(money(d.owingTotal), 'Owing') +
       tile(d.overdueCount, 'Past collection') + tile(money(d.takenThisSeason), 'Taken this season') + '</div>' +
-      (d.gate && !d.gate.ok
-        ? '<div class="note bad">The cooler is ' + d.gate.pct + '% full. <b>No more cold-storage-only deer</b> until it comes down. Donated and private still come in.</div>'
-        : d.gate && d.gate.gated
-          ? '<div class="note warn">The cooler is ' + d.gate.pct + '% full. A manager has to approve each cold-storage-only deer.</div>'
-          : '') + '</div>' +
+      gateWarn(d.gate) + '</div>' +
       (d.deer.length
         ? '<div class="card"><b>What each one owes (' + d.deer.length + ')</b>' +
           '<div class="status">Longest first. ' + (isViewer() ? '' : 'Tap one to log a call, take payment or forfeit it.') + '</div>' +
@@ -7309,6 +7304,7 @@
       ? 'Cold storage: $' + esc(nz(s.coldFee, 50)) + ' covers ' + esc(s.coldDays || 7) + ' days, then $' + esc(nz(s.coldWeekFee, 50)) + ' a week, due when they collect. Free if they donate a deer this season.'
       : 'Cold storage: free at the moment. They still collect it within ' + esc(s.coldDays || 7) + ' days.';
     frame('quick', 'Quick check-in',
+      coolerBanner() +
       (todayBand ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
       '<p class="status">For a hunter bringing in several deer. Take the name, mobile and each deer’s confirmation number now; the rest of each check-in is owed and can be finished later from the deer’s card. Nothing waits on it.</p>' +
       '<div class="card" id="qhunter"><div class="grid2">' +
@@ -7422,8 +7418,6 @@
         if (!x.kind) return err(w + 'doe or buck?');
         if (asksSkull(x) && !x.skull) return err(w + 'ask him whether he wants the skull and antlers back. Once the head goes out with the waste it is gone.');
       }
-      const notDonated = qd.deer.filter(x => x.type !== 'Donated').length;
-      if (notDonated && coolerCount() + notDonated > S().coolerCap) return err('The cooler is full. Hold private and cold-storage deer until there\u2019s room; donated deer are never turned away.');
       /* v166: the mobile is needed only to chase a missing confirmation number (cold storage is never
          chased), and "No mobile phone" lets that through. One that is typed must be a real one. */
       const owes = qd.deer.map((x, i) => (!String(x.cf || '').trim() && x.type !== 'Cold storage') ? i + 1 : 0).filter(Boolean);
@@ -7431,17 +7425,8 @@
       if (txtOk() === false) return herr('He said yes to texts: enter his mobile number, or untick the box.');
       if (owes.length && !qd.nomob && !q10(phone)) return herr('Deer ' + owes.join(' and ') + (owes.length > 1 ? ' have' : ' has') + ' no confirmation number, so we text him for it: enter his mobile number, or tick "No mobile phone".');
       btn.disabled = true;   // one tap: the bands are numbered and queued below, and a second tap would number them again
-      /* v164: the cooler gate for cold storage, as the full form asks it. Too full refuses; nearly
-         full needs a manager. No signal: the server decides when it lands. */
-      let mgrOk = false;
-      if (qd.deer.some(x => x.type === 'Cold storage')) {
-        try {
-          const g = await call({ action: 'coldgate', type: 'Cold storage' });
-          if (g && g.gated) { if (!isMgr()) { btn.disabled = false; return err((g.reason || 'The cooler is nearly full.') + ' Ask a manager to check the cold-storage deer in.'); } mgrOk = true; }
-        } catch (x) {
-          if (x.fatal) { btn.disabled = false; return err('The cooler is too full for cold-storage-only deer. Donated and privately processed deer still come in; offer donation, or log it as turned away.'); }
-        }
-      }
+      /* v170: no cooler gate. v164 asked the server's coldgate here and refused cold storage when the
+         cooler was too full; the cooler warns now, never blocks (the banner at the top). */
       /* v169: the drop-offs these deer close. As many as there are deer or fewer: one each, oldest
          first. More than that: asked, once (askDrop), and the button tapped again. */
       let qDrops = [], qDropNone = false;
@@ -7457,7 +7442,7 @@
           // v169: the customer ID, and the email and address a tap on the lookup filled in.
           customerId: digitsOf(qd.lic) || undefined, hunterEmail: qd.email || undefined, address: qd.address || undefined,
           dropId: qDrops[i] || undefined, dropNone: qDropNone || undefined,
-          skull: asksSkull(x) ? x.skull === 'Yes' : undefined, managerOk: (x.type === 'Cold storage' && mgrOk) || undefined,
+          skull: asksSkull(x) ? x.skull === 'Yes' : undefined,
           textConsent: qd.txt || undefined, textConsentV: qd.txt ? 2 : undefined,
           notes: ((owesCf ? '[no MassWildlife confirmation number at check-in]' : '') + (qd.nomob ? ' [no mobile phone]' : '')).trim() };
         const inRow = { Band: b, Intake: stamp(), Type: x.type, Deer: x.kind, 'MassWildlife confirmation': cf.toUpperCase(), 'Hunter name': name,
