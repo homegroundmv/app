@@ -235,9 +235,13 @@
   // v144: the print queue's own traffic changes nothing a saved screen shows, so it does not put them out of date.
   const PRINT_ACTIONS = ['queueprint', 'nextprint', 'printdone', 'printfail', 'stationbeat', 'stationset', 'printpending', 'printqueue', 'printclear', 'printreprint'];
   const OPENS_THREAD = ['thread', 'dropthread', 'deerthread', 'hunterthread'];
-  const CACHEABLE = ['desk', 'fees', 'oncall', 'drops', 'priority', 'martin', 'records', 'ssop',
-    'stats', 'team', 'shifts', 'shiftlog', 'supplies', 'threads', 'status', 'sensors',
+  const CACHEABLE = ['desk', 'fees', 'oncall', 'priority', 'martin', 'records', 'ssop',
+    'stats', 'team', 'shifts', 'shiftlog', 'supplies', 'status', 'sensors',
     'donations', 'tocollect', 'temprecord', 'deeredits', 'hunters'];
+  /* v169 (Joe: "home, board, alerts, messages ... always come from the network, with a saved copy
+     only when offline"): the drop-offs and the message lists are asked for first; the copy kept
+     from last time is shown only when there is no signal, marked as such. */
+  const LIVE = ['drops', 'threads', 'hunterinbox'];
   const CACHE_TTL = 6 * 36e5;
   // Some of these are asked per deer, per channel or per day, so the key has to carry that.
   const cacheKey = b => b.action + '|' + [b.band, b.channel, b.date, b.days, b.kind].map(x => x == null ? '' : x).join('|');
@@ -399,6 +403,10 @@
         return Object.assign({ fromCache: hit.at }, hit.d);
       }
     }
+    if (body && LIVE.indexOf(body.action) >= 0 && !body.__live) {
+      try { const out = await callRaw(Object.assign({ __live: true }, body)); cachePut(body, out, Date.now(), by); return out; }
+      catch (e) { const hit = (st.screens || {})[cacheKey(body)]; if (e.offline && hit) return Object.assign({ fromCache: hit.at, offline: true }, hit.d); throw e; }
+    }
     if (!CFG.BACKEND_URL || /PASTE_/.test(CFG.BACKEND_URL)) { const e = new Error('The app isn\'t connected yet (backend address missing).'); e.fatal = true; throw e; }
     let res;
     /* A time limit, so a request that never comes back becomes a message with a button on it
@@ -467,6 +475,8 @@
        round trip. Opening a conversation still counts (OPENS_THREAD): it marks messages read,
        which changes the unread counts other screens show. */
     else if (body && body.action && (READS.indexOf(body.action) < 0 || OPENS_THREAD.indexOf(body.action) >= 0) && PRINT_ACTIONS.indexOf(body.action) < 0) wrote();
+    // v169 (backend 146): a conversation's answer carries the counts after it was read; up at once.
+    if (out && out.counts) { const c = out.counts; setTimeout(() => applyCounts(c), 0); }
     return out;
   }
 
@@ -986,6 +996,64 @@
     } catch (e) { /* offline or refused: the cache is still better than nothing */ }
     return st.hunters.list;
   }
+  /* ---------- v169: the hunter lookup, both check-in forms ----------
+     Joe, 2 December: "Match on phone digits first, then customer ID, then last name, allowing common
+     first-name variants." The same variants as the backend's NICKS_. */
+  const NICKS = { gabe: 'gabriel', joe: 'joseph', joey: 'joseph', bill: 'william', billy: 'william', will: 'william', willie: 'william',
+    rob: 'robert', robbie: 'robert', bob: 'robert', bobby: 'robert', mike: 'michael', mikey: 'michael', mick: 'michael',
+    matt: 'matthew', matty: 'matthew', ed: 'edward', eddie: 'edward', ned: 'edward', jon: 'jonathan', johnny: 'john', jack: 'john',
+    dan: 'daniel', danny: 'daniel', chris: 'christopher', nick: 'nicholas', nicky: 'nicholas', alex: 'alexander',
+    tom: 'thomas', tommy: 'thomas', jim: 'james', jimmy: 'james', jamie: 'james', steve: 'stephen', steven: 'stephen', stephan: 'stephen',
+    rick: 'richard', ricky: 'richard', rich: 'richard', richie: 'richard', ritchie: 'richard', dick: 'richard',
+    josh: 'joshua', sam: 'samuel', sammy: 'samuel', ben: 'benjamin', benny: 'benjamin', greg: 'gregory', pat: 'patrick',
+    tony: 'anthony', andy: 'andrew', drew: 'andrew', dave: 'david', davey: 'david', ken: 'kenneth', kenny: 'kenneth',
+    larry: 'lawrence', fred: 'frederick', freddie: 'frederick', zach: 'zachary', zack: 'zachary', nate: 'nathan',
+    jake: 'jacob', charlie: 'charles', chuck: 'charles', hank: 'henry', harry: 'henry', pete: 'peter', phil: 'philip',
+    phillip: 'philip', ron: 'ronald', ronnie: 'ronald', don: 'donald', donnie: 'donald', doug: 'douglas', jeff: 'jeffrey',
+    geoff: 'geoffrey', tim: 'timothy', timmy: 'timothy', ray: 'raymond', walt: 'walter', wes: 'wesley', teddy: 'theodore',
+    kate: 'katherine', katie: 'katherine', kathy: 'katherine', liz: 'elizabeth', beth: 'elizabeth', jen: 'jennifer',
+    jenny: 'jennifer', sue: 'susan', meg: 'margaret', peggy: 'margaret', abby: 'abigail', becky: 'rebecca' };
+  const nkF = f => { const k = String(f || '').trim().toLowerCase().replace(/[^a-z]/g, ''); return NICKS[k] || k; };
+  const nkL = l => String(l || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+  const digitsOf = x => String(x || '').replace(/\D/g, '');
+  const split2 = nm => { const p = String(nm || '').trim().split(/\s+/); return p.length < 2 ? [p[0] || '', ''] : [p.slice(0, -1).join(' '), p[p.length - 1]]; };
+  /* Phone digits first, then customer ID, then the name. `o` is { first, last } or { name }, plus
+     phone and lic, from whichever boxes have something in them. At most six. */
+  function hunterSearch(o) {
+    const list = (st.hunters && st.hunters.list) || [], out = [], seen = [];
+    const add = (h, why) => { if (seen.indexOf(h) < 0) { seen.push(h); out.push(Object.assign({ why: why }, h)); } };
+    const pd = digitsOf(o.phone).replace(/^1(?=\d{10}$)/, '');
+    if (pd.length >= 4) list.filter(h => { const k = h.key || digitsOf(h.phone).replace(/^1(?=\d{10}$)/, ''); return k && (pd.length >= 10 ? k === pd : k.indexOf(pd) >= 0); }).forEach(h => add(h, 'phone'));
+    const ld = digitsOf(o.lic);
+    if (ld.length >= 3) list.filter(h => [h.id].concat(h.otherIds || []).some(id => id && String(id).indexOf(ld) === 0)).forEach(h => add(h, 'id'));
+    let first = o.first, last = o.last;
+    const oneBox = o.name != null;   // Quick check-in's single name box; the full form has two
+    if (oneBox && !first && !last) [first, last] = split2(o.name);
+    const F = nkF(first), Fr = String(first || '').trim().toLowerCase(), L = nkL(last);
+    const nameHit = nm => { const [a, b] = split2(nm), A = String(a).toLowerCase();
+      if (L.length >= 2) return nkL(b).indexOf(L) === 0 && (!Fr || nkF(a) === F || A.indexOf(Fr) === 0 || nkF(a).indexOf(F) === 0);
+      // One word in the one box: the start of a last name, or of a first name or its variant.
+      return oneBox && Fr.length >= 3 && (nkL(b).indexOf(Fr) === 0 || A.indexOf(Fr) === 0 || nkF(a).indexOf(F) === 0); };
+    // The full form needs the last name: a first name alone offers nothing (hunterfill.js).
+    if (L.length >= 2 || (oneBox && Fr.length >= 3)) list.filter(h => (h.names && h.names.length ? h.names : [h.name]).some(nameHit)).forEach(h => add(h, 'name'));
+    return out.slice(0, 6);
+  }
+  // What is wrong with what is on file, said before anything is saved.
+  function conflictHtml(h) {
+    const two = (h.otherIds || []).length, shared = (h.shared || []).filter(x => x && x.names && x.names.length);
+    return (two ? '<div class="note bad" data-conflict="two">' + esc(h.name) + ' has more than one customer ID on file: <b>' + esc([h.id].concat(h.otherIds).join('</b> and <b>')) +
+        '</b>. The ID has been left blank. Check the hunter’s license before you save, and fix the other rows.</div>' : '') +
+      shared.map(x => '<div class="note bad" data-conflict="shared">Customer ID <b>' + esc(x.id) + '</b> is also on file for <b>' + esc(x.names.join(', ')) +
+        '</b>. Check the hunter’s license before you save.</div>').join('');
+  }
+  function hunterRowHtml(h, i) {
+    const also = (h.names || []).filter(x => x !== h.name);
+    return '<button type="button" class="btn ghost hrow" data-h="' + i + '" style="width:100%;text-align:left">' +
+      '<b>' + esc(h.name) + '</b>' + (also.length ? ' <span class="status">also ' + esc(also.join(', ')) + '</span>' : '') +
+      '<br><span class="status">' + [h.phone ? esc(h.phone) : 'no phone on file', h.id ? 'ID ' + esc(h.id) + ((h.otherIds || []).length ? ' (and ' + esc(h.otherIds.join(', ')) + ')' : '') : 'no customer ID on file',
+        h.town ? esc(h.town) : '', h.lastSeen ? 'last deer ' + esc(h.lastSeen) : (h.deer ? '' : 'pre-registered only'), h.deer ? h.deer + ' deer' : ''].filter(Boolean).join(' · ') + '</span>' +
+      ((h.otherIds || []).length || (h.shared || []).length ? '<br><span class="pill wait">check the license</span>' : '') + '</button>';
+  }
   function hunterMatches(first, last) {
     const f = String(first || '').trim().toLowerCase(), l = String(last || '').trim().toLowerCase();
     if (f.length + l.length < 2) return [];
@@ -1157,8 +1225,20 @@
   });
   // Exposed so the tests can fire the 45-second poll's redraw without waiting 45 seconds for it.
   window.__hgRedraw = redraw;
+  /* v169: "Updated 5:14 AM" today, the date as well on another day. */
+  function syncedWords() {
+    const t = st.synced ? parse(st.synced) : null; if (!t) return '—';
+    const same = t.toDateString() === new Date().toDateString();
+    return (same ? '' : (t.getMonth() + 1) + '/' + t.getDate() + ' ') + t12(('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2));
+  }
   window.addEventListener('online', flush);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) flush(); });
+  /* v169 (Joe: "When the app comes back to the screen ... refresh the alerts, counts and home screen
+     right away"). Send what is queued, then fetch, rather than letting the send hold the fetch off. */
+  const backAgain = () => { if (document.hidden || !st.pin || !st.staff) return;
+    Promise.resolve(flush()).catch(() => {}).then(() => { if (current === 'home' || current === 'board') return refresh(true); return freshCounts(); }).catch(() => {}); };
+  document.addEventListener('visibilitychange', backAgain);
+  window.addEventListener('pageshow', e => { if (e.persisted) backAgain(); });
+  window.addEventListener('focus', backAgain);
   setInterval(() => { if (!document.hidden && (current === 'home' || current === 'board')) { flush(); if (!flushing) refresh(true); } }, 45000);
 
   /* How long ago, in words. For the queue list: "4 minutes ago" tells somebody whether an entry
@@ -1203,12 +1283,14 @@
   const msgCounts = () => {
     const h = st.home || {}, ht = h.hunterTexts || null, n = v => Math.max(0, Math.round(Number(v) || 0));
     if (!st.staff || isViewer()) return { team: null, hunter: null, inquiry: null };
-    /* v152 (backend 136): Hunters is the drop-offs waiting, Inquiry the inquiries waiting. */
-    const see = atDoor() || (ht && ht.mine), q = Math.min(n(ht && ht.inquiry), n(ht && ht.unanswered));
-    /* v155: a number a hunter texted in, waiting for a manager, counts on Inquiry, which is
-       where the manager is sent to approve it. */
-    const ap = isMgr() ? n((h.conf || {}).approve) : 0;
-    return { team: n(h.unread), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q + ap : null };
+    const see = atDoor() || (ht && ht.mine);
+    /* v169 (backend 146): what this person has not opened. Until v169 Hunters and Inquiry counted
+       the conversations waiting on a reply (and Inquiry the numbers to approve too), which reading
+       never changes: Joe, "unread message counts don't clear after the messages are read". The
+       waiting ones are the red banner; the numbers to approve are Home's tile. */
+    if (ht && ht.unread != null) return { team: n(h.unread), hunter: see ? n(ht.unread) : null, inquiry: see ? n(ht.inquiryUnread) : null, word: 'unread' };
+    const q = Math.min(n(ht && ht.inquiry), n(ht && ht.unanswered));   // a backend before 146
+    return { team: n(h.unread), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q : null, word: 'waiting on a reply' };
   };
   function msgIconsHtml() {
     micoCss();
@@ -1217,8 +1299,9 @@
       '<button type="button" class="mico ' + cls + '" id="' + id + '" aria-label="' + what + (n ? ': ' + n + ' ' + tail : '') + '">' + svg +
       (n ? '<span class="mbadge" data-n="' + n + '">' + (n > 9 ? '9+' : n) + '</span>' : '') + '<span class="mword">' + word + '</span></button>';
     return one('mico-team', 'team', c.team, 'Team', 'Team messages', 'unread', SVG_TEAM) +
-      one('mico-hunter', 'hunter', c.hunter, 'Hunters', 'Messages from hunters', 'waiting on a reply', SVG_HUNTER) +
-      one('mico-inquiry', 'inquiry', c.inquiry, 'Inquiry', 'Hunter inquiries', 'waiting on a reply', SVG_INQUIRY);
+      // v169: unread from backend 146 on; an older backend's counts are still the ones waiting.
+      one('mico-hunter', 'hunter', c.hunter, 'Hunters', 'Messages from hunters', c.word, SVG_HUNTER) +
+      one('mico-inquiry', 'inquiry', c.inquiry, 'Inquiry', 'Hunter inquiries', c.word, SVG_INQUIRY);
   }
   /* The number on the app's own icon, where the phone has one: Android, Chrome on a computer, and
      an iPhone with the app on its Home Screen. The two counts together; cleared at nothing. */
@@ -1253,13 +1336,21 @@
       if (current === 'home' || current === 'board') { if (!flushing) await refresh(true); }
       else {
         const out = await askHome();   // v150: shared with a refresh already in flight
-        if (st.staff && st.home) { st.home.unread = out.unread; st.home.hunterTexts = out.hunterTexts; if (out.conf) st.home.conf = out.conf; save(); }
+        // v169: the whole answer, so the alerts are fresh too when Home is next drawn.
+        if (st.staff && st.home) { st.home = out; st.synced = stamp(); save(); }
       }
       status();
     } catch (e) { /* the next one will try again */ }
     finally { countsBusy = false; paintMsgIcons(); }
   }
   window.__hgCounts = freshCounts;   // so a test can fire it without waiting a minute
+  /* v169: the counts that come with a conversation (backend 146), put up at once. */
+  function applyCounts(c) {
+    if (!c || !st.staff || !st.home) return;
+    if (c.unread != null) st.home.unread = c.unread;
+    if (c.hunterTexts) st.home.hunterTexts = c.hunterTexts;
+    save(); paintMsgIcons(); try { status(); } catch (e) {}
+  }
   // v150: on Home and the board the 45-second poll already brings the counts, so this one stands down there.
   setInterval(() => { if (current !== 'home' && current !== 'board') freshCounts(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) freshCounts(); });
@@ -1333,9 +1424,8 @@
          misleading: nothing is coming IN either, so the screen is frozen at whatever it last
          fetched. Say so. */
       : (navigator.onLine
-          ? '<span class="pill">Everything sent</span> <span class="status">Updated ' + esc(st.synced || '—') + '</span>'
-          : '<span class="pill wait">No signal</span> <span class="status">Nothing is updating. Last fetched ' +
-            esc(st.synced || '—') + '</span>');
+          ? '<span class="pill">Everything sent</span> <button type="button" class="plain" id="updnow" style="padding:0;text-decoration:none"><span class="status">Updated ' + esc(syncedWords()) + ' ↻</span></button>'
+          : '<span class="pill wait" id="offline">Offline</span> <span class="status">last updated ' + esc(syncedWords()) + '. Nothing is updating until there is signal.</span>');
     /* v130 (Joe, 21 November): "the notification at the top of our screens, 'unanswered message
        from a hunter', so we know". On every screen, for the people who can answer, until somebody
        replies or says no reply is needed. Not on the conversation it is about. */
@@ -1344,6 +1434,7 @@
       !(ht.unanswered === 1 && !ht.phone && (current === 'droptexts' || current === 'deertexts'))
       ? '<button class="htban" id="htban"><b>Unanswered message from a hunter</b><span>' + esc(ht.who || 'A hunter') +
         (ht.unanswered > 1 ? ' and ' + (ht.unanswered - 1) + ' more' : '') + ' · tap to read and reply</span></button>' : '';
+    setTimeout(() => { const u = document.getElementById('updnow'); if (u) u.onclick = () => { u.disabled = true; u.innerHTML = '<span class="status">Updating…</span>'; refresh(false).then(() => status(), () => status()); }; }, 0);
     el.innerHTML = htBan + stationPill() + queue +
       /* v116. Stays until somebody says the band on the carcass has been replaced: a toast is gone
          in seconds, and this is two deer about to be mixed up. */
@@ -1587,7 +1678,12 @@
   }
   // The cached front desk goes too: on a shared iPad the next person must not open to the last
   // person's counter, however briefly, and the manager-only controls are drawn from it.
-  function signOut(msg) { leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.slow = null; save(); showLogin(msg);
+  /* v169: "Signing out must clear all saved data for that person": Home, the saved screens, the
+     hunter list, the alerts already seen and the camera. The queue of unsent work stays: it is
+     records waiting for signal, each marked with who entered it, and losing it loses deer. */
+  function signOut(msg) { leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.slow = null;
+    st.hunters = { at: 0, list: [] }; st.synced = ''; qd = null; scanSeen = []; try { stopScan(); } catch (e) {} try { localStorage.removeItem('hg-fac-seen'); } catch (e) {}
+    homeSig = ''; save(); showLogin(msg);
     badgeShown = 0; appBadge(0); }   // v143: nobody is signed in, so the app's icon carries no number
 
   function showLogin(msg) {
@@ -2116,6 +2212,7 @@
       '.trow[data-out]:active,.trow[data-pay]:active{background:var(--ok-bg,#EEF0E0)}' +
       '.big,.btn,.submit,.plain,.morebtn,.seasonline{transition:transform .06s ease,filter .06s ease,opacity .06s ease}' +
       '.big.view{background:var(--card);color:var(--green-dark);border:2px solid var(--green)}.big.view small{opacity:.8}' +
+      'input.bad{outline:3px solid var(--bad,#B3261E);outline-offset:1px}.droperr:empty{display:none}.hrow{margin-top:6px}' +   // v169
       // v162: the drop-off line and the Band colors screen
       '.dropline{margin:-4px 0 6px;text-align:center}' +
       '#droplinebtn{width:100%;border:0;border-radius:0 0 10px 10px;background:var(--green-dark);color:#fff;font-size:13px;line-height:1.2;padding:5px 10px;letter-spacing:.01em}' +
@@ -3855,7 +3952,7 @@
       '</div>' +
       // Filled in as the name is typed, from hunters the log has already seen. Nothing is entered
       // until it is tapped.
-      '<div id="hbox"></div>' +
+      '<div id="licfrom"></div><div id="licwarn"></div><div id="hbox"></div>' +   // v169: from our records; an ID on somebody else
       // Shown only when the number entered is already on another deer. A seal number belongs to one
       // animal, so this is a mistake nearly every time, but not always: a hunter's lines on somebody
       // else's sheet can repeat, and a backfill has to be able to go through on purpose.
@@ -4030,6 +4127,9 @@
       setVal('deer', p.deer);
       if (p.deer === 'Antlered buck') { setVal('pts', p.points); if (p.skull) setCheck('input[name=skull][value="' + p.skull + '"]', true); }
       setVal('fn', p.firstName); setVal('ln', p.lastName); setVal('lic', String(p.customerId || '').replace(/^'/, ''));
+      /* v169: an ID the backend filled in from our records, not one he typed. */
+      { const lf = document.getElementById('licfrom'); if (lf) lf.innerHTML = /Customer ID/.test(p.fromRoster || '') && p.customerId
+          ? '<div class="note warn" data-licfrom>Customer ID <b>' + esc(String(p.customerId).replace(/^'/, '')) + '</b> was filled in from our records, not by the hunter. Check it against the license.</div>' : ''; }
       setVal('ph', p.phone); setVal('hem', p.email);
       if (p.noConfirmation) setCheck('#cfna', true); else { setCheck('#cfna', false); setVal('cf', p.confirmation); }
       setVal('sd', p.shotDate); setVal('htown', p.townOfHarvest); setVal('tw', p.takenWith); setVal('am', p.ammunition);
@@ -4175,17 +4275,13 @@
       autoFrom = h;
       return split;
     }
-    const filledNote = (h, split) =>
+    const filledNote = (h, split) => (split ? '' : conflictHtml(h)) +
       '<div class="note ok"><b>' + esc(h.name) + '</b> — filled in from ' +
       (h.lastSeen ? 'the check-in on ' + esc(h.lastSeen) : 'the last check-in') + '. ' +
       h.deer + (h.deer === 1 ? ' deer' : ' deer') + ' through here. ' +
       'Check the customer ID against their license before you save. Anything filled in can be changed.' +
       '<button class="plain" id="hundo" style="margin-top:6px">Not them — clear it</button></div>' +
-      (split
-        ? '<div class="note bad">' + esc(h.name) + ' has more than one customer ID in the log: <b>' +
-          esc([h.id].concat(h.otherIds).join('</b> and <b>')) + '</b>. One is a typo, so the ID has ' +
-          'been left blank. Ask them which it is, and fix the other rows.</div>'
-        : '');
+      (split ? conflictHtml(h) : '');
 
     function suggestHunters() {
       const box = document.getElementById('hbox');
@@ -4194,35 +4290,45 @@
       // a wrong ID cannot survive the name being changed. The name fields themselves are not ours.
       if (autoFrom && !isTyped(autoFrom)) clearAuto();
       if (notThem && notThem !== lower(v('fn')) + '|' + lower(v('ln'))) notThem = '';
-      if (!v('fn').trim() || !v('ln').trim()) { box.innerHTML = ''; return; }
-      const hits = hunterMatches(v('fn'), v('ln'));
+      licWarn();
+      const typedPh = autoIds.indexOf('ph') < 0 ? v('ph') : '', typedLic = autoIds.indexOf('lic') < 0 ? v('lic') : '';
+      if (!v('fn').trim() && !v('ln').trim() && digitsOf(typedPh).length < 4 && digitsOf(typedLic).length < 3) { box.innerHTML = ''; return; }
+      // v169: by phone, customer ID and name (with variants), not only by a name typed from its start.
+      const hits = hunterSearch({ first: v('fn'), last: v('ln'), phone: typedPh, lic: typedLic });
       if (!hits.length) { box.innerHTML = ''; return; }
       const undo = h => { const u = document.getElementById('hundo'); if (u) u.onclick = () => { clearAuto(); notThem = lower(h.first) + '|' + lower(h.last); suggestHunters(); }; };
 
       if (autoFrom) { box.innerHTML = filledNote(autoFrom, (autoFrom.otherIds || []).length); undo(autoFrom); return; }
       const exact = hits.filter(isTyped);
-      if (exact.length === 1 && !notThem) {
+      if (exact.length === 1 && hits.filter(h => h.why === 'name').length === 1 && !notThem) {
         const h = exact[0], split = fillFrom(h);
         box.innerHTML = filledNote(h, split); undo(h);
         return;
       }
 
-      // Part of a name, more than one hunter, or "not them": it stays a tap.
+      // Part of a name, more than one hunter, a phone or an ID, or "not them": it stays a tap.
       box.innerHTML = '<p class="status">' + (notThem ? 'Not filled in. Tap if it is them after all:' : hits.length > 1 ? 'More than one hunter matches — tap the right one:' : 'Been here before? Tap to fill in:') + '</p>' +
-        hits.map((h, i) =>
-          '<button type="button" class="btn ghost" data-h="' + i + '" style="width:100%;text-align:left">' +
-          '<b>' + esc(h.name) + '</b>' + (h.id ? ' · ' + esc(h.id) : ' · no customer ID on file') +
-          '<br><span class="status">' + h.deer + (h.deer === 1 ? ' deer' : ' deer') +
-          (h.lastSeen ? ', last on ' + esc(h.lastSeen) : '') +
-          (h.address ? ' · ' + esc(h.address) : '') + '</span></button>').join('');
+        hits.map(hunterRowHtml).join('');
       box.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
         const h = hits[+b.dataset.h];
         notThem = '';
         const split = fillFrom(h, true);
         box.innerHTML = filledNote(h, split); undo(h);
+        licWarn();
       });
     }
-    ['fn', 'ln'].forEach(id => { const el = document.getElementById(id); if (el) el.oninput = suggestHunters; });
+    /* v169: a customer ID typed by hand that is on file for somebody else. */
+    function licWarn() {
+      const id = digitsOf(v('lic')), w = document.getElementById('licwarn');
+      if (!w) return;
+      if (id.length < 5) { w.innerHTML = ''; return; }
+      const own = (st.hunters.list || []).filter(h => [h.id].concat(h.otherIds || []).indexOf(id) >= 0);
+      const typed = nkF(v('fn')) + '|' + nkL(v('ln'));
+      const others = own.filter(h => !(h.names || [h.name]).some(nm => { const [a, b] = split2(nm); return nkF(a) + '|' + nkL(b) === typed; }));
+      w.innerHTML = others.length && (v('fn').trim() || v('ln').trim()) ? '<div class="note bad" id="licother">Customer ID <b>' + esc(id) + '</b> is on file for <b>' +
+        esc(others.map(h => h.name).join(', ')) + '</b>. Check the hunter’s license before you save.</div>' : '';
+    }
+    ['fn', 'ln', 'ph', 'lic'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('input', suggestHunters); });
     document.querySelectorAll('input[name=iap]').forEach(r => r.onchange = showId);
     document.getElementById('sd').onchange = () => { showId(); syncSkull(); };   // v146: the shot date can put a donated deer inside the shotgun season
     document.getElementById('tw').onchange = e => {
@@ -4511,7 +4617,16 @@
       const inRow = { Band: b, Intake: stamp(), Type: type, Deer: f.deer, 'MassWildlife confirmation': f.confirmation,
         'Antler points': f.points, 'Hunter name': (f.firstName + ' ' + f.lastName).trim(),
         'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '' };
+      /* v169: the drop-off this deer closes. Named by the card it came from; otherwise worked out
+         here (the pre-check code, his phone, his name), and asked when more than one could be his. */
+      if (!intakeFin && !f.dropId) {
+        const c = dropMatches(f);
+        if (intakePick) { if (intakePick.ids.length) f.dropId = intakePick.ids[0]; else f.dropNone = true; intakePick = null; }
+        else if (c.length === 1) f.dropId = c[0].id;
+        else if (c.length > 1) { askDrop(c, 1, ids => { intakePick = { ids: ids }; document.getElementById('save').click(); }); return; }
+      }
       queue('intake', f, (intakeFin ? 'Finish check-in ' : 'Check-in ') + b, intakeFin ? {} : { print: inRow });   // v116: kept so the band can be printed again if the server renumbers it
+      if (f.dropId) dropGone([f.dropId]);
       if (tagLost) enqueuePhoto(b, 'tag', lostTagImage(lostFields(b)));
       else if (tagShot) enqueuePhoto(b, 'tag', tagShot);
       if (tagLost && scrShot) enqueuePhoto(b, 'screen', scrShot);
@@ -5105,10 +5220,18 @@
   /* The deer scanned this session, newest first, so any of them is one tap back. */
   let scanSeen = [];
   const seenAdd = d => { const b = band(d.Band); scanSeen = [{ band: b, who: d['Hunter name'] || '', type: d.Type || '', at: Date.now() }].concat(scanSeen.filter(x => x.band !== b)).slice(0, 40); };
+  let seenOpen = false;   // v169: one line until it is asked for
   const seenHtml = skip => { const l = scanSeen.filter(x => x.band !== skip);
-    return l.length ? '<div class="card" id="seen"><b>Scanned this session</b>' + l.map(x => '<button class="plain row-btn" data-seen="' + esc(x.band) + '" style="text-decoration:none;border-top:1px solid var(--line)"><b>' +
+    if (l.length && !seenOpen) return '<button type="button" class="plain" id="seensum" style="display:block;width:100%;text-align:left;padding:8px 2px;text-decoration:none"><b>' + l.length + ' scanned</b> · <u>show</u></button>';
+    return l.length ? '<div class="card" id="seen"><b>Scanned this session</b> <button type="button" class="plain" id="seenhide" style="padding:0 4px">hide</button>' + l.map(x => '<button class="plain row-btn" data-seen="' + esc(x.band) + '" style="text-decoration:none;border-top:1px solid var(--line)"><b>' +
       esc(x.band) + '</b> ' + esc(x.who) + ' <span class="status">' + esc(x.type) + ' · ' + esc(sinceWords(x.at)) + '</span></button>').join('') + '</div>' : ''; };
-  const wireSeen = () => $app.querySelectorAll('[data-seen]').forEach(x => x.onclick = () => { pauseScan(); showDeer(x.dataset.seen); });
+  const wireSeen = () => {
+    $app.querySelectorAll('[data-seen]').forEach(x => x.onclick = () => { pauseScan(); showDeer(x.dataset.seen); });
+    const so = document.getElementById('seensum'), sh = document.getElementById('seenhide');
+    const swap = open => { seenOpen = open; const box = document.getElementById(open ? 'seensum' : 'seen'); if (box) { const skip = current === 'deer' ? shownBand : ''; box.outerHTML = seenHtml(skip); wireSeen(); } };
+    if (so) so.onclick = () => swap(true);
+    if (sh) sh.onclick = () => swap(false);
+  };
 
   function showDeer(b, fromScan) {
     b = band(b); shownBand = b;
@@ -5133,8 +5256,11 @@
     /* The band is the screen's identity, so moving from one deer to another is a navigation and
        lands at the top, while redrawing the same deer keeps the scroll. */
     const rack = rackView === b && antlerBandFor(d);
-    frame('deer', 'Band ' + esc(band(d.Band)), attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
-      '<button class="btn" id="ds" style="width:100%;margin-top:8px">Scan next</button>' + seenHtml(band(d.Band)), false, band(d.Band));
+    /* v169: after a scan, Scan next is a bar along the bottom of the screen, so it and the most
+       urgent line of Needs attention (right under the title) are both in view without scrolling. */
+    frame('deer', 'Band ' + esc(band(d.Band)), attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
+      '<div id="scanbar" style="position:sticky;bottom:0;z-index:5;margin:8px -16px 0;padding:8px 16px calc(8px + env(safe-area-inset-bottom));background:var(--paper,#F9F6EE);box-shadow:0 -1px 0 var(--line)">' +
+      '<button class="btn" id="ds" style="width:100%;margin:0">Scan next</button></div>', false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
     document.getElementById('ds').onclick = () => showScan();
@@ -5164,6 +5290,8 @@
       const auto = outAction(d);
       const btn = auto && c.querySelector('[data-a="' + auto + '"]');
       if (btn) btn.click();
+      // v169: opening that form must not carry the screen down past Needs attention.
+      window.scrollTo(0, 0);
     }
   }
   /* ---------- v161: the scanner ----------
@@ -5225,22 +5353,37 @@
     const gone = () => gen !== scanGen || current !== 'scan';
     if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
     try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
-    frame('scan', 'Scan a band', '<div class="card"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000">' +
-      '<video id="sv" playsinline muted autoplay style="width:100%;display:block"></video>' +
-      '<canvas id="sfreeze" hidden style="position:absolute;inset:0;width:100%;height:100%"></canvas>' +
-      '<div id="sbox" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div>' +
-      '<button type="button" id="storch" hidden class="btn ghost" style="position:absolute;right:8px;bottom:8px;padding:8px 12px;font-size:14px">Flashlight</button></div>' +
-      '<p class="status center" id="stip" style="margin:8px 0 0">Hold the band flat, about 4 to 6 inches away.</p><div id="sm"></div>' +
-      '<div id="snoread" hidden class="note warn">Not reading? <b>Take a photo</b> of the band instead.</div>' +
-      '<label class="btn alt" for="sphoto" id="sphotobtn" style="display:block;text-align:center;margin-top:8px">Take a photo</label>' +
+    /* v169 (Joe: "The Scan a band screen is too tall and makes us scroll"): the camera is 40% of the
+       screen's height, the three ways in are one row, the number box opens only when asked for,
+       and the deer scanned are one line. Fits 390 x 844 and an iPad without scrolling. */
+    frame('scan', 'Scan a band', '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:40vh;height:40svh;min-height:220px">' +
+      '<video id="sv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
+      '<canvas id="sfreeze" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></canvas>' +
+      '<div id="sbox" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
+      '<p class="status center" id="stip" style="margin:6px 0 0">Hold the band flat, about 4 to 6 inches away.</p><div id="sm"></div>' +
+      '<div id="snoread" hidden></div>' +
+      '<div class="srow" style="display:flex;gap:6px;margin-top:6px">' +
+        '<label class="btn alt" for="sphoto" id="sphotobtn" style="flex:1;margin:0;text-align:center;padding:10px 6px;font-size:15px">Take a photo</label>' +
+        '<button type="button" class="btn ghost" id="stype" style="flex:1;margin:0;padding:10px 6px;font-size:15px">Type the number</button>' +
+        '<button type="button" id="storch" hidden class="btn ghost" style="flex:1;margin:0;padding:10px 6px;font-size:15px">Flashlight</button></div>' +
       '<input id="sphoto" type="file" accept="image/*" capture="environment" hidden>' +
-      '<label for="sb">Or type the band number</label><input id="sb" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric"><button class="btn" id="sg" style="margin-top:8px">Open</button></div>' +
+      '<div id="sbrow" hidden style="display:flex;gap:6px;margin-top:6px"><label for="sb" class="sr-only" style="position:absolute;left:-9999px">Band number</label>' +
+        '<input id="sb" type="text" placeholder="Band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="go" style="flex:1;margin:0">' +
+        '<button class="btn" id="sg" style="margin:0">Open</button></div></div>' +
       seenHtml(''));
     if (!document.getElementById('scan-css')) { const c = document.createElement('style'); c.id = 'scan-css'; c.textContent = '#sbox.ok{border-color:#2fbf4f;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}'; document.head.appendChild(c); }
     wireSeen();
     const msg = h => { const el = document.getElementById('sm'); if (el) el.innerHTML = h; };
     // Each of these may run after a wait, when the person has already gone to another screen.
-    const offer = () => { const el = document.getElementById('snoread'); if (el) el.hidden = false; };
+    // v169: "Not reading?" is the tip itself, and Take a photo is lit, rather than a new line pushing the screen down.
+    const offer = () => { const el = document.getElementById('snoread'); if (el && el.hidden) { el.hidden = true; el.dataset.on = '1';
+      const tip = document.getElementById('stip'); if (tip) tip.innerHTML = '<b>Not reading?</b> Take a photo of the band instead.';
+      const pb = document.getElementById('sphotobtn'); if (pb) { pb.classList.remove('alt'); pb.style.outline = '3px solid var(--warn,#B8600F)'; } } };
+    const typeBox = (open, focus) => { const row = document.getElementById('sbrow'); if (!row) return; row.hidden = !open; row.style.display = open ? 'flex' : 'none';
+      if (open && focus) document.getElementById('sb').focus(); };
+    { const ty = document.getElementById('stype'), row = document.getElementById('sbrow');
+      if (ty && row) ty.onclick = () => typeBox(row.hidden, true); }
+    { const sbi = document.getElementById('sb'); if (sbi) sbi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('sg').click(); } }); }
     document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (v) { pauseScan(); showDeer(v, true); } };
     // Take a photo: the phone's own camera, read at full size with the same passes.
     document.getElementById('sphoto').onchange = async e => {
@@ -5253,26 +5396,29 @@
         if (!r.text) msg('<div class="note warn" id="sphotono">No band code found in that photo. Try again closer, with the band flat and in good light, or type the band number.</div>');
       } catch (x) { msg('<div class="note warn">That photo could not be read: ' + esc(x.message) + '</div>'); }
     };
-    if (!window.HGScanDecode) { msg('<div class="note warn">The band reader is not on this phone yet. Type the band number below.</div>'); return; }
+    if (!window.HGScanDecode) { msg('<div class="note warn">The band reader is not on this phone yet. Type the band number below.</div>'); typeBox(true); return; }
     window.HGScanDecode.ready().catch(() => {});
     // Asking again when the answer is already no only shows a dead prompt: say how to change it.
     const state = await cameraState();
     if (gone()) return;
-    if (state === 'denied' && !streamLive()) { msg(SCAN_HELP); offer(); return; }
+    if (state === 'denied' && !streamLive()) { msg(SCAN_HELP); offer(); typeBox(true); return; }   // v169: no camera, so the number box is open
     try { await openCamera(); }
     catch (e) {
       const no = /Permission|NotAllowed|Security/i.test((e.name || '') + (e.message || ''));
       msg(no ? SCAN_HELP : '<div class="note warn" id="scamno">The camera did not start on this device. Take a photo or type the band number below.</div>');
-      offer(); return;
+      offer(); typeBox(true); return;   // v169: no camera, so the number box is open
     }
     if (gone()) return;
     const v = document.getElementById('sv');
     v.srcObject = scanStream; await v.play().catch(() => {});
     if (gone()) return;
     // The guide box is the square that is read: 70% of the picture's shorter side.
-    const sizeBox = () => { const b = document.getElementById('sbox'); if (!b || !v.videoWidth) return; const side = Math.min(v.videoWidth, v.videoHeight) * 0.7;
-      b.style.width = (side / v.videoWidth * 100) + '%'; b.style.height = (side / v.videoHeight * 100) + '%'; };
-    if (v.readyState >= 1) sizeBox(); v.onloadedmetadata = sizeBox;
+    /* v169: the picture fills a box of its own height (object-fit: cover), so the read square is
+       worked out in screen pixels from how much the picture was scaled. */
+    const sizeBox = () => { const b = document.getElementById('sbox'), w = document.getElementById('swrap'); if (!b || !w || !v.videoWidth) return;
+      const W = w.clientWidth, H = w.clientHeight, k = Math.max(W / v.videoWidth, H / v.videoHeight), side = Math.min(v.videoWidth, v.videoHeight) * 0.7 * k;
+      b.style.width = Math.round(Math.min(side, W - 8)) + 'px'; b.style.height = Math.round(Math.min(side, H - 8)) + 'px'; };
+    if (v.readyState >= 1) sizeBox(); v.onloadedmetadata = sizeBox; window.addEventListener('resize', sizeBox);
     // A flashlight button, only where the phone lets a page turn the torch on.
     try { const t = scanStream.getVideoTracks()[0], c = t.getCapabilities ? t.getCapabilities() : {};
       if (c.torch) { const tb = document.getElementById('storch'); tb.hidden = false; tb.textContent = scanTorch ? 'Flashlight off' : 'Flashlight';
@@ -5552,6 +5698,7 @@
         ' style="text-decoration:none;text-align:left;width:100%' + (i ? ';border-top:1px solid var(--line)' : '') + '">' +
         '<b>' + esc(t.hunter || t.phone || (other ? 'Unknown number' : 'A hunter')) + '</b>' + (t.hunter && t.phone ? ' <span class="status">' + esc(t.phone) + '</span>' : '') +
         catPill(t.cat) +
+        (t.fresh ? ' <span class="pill" data-fresh="' + t.fresh + '" style="background:#B3261E;color:#fff">' + t.fresh + ' new</span>' : '') +   // v169: not opened by you
         (t.unanswered ? ' <span class="pill wait">' + (t.escalated ? 'still waiting' : 'needs a reply') + '</span>' : '') +
         (t.owner ? ' <span class="status" data-owner>· ' + (t.mine ? 'yours' : 'with ' + esc(t.owner)) + '</span>' : '') +
         '<br><span class="status">' + esc(t.last || '') + ' · ' + esc(t.minsAgo < 2 ? 'just now' : t.minsAgo < 90 ? t.minsAgo + ' min ago' : when(t.at)) + '</span></button>').join('')
@@ -5782,6 +5929,58 @@
    * it is the on-call person's by name — because "whoever is interested" is a good way to fill a
    * job and a bad way to guarantee one.
    */
+  /* ---------- v169: a check-in finds its drop-off ----------
+     The same steps as the backend's closeDropForBand: the pre-check code, then his phone, then his
+     name; only drop-offs raised in the last 24 hours. Two or more at a step: all of them, to ask. */
+  let intakePick = null;
+  function dropMatches(f) {
+    const open = (((st.home || {}).drops || {}).open || []).filter(x => x.minsAgo == null || x.minsAgo < 24 * 60);
+    const step = list => list.length ? list : null;
+    const ref = String(f.precheckRef || '').trim().toUpperCase();
+    if (ref) { const r = step(open.filter(x => new RegExp('\\bcode ' + ref.replace(/[^A-Z0-9]/g, '') + '\\b').test(String(x.note || '')))); if (r) return r; }
+    let first = f.firstName, last = f.lastName;
+    if (!first && !last && f.hunterName) [first, last] = split2(f.hunterName);
+    // A family can share a phone: one that names somebody else is not his (backend 146 the same).
+    const sameMan = x => { const [a, b] = split2(x.hunter); if (!a && !b) return true; if (!first && !last) return true;
+      const lb = nkL(b), lt = nkL(last); return nkF(a) === nkF(first) || (lb.length > 1 && lt && (lb === lt || lb.indexOf(lt) === 0 || lt.indexOf(lb) === 0)); };
+    const ph = digitsOf(f.hunterPhone).replace(/^1(?=\d{10}$)/, '');
+    if (ph.length === 10) { const r = step(open.filter(x => digitsOf(x.phone).replace(/^1(?=\d{10}$)/, '') === ph && sameMan(x))); if (r) return r; }
+    if (first && last) { const r = step(open.filter(x => { const [a, b] = split2(x.hunter); return a && b && nkF(a) === nkF(first) && nkL(b) === nkL(last); })); if (r) return r; }
+    return [];
+  }
+  // The cards come down on this phone at once; the server closes them when the check-in lands.
+  function dropGone(ids) {
+    const d = (st.home || {}).drops; if (!d || !ids || !ids.length) return;
+    d.open = (d.open || []).filter(x => ids.indexOf(x.id) < 0); save();
+  }
+  /* Which drop-off is this deer (or these deer)? A card over the screen; nothing is closed until
+     somebody answers. `k` is how many may be picked: one deer, one drop-off. */
+  function askDrop(list, k, done) {
+    const old = document.getElementById('dropask'); if (old) old.remove();
+    const el = document.createElement('div'); el.id = 'dropask';
+    el.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center';
+    const kind = k > 1 ? 'checkbox' : 'radio';
+    el.innerHTML = '<div class="card" style="max-width:560px;width:100%;margin:0;border-radius:16px 16px 0 0;max-height:80vh;overflow:auto">' +
+      '<b>' + (k > 1 ? 'Which drop-offs are these ' + k + ' deer?' : 'Which drop-off is this deer?') + '</b>' +
+      '<p class="status" style="margin:4px 0 8px">More than one alert could be this hunter. The one' + (k > 1 ? 's' : '') + ' you pick closes; the others stay up.</p>' +
+      list.map(x => '<label class="choice"><input type="' + kind + '" name="dropask" value="' + esc(x.id) + '"> <span><b>' + esc(x.hunter || x.phone || 'A hunter') + '</b> · ' +
+        esc([x.deer, x.comingAt].filter(Boolean).join(' · ') || 'deer') + '<br><span class="status">' + esc(x.minsAgo == null ? '' : x.minsAgo < 2 ? 'just now' : x.minsAgo + ' min ago') +
+        (x.note ? ' · ' + esc(String(x.note).slice(0, 90)) : '') + '</span></span></label>').join('') +
+      '<div class="err" id="dropaskerr"></div>' +
+      '<button class="btn" id="dropaskok" style="width:100%">Check in</button>' +
+      '<button class="btn ghost" id="dropasknone" style="width:100%;margin-top:6px">None of these: leave the alerts up</button>' +
+      '<button class="plain" id="dropaskback" style="display:block;margin:8px auto 0">Back to the form</button></div>';
+    document.body.appendChild(el);
+    const close = () => el.remove();
+    el.querySelector('#dropaskok').onclick = () => {
+      const ids = Array.from(el.querySelectorAll('input[name=dropask]:checked')).map(x => x.value);
+      if (!ids.length) { el.querySelector('#dropaskerr').textContent = 'Pick one, or tap None of these.'; return; }
+      if (ids.length > k) { el.querySelector('#dropaskerr').textContent = 'Pick at most ' + k + '.'; return; }
+      close(); done(ids);
+    };
+    el.querySelector('#dropasknone').onclick = () => { close(); done([]); };
+    el.querySelector('#dropaskback').onclick = close;
+  }
   function dropCardsHtml() {
     const d = st.home.drops;
     if (!d || !(d.open || []).length) return '';
@@ -5809,8 +6008,18 @@
            the team is asked again, which Cancel never did: Cancel closes the drop-off, and is for
            the hunter who is not coming. The claimer, or a manager for them (backend 127). */
         (claimed && (x.mine || d.manager) ? '<button class="btn ghost" data-dropback="' + esc(x.id) + '">I can\'t make it</button>' : '') +
-        (x.mine || d.manager ? '<button class="btn ghost" data-dropcancel="' + esc(x.id) + '">Cancel</button>' : '') +
+        (x.mine || d.manager ? '<button class="btn ghost" data-dropcancel="' + esc(x.id) + '">' + (d.manager ? 'Clear' : 'Cancel') + '</button>' : '') +
         '</div>' +
+        /* v169: the reasons, on the card. Until v169 Cancel asked with the phone's own prompt box,
+           which a Home Screen app can fail to show, and then nothing happened at all. */
+        '<div class="dropwhy" data-dropwhyfor="' + esc(x.id) + '" hidden><div class="status" style="margin:8px 0 4px">Why is it being closed? It closes for everyone.</div><div class="actions">' +
+          (d.manager || atDoor() ? '<button class="btn" data-dropwhy="done">Already checked in</button>' : '') +
+          '<button class="btn ghost" data-dropwhy="Hunter didn\'t come">Hunter didn\'t come</button>' +
+          '<button class="btn ghost" data-dropwhy="Duplicate">Duplicate</button>' +
+          '<button class="btn ghost" data-dropwhy="Test">Test</button>' +
+          '<button class="plain" data-dropwhy="">Keep it up</button></div>' +
+          '<div class="status">If the hunter is still coming and you can\'t go, tap Keep it up, then "I can\'t make it".</div></div>' +
+        '<div class="err droperr" data-droperr="' + esc(x.id) + '"></div>' +
         (!claimed && !d.onSite ? '<div class="status">Not clocked in, so this would be a call-out: $' + d.calloutFee + ' flat.</div>' : '') +
         '</div>';
     }).join('');
@@ -5887,7 +6096,7 @@
            It was a faint "No reply needed" on one of the three ways into this screen; it is a
            full button now, on all three, whenever his is the last word. */
         remHtml(t) +
-        (received(t) ? '<button class="btn alt" id="dtnone" style="width:100%;margin:0 0 8px">Message received<small style="display:block;font-weight:400">Conversation over. Nothing is sent to the hunter</small></button>' : '') +
+        (received(t) ? '<button class="btn alt" id="dtnone" style="width:100%;margin:0 0 8px">Mark handled<small style="display:block;font-weight:400">Conversation over. Nothing is sent to the hunter</small></button>' : '') +
         (t.canTake ? '<button class="btn alt" id="dttake" style="width:100%;margin:0 0 8px">Take over<small style="display:block;font-weight:400">Their texts come to you from now on. ' +
           esc(t.owner || 'The owner') + ' is told</small></button>' : '') +
         (t.canReply
@@ -5914,7 +6123,7 @@
           // v135: named the way this screen was opened, and answered with the same conversation.
           const out = await call(Object.assign({ action: 'hunterhandled' }, ref()));
           marked = true;
-          draw(out && out.texts ? out : t, 'Marked as received. Nothing was sent.'); refresh(true);
+          draw(out && out.texts ? out : t, 'Marked handled. Nothing was sent.'); refresh(true);
         }
         catch (e) { none.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
       };
@@ -6018,18 +6227,29 @@
       showIntake((((st.home.drops || {}).open) || []).find(o => o.id === b.dataset.dropin) || null));
     (box || $app).querySelectorAll('[data-dropaway]').forEach(b => b.onclick = () => showDropAway(b.dataset.dropaway));
     wireDropBack(box);
-    (box || $app).querySelectorAll('[data-claim],[data-dropcancel]').forEach(b => b.onclick = async () => {
-      b.disabled = true;
-      const cancelling = !!b.dataset.dropcancel;
-      let why = '';
-      if (cancelling) { why = prompt('Cancel is only for when the hunter is not coming. It closes the drop-off for everyone.\n\n' +
-        'If the hunter is still coming and you can\'t go, press Cancel here and tap "I can\'t make it" instead.\n\nWhy is it being canceled?', 'Hunter didn\'t come') || ''; if (!why) { b.disabled = false; return; } }
+    // v169: Cancel (Clear, for a manager) opens the reasons on the card; a reason closes it for everyone.
+    (box || $app).querySelectorAll('[data-dropcancel]').forEach(b => b.onclick = () => {
+      const w = (box || $app).querySelector('[data-dropwhyfor="' + b.dataset.dropcancel + '"]'); if (w) w.hidden = !w.hidden;
+    });
+    (box || $app).querySelectorAll('[data-dropwhy]').forEach(b => b.onclick = async () => {
+      const w = b.closest('[data-dropwhyfor]'), id = w.dataset.dropwhyfor, why = b.dataset.dropwhy;
+      const er = (box || $app).querySelector('[data-droperr="' + id + '"]');
+      if (!why) { w.hidden = true; return; }
       try {
-        const out = await call(cancelling ? { action: 'canceldrop', id: b.dataset.dropcancel, why: why } : { action: 'claimdrop', id: b.dataset.claim });
+        const out = await call({ action: 'canceldrop', id: id, why: why === 'done' ? 'already checked in' : why, done: why === 'done' || undefined });
         st.home.drops = out; save();
-        showHome(cancelling ? 'Canceled.' : 'It\'s yours. Check the deer in when it arrives and this closes itself.');
+        showHome(why === 'done' ? 'Closed: already checked in.' : 'Closed.');
         refresh(true);
-      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+      } catch (e) { if (er) er.textContent = (e.offline ? 'Not closed: there is no signal. Try again when there is.' : 'Not closed: ' + e.message); }
+    });
+    (box || $app).querySelectorAll('[data-claim]').forEach(b => b.onclick = async () => {
+      const er = (box || $app).querySelector('[data-droperr="' + b.dataset.claim + '"]');
+      try {
+        const out = await call({ action: 'claimdrop', id: b.dataset.claim });
+        st.home.drops = out; save();
+        showHome('It\'s yours. Check the deer in when it arrives and this closes itself.');
+        refresh(true);
+      } catch (e) { if (er) er.textContent = (e.offline ? 'Not taken: there is no signal.' : 'Not taken: ' + e.message); else toast(e.offline ? 'Needs signal.' : e.message); }
     });
   }
 
@@ -7032,13 +7252,14 @@
      deer the confirmation number, donated or private, and doe or buck. The rest is owed (above).
      Kept in `qd`, not read back from the screen, so a redraw cannot lose a half-typed batch. */
   let qd = null;
-  const qdNew = () => ({ name: '', phone: '', txt: false, nomob: false, phAuto: '', found: null, notHim: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
+  const qdNew = () => ({ name: '', phone: '', lic: '', email: '', address: '', from: null, txt: false, nomob: false, phAuto: '', found: null, notHim: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
   /* v166: a hunter already on file, by the name typed, exactly and only one. The quick screen takes no
      customer ID, so the name is what there is to match on. */
   const qFind = name => {
     const k = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
     if (k.length < 3) return null;
-    const hits = (st.hunters.list || []).filter(h => String(h.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === k);
+    // v169: any name he has used (Gabe or Gabriel), as the people list now carries them all.
+    const hits = (st.hunters.list || []).filter(h => (h.names && h.names.length ? h.names : [h.name]).some(nm => String(nm || '').trim().toLowerCase().replace(/\s+/g, ' ') === k));
     return hits.length === 1 ? hits[0] : null;
   };
   const q10 = p => String(p || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10;
@@ -7062,6 +7283,12 @@
     const f = qd && qd.found;
     return f ? '<div class="note ok" style="margin:8px 0 0">Mobile on file for <b>' + esc(f.name) + '</b>' + (f.lastSeen ? ' from his last deer (' + esc(f.lastSeen) + ')' : '') +
       ': <b>' + esc(f.phone) + '</b>. Check it with him. <button type="button" class="plain" id="qnothim" style="padding:0">Not him</button></div>' : '';
+  }
+  function qPickedHtml() {   // v169
+    const h = qd && qd.from;
+    return h ? conflictHtml(h) + '<div class="note ok" data-qpicked>Filled in from our records for <b>' + esc(h.name) + '</b>' + (qd.email || qd.address ? '; ' +
+      [qd.email ? 'email' : '', qd.address ? 'mailing address' : ''].filter(Boolean).join(' and ') + ' on file go with each deer' : '') +
+      '. Check the customer ID against the license. <button type="button" class="plain" id="qunpick" style="padding:0">Not him</button></div>' : '';
   }
   function showQuick() {
     if (!qd) qd = qdNew();
@@ -7089,7 +7316,10 @@
         // v166: "mobile", because it is texted; needed only when a deer has no confirmation number.
         '<div><label for="qphone">Hunter mobile <span class="hint">needed when a deer has no confirmation number</span></label>' +
           '<input id="qphone" type="tel" inputmode="tel" autocomplete="off" value="' + esc(qd.phone) + '"' + (qd.nomob ? ' disabled' : '') + '></div></div>' +
-        '<div id="qfound">' + qFoundHtml() + '</div>' +
+        // v169: the customer ID (optional), and the lookup by name, mobile or ID.
+        '<div class="grid2" style="margin-top:8px"><div><label for="qlic">Customer ID <span class="hint">optional · on the license</span></label>' +
+          '<input id="qlic" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="next" value="' + esc(qd.lic) + '"></div></div>' +
+        '<div id="qfound">' + qFoundHtml() + '</div><div id="qsugg"></div><div id="qpicked">' + qPickedHtml() + '</div>' +
         // v164: so pickup and collection texts can go, in the full form's words (wording 2).
         '<label class="choice" style="margin-top:8px"><input id="qtxt" type="checkbox"' + (qd.txt ? ' checked' : '') + (qd.nomob ? ' disabled' : '') + '> <span><b>“Text me about my deer: pickup, or anything needed to finish check-in, like my confirmation number.”</b> ' +
         'Read it to him and tick it only on a yes.</span></label>' +
@@ -7128,8 +7358,30 @@
     const wireNotHim = () => { const nh = document.getElementById('qnothim'); if (nh) nh.onclick = () => {
       qd.notHim = String(qd.name || '').trim().toLowerCase(); if (qd.phone === qd.phAuto) qd.phone = ''; qd.phAuto = ''; qd.found = null; qFill(); }; };
     wireNotHim();
-    box.querySelector('#qname').oninput = e => { qd.name = e.target.value; qFill(); };
-    box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; if (qd.phone !== qd.phAuto) { qd.found = null; const fb = document.getElementById('qfound'); if (fb) fb.innerHTML = ''; } };
+    box.querySelector('#qname').oninput = e => { qd.name = e.target.value; qFill(); qSugg(); };
+    box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; e.target.classList.remove('bad'); if (qd.phone !== qd.phAuto) { qd.found = null; const fb = document.getElementById('qfound'); if (fb) fb.innerHTML = ''; } qSugg(); };
+    box.querySelector('#qlic').oninput = e => { qd.lic = e.target.value; qSugg(); };
+    /* v169: suggestions as they type; a tap fills the ID, the mobile, and the email and address sent with each deer. */
+    const qSugg = () => {
+      const sb = document.getElementById('qsugg'); if (!sb) return;
+      if (qd.from) { sb.innerHTML = ''; return; }
+      const hits = hunterSearch({ name: qd.name, phone: qd.phAuto && qd.phone === qd.phAuto ? '' : qd.phone, lic: qd.lic });
+      sb.innerHTML = hits.length ? '<p class="status" style="margin:8px 0 4px">Been here before? Tap to fill in:</p>' + hits.map(hunterRowHtml).join('') : '';
+      sb.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
+        const h = hits[+b.dataset.h];
+        if (!String(qd.name || '').trim()) qd.name = h.name;
+        if (!(h.otherIds || []).length && h.id) qd.lic = h.id;
+        // Chosen, not filled by the name match: so the name match (qFill) does not take it back out.
+        if (!qd.nomob && h.phone && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = h.phone; qd.phAuto = ''; }
+        qd.email = h.email || ''; qd.address = h.address || ''; qd.from = h; qd.found = null;
+        showQuick();
+      });
+    };
+    const qun = document.getElementById('qunpick');
+    if (qun) qun.onclick = () => { if (qd.from && qd.lic === qd.from.id) qd.lic = ''; if (qd.from && qd.phone === qd.from.phone) qd.phone = ''; qd.email = qd.address = ''; qd.from = null; showQuick(); };
+    qSugg();
+    // v169: Return in a confirmation number box closes the keyboard; nothing moves the cursor.
+    box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => { el.setAttribute('enterkeyhint', 'done'); el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }); });
     box.querySelector('#qtxt').onchange = e => { qd.txt = e.target.checked; };
     box.querySelector('#qnomob').onchange = e => { qd.nomob = e.target.checked; if (qd.nomob) { qd.txt = false; qd.phone = qd.phAuto = ''; qd.found = null; } showQuick(); };
     loadHunters().then(() => { if (current === 'quick' && qd) qFill(); }).catch(() => {});
@@ -7148,8 +7400,11 @@
     box.querySelector('#qfull').onclick = () => showIntake();
     const err = m => { document.getElementById('qerr').textContent = m; return false; };
     // v166: what is missing about the hunter is said beside the hunter's fields too, not only down at the button.
+    /* v169 (Joe: "No field should move the cursor on its own"): the mobile box is outlined and the
+       reason said beside it, but the cursor stays where it is. Until v169 this focused the mobile
+       box, which on a phone looked like the cursor jumping there from the confirmation number. */
     const herr = m => { const h = document.getElementById('qherr'); if (h) { h.textContent = m; h.scrollIntoView({ block: 'center' }); }
-      const p = document.getElementById('qphone'); if (p && !p.disabled) p.focus(); return err(m); };
+      const p = document.getElementById('qphone'); if (p && !p.disabled) p.classList.add('bad'); return err(m); };
     const txtOk = () => !qd.txt ? null : String(qd.phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10;
     box.querySelector('#qsave').onclick = async e => {
       const btn = e.currentTarget;
@@ -7187,11 +7442,21 @@
           if (x.fatal) { btn.disabled = false; return err('The cooler is too full for cold-storage-only deer. Donated and privately processed deer still come in; offer donation, or log it as turned away.'); }
         }
       }
+      /* v169: the drop-offs these deer close. As many as there are deer or fewer: one each, oldest
+         first. More than that: asked, once (askDrop), and the button tapped again. */
+      let qDrops = [], qDropNone = false;
+      { const c = dropMatches({ hunterName: name, hunterPhone: qd.nomob ? '' : phone });
+        if (qd.dropPick) { qDrops = qd.dropPick.ids.slice(); qDropNone = !qDrops.length; }
+        else if (c.length && c.length <= qd.deer.length) qDrops = c.map(x => x.id);
+        else if (c.length) { btn.disabled = false; askDrop(c, qd.deer.length, ids => { qd.dropPick = { ids: ids }; document.getElementById('qsave').click(); }); return; } }
       const bands = nextBands(qd.deer.length), rows = [];
       qd.deer.forEach((x, i) => {
         const b = bands[i], cf = String(x.cf || '').trim();
         const owesCf = !cf && x.type !== 'Cold storage';
         const f = { band: b, quick: true, hunterName: name, hunterPhone: qd.nomob ? '' : phone, confirmation: cf, type: x.type, deer: x.kind,
+          // v169: the customer ID, and the email and address a tap on the lookup filled in.
+          customerId: digitsOf(qd.lic) || undefined, hunterEmail: qd.email || undefined, address: qd.address || undefined,
+          dropId: qDrops[i] || undefined, dropNone: qDropNone || undefined,
           skull: asksSkull(x) ? x.skull === 'Yes' : undefined, managerOk: (x.type === 'Cold storage' && mgrOk) || undefined,
           textConsent: qd.txt || undefined, textConsentV: qd.txt ? 2 : undefined,
           notes: ((owesCf ? '[no MassWildlife confirmation number at check-in]' : '') + (qd.nomob ? ' [no mobile phone]' : '')).trim() };
@@ -7201,6 +7466,7 @@
         rows.push(inRow);
       });
       if (stationOn() || !queueOn()) printBandsHere(rows); else rows.forEach(r => printBand(r, true));
+      dropGone(qDrops);   // v169: their cards come down now, on this phone; the server closes them as each lands
       st.hunters.at = 0;
       qd = null;
       showBoard();
