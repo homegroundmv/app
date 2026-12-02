@@ -114,6 +114,10 @@ input[type=text],input[type=tel],input[type=email],input[type=date],select,texta
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--orange)}
 textarea{min-height:76px}
 .fl{display:block;font-weight:700;font-size:15px;margin:14px 0 6px}
+/* v16 */
+.linkb{background:none;border:0;padding:0;color:var(--orange);font:inherit;font-weight:700;font-size:14.5px;cursor:pointer;text-decoration:underline}
+#pfill{margin:0 0 6px}.pfbox{border:1.5px solid var(--line);border-radius:10px;padding:4px 12px 10px;margin-top:8px;background:var(--bg)}
+.pfrow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}.pfrow input{flex:1 1 10em;min-width:0}.pfrow .btn2{flex:0 0 auto;white-space:nowrap}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .row2 .fl{margin-top:0}
 .addr{display:grid;grid-template-columns:1fr 64px 100px;gap:8px;margin-top:8px}
@@ -333,23 +337,38 @@ footer a{color:var(--orange)}
       <section class="step" data-step="you" data-title="About you" hidden>
         <h2>About you</h2>
         <p class="lede">So we can match your deer and reach you about it.</p>
+        <!-- v16: what this phone remembered, and the way out of it -->
+        <p class="hint" id="meNote" hidden>Filled in from last time on this phone. <button type="button" class="linkb" id="notMe">Not you? Clear</button></p>
+        <!-- v16: a new phone. A code texted to his number fills the form from our records. -->
+        <div id="pfill">
+          <button type="button" class="linkb" id="pfillOpen">New phone? Fill in my details</button>
+          <div id="pfillBox" class="pfbox" hidden>
+            <label class="fl" for="pfPh">The mobile number you used before</label>
+            <div class="pfrow"><input id="pfPh" type="tel" inputmode="tel" autocomplete="tel" name="pf-tel" placeholder="(508) 555-0123"><button type="button" class="btn2 solid" id="pfSend">Text me a code</button></div>
+            <div id="pfCodeRow" hidden>
+              <label class="fl" for="pfCode">The 6-digit code</label>
+              <div class="pfrow"><input id="pfCode" type="text" inputmode="numeric" autocomplete="one-time-code" name="pf-code" maxlength="6"><button type="button" class="btn2 solid" id="pfGo">Fill in</button></div>
+            </div>
+            <p class="hint" id="pfMsg" role="status"></p>
+          </div>
+        </div>
         <div class="row2">
-          <div><label class="fl" for="fn">First name</label><input id="fn" type="text" autocomplete="given-name" autocapitalize="words"></div>
-          <div><label class="fl" for="ln">Last name</label><input id="ln" type="text" autocomplete="family-name" autocapitalize="words"></div>
+          <div><label class="fl" for="fn">First name</label><input id="fn" name="given-name" type="text" autocomplete="given-name" autocapitalize="words"></div>
+          <div><label class="fl" for="ln">Last name</label><input id="ln" name="family-name" type="text" autocomplete="family-name" autocapitalize="words"></div>
         </div>
         <div class="row2" style="margin-top:14px">
-          <div><label class="fl" for="ph">Mobile phone</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="(508) 555-0123"></div>
-          <div><label class="fl" for="em">Email <span class="hint">optional</span></label><input id="em" type="email" inputmode="email" autocomplete="email"></div>
+          <div><label class="fl" for="ph">Mobile phone</label><input id="ph" name="tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="(508) 555-0123"></div>
+          <div><label class="fl" for="em">Email <span class="hint">optional</span></label><input id="em" name="email" type="email" inputmode="email" autocomplete="email"></div>
         </div>
         <label class="fl" for="lic">MassWildlife customer ID <span class="hint" id="licHint">on your license · optional</span></label>
-        <input id="lic" type="text" inputmode="numeric" autocomplete="off">
+        <input id="lic" name="customer-id" type="text" inputmode="numeric" autocomplete="off">
         <label class="fl" for="cf">Confirmation number <span class="hint">from reporting the deer</span></label>
         <input id="cf" type="text" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off">
         <label class="chk"><input id="cfna" type="checkbox"> The state system wouldn’t give me a confirmation number</label>
         <div id="addrQ" hidden>
           <label class="fl" for="ad1">Mailing address <span class="hint">Tick Free MV mails your check here</span></label>
-          <input id="ad1" type="text" autocomplete="address-line1" placeholder="Street or PO box">
-          <div class="addr"><input id="adt" type="text" autocomplete="address-level2" placeholder="Town"><input id="ads" type="text" value="MA" maxlength="2" autocomplete="address-level1" aria-label="State"><input id="adz" type="text" inputmode="numeric" autocomplete="postal-code" placeholder="ZIP" aria-label="ZIP"></div>
+          <input id="ad1" name="street-address" type="text" autocomplete="street-address" placeholder="Street or PO box">
+          <div class="addr"><input id="adt" name="address-level2" type="text" autocomplete="address-level2" placeholder="Town"><input id="ads" name="address-level1" type="text" value="MA" maxlength="2" autocomplete="address-level1" aria-label="State"><input id="adz" name="postal-code" type="text" inputmode="numeric" autocomplete="postal-code" placeholder="ZIP" aria-label="ZIP"></div>
         </div>
         <label class="chk"><input id="remember" type="checkbox" checked> Remember my details on this phone for next time</label>
       </section>
@@ -432,6 +451,7 @@ footer a{color:var(--orange)}
       <p id="doneMsg">Show this code at the counter.</p>
       <p id="doneTag" role="status" hidden></p>
       <p id="doneConf" role="status" hidden></p>
+      <p id="doneApp" hidden>Next time, open the drop-off app itself, so this phone remembers your details: <a href="https://homegroundmv.github.io/app/dropoff/" target="_top" rel="noopener">Open the drop-off app</a></p>
       <ol>
         <li>Pull up to the facility and show your code.</li>
         <li>We check your tag and the deer, and band it.</li>
@@ -858,6 +878,8 @@ $("f").addEventListener("submit", function(e){
     var owes = $("cfna").checked && (t === "Private" || t === "Donated");
     $("doneConf").textContent = owes ? "We can’t skin or process your deer until we have its MassWildlife confirmation number. Text it to (508) 687-6255 when you have it." : "";
     $("doneConf").hidden = !owes;
+    // v16: inside the homegroundmv.com frame nothing is kept for next time; offer the page itself.
+    try { $("doneApp").hidden = window.top === window; } catch (x) { $("doneApp").hidden = false; }
     $("textCode").href = "sms:+15086876255?&body=" + encodeURIComponent("Drop-off code " + j.ref);
     $("f").hidden = true; $("progWrap").hidden = true; $("done").hidden = false;
     clearDraft(); toTop(); tellParent();
@@ -876,15 +898,70 @@ $("again").onclick = function(){
   $("f").hidden = false; $("progWrap").hidden = false; $("done").hidden = true; show(0);
 };
 
+/* ---------- v16: fill in my details, with a code texted to the number ----------
+   Nothing from our records shows unless the code is right, and the page says the same thing
+   whether or not the number is ours. */
+function PF(action, fields){
+  if (DEMO) return Promise.resolve(action === "precheckcode" ? { ok: true, said: "Demo: no code was sent." } : { ok: false, error: "Demo: nothing to fill." });
+  fields.website = g("web");
+  return fetch(BACKEND, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ action: action, fields: fields }) })
+    .then(function(r){ return r.json(); }, function(){ throw new Error("No connection. Fill in the form, and we’ll match your details at the counter."); });
+}
+$("pfillOpen").onclick = function(){ var b = $("pfillBox"); b.hidden = !b.hidden; if (!b.hidden) { $("pfPh").value = $("pfPh").value || g("ph"); $("pfPh").focus(); } };
+$("pfSend").onclick = function(){
+  var b = $("pfSend"), ph = g("pfPh").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  if (ph.length !== 10) { $("pfMsg").textContent = "Enter the 10-digit mobile number you used before."; return; }
+  b.disabled = true; $("pfMsg").textContent = "Sending…";
+  PF("precheckcode", { phone: ph }).then(function(j){
+    if (!j || !j.ok) throw new Error((j && j.error) || "That didn’t go through. Fill in the form, and we’ll match your details at the counter.");
+    $("pfMsg").textContent = j.said || "If that number is in our records, we’ve texted it a code.";
+    $("pfCodeRow").hidden = false; $("pfCode").focus();
+  }).catch(function(x){ $("pfMsg").textContent = x.message; }).then(function(){ b.disabled = false; b.textContent = "Send a new code"; });
+};
+$("pfGo").onclick = function(){
+  var b = $("pfGo"), ph = g("pfPh").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""), code = g("pfCode").replace(/\D/g, "");
+  if (code.length !== 6) { $("pfMsg").textContent = "Enter the 6-digit code from the text."; return; }
+  b.disabled = true;
+  PF("precheckfill", { phone: ph, code: code }).then(function(j){
+    if (!j || !j.ok || !j.fields) throw new Error((j && j.error) || "That code isn’t right, or it has run out.");
+    var f = j.fields, put = function(id, v){ if (v) $(id).value = v; };
+    put("fn", f.firstName); put("ln", f.lastName); put("ph", f.phone); put("em", f.email); put("lic", f.customerId);
+    put("ad1", f.street); put("adt", f.town); put("ads", f.state); put("adz", f.zip);
+    if (f.type && !pick("type")) setPick("type", f.type);
+    if (f.takenWith) setPick("tw", f.takenWith);
+    if (f.ammunition) setPick("am", f.ammunition);
+    syncPlan(); syncDeer(); drawPrices(); saveDraft();
+    $("pfillBox").hidden = true; $("meNote").hidden = false;
+    $("pfMsg").textContent = "";
+    $("err").textContent = "";
+  }).catch(function(x){ $("pfMsg").textContent = x.message; }).then(function(){ b.disabled = false; });
+};
+$("notMe").onclick = forget;
+
 /* ---------- this phone only: remembered details and an unsent draft ----------
    Per-viewer conveniences. Storage can be missing or blocked, so the page works without it. */
 var KEY_ME = "hgDropoffMe", KEY_DRAFT = "hgDropoffDraft";
 var ME_IDS = ["fn", "ln", "ph", "em", "lic", "ad1", "adt", "ads", "adz"];
+/* v16: the last deer's type, how it was taken and the ammunition, too. Never the confirmation number. */
+var ME_PICKS = ["type", "tw", "am"];
 function remember(){
   try {
-    if ($("remember").checked) { var o = {}; ME_IDS.forEach(function(id){ o[id] = $(id).value; }); localStorage.setItem(KEY_ME, JSON.stringify(o)); }
+    if ($("remember").checked) {
+      var o = { r: {} }; ME_IDS.forEach(function(id){ o[id] = $(id).value; });
+      ME_PICKS.forEach(function(nm){ var v = pick(nm); if (v) o.r[nm] = v; });
+      localStorage.setItem(KEY_ME, JSON.stringify(o));
+      // Ask the browser to keep it. Safari may still clear a site's storage after 7 days without a visit.
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){}); } catch (e) {}
+    }
     else localStorage.removeItem(KEY_ME);
   } catch (e) {}
+}
+function forget(){
+  try { localStorage.removeItem(KEY_ME); } catch (e) {}
+  ME_IDS.forEach(function(id){ $(id).value = id === "ads" ? "MA" : ""; });
+  ME_PICKS.forEach(function(nm){ document.querySelectorAll('input[name="' + nm + '"]').forEach(function(x){ x.checked = false; }); });
+  $("meNote").hidden = true;
+  syncPlan(); syncDeer(); drawPrices(); saveDraft();
 }
 function saveDraft(){
   try {
@@ -900,7 +977,11 @@ function restore(){
   var me = null, d = null;
   try { me = JSON.parse(localStorage.getItem(KEY_ME) || "null"); } catch (e) {}
   try { d = JSON.parse(sessionStorage.getItem(KEY_DRAFT) || "null"); } catch (e) {}
-  if (me) ME_IDS.forEach(function(id){ if (me[id] != null) $(id).value = me[id]; });
+  if (me) {
+    ME_IDS.forEach(function(id){ if (me[id] != null) $(id).value = me[id]; });
+    if (!d) Object.keys(me.r || {}).forEach(function(nm){ setPick(nm, me.r[nm]); });   // a draft in progress says what he chose this time
+    if (me.fn || me.ln || me.ph) $("meNote").hidden = false;
+  }
   if (d && Date.now() - d.at < 6 * 36e5) {
     Object.keys(d.v || {}).forEach(function(id){ if (id === "cfna") { $("cfna").checked = !!d.v.cfna; $("cf").disabled = !!d.v.cfna; } else if ($(id) && d.v[id] !== "") $(id).value = d.v[id]; });
     Object.keys(d.r || {}).forEach(function(n){ setPick(n, d.r[n]); });
