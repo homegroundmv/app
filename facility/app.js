@@ -4356,8 +4356,9 @@
          word it was rather than just that the form exists.
          Ticking it stops the email: sending a link to a man who has just said he filed the form is
          the app contradicting him. */
+      '<div id="w9done"></div><div id="w9ask">' +   // v172: hidden for a hunter whose W-9 already went
       '<label class="choice"><input id="taxfiled" type="checkbox"> Hunter confirms their W-9 is filled and submitted to Tick Free MV <span class="hint">Takes them off the chase and records that they said so, at check-in. No form is emailed.</span></label>' +
-      '<label class="choice"><input id="taxf" type="checkbox" checked> Email them the W-9 <span class="hint">A link to the form, copied to Tick Free MV. They fill it in and send it back to TFMV, not to us. Needs the email address above.</span></label></div>' +
+      '<label class="choice"><input id="taxf" type="checkbox" checked> Email them the W-9 <span class="hint">A link to the form, copied to Tick Free MV. They fill it in and send it back to TFMV, not to us. Needs the email address above.</span></label></div></div>' +
       cutsHtml() +
       // Weighed at the door, hide and head on. Not the carcass weight, which is taken at the
       // hanging scale after skinning: two different numbers that must never be mistaken for each
@@ -4529,6 +4530,8 @@
       precheckRef = p.ref;
       showId();
       showPreTag(p);
+      // v172: what he left blank online (the customer ID above all) is filled from our records.
+      try { suggestHunters(); } catch (e) {}
     };
     const drawPrechecks = list => {
       const box = document.getElementById('prebox'); if (!box) return;
@@ -4629,6 +4632,22 @@
     function clearAuto() {
       autoIds.forEach(id => { const el = document.getElementById(id); if (el) el.value = id === 'ads' ? 'MA' : ''; });
       autoIds = []; autoFrom = null;
+      w9For(null);   // v172
+    }
+    /* v172 (backend 149): a hunter whose W-9 already went is not asked again. */
+    function w9For(h) {
+      const ask = document.getElementById('w9ask'), done = document.getElementById('w9done');
+      if (!ask || !done) return;
+      const w = h && h.w9;
+      const tfl = document.getElementById('taxfiled'), tfe = document.getElementById('taxf');
+      if (w) {
+        ask.hidden = true; if (tfl) tfl.checked = false; if (tfe) { tfe.checked = false; tfe.disabled = false; }
+        done.innerHTML = '<div class="note ok" data-w9done>W-9 already ' + (/said|filed/i.test(w.by || '') ? 'confirmed filed' : 'sent') + ' for <b>' + esc(h.name) + '</b>' +
+          (w.on ? ' on ' + esc(w.on) : '') + '. Not asked again.</div>';
+      } else if (ask.hidden) {
+        ask.hidden = false; done.innerHTML = '';
+        if (tfl) tfl.checked = false; if (tfe) { tfe.disabled = false; tfe.checked = true; const lab = tfe.closest('.choice'); if (lab) lab.style.opacity = ''; }
+      }
     }
     // Fills blanks only. A field the counter typed into is theirs, and one we filled earlier is
     // ours to correct, until they type in it.
@@ -4650,6 +4669,7 @@
       const a = splitAddress(h.address);
       if (a) { put('ad1', a.street); put('adt', a.town); put('ads', a.state); put('adz', a.zip); }
       autoFrom = h;
+      w9For(h);   // v172
       return split;
     }
     const filledNote = (h, split) => (split ? '' : conflictHtml(h)) +
@@ -4677,7 +4697,8 @@
 
       if (autoFrom) { box.innerHTML = filledNote(autoFrom, (autoFrom.otherIds || []).length); undo(autoFrom); return; }
       const exact = hits.filter(isTyped);
-      if (exact.length === 1 && hits.filter(h => h.why === 'name').length === 1 && !notThem) {
+      // v172: the phone or ID may have found him first (why 'phone'); what stops it is another hunter's name.
+      if (exact.length === 1 && !hits.some(h => h.why === 'name' && !isTyped(h)) && !notThem) {
         const h = exact[0], split = fillFrom(h);
         box.innerHTML = filledNote(h, split); undo(h);
         return;
@@ -7636,7 +7657,7 @@
      deer the confirmation number, donated or private, and doe or buck. The rest is owed (above).
      Kept in `qd`, not read back from the screen, so a redraw cannot lose a half-typed batch. */
   let qd = null;
-  const qdNew = () => ({ name: '', phone: '', lic: '', email: '', address: '', from: null, txt: false, nomob: false, phAuto: '', found: null, notHim: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
+  const qdNew = () => ({ name: '', phone: '', lic: '', licAuto: '', email: '', address: '', from: null, txt: false, nomob: false, phAuto: '', found: null, notHim: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
   /* v166: a hunter already on file, by the name typed, exactly and only one. The quick screen takes no
      customer ID, so the name is what there is to match on. */
   const qFind = name => {
@@ -7665,8 +7686,8 @@
   }
   function qFoundHtml() {   // v166
     const f = qd && qd.found;
-    return f ? '<div class="note ok" style="margin:8px 0 0">Mobile on file for <b>' + esc(f.name) + '</b>' + (f.lastSeen ? ' from his last deer (' + esc(f.lastSeen) + ')' : '') +
-      ': <b>' + esc(f.phone) + '</b>. Check it with him. <button type="button" class="plain" id="qnothim" style="padding:0">Not him</button></div>' : '';
+    return f ? '<div class="note ok" style="margin:8px 0 0">' + (f.phone ? 'Mobile' : 'Customer ID') + (f.phone && f.lic ? ' and customer ID' : '') + ' on file for <b>' + esc(f.name) + '</b>' + (f.lastSeen ? ' from his last deer (' + esc(f.lastSeen) + ')' : '') +
+      ': <b>' + esc([f.phone, f.lic ? 'ID ' + f.lic : ''].filter(Boolean).join(', ')) + '</b>. Check ' + (f.lic ? 'the ID against his license' : 'it with him') + '. <button type="button" class="plain" id="qnothim" style="padding:0">Not him</button></div>' : '';
   }
   function qPickedHtml() {   // v169
     const h = qd && qd.from;
@@ -7735,17 +7756,25 @@
       const h = qd.notHim === String(qd.name || '').trim().toLowerCase() ? null : qFind(qd.name);
       const pin = document.getElementById('qphone');
       if (h && h.phone && !qd.nomob && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = qd.phAuto = h.phone; qd.found = { name: h.name, lastSeen: h.lastSeen || '', phone: h.phone }; }
+      else if (h && !qd.found && h.id && !(h.otherIds || []).length && (!qd.lic || qd.lic === qd.licAuto)) qd.found ={ name: h.name, lastSeen: h.lastSeen || '', phone: '' };   // v172: the ID alone
       else if (!h && qd.phAuto && qd.phone === qd.phAuto) { qd.phone = qd.phAuto = ''; qd.found = null; }
       else if (!h) qd.found = null;
       if (pin && pin.value !== qd.phone) pin.value = qd.phone;
+      /* v172: the customer ID with it, when he has one ID on file and the box is empty (or was ours). */
+      const one = h && h.id && !(h.otherIds || []).length ? h.id : '';
+      if (one && (!qd.lic || qd.lic === qd.licAuto)) { qd.lic = qd.licAuto = one; if (qd.found) qd.found.lic = one; }
+      else if (!one && qd.licAuto && qd.lic === qd.licAuto) { qd.lic = qd.licAuto = ''; }
+      const lin = document.getElementById('qlic'); if (lin && lin.value !== qd.lic) lin.value = qd.lic;
       const fb = document.getElementById('qfound'); if (fb) { fb.innerHTML = qFoundHtml(); wireNotHim(); }
     };
     const wireNotHim = () => { const nh = document.getElementById('qnothim'); if (nh) nh.onclick = () => {
-      qd.notHim = String(qd.name || '').trim().toLowerCase(); if (qd.phone === qd.phAuto) qd.phone = ''; qd.phAuto = ''; qd.found = null; qFill(); }; };
+      qd.notHim = String(qd.name || '').trim().toLowerCase(); if (qd.phone === qd.phAuto) qd.phone = ''; qd.phAuto = '';
+      if (qd.lic === qd.licAuto) qd.lic = ''; qd.licAuto = '';   // v172
+      qd.found = null; qFill(); }; };
     wireNotHim();
     box.querySelector('#qname').oninput = e => { qd.name = e.target.value; qFill(); qSugg(); };
     box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; e.target.classList.remove('bad'); if (qd.phone !== qd.phAuto) { qd.found = null; const fb = document.getElementById('qfound'); if (fb) fb.innerHTML = ''; } qSugg(); };
-    box.querySelector('#qlic').oninput = e => { qd.lic = e.target.value; qSugg(); };
+    box.querySelector('#qlic').oninput = e => { qd.lic = e.target.value; if (qd.lic !== qd.licAuto) qd.licAuto = ''; qSugg(); };
     /* v169: suggestions as they type; a tap fills the ID, the mobile, and the email and address sent with each deer. */
     const qSugg = () => {
       const sb = document.getElementById('qsugg'); if (!sb) return;
