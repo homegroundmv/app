@@ -326,7 +326,8 @@
     'hunter', 'hunters', 'drops', 'oncall', 'fees', 'coldgate', 'priority', 'undostate', 'desk',
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
-    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory'];
+    'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
+    'day', 'hoursflags'];   // v171
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -1386,6 +1387,11 @@
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
     else if (/^drop-/.test(tag)) showHome();
+    /* v171 (backend 148): an undo, void, discard or correction alert opens that deer's card; one
+       with no deer (a 40-hour override) opens the Day view; the hours alerts open the flagged shifts. */
+    else if ((m = tag.match(/^eye-([^-]+)-/)) && m[1] !== 'x') showDeer(m[1]);
+    else if (/^eye-x-/.test(tag) && isMgr()) showDay();
+    else if (/^(ot40|ot36|autoclose|notclean|clockfix)-/.test(tag) && isMgr()) showHoursFlags();
     else return false;
     return true;
   }
@@ -1728,8 +1734,9 @@
   async function clockInNow() {
     const out = await call({ action: 'clock', dir: 'in', expected: finishGuess() });
     st.home.clockedIn = out.clockedIn; st.home.week = out.week;
-    st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || '';
+    st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
     if (out.onSite) st.home.onSite = out.onSite;
+    if (out.warn) toast(out.warn);   // v171: 36 hours this week
     save();
     return out;
   }
@@ -1828,7 +1835,7 @@
     // v137: said beside the heading while a clock tap is on its way, and the button waits for the answer.
     const pend = clockPending ? ' <span class="pill wait" id="clockpend">sending…</span>' : '', pendOff = clockPending ? ' disabled' : '';
     const clockStrip = h.clockedIn
-      ? '<div class="card strip"><div class="deer"><div><b>Clocked in' + (isMgr() ? ' · ' + ((h.clockKind || 'Other') === 'Other' ? 'management' : 'skinning/processing') : '') + '</b>' + pend +
+      ? '<div class="card strip"><div class="deer"><div><b>Clocked in' + (isMgr() ? ' · ' + (h.clockKind === 'Other' ? 'other: ' + esc(String(h.clockReason || 'no reason given').toLowerCase()) : 'processing') : '') + '</b>' + pend +
         '<div class="status">Since ' + esc(when(h.clockedIn)) + (h.expectedOut ? ' · finishing by ' + t12(h.expectedOut) : '') +
         (next ? ' · next booking ' + esc(dayName(next.date).split(',')[0]) + ' ' + t12(next.starts) : '') + '</div>' +
         (here.length ? '<div class="status">Also here: ' + esc(here.map(x => x.name).join(', ')) + '</div>' : '') +
@@ -1841,10 +1848,15 @@
            the board, so a processor just clocks in and out. A manager's day is two jobs paid two
            ways — management by the hour, skinning and processing by the deer — so a manager says
            which one the hours belong to. */
+        /* v171 (Joe, 2 December): every shift starts as Processing and nobody is asked. A manager
+           can switch to Other, and has to say what for; a Start, Skin, Grind, Finish or Set lugs
+           tap puts the time back on Processing by itself. */
         (isMgr() ? '<div class="kindsw"><span class="status">Right now:</span>' +
-          [['Other', 'Management'], ['Processing', 'Skinning/Processing']].map(k =>
-            '<button type="button" data-kind="' + k[0] + '"' + pendOff +
-            (((h.clockKind || 'Other') === k[0] || (k[0] === 'Processing' && h.clockKind === 'Skinning')) ? ' class="on"' : '') + '>' + esc(k[1]) + '</button>').join('') +
+          '<button type="button" data-kind="Processing"' + pendOff + (h.clockKind !== 'Other' ? ' class="on"' : '') + '>Processing</button>' +
+          '<button type="button" id="otherpick"' + pendOff + (h.clockKind === 'Other' ? ' class="on"' : '') + '>Other' + (h.clockKind === 'Other' && h.clockReason ? ': ' + esc(h.clockReason) : '…') + '</button></div>' +
+          '<div class="kindsw" id="otherwhy" hidden><span class="status">Other time for:</span>' +
+          (s.otherReasons || ['Opening', 'Intake', 'Records', 'Training', 'Facility repair', 'Close-out']).map(r =>
+            '<button type="button" data-kind="Other" data-reason="' + esc(r) + '"' + pendOff + (h.clockKind === 'Other' && h.clockReason === r ? ' class="on"' : '') + '>' + esc(r) + '</button>').join('') +
           '</div>' : '') +
         '<button class="plain" id="still">Still here: change my finish time</button>' +
         '<button class="plain" id="fixclock">Correct a clock-out time</button><div id="clock-err" class="err"></div></div>'
@@ -1939,6 +1951,10 @@
     const office = isMgr()
       ? '<button class="morebtn" id="mgrbtn"><span id="mgrarrow">' + (st.mgrOpen ? '▾' : '▸') + '</span> Managers</button>' +
         '<div id="mgrbox"' + (st.mgrOpen ? '' : ' hidden') + '>' +
+        // v171 (backend 148)
+        big('day', 'Day', 'What happened on a day: who did what, every deer, the logs, and what needs your eye', 'view') +
+        big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' shift' + (h.hoursFlags === 1 ? '' : 's') + ' closed automatically, to check'
+          : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours', h.hoursFlags ? 'red' : 'view') +
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
           s.privateOpen === false ? 'red' : 'view') +
@@ -2101,8 +2117,10 @@
         const out = await call(body);
         clockPending = ''; delete st.clockUndo;
         st.home.clockedIn = out.clockedIn; st.home.week = out.week;
-        st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || '';
+        st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
         if (out.onSite) st.home.onSite = out.onSite;
+        if (out_) { st.home.floorToday = false; delete st.floorDay; }
+        if (out.warn) { toast(out.warn); homeNote = { text: esc(out.warn), until: Date.now() + 20000 }; }   // v171: 36 hours this week
         save();
         if (current === 'home') {
           // Straight away, even if a redraw has to wait for a finger: "sending…" must not outlive the send.
@@ -2136,7 +2154,19 @@
     };
     document.getElementById('clock').onclick = e => {
       const b = e.target;
-      if (h.clockedIn) return sendClock(b, { action: 'clock', dir: 'out' });
+      if (h.clockedIn) {
+        /* v171 (Joe, 2 December): anybody who worked a deer today is asked before the clock-out
+           goes. The answer is on the Hours row, and a No goes to the managers with the name. */
+        if (!(h.floorToday || st.floorDay === isoDate(new Date()))) return sendClock(b, { action: 'clock', dir: 'out' });
+        // Inside .form with data-keep, so a background refresh of Home does not wipe the question while it is being read.
+        clockErr('<div class="form"><div class="card" id="cleanq" data-keep style="margin:10px 0 0;text-align:left"><b style="font-size:18px">Is your station and gear clean?</b>' +
+          '<p class="status">Knives, boards, lugs, the table and the floor around it. A No is told to the managers.</p>' +
+          '<button class="btn" id="cleany">Yes</button> <button class="btn alt" id="cleann">No</button> <button class="btn ghost" id="cleanx">Cancel</button></div></div>');
+        document.getElementById('cleanx').onclick = () => showHome();
+        document.getElementById('cleany').onclick = e2 => sendClock(e2.target, { action: 'clock', dir: 'out', clean: 'Yes' });
+        document.getElementById('cleann').onclick = e2 => sendClock(e2.target, { action: 'clock', dir: 'out', clean: 'No' });
+        return;
+      }
       // One tap. The finish time is filled in and shown on the card, with "change my finish time" under it.
       sendClock(b, { action: 'clock', dir: 'in', expected: finishGuess() });
     };
@@ -2148,14 +2178,16 @@
       if (b.classList.contains('on')) return;
       $app.querySelectorAll('[data-kind]').forEach(x => { x.disabled = true; });
       try {
-        const out = await call({ action: 'switchkind', kind: b.dataset.kind });
-        st.home.clockKind = out.kind; st.home.clockedIn = out.clockedIn; st.home.week = out.week; save();
-        showHome(out.unchanged ? '' : 'Now on ' + (out.kind === 'Other' ? 'management' : 'skinning/processing') + ' time.');
+        const out = await call({ action: 'switchkind', kind: b.dataset.kind, reason: b.dataset.reason || '' });
+        st.home.clockKind = out.kind; st.home.clockReason = out.reason || ''; st.home.clockedIn = out.clockedIn; st.home.week = out.week; save();
+        showHome(out.unchanged ? '' : 'Now on ' + (out.kind === 'Other' ? 'other time: ' + esc(out.reason || '') : 'processing time') + '.');
       } catch (e) {
         $app.querySelectorAll('[data-kind]').forEach(x => { x.disabled = false; });
         clockErr('<div class="err">' + esc(e.offline ? 'Needs signal to switch.' : e.message) + '</div>');
       }
     });
+    { const op = document.getElementById('otherpick'), ow = document.getElementById('otherwhy');   // v171
+      if (op && ow) op.onclick = () => { ow.hidden = !ow.hidden; }; }
     const fixc = document.getElementById('fixclock');
     if (fixc) fixc.onclick = async () => {
       fixc.disabled = true;
@@ -2701,6 +2733,321 @@
     return { price: price, paid: paid, owing: owing, settled: owing <= 0 };
   }
 
+  /* ---------- v171 (backend 148; Joe, 2 December 2026): crews ----------
+     Who is on a deer. Everyone clocked in right now has a tickbox, already ticked; the person
+     tapping is ticked and cannot be unticked; anybody else on staff can be added. `had` is a crew
+     already saved on the deer. `o.free` is the close-out, where nobody is fixed; `o.wage` marks
+     the people on a weekly wage, who are listed and not paid the fee. */
+  const FLOOR_ACTIONS = ['start', 'finish', 'skinbegin', 'skin', 'setlugs'];
+  /* The lug-label scan can be switched off by config, for the browser suites written before it
+     (tests/serve-ui.py sets PACK_SCAN: false; crewpayui.js serves its own config with it on).
+     The live config.js does not name it, so it is on. */
+  const PACK_SCAN = CFG.PACK_SCAN !== false;
+  const deerTxt = v => (Math.round((Number(v) || 0) * 10) % 10 === 0 ? String(Math.round(Number(v) || 0)) : one(v));   // 3, or 0.4
+  const usd = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
+  const one = n => (Math.round((Number(n) || 0) * 10) / 10).toFixed(1);
+  const staffName = x => { const r = (st.home.staff || []).find(y => y.number === x); return r ? r.name : x; };
+  const crewNames = v => String(v || '').split(/[,;\s]+/).filter(Boolean).map(x => first(staffName(x))).join(', ');
+  const crewLine = d => (d['Breakdown crew'] || d['Packaging crew']) ? '<div class="status" data-crewline>' +
+    (d['Breakdown crew'] ? 'Breakdown crew: <b>' + esc(crewNames(d['Breakdown crew'])) + '</b>' : '') + (d['Breakdown crew'] && d['Packaging crew'] ? ' · ' : '') +
+    (d['Packaging crew'] ? 'Packaging crew: <b>' + esc(crewNames(d['Packaging crew'])) + '</b>' : '') + '</div>' : '';
+  const crewRow = (id, x, ticked, mine, o) => '<label class="choice" data-crewrow><input type="checkbox" data-crew="' + id + '" value="' + esc(x.number) + '"' +
+    (ticked || mine ? ' checked' : '') + (mine ? ' disabled' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
+    (o.wage && x.wage ? ' <span class="hint">on a weekly wage: listed, not paid the fee</span>' : '') + '</span></label>';
+  function crewPick(id, label, had, o) {
+    o = o || {};
+    const me = st.staff.number, all = (st.home.staff || []).slice();
+    if (!all.some(x => x.number === me)) all.unshift({ number: me, name: st.staff.name });
+    const hadList = String(had || '').split(/[,;\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
+    const here = (st.home.onSite || []).map(x => x.number);
+    // With nobody clocked in and no crew saved, it is whoever is tapping, who is always on the list.
+    const on = hadList.length ? hadList : (here.length ? here : [me]);
+    const shown = all.filter(x => x.number === me || on.indexOf(x.number) >= 0 || here.indexOf(x.number) >= 0);
+    const rest = all.filter(x => shown.indexOf(x) < 0);
+    return '<div class="crew" data-crewbox="' + id + '" data-keep style="margin:10px 0">' + (label ? '<label>' + label + '</label>' : '') +
+      shown.map(x => crewRow(id, x, on.indexOf(x.number) >= 0, x.number === me && !o.free, o)).join('') +
+      (rest.length ? '<select data-crewadd="' + id + '"' + (o.wage ? ' data-wage="1"' : '') + ' aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+        rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div>';
+  }
+  const crewRead = id => Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked).map(x => x.value);
+  function wireCrew(root) {
+    (root || document).querySelectorAll('select[data-crewadd]').forEach(sel => { sel.onchange = () => {
+      const x = (st.home.staff || []).find(y => y.number === sel.value);
+      if (!x) return;
+      const tmp = document.createElement('div');
+      tmp.innerHTML = crewRow(sel.dataset.crewadd, x, true, false, { wage: sel.dataset.wage === '1' });
+      sel.parentNode.insertBefore(tmp.firstChild, sel);
+      sel.querySelector('option[value="' + CSS.escape(sel.value) + '"]').remove();
+      sel.value = '';
+      if (sel.options.length < 2) sel.remove();
+    }; });
+  }
+
+  /* ---------- v171: one lug, one deer at packaging ----------
+     Before Get package numbers or the finish form opens, the band on the lug label is scanned and
+     has to be the deer whose card is open. The device then holds that one deer open for packaging
+     until it is finished or closed here; a second deer is refused meanwhile. */
+  function packOpen() {
+    const p = st.packing;
+    if (!p || !p.band) return null;
+    const d = deerList().filter(x => band(x.Band) === p.band).pop();
+    if (!d || d.Status !== 'Processing') { delete st.packing; save(); return null; }
+    return p;
+  }
+  const packLine = d => { const p = st.packing;
+    return (p && p.band === band(d.Band) && d.Status === 'Processing') ? '<div class="note ok" data-packing><b>Open for packaging on this device.</b> Lug label ' + esc(p.how || 'scanned') +
+      '. <button class="plain" data-a="packclose" style="padding:0">Close packaging</button></div>' : ''; };
+  function packGate(kind, d, box, after) {
+    if (!PACK_SCAN) return true;
+    const b = band(d.Band), p = packOpen();
+    if (p && p.band === b) return true;
+    if (!box) return false;
+    if (p) {
+      box.innerHTML = '<div class="note bad" data-packbusy style="font-size:17px"><b>Band ' + esc(p.band) + ' is open for packaging on this device.</b> ' +
+        'One deer at a time: finish that one first, or close it if it was opened by mistake.</div>' +
+        '<button class="btn" id="pgopen">Open ' + esc(p.band) + '</button> <button class="btn ghost" id="pgclose">Close packaging on ' + esc(p.band) + '</button> <button class="btn ghost" id="pgx">Cancel</button>';
+      document.getElementById('pgopen').onclick = () => showDeer(p.band);
+      document.getElementById('pgclose').onclick = () => { delete st.packing; save(); act(kind, d, box, after); };
+      document.getElementById('pgx').onclick = () => { box.innerHTML = ''; };
+      return false;
+    }
+    box.innerHTML = '<div class="note warn" data-packscan style="font-size:17px"><b>Scan the band on the lug label first.</b> It has to be band ' + esc(b) +
+      (d['Hunter name'] ? ' (' + esc(d['Hunter name']) + ')' : '') + ': one lug, one deer. A label for another deer is refused.</div>' +
+      '<button class="btn" id="pgscan">Scan the lug label</button> <button class="btn ghost" id="pgx">Cancel</button>';
+    document.getElementById('pgscan').onclick = () => showScan({ band: b, kind: kind, hunter: d['Hunter name'] || '' });
+    document.getElementById('pgx').onclick = () => { box.innerHTML = ''; };
+    return false;
+  }
+  const scanWantHtml = () => !scanWant ? '' : '<div class="card" id="swant"><div class="note warn" style="font-size:17px;margin:0"><b>Lug label for band ' + esc(scanWant.band) + '</b>' +
+    (scanWant.hunter ? ' (' + esc(scanWant.hunter) + ')' : '') + '. Scan the band on the lug this deer’s meat is in. It has to match the card you opened.</div>' +
+    (scanWant.err ? '<div class="note bad" id="swanterr" style="font-size:17px"><b>Wrong lug.</b> ' + esc(scanWant.err) + '</div>' : '') +
+    '<button class="btn ghost" id="swantx" style="margin-top:8px">Cancel</button></div>';
+  function scanCheck(got, how) {
+    const w = scanWant, g = band(got);
+    if (!w) return false;
+    if (g !== w.band) {
+      showScan(Object.assign({}, w, { err: 'That label is band ' + g + '. The card open is band ' + w.band + '. Nothing was opened: that lug belongs to another deer.' }));
+      return false;
+    }
+    st.packing = { band: w.band, at: Date.now(), how: how }; save();
+    scanWant = null; pauseScan();
+    showDeer(w.band);
+    const btn = $app.querySelector('[data-band] [data-a="' + w.kind + '"]');
+    if (btn) btn.click();
+    return true;
+  }
+
+  /* ---------- v171: flagged shifts, and a clock-in past 40 hours (managers) ---------- */
+  async function showHoursFlags(said) {
+    if (!isMgr()) return showHome();
+    if (redrawing && current === 'hoursflags' && document.getElementById('hfover')) return;   // a background redraw leaves the list, and a reason half typed, alone
+    frame('hoursflags', 'Flagged shifts and hours', '<div id="hfbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('hfbox');
+    const fail = e => { const x = document.getElementById('hferr'); const m = e.offline ? 'This needs signal.' : e.message; if (x) x.textContent = m; else toast(m); };
+    const draw = (out, note) => {
+      if (current !== 'hoursflags') return;
+      const reasons = out.reasons || [], over = out.over || [], shifts = out.shifts || [];
+      box.innerHTML = (note ? '<div class="note ok">' + esc(note) + '</div>' : '') + '<div class="err" id="hferr"></div>' +
+        '<div class="card" id="hfover"><b>Clock-ins past ' + esc(out.cap || 40) + ' hours</b>' +
+        (over.length ? over.map((x, i) => '<div class="trow" data-over="' + esc(x.number) + '" style="display:block"><b>' + esc(x.name) + '</b> is at <b>' + esc(one(x.hours)) + ' hours</b> this week and asked to clock in at ' + esc(t12(hhmm(x.asked))) + '.' +
+          (x.approved ? '<div class="status">Approved by ' + esc(x.approved) + '</div>'
+            : x.own ? '<div class="status">Another manager has to approve your own.</div>'
+            : '<label for="ovwhy' + i + '">Why are the extra hours approved? <span class="hint">goes on the Hours row and to the alert list</span></label><input id="ovwhy' + i + '" type="text" maxlength="200" autocomplete="off">' +
+              '<button class="btn" data-ovok="' + i + '" style="margin-top:8px">Approve the clock-in</button>') + '</div>').join('')
+          : '<p class="status" style="margin:6px 0 0">Nobody is waiting. At ' + esc(out.cap || 40) + ' hours in the Sunday-to-Saturday week a clock-in is stopped until a manager approves it here, with a reason.</p>') + '</div>' +
+        '<div class="card" id="hfshifts"><b>Shifts to check' + (shifts.length ? ' (' + shifts.length + ')' : '') + '</b>' +
+        (shifts.length ? shifts.map((x, i) => '<div class="trow" data-shift="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> · ' + esc(when(x.clockIn)) + ' to ' + esc(t12(hhmm(x.clockOut))) + ' · ' + esc(one(x.hours)) + ' h · ' +
+          esc(x.kind === 'Other' ? 'Other' + (x.otherReason ? ': ' + x.otherReason : '') : 'Processing') +
+          (x.why.indexOf('auto') >= 0 ? '<div class="status" style="color:var(--bad)">Auto closed — needs manager check. Left out of overtime until it is checked.</div>' : '') +
+          (x.why.indexOf('taps') >= 0 ? '<div class="status" style="color:var(--bad)">Other time with ' + esc(x.taps) + ' processing tap' + (x.taps === 1 ? '' : 's') + ' inside it.</div>' : '') +
+          (x.note ? '<div class="status">' + esc(x.note) + '</div>' : '') +
+          '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button> <button class="btn ghost" data-shfix="' + i + '">Correct</button></div><div data-shform="' + i + '"></div></div>').join('')
+          : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, and no Other time has processing taps inside it.</p>') + '</div>';
+      box.querySelectorAll('[data-ovok]').forEach(b => b.onclick = async () => {
+        const x = over[+b.dataset.ovok], why = (document.getElementById('ovwhy' + b.dataset.ovok).value || '').trim();
+        if (!why) return fail({ message: 'Say why the extra hours are approved. The reason is the record.' });
+        try { draw(await call({ action: 'approvehours', staff: x.number, reason: why }), first(x.name) + ' can clock in now.'); } catch (e) { fail(e); }
+      });
+      box.querySelectorAll('[data-shok]').forEach(b => b.onclick = async () => {
+        const x = shifts[+b.dataset.shok];
+        try { draw(await call({ action: 'hourscheck', staff: x.number, clockIn: x.clockIn, approve: true }), 'Approved as it stands: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { fail(e); }
+      });
+      box.querySelectorAll('[data-shfix]').forEach(b => b.onclick = () => {
+        const i = b.dataset.shfix, x = shifts[+i], host = box.querySelector('[data-shform="' + i + '"]');
+        host.innerHTML = '<div class="card" data-keep style="margin:10px 0 0"><label for="shout">Right clock-out time <span class="hint">leave as it is if only the category is wrong</span></label>' +
+          '<input id="shout" type="time" value="' + esc(hm2(hhmm(x.clockOut))) + '" data-was="' + esc(hm2(hhmm(x.clockOut))) + '">' +
+          '<label for="shkind">Category</label><select id="shkind"><option value="Processing"' + (x.kind !== 'Other' ? ' selected' : '') + '>Processing</option>' +
+          reasons.map(r => '<option value="Other|' + esc(r) + '"' + (x.kind === 'Other' && x.otherReason === r ? ' selected' : '') + '>Other: ' + esc(r) + '</option>').join('') + '</select>' +
+          '<label for="shwhy">Why <span class="hint">goes on the Hours row and in the Log, with your name</span></label><input id="shwhy" type="text" maxlength="200" autocomplete="off">' +
+          '<div class="err" id="sherr"></div><button class="btn" id="shsave">Save the correction</button> <button class="btn ghost" id="shx">Cancel</button></div>';
+        document.getElementById('shx').onclick = () => { host.innerHTML = ''; };
+        document.getElementById('shsave').onclick = async () => {
+          const t = document.getElementById('shout'), k = document.getElementById('shkind').value.split('|'), why = (document.getElementById('shwhy').value || '').trim();
+          const e2 = m => { document.getElementById('sherr').textContent = m; };
+          if (!why) return e2('Say why it is being corrected. The reason is the record.');
+          const body = { action: 'hourscheck', staff: x.number, clockIn: x.clockIn, reason: why, kind: k[0], otherReason: k[1] || '' };
+          if (t.value && t.value !== t.dataset.was) body.out = t.value;
+          try { draw(await call(body), 'Corrected: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { e2(e.offline ? 'This needs signal.' : e.message); }
+        };
+      });
+    };
+    try { draw(await call({ action: 'hoursflags' }), said); }
+    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</div>'; }
+  }
+
+  /* ---------- v171: the Day view (managers) ----------
+     A month of days, a dot on each day anything happened (red where something needs a manager's
+     eye), and the day itself as the backend's dayActivity() built it: "Needs your eye" first,
+     then by person, by deer, and the logs. The chips filter; a deer opens its card; a name
+     filters to that person. Nothing is worked out here but the filtering and the plain-text copy. */
+  let dayAt = '', dayTab = 'person', dayWho = '', dayCat = '', dayData = null;
+  const DAY_CATS = [['', 'Everything'], ['skinning', 'Skinning'], ['processing', 'Processing'], ['packaging', 'Packaging'], ['moves', 'Moves'], ['logs', 'Logs'], ['eye', 'Needs your eye']];
+  function dayCss() {
+    if (document.getElementById('day-css')) return;
+    const c = document.createElement('style'); c.id = 'day-css';
+    c.textContent = '.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}' +
+      '.cal .wd{font-size:12px;color:var(--muted);text-align:center;font-weight:700}' +
+      '.cal button{position:relative;border:1px solid var(--line);background:#fff;border-radius:9px;height:44px;font-size:16px;font-weight:700;color:inherit;cursor:pointer;padding:0}' +
+      '.cal button.sel{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
+      '.cal button.today{outline:2px solid var(--brown);outline-offset:-2px}' +
+      '.cal button:disabled{opacity:.35;cursor:default}' +
+      '.ddot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#8A8372}.ddot.eye{background:var(--bad)}' +
+      '.cal button .ddot{position:absolute;left:50%;bottom:4px;margin-left:-3.5px}' +
+      '.calhead{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
+      '.calhead button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:44px;height:40px;font-size:18px;font-weight:800;color:inherit;cursor:pointer}' +
+      '.calhead button:disabled{opacity:.35}' +
+      '.dchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}' +
+      '.dchips button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:8px 12px;font-size:14px;font-weight:700;color:var(--muted);cursor:pointer}' +
+      '.dchips button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
+      '.dtabs{display:flex;gap:6px;margin:10px 0}' +
+      '.dtabs button{flex:1;border:1px solid var(--line);background:#fff;border-radius:9px;height:44px;font-size:15px;font-weight:800;color:var(--muted);cursor:pointer}' +
+      '.dtabs button.on{background:var(--brown);color:var(--on-brown);border-color:var(--brown)}' +
+      '.dline{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:15px;line-height:1.35}' +
+      '.dline .tm{flex:none;width:96px;color:var(--muted);font-weight:700;font-size:13px}' +
+      '.dline .tx{flex:1;min-width:0;overflow-wrap:anywhere}' +
+      '.dline.eye .tx{color:var(--bad)}' +
+      '.dband{border:0;background:none;padding:0;color:var(--green-dark);font-weight:800;text-decoration:underline;font-size:inherit;cursor:pointer}' +
+      '.dname{border:0;background:none;padding:0;font-size:18px;font-weight:800;color:inherit;cursor:pointer;text-align:left}';
+    document.head.appendChild(c);
+  }
+  function dayCal(month, sel, today) {
+    const y = Number(sel.slice(0, 4)), m = Number(sel.slice(5, 7)), firstDow = new Date(y, m - 1, 1).getDay(), days = new Date(y, m, 0).getDate();
+    const prev = isoDate(new Date(y, m - 1, 0)), nextFirst = isoDate(new Date(y, m, 1));
+    let cells = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => '<div class="wd">' + x + '</div>').join('');
+    for (let i = 0; i < firstDow; i++) cells += '<div></div>';
+    for (let d = 1; d <= days; d++) {
+      const k = y + '-' + pad(m) + '-' + pad(d), dot = (month || {})[k];
+      cells += '<button type="button" data-day="' + k + '" class="' + (k === sel ? 'sel' : '') + (k === today ? ' today' : '') + '"' + (k > today ? ' disabled' : '') +
+        (dot ? ' data-dot="' + dot + '"' : '') + ' aria-label="' + esc(dayName(k)) + (dot === 'eye' ? ', needs your eye' : dot ? ', activity' : '') + '">' + d +
+        (dot ? '<span class="ddot' + (dot === 'eye' ? ' eye' : '') + '"></span>' : '') + '</button>';
+    }
+    return '<div class="card" id="daycalcard"><div class="calhead"><button type="button" data-day="' + prev + '" aria-label="Previous month">‹</button><b id="calmonth">' +
+      esc(new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })) + '</b>' +
+      '<button type="button" data-day="' + nextFirst + '"' + (nextFirst > today ? ' disabled' : '') + ' aria-label="Next month">›</button></div>' +
+      '<div class="cal">' + cells + '</div>' +
+      '<p class="status" style="margin:8px 0 0"><span class="ddot eye"></span> needs your eye &nbsp; <span class="ddot"></span> activity</p></div>';
+  }
+  const dayFoot = p => 'Hours ' + one(p.hours) + (p.open ? ' (still clocked in)' : '') + (p.otherHours ? ' (' + one(p.processingHours) + ' processing, ' + one(p.otherHours) + ' other)' : '') +
+    (p.uncheckedHours ? ' · ' + one(p.uncheckedHours) + ' h waiting for a manager’s check' : '') +
+    ' · piece credit ' + one(p.credit) + ' deer (' + usd(p.piecePay) + ')' + (p.skinned ? ' · skinned ' + p.skinned + ' (' + usd(p.skinPay) + ')' : '') + (p.closePay ? ' · close-out ' + usd(p.closePay) : '');
+  /* The whole day as plain text, for the records: not filtered by the chips. */
+  function daySummary(o) {
+    const L = ['Home Ground Facility: ' + dayName(o.date) + ', ' + o.date.slice(0, 4), ''];
+    L.push('NEEDS YOUR EYE');
+    if ((o.eye || []).length) o.eye.forEach(e => L.push('  ' + e.at + '  ' + e.who + ': ' + e.what + (e.band ? ' · band ' + e.band + (e.hunter ? ' (' + e.hunter + ')' : '') : '') + ' · Reason: ' + (e.reason || 'none recorded')));
+    else L.push('  Nothing.');
+    L.push('', 'BY PERSON');
+    (o.people || []).forEach(p => { L.push(p.name + ' (' + p.number + ')'); p.lines.forEach(l => L.push('  ' + l.at + '  ' + l.text)); L.push('  ' + dayFoot(p), ''); });
+    if (!(o.people || []).length) L.push('  Nobody clocked in or did anything in the app.', '');
+    L.push('BY DEER');
+    (o.deer || []).forEach(x => { L.push(x.band + (x.hunter ? ' ' + x.hunter : '') + (x.type ? ' · ' + x.type : '') + (x.lugs.length ? ' · lugs ' + x.lugs.join(', ') : ''));
+      x.steps.forEach(q => L.push('  ' + q.at + '  ' + q.who + ': ' + q.text)); });
+    if (!(o.deer || []).length) L.push('  No deer was touched.');
+    L.push('', 'LOGS');
+    (o.logs || []).forEach(l => L.push('  ' + (l.status === 'missing' ? 'MISSING  ' : l.status === 'warn' ? 'CHECK    ' : l.status === 'none' ? 'none     ' : 'done     ') + l.name + ': ' + l.text));
+    return L.join('\n');
+  }
+  window.__hgDayText = () => (dayData ? daySummary(dayData) : '');   // so a test can read the summary
+  window.__hgDay = d => showDay(d);                                    // and open a day without tapping through the months
+  function wireDayCal() { $app.querySelectorAll('#daycal [data-day]').forEach(b => { b.onclick = () => showDay(b.dataset.day); }); }
+  async function showDay(date) {
+    if (!isMgr()) return showHome();
+    dayCss();
+    const today = isoDate(new Date());
+    if (date && date !== dayAt) dayData = null;
+    dayAt = date || dayAt || today;
+    if (dayAt > today) dayAt = today;
+    const held = redrawing && dayData && dayData.date === dayAt;
+    frame('day', 'Day', '<div id="daycal">' + dayCal(dayData && dayData.date.slice(0, 7) === dayAt.slice(0, 7) ? dayData.month : {}, dayAt, today) + '</div>' +
+      '<div id="daybox"><p class="status">Loading ' + esc(dayName(dayAt)) + '…</p></div>', false, dayAt);
+    wireDayCal();
+    if (held) return drawDay();
+    const asked = dayAt;
+    try { const out = await call({ action: 'day', date: asked }); if (current !== 'day' || dayAt !== asked) return; dayData = out; drawDay(); }
+    catch (e) {
+      if (current !== 'day' || dayAt !== asked) return;
+      const box = document.getElementById('daybox');
+      if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The Day view needs signal.' : e.message) + '</div>';
+    }
+  }
+  function drawDay() {
+    const o = dayData, box = document.getElementById('daybox'), cal = document.getElementById('daycal');
+    if (!o || !box) return;
+    if (cal) { cal.innerHTML = dayCal(o.month, dayAt, o.today || isoDate(new Date())); wireDayCal(); }
+    const bandBtn = (html, bands) => { (bands || []).filter((b, i, a) => b && a.indexOf(b) === i).forEach(b => {
+      html = html.split(esc(b)).join('<button type="button" class="dband" data-dband="' + esc(b) + '">' + esc(b) + '</button>'); }); return html; };
+    const people = o.people || [], who = people.some(p => p.number === dayWho) ? dayWho : '';
+    const catOk = c => !dayCat || c === dayCat;
+    const eye = (o.eye || []).filter(e => !who || e.number === who);
+    const eyeHtml = '<div class="card" id="dayeye"><b' + (eye.length ? ' style="color:var(--bad)"' : '') + '>Needs your eye' + (eye.length ? ' (' + eye.length + ')' : '') + '</b>' +
+      (eye.length ? eye.map(e => '<div class="dline eye" data-eye><div class="tm">' + esc(e.at) + '</div><div class="tx"><b>' + esc(e.who) + '</b>: ' + esc(e.what) +
+        (e.band ? ' · <button type="button" class="dband" data-dband="' + esc(e.band) + '">' + esc(e.band) + '</button>' + (e.hunter ? ' (' + esc(e.hunter) + ')' : '') : '') +
+        '<div class="status">' + (e.reason ? 'Reason: ' + esc(e.reason) : 'No reason recorded') + '</div></div></div>').join('')
+        : '<p class="status" style="margin:6px 0 0">Nothing: no undo, void, discard, correction, auto clock-out, override or station left unclean' + (who ? ' by this person' : '') + '.</p>') + '</div>';
+    const chips = '<div class="dchips" id="daywho"><button type="button" data-who=""' + (who ? '' : ' class="on"') + '>Everyone</button>' +
+      people.map(p => '<button type="button" data-who="' + esc(p.number) + '"' + (p.number === who ? ' class="on"' : '') + '>' + esc(first(p.name)) + '</button>').join('') + '</div>' +
+      '<div class="dchips" id="daycat">' + DAY_CATS.map(c => '<button type="button" data-cat="' + c[0] + '"' + (c[0] === dayCat ? ' class="on"' : '') + '>' + c[1] + '</button>').join('') + '</div>';
+    const tabs = '<div class="dtabs">' + [['person', 'By person'], ['deer', 'By deer'], ['logs', 'Logs']].map(t =>
+      '<button type="button" data-dtab="' + t[0] + '"' + (t[0] === dayTab ? ' class="on"' : '') + '>' + t[1] + '</button>').join('') + '</div>';
+    let body = '';
+    if (dayTab === 'person') {
+      body = people.filter(p => !who || p.number === who).map(p => {
+        const ls = p.lines.filter(l => catOk(l.cat));
+        if (dayCat && !ls.length) return '';
+        return '<div class="card" data-dperson="' + esc(p.number) + '"><button type="button" class="dname" data-who="' + esc(p.number) + '">' + esc(p.name) + '</button> <span class="status">' + esc(p.number) + '</span>' +
+          (ls.length ? ls.map(l => '<div class="dline' + (l.cat === 'eye' ? ' eye' : '') + '" data-dcat="' + esc(l.cat) + '"><div class="tm">' + esc(l.at) + '</div><div class="tx">' + bandBtn(esc(l.text), l.bands) + '</div></div>').join('')
+            : '<p class="status">Clocked in; nothing else recorded in the app.</p>') +
+          '<div class="status" data-dfoot style="border-top:1px solid var(--line);padding-top:8px;margin-top:4px">' + esc(dayFoot(p)) + '</div></div>';
+      }).join('') || '<div class="card"><span class="status">' + (people.length ? 'Nothing matches that filter.' : 'Nobody clocked in or did anything in the app that day.') + '</span></div>';
+    } else if (dayTab === 'deer') {
+      body = (o.deer || []).map(x => ({ x: x, steps: x.steps.filter(q => catOk(q.cat) && (!who || q.number === who)) })).filter(q => q.steps.length).map(q =>
+        '<div class="card" data-ddeer="' + esc(q.x.band) + '"><button type="button" class="dband" style="font-size:18px" data-dband="' + esc(q.x.band) + '">' + esc(q.x.band) + '</button> ' +
+        '<span class="status">' + esc([q.x.hunter, q.x.type, q.x.status].filter(Boolean).join(' · ')) + (q.x.lugs.length ? ' · lugs ' + esc(q.x.lugs.join(', ')) : '') + '</span>' +
+        q.steps.map(z => '<div class="dline' + (z.cat === 'eye' ? ' eye' : '') + '"><div class="tm">' + esc(z.at) + '</div><div class="tx"><b>' + esc(z.who) + '</b>: ' + esc(z.text) + '</div></div>').join('') + '</div>').join('') ||
+        '<div class="card"><span class="status">' + ((o.deer || []).length ? 'Nothing matches that filter.' : 'No deer was touched that day.') + '</span></div>';
+    } else {
+      body = '<div class="card" id="daylogs">' + ((o.logs || []).map(l => '<div class="dline' + (l.status === 'missing' || l.status === 'warn' ? ' eye' : '') + '" data-dlog="' + esc(l.status) + '"><div class="tm">' +
+        (l.status === 'missing' ? 'MISSING' : l.status === 'none' ? 'none' : l.status === 'warn' ? 'CHECK' : 'done') + '</div><div class="tx"><b>' + esc(l.name) + '</b>: ' + esc(l.text) + '</div></div>').join('') ||
+        '<span class="status">No inspections or logs that day.</span>') + '</div>';
+    }
+    box.innerHTML = '<div class="card" id="dayhead"><b>' + esc(dayName(o.date)) + '</b> <span class="status">' + (o.live ? 'today, live' : 'a finished day') + ' · ' + people.length + ' ' + (people.length === 1 ? 'person' : 'people') +
+      ' · ' + (o.deer || []).length + ' deer</span><div style="margin-top:8px"><button class="btn ghost" id="daycopy">Copy summary</button></div></div>' +
+      eyeHtml + chips + tabs + body;
+    box.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => { dayWho = b.dataset.who === dayWho && b.classList.contains('dname') ? '' : b.dataset.who; drawDay(); }; });
+    box.querySelectorAll('[data-cat]').forEach(b => { b.onclick = () => { dayCat = b.dataset.cat; drawDay(); }; });
+    box.querySelectorAll('[data-dtab]').forEach(b => { b.onclick = () => { dayTab = b.dataset.dtab; drawDay(); }; });
+    box.querySelectorAll('[data-dband]').forEach(b => { b.onclick = () => showDeer(b.dataset.dband); });
+    document.getElementById('daycopy').onclick = async () => {
+      const text = daySummary(o);
+      try { await navigator.clipboard.writeText(text); toast('Copied the summary of ' + dayName(o.date) + '.', true); }
+      catch (e) {
+        const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+        let ok = false; try { ok = document.execCommand('copy'); } catch (x) { ok = false; }
+        ta.remove(); toast(ok ? 'Copied the summary of ' + dayName(o.date) + '.' : 'Could not copy on this device.', ok);
+      }
+    };
+  }
+
   function deerCard(d) {
     const s = S();
     const h = hoursHung(d), bc = colourOf(d), isCold = d.Type === 'Cold storage';
@@ -2722,7 +3069,7 @@
       'on the door — or tap <b>Need help</b> if nobody is here.</div>';
     const act = isViewer() ? '' : d.Status === 'Hanging' ? (isCold ? (counter ? '<button class="btn" data-a="release">Hunter collected it</button>' : getSomeone('Handing a deer back'))
       : (d['Skinner'] ? '' : skinBtn(d, 'a')) + '<button class="btn" data-a="start"' + confOff(d) + '>Start processing</button>' + confHold(d))
-      : d.Status === 'Processing' ? (mineOrMgr ? (d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind">Get package numbers</button> ' : '') + '<button class="btn" data-a="finish">Finished</button>' : '')
+      : d.Status === 'Processing' ? ((d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind">Get package numbers</button> ' : '') + '<button class="btn" data-a="finish">Finished</button>')   // v171: anybody on staff; the packaging crew is often not who started it
       : d.Status === 'Ready' ? (counter ? '<button class="btn alt" data-a="release">Release</button>' : getSomeone('Releasing a deer')) : '';
     // A duplicate or a mistaken entry is not deleted, it is voided: the row stays and says so.
     const moveBtn = !isViewer() && !isCold && (d.Status === 'Hanging' || d.Status === 'Processing')
@@ -2822,6 +3169,7 @@
             (d['Payment method'] ? ' · ' + esc(d['Payment method']) : '') + '</div>' : '') +
       (lugOpenD(d) ? (lugsOfD(d).length ? '<div class="note ok" data-luglist><b>Lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d))) + '</b> — where this deer\'s meat is now</div>' : '')
         : d['Lug'] ? '<div class="note ok"><b>Lug ' + esc(d['Lug']) + '</b> — where this deer\'s trim went</div>' : '') +   // v165
+      crewLine(d) + packLine(d) +   // v171
       (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)</div>'
         : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Label the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …</div>' : '') +
       (d.Status === 'Released' ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
@@ -2945,6 +3293,9 @@
   }
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
+    if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
+    // v171: one lug, one deer. The band on the lug label is scanned before package numbers or the finish form open.
+    if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
     lugCss();   // v165
     // v154: the buttons are disabled; this is for any other way into the three forms.
     if ((kind === 'skin' || kind === 'skindone' || kind === 'start') && owesConf(d)) { toast(CONF_BLOCK); return; }
@@ -2988,7 +3339,7 @@
     if (kind === 'tagadd') return addTagPhoto(d, box, after);
     if (kind === 'scradd') return addTagPhoto(d, box, after, 'screen');   // v168
     if (kind === 'taghist') return showTagHist(d, box);                  // v168
-    if (kind === 'grind') return grind(d, box, after);
+    if (kind === 'grind') return grindAsk(d, box, after);   // v171: with the packaging crew
     if (kind === 'undo') return askUndo(d, box, after);
     const s = S();
     const fatPct = d.Type === 'Donated' ? s.fatDonated : (d['Pork fat added'] === 'Yes' ? s.fatPrivate : 0), fatOn = fatPct > 0, fat = fatPct / 100;
@@ -3024,6 +3375,7 @@
       ['antimicrobial', 'Antimicrobial spray', 'yn', 'Antimicrobial spray', 1],
       ['h', 'Processing'],
       ['processor', 'Butcher and processor', 'staff', 'Processor number'], ['processingStarted', 'Processing started', 'time', 'Processing started', 1],
+      ['breakdownCrew', 'Breakdown crew (staff numbers, like P-002, P-005)', 'text', 'Breakdown crew'], ['packagingCrew', 'Packaging crew (staff numbers)', 'text', 'Packaging crew'],   // v171
       ['processingFinished', 'Processing finished', 'time', 'Processing finished', 1], ['carcassWeight', 'Carcass weight (lb), or N/A', 'text', 'Carcass weight (lb)', 1],
       ['trim', 'Trim discarded (lb)', 'num', 'Trim discarded (lb)', 1], ['porkFat', 'Pork fat added', ['Yes', 'No', 'No (out of stock)'], 'Pork fat added'],
       ['groundPackages', 'Ground packages', 'int', 'Ground packages', 1], ['groundLb', 'Ground venison (lb)', 'num', 'Ground venison (lb)', 1],
@@ -3292,8 +3644,8 @@
               .map(x => '<option value="' + esc(x.number) + '"' + (x.number === st.staff.number ? ' selected' : '') + '>' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>') +
         (d['Antimicrobial spray'] === 'Yes' ? '<input id="f9" type="checkbox" checked hidden>'
           : '<label class="choice"><input id="f9" type="checkbox"> Antimicrobial spray applied in MHU #1</label>') +
-        (isMgr() ? '<label>Processor</label><select id="fp">' + (st.home.staff || []).map(x => '<option value="' + esc(x.number) + '"' + (x.number === st.staff.number ? ' selected' : '') + '>' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>'
-          : '<p class="status">Processor: ' + esc(st.staff.name + ' (' + st.staff.number + ')') + '</p>') +
+        // v171: the Processor number is whoever tapped Start, manager or not. Who worked on it is the crew, below.
+        '<p class="status">Processor: ' + esc(st.staff.name + ' (' + st.staff.number + ')') + ', who tapped Start.</p>' +
         '<label>Carcass weight (lb) <span class="hint">On the hanging scale: field dressed, skin and head off</span></label><input id="f1" type="number" inputmode="decimal" min="0" step="0.1" value="' +
           // v129: weighed at Finished skinning, so it is usually here already.
           esc(num(d['Carcass weight (lb)']) > 0 ? d['Carcass weight (lb)'] : '') + '">' +
@@ -3306,10 +3658,13 @@
            is exactly when somebody walks up to one and asks. Finished still shows the field,
            filled in from here, for the deer whose trim ended up somewhere else. Required in the
            app and not by the server, for the same reason as at Finished. */
-        lugPick('slug', 'Lugs'),   // v165: several, one deer to a lug
+        lugPick('slug', 'Lugs') +   // v165: several, one deer to a lug
+        crewPick('screw', 'Breakdown crew <span class="hint">everyone breaking this deer down; they share the $' + esc(nz(s.breakdownRate, 75)) + ' breakdown rate evenly</span>', d['Breakdown crew']),
       // Donated deer get their numbers before grinding, so by the time this form opens the first
       // number is known and the last one is on the bench in front of them.
       finish: () => '<p class="status">Started ' + esc(d['Processing started'] || '') + corrTag(d, 'Processing started') + ' · carcass ' + esc(d['Carcass weight (lb)'] || '?') + ' lb' + corrTag(d, 'Carcass weight (lb)') + '</p>' +
+        // v171: who ground and packaged it. Filled in from Get package numbers where that was tapped.
+        crewPick('fcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(s.packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew']) +
         // A processor at the end of a donated deer knows the number on the last label they wrote.
         // Counting the packages back is a second, avoidable chance to get it wrong, so ask for the
         // thing they are holding and work the count out from it. Private deer have no package
@@ -3400,6 +3755,7 @@
        left somebody holding a form with no way out. A way out is the one control that must never
        depend on the rest of the screen being right. */
     document.getElementById('fx').onclick = () => { box.innerHTML = ''; };
+    wireCrew(box);   // v171
     const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
     on('e_martin', 'onchange', e => { const sel = document.getElementById('e_type'); if (sel) sel.disabled = !e.target.checked; });
     if (kind === 'release') on('f1', 'onchange', e => {
@@ -3449,7 +3805,7 @@
         const fresh = (st.home.deer || []).find(x => band(x.Band) === band(d.Band) && x.Status !== 'Released');
         if (fresh && fresh['First pack #']) d['First pack #'] = fresh['First pack #'];
         act('finish', d, box, after);
-      }));
+      }, crewRead('fcrew')));
       try { calc(); } catch (e) { /* a sum that will not add up must not strand the form */ }
     }
     /* v165: a lug chip adds its number to the box, or takes it out; one holding another deer says whose. */
@@ -3552,7 +3908,9 @@
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
       const sent = []; let H = null, said = '';
-      const q = function () { if (!H) H = pressOn(document.getElementById('fok'), d.Band); const id = queue.apply(null, arguments); sent.push(id); return id; };
+      const q = function () { if (!H) H = pressOn(document.getElementById('fok'), d.Band);
+        if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
+        const id = queue.apply(null, arguments); sent.push(id); return id; };
       const say = m => { said = m; };
       if (kind === 'lugs') {   // v165
         const L = lugsAsked('llug', err, true); if (!L) return;
@@ -3625,7 +3983,7 @@
           if (wv < 15 || wv > 250) return err(v('f1') + ' lb is outside the range a deer carcass falls in (15–250 lb). Check the scale, or check Not weighed.');
         }
         const lugS = lugsAsked('slug', err); if (!lugS) return;   // v165
-        const p = isMgr() ? v('fp') : st.staff.number;
+        const p = st.staff.number;   // v171: whoever tapped Start
         const pn = ((st.home.staff || []).find(x => x.number === p) || st.staff).name;
         const skWho = d['Skinner'] ? '' : (v('fsk') || p);
         const skName = skWho ? ((st.home.staff || []).find(x => x.number === skWho) || { name: skWho === st.staff.number ? st.staff.name : pn }).name : '';
@@ -3643,6 +4001,7 @@
           return err('Start ' + ahead[0].Band + ' instead, or confirm the override.');
         }
         q('start', { band: d.Band, processor: p, processorName: pn, weight: naW ? 'N/A' : v('f1'), notWeighed: naW, confirmationChecked: true, skinned: true, antimicrobial: true, ack: ahead.length > 0, lug: lugS[0], lugs: lugS,
+          crew: crewRead('screw'),   // v171: saved to Breakdown crew
           // v124: only when the deer was skinned here and now. One already skinned keeps its skinner.
           skinner: skWho, skinnerName: skName,
           unpaidReason: (owe && !owe.settled) ? v('fup').trim() : '' }, 'Start ' + d.Band);
@@ -3666,7 +4025,9 @@
             ? 'Which lug did the trim go into? Read the number off the side of it.'
             : 'There is no lug ' + esc(v('flug').trim()) + '. The lugs are numbered 1 to ' + maxLug + '.');
         }
-        q('finish', { band: d.Band, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, trim: num(v('f4')), lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked }, 'Finish ' + d.Band);
+        const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
+        if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), scan: packHow, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, trim: num(v('f4')), lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -5303,6 +5664,7 @@
      scanner and the deer it opened, or the app goes to the background. Decoding runs only while
      the scanner is showing. */
   let scanStream = null, scanLoop = null, scanAudio = null, scanTorch = false, scanLast = '', scanGen = 0;
+  let scanWant = null;   // v171: { band, kind } while the scanner is checking a lug label against one deer
   const streamLive = () => !!(scanStream && scanStream.getVideoTracks().some(t => t.readyState === 'live'));
   function pauseScan() { if (scanLoop) { clearTimeout(scanLoop); scanLoop = null; } }
   function stopScan() { pauseScan(); if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } scanTorch = false; }
@@ -5314,8 +5676,9 @@
   function scanned(text) {
     const m = String(text || '').match(/[#&]d=([^&]+)/);
     if (!m) { const el = document.getElementById('sm'); if (el) el.innerHTML = '<div class="note warn">That QR code isn\'t a Home Ground band.</div>'; return false; }
-    pauseScan(); scanLast = String(text);
     let rb = m[1]; try { rb = decodeURIComponent(rb); } catch (e) { /* as it is */ }
+    if (scanWant) { scanLast = String(text); return scanCheck(rb, 'scanned'); }   // v171: a lug label, checked against the open card
+    pauseScan(); scanLast = String(text);
     const isRack = /[#&]r=1/.test(String(text));
     rackView = isRack ? band(rb) : null;
     showDeer(rb, true);
@@ -5350,7 +5713,8 @@
       if (c.focusMode && c.focusMode.indexOf('continuous') >= 0) await t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
     return scanStream;
   }
-  async function showScan() {
+  async function showScan(want) {
+    scanWant = want && want.band ? want : null;   // v171
     pauseScan();
     const gen = ++scanGen;   // a later opening of the scanner wins; an earlier one still waiting stops
     const gone = () => gen !== scanGen || current !== 'scan';
@@ -5359,7 +5723,7 @@
     /* v169 (Joe: "The Scan a band screen is too tall and makes us scroll"): the camera is 40% of the
        screen's height, the three ways in are one row, the number box opens only when asked for,
        and the deer scanned are one line. Fits 390 x 844 and an iPad without scrolling. */
-    frame('scan', 'Scan a band', '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:40vh;height:40svh;min-height:220px">' +
+    frame('scan', scanWant ? 'Scan the lug label' : 'Scan a band', scanWantHtml() + '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:40vh;height:40svh;min-height:220px">' +
       '<video id="sv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
       '<canvas id="sfreeze" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></canvas>' +
       '<div id="sbox" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
@@ -5376,6 +5740,7 @@
       seenHtml(''));
     if (!document.getElementById('scan-css')) { const c = document.createElement('style'); c.id = 'scan-css'; c.textContent = '#sbox.ok{border-color:#2fbf4f;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}'; document.head.appendChild(c); }
     wireSeen();
+    { const wx = document.getElementById('swantx'); if (wx) wx.onclick = () => { const b0 = scanWant && scanWant.band; scanWant = null; if (b0) showDeer(b0); else showHome(); }; }   // v171
     const msg = h => { const el = document.getElementById('sm'); if (el) el.innerHTML = h; };
     // Each of these may run after a wait, when the person has already gone to another screen.
     // v169: "Not reading?" is the tip itself, and Take a photo is lit, rather than a new line pushing the screen down.
@@ -5387,7 +5752,9 @@
     { const ty = document.getElementById('stype'), row = document.getElementById('sbrow');
       if (ty && row) ty.onclick = () => typeBox(row.hidden, true); }
     { const sbi = document.getElementById('sb'); if (sbi) sbi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('sg').click(); } }); }
-    document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (v) { pauseScan(); showDeer(v, true); } };
+    document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (!v) return;
+      if (scanWant) { scanCheck(v, 'typed'); return; }   // v171: typed off the lug label, and recorded as typed
+      pauseScan(); showDeer(v, true); };
     // Take a photo: the phone's own camera, read at full size with the same passes.
     document.getElementById('sphoto').onchange = async e => {
       const f = e.target.files && e.target.files[0]; if (!f) return;
@@ -5629,14 +5996,26 @@
       again, a way back to the finish form, and — when another donated deer really is holding the
       numbers — its band and a button straight to it, because "finish that one first" is no use to
       somebody who cannot see which one it is. */
-  async function grind(d, box, after) {
+  /* v171: Get package numbers asks who is grinding and packaging, then draws the number. */
+  function grindAsk(d, box, after) {
+    if (!box) return grind(d, box, after);
+    box.innerHTML = '<div class="card" style="margin:0"><b>Get package numbers</b>' +
+      crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(S().packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew']) +
+      '<button class="btn" id="gpok" style="margin-top:10px">Get package numbers</button> <button class="btn ghost" id="gpx">Cancel</button></div>';
+    wireCrew(box);
+    document.getElementById('gpx').onclick = () => { box.innerHTML = ''; };
+    document.getElementById('gpok').onclick = () => grind(d, box, after, crewRead('gcrew'));
+  }
+  async function grind(d, box, after, crew) {
     const back = () => act('finish', d, box, after);
     box.innerHTML = '<p class="status">Getting package numbers…</p>' +
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call({ action: 'grind', band: d.Band });
-      (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') x['First pack #'] = out.first; });
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, scan: (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '' }, crew ? { crew: crew } : {}));
+      st.floorDay = isoDate(new Date());
+      (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
+      if (crew) d['Packaging crew'] = crew.join(', ');
       st.home.packs = { next: st.home.packs && st.home.packs.next, grinder: { band: band(out.band), first: out.first } };
       save(); (after || showBoard)();
       toast('Label packages from ' + out.first + ', in order.', true);
@@ -5652,7 +6031,7 @@
         '<button class="btn ghost" id="gback">Back to finishing ' + esc(band(d.Band)) + '</button>';
       const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
       on('gother', () => showDeer(m[1]));
-      on('gretry', () => grind(d, box, after));
+      on('gretry', () => grind(d, box, after, crew));
       on('gback', back);
     }
   }   // no browser dialogs: cancelling is one tap and can be re-booked
@@ -6852,25 +7231,33 @@
   /* ---------- numbers ---------- */
   function weekHtml(w) {
     const s = S();
-    const row = (label, val, note) => '<div class="trow"><div><b>' + esc(label) + '</b>' + (note ? '<div class="status">' + esc(note) + '</div>' : '') + '</div><div class="tval">' + esc(val) + '</div></div>';
+    const row = (label, val, note, cls) => '<div class="trow' + (cls ? ' ' + cls : '') + '"><div><b>' + esc(label) + '</b>' + (note ? '<div class="status">' + esc(note) + '</div>' : '') + '</div><div class="tval">' + esc(val) + '</div></div>';
     const total = w.total === undefined ? w.pay : w.total;
+    /* v171 (backend 148): piece pay is two stages, each split across its crew, so "deer" is
+       credit in tenths and the dollars are to the cent. */
+    const shares = (w.breakdownShares || w.packagingShares);
     return '<div class="card"><b>This week</b> <span class="status">(since ' + esc(dayName(w.since)) + ')</span>' +
-      '<div class="tiles">' + tile(w.deer, 'Deer processed') + tile(w.skinned === undefined ? '—' : w.skinned, 'Deer skinned') +
-      tile(fmt(w.hours), 'Hours clocked') + tile(w.hours ? '$' + fmt(w.perHour) : '—', 'Per hour') + '</div>' +
-      row('Processing', '$' + fmt(w.pay), w.deer + ' deer at $' + s.pieceRate) +
-      (w.skinPay ? row('Skinning', '$' + fmt(w.skinPay), (w.skinned || 0) + ' deer at $' + (nz(s.skinRate, 25))) : '') +
-      (w.intakePay ? row('At the door', '$' + fmt(w.intakePay), (w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)) +
+      '<div class="tiles">' + tile(deerTxt(w.deer), 'Deer processed') + tile(w.skinned === undefined ? '—' : w.skinned, 'Deer skinned') +
+      tile(fmt(w.hours), 'Hours clocked') + tile(w.hours ? usd(w.perHour) : '—', 'Per hour') + '</div>' +
+      row('Processing', usd(w.pay), shares ? 'breakdown shares ' + one(w.breakdownShares) + ' at $' + nz(s.breakdownRate, 75) + ' · packaging shares ' + one(w.packagingShares) + ' at $' + nz(s.packRate, 50) +
+        ' · each split evenly across the crew' : deerTxt(w.deer) + ' deer at $' + s.pieceRate) +
+      (w.skinPay ? row('Skinning', usd(w.skinPay), (w.skinned || 0) + ' deer at $' + (nz(s.skinRate, 25))) : '') +
+      (w.intakePay ? row('At the door', usd(w.intakePay), (w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)) +
         (w.turnedAway ? ', including ' + w.turnedAway + ' turned away' : '')) : '') +
-      (w.otherPay ? row('Other time', '$' + fmt(w.otherPay), fmt(w.otherHours) + ' h at $' + (nz(s.otherHourly, 25)) + ' (cleaning, training, no booking)') : '') +
-      row('This week', '$' + fmt(total), '') +
+      (w.otherPay ? row('Other time', usd(w.otherPay), fmt((w.otherHours || 0) - (w.otherWagedHours || 0)) + ' h at $' + (nz(s.otherHourly, 25))) : '') +
+      (w.closePay || w.closeDays ? row('Close-out fee', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' on the close-out crew' + (w.closeDays && !w.closePay ? ': listed, not paid (weekly wage)' : '')) : '') +
+      (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'in place of the hourly rate for Other time') : '') +
+      row('This week', usd(total), '') +
+      (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
+      (w.otherTapHours ? row('Other hours with processing taps', one(w.otherTapHours), 'a manager has to check these', 'warnrow') : '') +
       '<div class="status" style="margin-top:8px">All clocked time counts, including cleaning, waiting and training.' +
-      (w.topUp ? ' Home Ground tops you up to minimum wage: $' + fmt(w.topUp) + ' so far this week.' : '') +
+      (w.topUp ? ' Home Ground tops you up to minimum wage: ' + usd(w.topUp) + ' so far this week.' : '') +
       /* Overtime used to say only how many hours you had gone over, which told nobody what was
-         owed. With a monthly figure and a piece rate in the same week the rate is the weighted
+         owed. With a weekly wage and a piece rate in the same week the rate is the weighted
          average of everything earned, not the hourly — so it is worth showing. */
       (w.overtime ? ' <b>Overtime: ' + fmt(w.overtime) + ' hours over 40' +
-        (w.overtimePay ? ', $' + fmt(w.overtimePay) + ' owed on top at a $' + fmt(w.regularRate) + ' regular rate' : '') + '.</b>' : '') +
-      (w.owed && w.owed !== w.total ? ' Due this week including top-up and overtime: <b>$' + fmt(w.owed) + '</b>.' : '') + '</div></div>';
+        (w.overtimePay ? ', ' + usd(w.overtimePay) + ' owed on top at a ' + usd(w.regularRate) + ' regular rate' : '') + '.</b>' : '') +
+      (w.owed && w.owed !== w.total ? ' Due this week including top-up and overtime: <b>' + usd(w.owed) + '</b>.' : '') + '</div></div>';
   }
   async function showNumbers() {
     frame('numbers', 'My numbers', '<div id="nums"><p class="status">Loading…</p></div>');
@@ -6895,13 +7282,15 @@
       const out = await call({ action: 'team' }), t = out.totals;
       box.innerHTML = '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
         tile(fmt(t.packagedLb), 'lb packaged') + tile(fmt(t.groundVenisonLb), 'lb ground venison') + '</div><div class="status">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div></div>' +
-        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th><th>Week: door</th><th>Week: hours</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th></tr></thead><tbody>' +
+        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th><th>Week: door</th><th>Week: hours</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
         out.people.map(p => '<tr><td><b>' + esc(p.name) + '</b><br><span class="status">' + esc(p.number) + '</span></td><td>' + p.season.deer + '</td><td>' + (p.season.skinned || 0) + '</td><td>' + (p.season.checkedIn || 0) + '</td><td>' + (p.season.turnedAway || 0) + '</td><td>' + p.season.donated + '</td><td>' + fmt(p.season.packagedLb) +
           '</td><td>' + fmt(p.season.groundVenisonLb) + '</td><td>' + (p.season.avgYield ? p.season.avgYield + '%' : '—') + '</td><td>' + p.week.deer + '</td><td>' + (p.week.skinned || 0) + '</td><td>' + (p.week.intakes || 0) + '</td><td>' + fmt(p.week.hours) +
-          '</td><td>$' + fmt(p.week.total === undefined ? p.week.pay : p.week.total) +
+          '</td><td>' + usd(p.week.total === undefined ? p.week.pay : p.week.total) +
           '</td><td>' + (p.week.hours ? '$' + fmt(p.week.perHour) : '—') + '</td><td' + (p.week.topUp ? ' class="warn"' : '') + '>' + (p.week.topUp ? '$' + fmt(p.week.topUp) : '') +
           '</td><td' + (p.week.overtime ? ' class="warn"' : '') + '>' +
-          (p.week.overtime ? fmt(p.week.overtime) + (p.week.overtimePay ? '<br><span class="status">$' + fmt(p.week.overtimePay) + '</span>' : '') : '') + '</td></tr>').join('') +
+          (p.week.overtime ? fmt(p.week.overtime) + (p.week.overtimePay ? '<br><span class="status">$' + fmt(p.week.overtimePay) + '</span>' : '') : '') + '</td>' +
+          '<td' + (p.week.uncheckedHours ? ' class="warn"' : '') + '>' + (p.week.uncheckedHours ? one(p.week.uncheckedHours) : '') + '</td>' +
+          '<td' + (p.week.otherTapHours ? ' class="warn"' : '') + '>' + (p.week.otherTapHours ? one(p.week.otherTapHours) : '') + '</td></tr>').join('') +
         '</tbody></table></div><p class="status">Week: pay is processing, skinning, the door and other clocked time. Top-up: what\'s owed to bring it up to minimum wage for hours clocked this week. OT: hours over 40. The full split is on the Processor Totals tab.</p>';
     } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; }
   }
@@ -7564,6 +7953,7 @@
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
+    day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     sensors: showSensors, temprecord: () => showTempRecord(),
     raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
 
@@ -7678,8 +8068,12 @@
       '<div class="card"><button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>' +
       '<p class="status" style="margin-top:8px">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
+      // v171 (backend 148): who did the close-out. They share the day's fee.
+      (cfg.crew ? '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Everybody clocked in is ticked. Untick anyone who did not help. They share today’s $' +
+        esc(nz(S().closeFee, 50)) + ' close-out fee evenly.</p>' + crewPick('ccrew', '', '', { free: true, wage: true }) + '</div>' : '') +
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
+    wireCrew($app);
     const box = $app;
     const tally = () => {
       const done = items.filter(it => state[it].status).length;
@@ -7723,7 +8117,8 @@
       // that was not done. Caught here as well as on the server, so the answer is instant.
       const extra = cfg.extraCheck ? cfg.extraCheck(items, state, label) : '';
       if (extra) return err(extra);
-      queue(cfg.action, { initials, time: document.getElementById('stm').value, items: state }, cfg.title);
+      if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
+      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}), cfg.title);
       // The callback writes a message a person reads, so it gets names rather than keys.
       cfg.done(bad.map(label), held.map(label));
     };
@@ -7772,7 +8167,7 @@
      prevent, so "no" on its own is not a record of anything. */
   function showCloseOut() {
     lineRecord({
-      name: 'closeout', title: 'Close-out', formTitle: 'End-of-Shift Close-Out Record', action: 'closeout',
+      name: 'closeout', title: 'Close-out', formTitle: 'End-of-Shift Close-Out Record', action: 'closeout', crew: true,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
       goodValue: 'Done', badValue: 'No', badWord: 'not done', heldWord: 'to write up',
