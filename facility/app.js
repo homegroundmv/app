@@ -38,7 +38,8 @@
      confirmation number. A deer owes one when it is donated or private, not tribal, and has none. */
   const CONF_BLOCK = "Can't skin or process yet: no MassWildlife confirmation number. Enter it here, or approve one from Numbers to approve.";
   const CONF_TELL = "We can't skin or process your deer until we have its MassWildlife confirmation number. Text it to this number when you have it.";
-  const owesConf = d => !!d && (d.Type === 'Donated' || d.Type === 'Private') && d.Status !== 'Voided' &&
+  // v173: a deer that has gone (released, discarded, voided) no longer owes it on any screen.
+  const owesConf = d => !!d && (d.Type === 'Donated' || d.Type === 'Private') && ['Voided', 'Released', 'Discarded'].indexOf(d.Status) < 0 &&
     !(/^y/i.test(String(d['Tribal deer'] || '')) || String(d['Tribal tag'] || '').trim()) && !String(d['MassWildlife confirmation'] || '').trim();
   /* v163 (backend 142; Joe, 30 November): a deer taken on the quick check-in owes the rest of its
      check-in until the full form is sent for it. A reminder only: nothing waits on it. */
@@ -327,7 +328,8 @@
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
-    'day', 'hoursflags'];   // v171
+    'day', 'hoursflags',    // v171
+    'tally'];               // v173
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -1557,21 +1559,25 @@
         // Carried so a check-in made with no signal still shouts about the rack on the card the
         // skinner is about to read — that is the whole point of asking at the door.
         'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '',
-        Status: 'Hanging', pending: true });
+        Location: 'Cooler', Status: 'Hanging', pending: true });
       if (!d) return;
       d.pending = true;
       if (x.action === 'intake' && f.completes) d['Check-in finished'] = x.at;   // v163
-      if (x.action === 'move') { d.Location = f.to; }
+      if (x.action === 'move') { d.Location = f.to; d['Moved at'] = x.at; }
+      if (x.action === 'offrail') { d.Location = ''; }   // v173
+      if (x.action === 'checkout') { d.Status = 'Released'; d.Released = x.at; d['Released to'] = f.to; d.Location = ''; }   // v173
       const lugOf = n => num(n) >= 1 ? ('0' + Math.round(num(n))).slice(-2) : '';
       // v129: skinning started, with its lug. Not "skinned" until the finish below.
       if (x.action === 'skinbegin') { d['Skinning started'] = x.at; d['Skinning by'] = (f.skinner || st.staff.number) + ' ' + (f.skinnerName || st.staff.name); if (lugOf(f.lug)) d['Lug'] = lugOf(f.lug); }
-      if (x.action === 'skin') { d['Skinner'] = f.skinner || st.staff.number; d['Skinner name'] = f.skinnerName || st.staff.name; d['Skinned at'] = x.at; d['Skinned at station'] = 'Yes'; if (lugOf(f.lug)) d['Lug'] = lugOf(f.lug); if (num(f.weight) > 0) d['Carcass weight (lb)'] = f.weight; }
+      if (x.action === 'skin') { d['Skinner'] = f.skinner || st.staff.number; d['Skinner name'] = f.skinnerName || st.staff.name; d['Skinned at'] = x.at; d['Skinned at station'] = 'Yes'; if (lugOf(f.lug)) d['Lug'] = lugOf(f.lug); if (num(f.weight) > 0) d['Carcass weight (lb)'] = f.weight;
+        if (PLACES.indexOf(f.to) >= 0) { d.Location = f.to; d['Moved at'] = x.at; } }   // v173: hung where the skinner said
       if (x.action === 'carcassweight' && num(f.weight) > 0) d['Carcass weight (lb)'] = f.weight;   // v139
       if (x.action === 'start') {
         if (f.skinned && !d['Skinner']) { d['Skinner'] = f.skinner || f.processor || st.staff.number; d['Skinner name'] = f.skinnerName || f.processorName || st.staff.name; d['Skinned at'] = x.at; }
         d.Status = 'Processing'; d['Processing started'] = x.at; d['Processor number'] = f.processor || st.staff.number; d.Butcher = f.processorName || st.staff.name; d['Carcass weight (lb)'] = f.weight;
-        if (num(f.lug) >= 1) d['Lug'] = ('0' + Math.round(num(f.lug))).slice(-2); }
-      if (x.action === 'finish') { d.Status = 'Ready'; d['Pounds packaged'] = f.total; d.Packages = num(f.groundPackages) + num(f.intactPackages); }
+        if (num(f.lug) >= 1) d['Lug'] = ('0' + Math.round(num(f.lug))).slice(-2);
+        if ((f.lugs && f.lugs.length) || num(f.lug) >= 1 || lugsOfD(d).length) d.Location = ''; }   // v173: broken down, off the rail
+      if (x.action === 'finish') { d.Status = 'Ready'; d.Location = ''; d['Pounds packaged'] = f.total; d.Packages = num(f.groundPackages) + num(f.intactPackages); }
       if (x.action === 'release') { d.Status = 'Released'; d.Released = x.at; d['Released to'] = f.to; }
     });
     return list;
@@ -2026,7 +2032,9 @@
       /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
       big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
       big('lugs', 'Lugs', 'Which deer is in each meat lug, and which are empty', 'view') +   // v165
-      confTile() + quickTile() +
+      // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
+      (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
+      confTile() + quickTile() + placesTile() +
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
          morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
@@ -2401,9 +2409,10 @@
 
   /* Where a deer physically is. Until 7 November the board had one "Hanging" list, which lumped
      the receiving cooler in with both MHUs, and it ran in priority order rather than by place
-     (Joe). Location is now a field set by "Move to"; a deer that has never been moved falls
-     back to what has been done to it: skin-on in the cooler, skinned in MHU-1, on the table in
-     MHU-2. Cold storage never leaves the cooler. */
+     (Joe). Location is a field somebody set: check-in (Cooler), the "skinned — move to:" prompt,
+     "Move to", the Deer tally. Cold storage never leaves the cooler.
+     v173 (Joe, 3 December; Graham that day: a deer he skinned showed up in MHU-2 on its own):
+     nothing here is guessed any more. See placeOf() below. */
   /* In the order hanging space actually fills (Joe, 7 November). Skin-on carcasses wait in the
      receiving cooler container. One is pulled, skinned in the front section of MHU-1, rinsed with
      hot water and sprayed with carcass wash, then hung in the COOLER PORTION OF MHU-2. Only when
@@ -2413,14 +2422,72 @@
      list and reads down the board in the order a deer travels. */
   const PLACES = ['Cooler', 'MHU-2', 'MHU-1'];
   const RELEASED_SHOWN = 10;       // how many released deer the board lists; the count is the true total
+  /* v173. The order above is where space FILLS. It is not something to assume for one deer, and
+     this no longer does: a skinned deer with no Location has no place ('' here, "Place not
+     recorded" on the screen), and a deer being processed with no Location is off the rail, broken
+     down into lugs ("In lugs"). Neither counts toward a unit or the cooler. An unskinned deer
+     with no Location is in the Cooler, where check-in hung it. The same rule as the backend's. */
   const placeOf = d => {
     if (d.Type === 'Cold storage') return 'Cooler';
     if (PLACES.indexOf(d.Location) >= 0) return d.Location;
-    /* Never moved, so read it from what has been done to it: skin on means it is still in the
-       receiving cooler, and once skinned it hangs in MHU-2. This used to guess MHU-1 for a skinned
-       deer, which was the wrong unit — MHU-2 fills first. */
-    return (d.Status === 'Processing' || d['Skinner']) ? 'MHU-2' : 'Cooler';
+    if (d.Status === 'Processing' || d['Skinner']) return '';
+    return 'Cooler';
   };
+  const placeWord = d => placeOf(d) || (d.Status === 'Processing' ? 'In lugs' : 'Place not recorded');
+  /* The two kinds of deer the old guess covered, which a manager confirms once (Places to confirm):
+     skinned with no place; and being processed, with lugs, yet still recorded on a rail and not
+     confirmed there since the start. */
+  const placeGuess = d => d.Status === 'Hanging' && d.Type !== 'Cold storage' && !!d['Skinner'] && !placeOf(d);
+  const placeStale = d => d.Status === 'Processing' && d.Type !== 'Cold storage' && lugsOfD(d).length > 0 && PLACES.indexOf(d.Location) >= 0 &&
+    !((parse(d['Moved at']) || 0) > (parse(d['Processing started']) || 0));
+  const placesOwed = () => deerList().filter(d => placeGuess(d) || placeStale(d));
+  const confOrBand = d => String(d['MassWildlife confirmation'] || d['Tribal tag'] || '').trim() || band(d.Band);
+  /* v173: one small sheet over the screen, for a question that must be answered before a save.
+     It sits outside #app, so a background redraw does not take it away. */
+  function v173Css() {
+    if (document.getElementById('v173css')) return;
+    const c = document.createElement('style'); c.id = 'v173css';
+    c.textContent = '.hgsheet{position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:14px}' +
+      '.hgsheetin{background:#fff;border-radius:16px;padding:18px 16px;width:100%;max-width:440px;max-height:92vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.4)}' +
+      '.hgsheetin h2{font-size:22px;margin:0 0 12px}' +
+      '.bigtick{display:flex;align-items:center;gap:14px;font-size:22px;font-weight:800;padding:16px 14px;border:2px solid var(--line);border-radius:12px;margin:8px 0}' +
+      '.bigtick input{width:30px;height:30px;flex:none;margin:0}.bigtick.on{border-color:var(--green);background:#eef6ee}' +
+      '.btn:disabled{opacity:.45}' +
+      '.missnote{color:var(--bad,#B3261E);font-weight:700;font-size:14px;margin:2px 0 6px}' +
+      '.missgroup{outline:3px solid var(--bad,#B3261E);outline-offset:3px;border-radius:8px}' +
+      '#missban{position:sticky;top:0;z-index:5}#missban button{font-weight:800;color:inherit;padding:0 2px}' +
+      '.tlyrow{display:flex;gap:8px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}.tlyrow>div{flex:1}.tlymark{flex:none;width:26px;font-size:20px;font-weight:800;text-align:center}' +
+      '.selbox{width:26px;height:26px;flex:none;margin:0 10px 0 0}';
+    document.head.appendChild(c);
+  }
+  function closeSheet() { const w = document.getElementById('hgsheet'); if (w) w.remove(); }
+  function openSheet(html) {
+    v173Css(); closeSheet();
+    const w = document.createElement('div'); w.id = 'hgsheet'; w.className = 'hgsheet';
+    w.innerHTML = '<div class="hgsheetin" role="dialog" aria-modal="true">' + html + '</div>';
+    document.body.appendChild(w);
+    return w;
+  }
+  /* "GJ8V93 skinned — move to:" (Joe, 3 December). Asked before the skin is saved, so the place
+     is said by the person who hung it. Three big boxes, one only; Save is grey until one is
+     ticked; Cancel saves nothing. This device remembers the last answer. */
+  function askSkinPlace(d, done) {
+    let last = ''; try { last = localStorage.getItem('hg-skin-place') || ''; } catch (e) {}
+    const w = openSheet('<h2 id="skinaskh">' + esc(confOrBand(d)) + ' skinned — move to:</h2>' +
+      ['MHU-2', 'MHU-1', 'Cooler'].map(p => '<label class="bigtick' + (last === p ? ' on' : '') + '"><input type="checkbox" name="skto" value="' + p + '"' + (last === p ? ' checked' : '') + '> <span>' + p + '</span></label>').join('') +
+      '<div class="actions" style="margin-top:12px"><button class="btn" id="skinasksave"' + (last ? '' : ' disabled') + '>Save</button> <button class="btn ghost" id="skinaskno">Cancel</button></div>');
+    w.id = 'hgsheet'; w.dataset.sheet = 'skinask';
+    const boxes = Array.from(w.querySelectorAll('input[name="skto"]')), ok = w.querySelector('#skinasksave');
+    boxes.forEach(b => b.onchange = () => {
+      if (b.checked) boxes.forEach(o => { if (o !== b) o.checked = false; });
+      boxes.forEach(o => o.closest('label').classList.toggle('on', o.checked));
+      ok.disabled = !boxes.some(o => o.checked);
+    });
+    w.querySelector('#skinaskno').onclick = () => closeSheet();
+    ok.onclick = () => { const p = (boxes.find(o => o.checked) || {}).value; if (!p) return;
+      try { localStorage.setItem('hg-skin-place', p); } catch (e) {}
+      closeSheet(); done(p); };
+  }
   let boardQuery = '';             // what is typed in the board's search box
   /* Where a deer is in the process, in words, for the search box. */
   function stageOf(d) {
@@ -2432,7 +2499,7 @@
     if (d.Type === 'Cold storage') return 'Cold storage only, waiting for the hunter';
     return (d['Skinner'] ? 'Skinned' + (d['Skinner name'] ? ' by ' + d['Skinner name'] : '') + ', waiting to be processed' : 'Checked in, skin on, waiting to be skinned');
   }
-  const whereOf = d => d.Status === 'Hanging' || d.Status === 'Processing' ? placeOf(d) : d.Status === 'Ready' ? 'Out of the cooler' : '';
+  const whereOf = d => d.Status === 'Hanging' || d.Status === 'Processing' ? placeWord(d) : d.Status === 'Ready' ? 'Out of the cooler' : '';
   // Hunter ID, confirmation number, name or band — any part of any of them, case and spaces ignored.
   /* v123 (Joe, 20 Nov): a search that is a date, 11/20/2026, is "who came in that day". */
   const dayOf = q => { const m = String(q || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? Number(m[1]) + '/' + Number(m[2]) + '/' + m[3] : ''; };
@@ -2569,6 +2636,8 @@
     const s = S(), h = hoursHung(d), bc = colourOf(d), isCold = d.Type === 'Cold storage', owe = owedOn(d);
     const flags =
       (d.Status === 'Processing' ? '<span class="tag">ON THE TABLE</span>' : '') +
+      (d.Status === 'Processing' && !placeOf(d) && lugsOfD(d).length ? '<span class="tag" data-inlugs>LUGS ' + esc(lugTxt(lugsOfD(d))) + '</span>' : '') +   // v173
+      (placeGuess(d) ? '<span class="tag red" data-noplace>PLACE NOT RECORDED</span>' : '') +
       (!isCold && h >= s.maxHold ? '<span class="tag red">OVER MAX HOLD</span>'
         : !isCold && urgentDeer(d) ? '<span class="tag red">NEAR MAX HOLD</span>'
         : !isCold && h >= s.startBy ? '<span class="tag amb">START NEXT</span>' : '') +
@@ -2605,6 +2674,9 @@
     const inside = keep(all.filter(d => d.Status === 'Hanging' || d.Status === 'Processing'));
     const at = p => inside.filter(d => placeOf(d) === p);
     const cooler = at('Cooler'), m1 = at('MHU-1'), m2 = at('MHU-2');
+    // v173: off the rail and in lugs; and skinned with no place recorded. In no unit's list or count.
+    const inLugs = inside.filter(d => d.Status === 'Processing' && !placeOf(d));
+    const noPlace = inside.filter(d => d.Status === 'Hanging' && !placeOf(d));
     const hanging = all.filter(d => d.Status === 'Hanging').sort((a, b) => sortKey(a) - sortKey(b));
     const ready = all.filter(d => d.Status === 'Ready');
     /* Everything that has gone out, most recently released first — not by age, which for a deer
@@ -2631,7 +2703,7 @@
         const up = hanging.filter(d => d.Type !== 'Cold storage')[0];
         if (!up) return '<div class="status">Nothing waiting to be processed.</div>';
         return '<div class="note' + (urgentDeer(up) ? ' bad' : ' ok') + '"><b>Next up: ' + esc(up['Hunter name'] || up.Band) + '</b> · ' +
-          esc(placeOf(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung' +
+          esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung' +
           (urgentDeer(up) ? ' — <b>near the maximum hold, so it goes first whatever its priority</b>'
             : unpaidDeer(up) ? ' — <b>unpaid</b>, so it cannot be started until the money is in' : '') +
           '</div>' +
@@ -2650,9 +2722,14 @@
       '<input id="bday" type="date" style="flex:1;min-width:140px;margin:0" aria-label="Deer that came in on another day"></div>' +
       '<div id="bhits">' + searchHtml(boardQuery) + '</div></div>' +
       (bandFilter ? '<div class="note ok">Showing ' + esc(bandFilter) + ' bands only. <button class="plain" id="clearband" style="padding:0">Show them all</button></div>' : '') +
+      (noPlace.length ? '<div class="note bad" id="noplace"><b>' + noPlace.length + (noPlace.length === 1 ? ' skinned deer has' : ' skinned deer have') + ' no place recorded.</b> ' +
+        'Nobody said where ' + (noPlace.length === 1 ? 'it was' : 'they were') + ' hung, so ' + (noPlace.length === 1 ? 'it is' : 'they are') + ' in no unit below. Open each and tap Set where it is' +
+        (isMgr() ? ', or <button class="plain" data-go2="places" style="padding:0">confirm them all at once</button>' : '') + '.</div>' +
+        drop('No place', 'Place not recorded', noPlace, null, null, 'say where each is') : '') +
       drop('Cooler', 'Cooler', cooler, coolerInner) +
       drop('MHU-2', 'MHU-2', m2, null, s.mhu2Cap || 20) +
       drop('MHU-1', 'MHU-1', m1, null, s.mhu1Cap || 20) +
+      drop('In lugs', 'In lugs', inLugs, null, null, inLugs.length ? 'broken down, off the rail' : 'none') +
       drop('Ready', 'Ready for pickup or delivery', ready) +
       drop('Released', 'Released', released,
         released.length ? released.slice(0, RELEASED_SHOWN).map(d => deerRow(d)).join('')
@@ -3004,6 +3081,11 @@
         (e.band ? ' · <button type="button" class="dband" data-dband="' + esc(e.band) + '">' + esc(e.band) + '</button>' + (e.hunter ? ' (' + esc(e.hunter) + ')' : '') : '') +
         '<div class="status">' + (e.reason ? 'Reason: ' + esc(e.reason) : 'No reason recorded') + '</div></div></div>').join('')
         : '<p class="status" style="margin:6px 0 0">Nothing: no undo, void, discard, correction, auto clock-out, override or station left unclean' + (who ? ' by this person' : '') + '.</p>') + '</div>';
+    // v173: each Deer tally that day, with its counts. It opens read-only.
+    const tallyHtml = (o.tallies || []).length ? '<div class="card" id="daytally"><b>Deer tally</b>' + o.tallies.map(t =>
+      '<div class="dline" data-dtally="' + esc(t.id) + '"><div class="tm">' + esc(hhmm(t.started)) + '</div><div class="tx"><b>' + esc(t.by) + '</b>' + (t.finished ? '' : ' <span class="status">not finished</span>') +
+      t.places.map(p => '<div>' + esc(p.place) + ': scanned ' + p.scanned + ' · matched ' + p.matched + ' · moved ' + p.moved + (p.undone ? ' (undone)' : '') + ' · not scanned ' + p.notScanned + ' · unknown ' + p.unknown + '</div>').join('') +
+      '<button type="button" class="plain" data-dtallyopen="' + esc(t.id) + '" style="padding:4px 0">Open the results</button></div></div>').join('') + '</div>' : '';
     const chips = '<div class="dchips" id="daywho"><button type="button" data-who=""' + (who ? '' : ' class="on"') + '>Everyone</button>' +
       people.map(p => '<button type="button" data-who="' + esc(p.number) + '"' + (p.number === who ? ' class="on"' : '') + '>' + esc(first(p.name)) + '</button>').join('') + '</div>' +
       '<div class="dchips" id="daycat">' + DAY_CATS.map(c => '<button type="button" data-cat="' + c[0] + '"' + (c[0] === dayCat ? ' class="on"' : '') + '>' + c[1] + '</button>').join('') + '</div>';
@@ -3032,7 +3114,8 @@
     }
     box.innerHTML = '<div class="card" id="dayhead"><b>' + esc(dayName(o.date)) + '</b> <span class="status">' + (o.live ? 'today, live' : 'a finished day') + ' · ' + people.length + ' ' + (people.length === 1 ? 'person' : 'people') +
       ' · ' + (o.deer || []).length + ' deer</span><div style="margin-top:8px"><button class="btn ghost" id="daycopy">Copy summary</button></div></div>' +
-      eyeHtml + chips + tabs + body;
+      eyeHtml + tallyHtml + chips + tabs + body;
+    box.querySelectorAll('[data-dtallyopen]').forEach(b => { b.onclick = () => showTally(b.dataset.dtallyopen); });
     box.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => { dayWho = b.dataset.who === dayWho && b.classList.contains('dname') ? '' : b.dataset.who; drawDay(); }; });
     box.querySelectorAll('[data-cat]').forEach(b => { b.onclick = () => { dayCat = b.dataset.cat; drawDay(); }; });
     box.querySelectorAll('[data-dtab]').forEach(b => { b.onclick = () => { dayTab = b.dataset.dtab; drawDay(); }; });
@@ -3139,7 +3222,9 @@
       (d.Butcher ? ' · ' + esc(d.Butcher) + (d['Processor number'] ? ' (' + esc(d['Processor number']) + ')' : '') : '') +
       (d['Intake weight (lb)'] ? ' · ' + esc(d['Intake weight (lb)']) + ' lb in' + (d['Weighed as'] === 'Not dressed' ? ' (not dressed)' : '') + corrTag(d, 'Intake weight (lb)') : '') +
       (d['Carcass weight (lb)'] ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb carcass' + corrTag(d, 'Carcass weight (lb)') : '') +
-      (d['Pounds packaged'] ? ' · ' + esc(d['Pounds packaged']) + ' lb packaged' + corrTag(d, 'Pounds packaged') : '') + '</div></div>' +
+      (d['Pounds packaged'] ? ' · ' + esc(d['Pounds packaged']) + ' lb packaged' + corrTag(d, 'Pounds packaged') : '') + '</div>' +
+      (d.Status === 'Hanging' || d.Status === 'Processing' ? '<div class="status" data-place="' + esc(placeOf(d)) + '">Where: <b>' + esc(placeWord(d)) + '</b>' +
+        (placeOf(d) && d['Moved at'] ? ' since ' + esc(when(d['Moved at'])) : '') + '</div>' : '') + '</div>' +   // v173
       '<div class="hrs">' + (d.Status === 'Released' || d.Status === 'Discarded' ? '' : Math.floor(h) + ' h') + '</div></div>' +
       (d.Status === 'Discarded' ? '<div class="note bad" data-discarded><b>Discarded</b>' + (d['Discard reason'] ? ': ' + esc(d['Discard reason']) : '') +
         (d['Discarded by'] ? ' · ' + esc(d['Discarded by']) : '') + (d['Discarded'] ? ' · ' + esc(d['Discarded']) : '') + '</div>' : '') +
@@ -3553,7 +3638,7 @@
          matter, so it is gone rather than softened. */
       // v165: the Lugs button on the card. Also how a deer handed to another processor gets its lugs right.
       lugs: () => '<p class="status">Which lugs is ' + esc(d['Hunter name'] || band(d.Band)) + '\u2019s meat in? Leave none chosen to take every lug off this deer.</p>' + lugPick('llug', 'Lugs'),
-      move: () => '<p class="status">Where is ' + esc(d['Hunter name'] || band(d.Band)) + ' now? Records who moved it and when.</p>' +
+      move: () => '<p class="status">Where is ' + esc(d['Hunter name'] || band(d.Band)) + ' now? ' + (placeOf(d) ? 'Records who moved it and when.' : 'Nobody has recorded where it hangs. Records who said so and when.') + '</p>' +
         PLACES.filter(p => p !== placeOf(d)).map(p => '<label class="choice"><input type="radio" name="mv" value="' + p + '"> <span><b>' + p + '</b></span></label>').join(''),
       skin: () => (d['Skull kept'] === 'Yes'
           ? '<div class="note warn" style="font-size:17px"><b>This hunter wants the skull and antlers.</b> ' +
@@ -3818,6 +3903,7 @@
       c.classList.toggle('on', next.indexOf(k) >= 0);
       if (fe) fe.textContent = '';
     });
+    let skinTo = '';   // v173: where the skinned carcass was hung, from the prompt
     document.getElementById('fok').onclick = () => {
       const err = m => { document.getElementById('ferr').textContent = m; };
       if (kind === 'edit') {
@@ -3920,8 +4006,9 @@
       if (kind === 'move') {
         const pick = document.querySelector('input[name="mv"]:checked');
         if (!pick) return err('Choose where it went.');
-        q('move', { band: d.Band, to: pick.value }, 'Move ' + d.Band + ' to ' + pick.value);
-        say((d['Hunter name'] || d.Band) + ' moved to ' + pick.value + '.', true);
+        // v173: with no place before, this is a place being recorded, not a move: no full-unit refusal.
+        q('move', Object.assign({ band: d.Band, to: pick.value }, placeOf(d) ? {} : { found: true, reason: 'Place set from the card' }), 'Move ' + d.Band + ' to ' + pick.value);
+        say(placeOf(d) ? (d['Hunter name'] || d.Band) + ' moved to ' + pick.value + '.' : (d['Hunter name'] || d.Band) + ' is recorded in ' + pick.value + '.', true);
       }
       if (kind === 'skin') {
         const lugK = skinLugAsked(err); if (!lugK) return;
@@ -3939,7 +4026,11 @@
         const lugK = skinLugAsked(err); if (!lugK) return;
         const who = isMgr() ? v('sk') : st.staff.number;
         const wn = ((st.home.staff || []).find(x => x.number === who) || st.staff).name;
-        q('skin', Object.assign({ band: d.Band, skinner: who, skinnerName: wn, antimicrobial: true, weight: v('kw') }, lugSend(lugK)), 'Skin ' + d.Band);
+        /* v173: the form is complete, and nothing has been sent. Ask where it was hung; Save there
+           comes back through here with the answer, and the skin and the move go together. */
+        if (!skinTo) { err(''); askSkinPlace(d, p => { skinTo = p; const b = document.getElementById('fok'); if (b) b.click(); }); return; }
+        q('skin', Object.assign({ band: d.Band, skinner: who, skinnerName: wn, antimicrobial: true, weight: v('kw'), to: skinTo }, lugSend(lugK)), 'Skin ' + d.Band);
+        say(confOrBand(d) + ' skinned · now in ' + skinTo, true);
       }
       if (kind === 'cw') {
         const cw = num(v('cwv'));
@@ -4886,6 +4977,51 @@
     document.getElementById('save').onclick = () => {
       const type = (document.querySelector('input[name=type]:checked') || {}).value;
       const iap = iapNow();
+      /* v173 (Joe, 3 December): everything that is simply MISSING is found in one pass, marked, named
+         at the top, and the screen goes to the first. The checks below are unchanged and still run:
+         they catch what this does not (a number already used, a paused type, a weight that is wrong). */
+      {
+        const M = [], el = id => document.getElementById(id), val = id => { const e = el(id); return e ? String(e.value || '').trim() : ''; };
+        const on = id => !!(el(id) || {}).checked, shown = e => !!e && e.offsetParent !== null;
+        const radios = nm => Array.from(document.querySelectorAll('input[name=' + nm + ']')).map(r => r.closest('label')).filter(shown);
+        const need = (cond, e, label, note, one) => { if (!cond) return; if (Array.isArray(e)) { e = e.filter(shown); if (e.length) M.push({ els: e, label: label, note: note, one: one }); } else if (shown(e)) M.push({ el: e, label: label, note: note }); };   // one: the sentence at the button when it is the only thing missing
+        const tribalM = on('tribal'), noCfM = !tribalM && on('cfna'), noMobM = noCfM && on('nomob'), licM = tribalM ? '' : val('lic').replace(/\D/g, '');
+        const ph10 = val('ph').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10, ptsM = parseInt(val('pts'), 10);
+        const tagLostM = !tribalM && on('taglost'), noCamM = on('nocam'), preM = preTag && precheckRef && preTag.ref === precheckRef ? preTag : null;
+        const preTagM = !!(preM && preM.tagData && on('pretagok')) && !tagLostM && !tagShot, preScrM = !!(preM && preM.scrData && on('prescrok'));
+        need(!iap, radios('iap'), 'Island Access Program', 'Say whether it is an Island Access Program (IAP) deer.');
+        need(!type, radios('type'), 'Donated, private or cold storage', 'Choose donated, private or cold storage only.');
+        need(!val('deer'), el('deer'), 'Deer', 'Choose doe, button buck, sub-legal adult male or antlered buck.');
+        need(val('deer') === 'Antlered buck' && !(ptsM >= 1 && ptsM <= 40), el('pts'), 'Points', 'Count the points 1 inch and longer and enter the number.');
+        need(skullAsked() && !document.querySelector('input[name=skull]:checked'), radios('skull'), 'Skull and antlers', 'Ask him whether he wants the skull and antlers back.');
+        need(!val('tw'), el('tw'), 'How it was taken', 'Say how the deer was taken.');
+        need((val('tw') === 'Shotgun slug' || val('tw') === 'Muzzleloader') && !val('am'), el('am'), 'Lead or non-lead', 'Lead or non-lead? Ask the hunter.');
+        need(!val('fn'), el('fn'), 'First name', 'Enter the hunter\u2019s first name.');
+        need(!val('ln'), el('ln'), 'Last name', 'Enter the hunter\u2019s last name.');
+        need(tribalM && !val('ttag'), el('ttag'), 'Tribal band number', 'Enter the tribal band number. It is the only number this deer has.');
+        need(tribalM && type === 'Donated' && !val('thtown'), el('thtown'), 'Town of harvest', 'Which town was it taken in?');
+        need(type === 'Donated' && !tribalM && !licM, el('lic'), 'Customer ID', 'Enter the hunter\u2019s MassWildlife customer ID. Martin needs it for donated deer.');
+        need(!ph10 && (on('txtok') || (noCfM && type !== 'Cold storage' && !noMobM)), el('ph'), 'Hunter phone',
+          on('txtok') ? 'He said yes to texts: enter his mobile number, or untick the box.' : 'No confirmation number: enter his mobile number. We text him for it; we do not phone hunters. If he has no mobile, tick "No mobile phone".');
+        need(!tribalM && !noCfM && !val('cf'), el('cf'), 'Confirmation number', 'Enter the MassWildlife confirmation number, or check "Hunter unable to obtain number".');
+        need(!val('sd'), el('sd'), 'Date of the shot', 'Enter the date of the shot.');
+        need(!tribalM && !val('htown'), el('htown'), 'Town', 'Which town was the deer taken in?');
+        if (type === 'Donated' && !on('adna')) {
+          const adNone = !val('ad1') && !val('adt') && !val('adz');   // no address at all is one thing missing, not three
+          need(adNone, [el('ad1'), el('adt'), el('adz')], 'Mailing address', 'Enter the mailing address, or check "No address to hand".');
+          need(!adNone && !val('ad1'), el('ad1'), 'Street', 'Enter the street of the mailing address, or check "No address to hand".');
+          need(!adNone && !val('adt'), el('adt'), 'Town (address)', 'Enter the town.');
+          need(!adNone && !val('adz'), el('adz'), 'ZIP', 'Enter the ZIP.');
+        }
+        need(type === 'Donated' && !!el('fd') && !on('fd'), [el('fd') && (el('fd').closest('label') || el('fd'))], 'Field dressed within 4 hours', 'Donated deer must be field dressed within 4 hours of the shot.');
+        need(noCamM && !val('nocamwhy'), el('nocamwhy'), 'Why there is no photo', 'Say why there is no photo.');
+        need(!noCamM && !tagLostM && !tagShot && !preTagM, [el('tagnormal')], 'Tag photo', preM && preM.tagData ? 'Tick that the tag matches the hunter\u2019s photo, or take a new photo of the tag.' : 'Take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box and say why.',
+          preM && preM.tagData ? 'Last step: tick that the tag on the deer matches the hunter\u2019s photo, or take a new photo of the tag.' : 'Last step: take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box and say why.');
+        need(!noCamM && tagLostM && !scrShot && !preScrM, [el('lostbox')], 'Photo of his phone', preM && preM.scrData ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.' : 'Photograph the hunter\u2019s phone showing his confirmed deer.',
+          preM && preM.scrData ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.' : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box and say why.');
+        if (M.length) { missShow(M, true); return err(M.length === 1 ? (M[0].one || M[0].note) : M.length + ' things are missing. They are marked, and named at the top.'); }
+        missClear();
+      }
       if (!iap) return err('Say whether it\'s an Island Access Program (IAP) deer.');
       if (!v('sd')) return err('Enter the date of the shot.');
       const b = genId();
@@ -5547,6 +5683,8 @@
       (d['Voided by'] ? ' (' + d['Voided by'] + ')' : '') + '. Do not skin, process or release it on this band.' }];
     if (d.Status === 'Discarded' || d.Status === 'Released') return [];
     const live = d.Status === 'Hanging' || d.Status === 'Processing', h = hoursHung(d);
+    // v173: leads the list. A place is said by a person; the app does not fill one in.
+    if (placeGuess(d)) add(0, 'Place not recorded. It was skinned' + (d['Skinned at'] ? ' ' + when(d['Skinned at']) : '') + ' and nobody said where it was hung, so it is in no unit\u2019s list or count.', 'move', 'Set where it is');
     if (owesConf(d)) add(1, 'No MassWildlife confirmation number, ' + ago(h) + ' after check-in. It cannot be skinned or processed.', 'edit', 'Enter the number');
     if (live && !isCold && h >= s.maxHold) add(1, 'Over the maximum hold: ' + ago(h) + ' in the cooler (the limit is ' + s.maxHold + ' hours). Tell a manager.', 'start', 'Start it');
     else if (d.Status === 'Hanging' && !isCold && h >= s.startBy) add(2, 'Hanging ' + ago(h) + ': past its start-by of ' + s.startBy + ' hours.', d['Skinner'] ? 'start' : 'skin', d['Skinner'] ? 'Start it' : 'Skin it');
@@ -5574,7 +5712,7 @@
   }
   function attentionHtml(d) {
     if (isViewer()) return '';
-    const list = attention(d), where = whereOf(d), canMove = d.Type !== 'Cold storage' && (d.Status === 'Hanging' || d.Status === 'Processing');
+    const list = attention(d), where = (d.Status === 'Hanging' || d.Status === 'Processing') ? placeOf(d) : whereOf(d), canMove = d.Type !== 'Cold storage' && (d.Status === 'Hanging' || d.Status === 'Processing');
     const lugL = lugsOfD(d);   // v165
     const lugRow = lugL.length ? '<div class="attrow" data-attlugs><div>In lug' + (lugL.length > 1 ? 's ' : ' ') + '<b>' + esc(lugTxt(lugL)) + '</b></div>' +
       (lugOpenD(d) ? '<button class="btn ghost" data-att="lugs">Change</button>' : '') + '</div>' : '';
@@ -5691,7 +5829,7 @@
   function stopScan() { pauseScan(); if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } scanTorch = false; }
   window.__hgScanStream = () => ({ live: streamLive(), tracks: scanStream ? scanStream.getTracks().length : 0 });   // for the tests
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
-  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer') stopScan(); }, 1000);
+  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer' && current !== 'tally') stopScan(); }, 1000);   // v173: the tally keeps it on
   /* What a decoded code does. A band's link opens that deer here, in the app; nothing is ever
      handed to the browser. Anything else is said to be not a band, and the camera keeps looking. */
   function scanned(text) {
@@ -6896,6 +7034,7 @@
           (x.overdue ? ' \u00b7 <b>' + Math.floor(x.overdueDays) + ' past collection</b>'
                      : ' \u00b7 collect by ' + esc(x.collectBy));
       return '<div class="trow' + (tone ? ' ' + tone : '') + '" data-out="' + esc(x.band) + '">' +
+        (deskSel ? '<input type="checkbox" class="selbox" data-sel="' + esc(x.band) + '"' + (deskSel.has(x.band) ? ' checked' : '') + ' aria-label="Select band ' + esc(x.band) + '">' : '') +   // v173
         '<div><b>' + esc(x.band) + '</b> <span class="hint">' + (priv ? 'processing' : 'cold storage') + '</span>' +
         (x.colour ? ' \u00b7 ' + esc(x.colour) : '') +
         '<div class="status">' + esc(x.hunter || 'no name') + ' \u00b7 ' + esc(x.deer || 'deer') +
@@ -6903,6 +7042,17 @@
         '<div class="tval" style="font-size:17px">' + (x.waived ? '\u2014' : money(x.owing)) + '</div></div>';
     };
 
+    /* v173: "Select several". The ticks are kept through this screen's own redraws; a deer that has
+       gone since is dropped from them. */
+    if (deskSel) { v173Css(); Array.from(deskSel).forEach(b => { if (!d.collect.some(x => x.band === b)) deskSel.delete(b); }); }
+    const selFoot = () => {
+      const sel = d.collect.filter(x => deskSel.has(x.band));
+      const also = sel.length ? d.collect.filter(x => !deskSel.has(x.band) && sel.some(y => deskSame(x, y))) : [];
+      return (also.length ? '<div class="note" id="alsohis"><b>Also his:</b> ' +
+          also.map(x => '<button type="button" class="btn ghost" data-also="' + esc(x.band) + '" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">' + esc(x.band) + ' · ' + esc(x.deer || 'deer') + ' · ' + (x.kind === 'private' ? 'processing' : 'cold storage') + '</button>').join('') +
+          (also.length > 1 ? '<button type="button" class="btn" id="alsoall" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Add all ' + also.length + '</button>' : '') + '</div>' : '') +
+        '<button class="btn" id="relsel" style="width:100%;margin-top:8px"' + (sel.length ? '' : ' disabled') + '>Release selected (' + sel.length + ')</button>';
+    };
     box.innerHTML =
       (cachedAt
         ? '<div class="status" style="margin:0 2px 8px">Last loaded ' +
@@ -6968,9 +7118,12 @@
          way; scanning the band is the same job done from the band in the hunter's hand, which is
          faster when the list is long and surer when two hunters share a surname. It is also the
          door to a cooler move, so it stays available even with nothing waiting to collect. */
-      '<div class="card"><b>Collecting a deer (' + d.collect.length + ')</b>' +
+      '<div class="card" id="collectcard"><b>Collecting a deer (' + d.collect.length + ')</b>' +
       (d.collect.length
-        ? '<div class="status">Tap the deer they came for \u2014 cold storage and finished processing together, longest waiting first.</div>' + d.collect.map(row).join('')
+        ? '<div class="status">' + (deskSel ? 'Tick every deer going out together. One confirmation releases them, each with its own record.'
+            : 'Tap the deer they came for \u2014 cold storage and finished processing together, longest waiting first.') + '</div>' +
+          (d.collect.length > 1 || deskSel ? '<div class="deskrow"><button class="btn ghost" id="selseveral">' + (deskSel ? 'Stop selecting' : 'Select several') + '</button></div>' : '') +
+          d.collect.map(row).join('') + (deskSel ? selFoot() : '')
         : '<p class="status">Nothing waiting to be collected.</p>') +
       '<div class="deskrow"><button class="btn ghost" data-go2="scan">Scan a band instead</button></div></div>' +
 
@@ -6983,7 +7136,16 @@
       '</div></div>' +
       '<div id="outbox"></div>';
 
-    box.querySelectorAll('.trow[data-out]').forEach(el => { el.onclick = () => openCheckout(el.dataset.out, d); });
+    box.querySelectorAll('.trow[data-out]').forEach(el => { el.onclick = e => {
+      if (!deskSel) return openCheckout(el.dataset.out, d);
+      // v173: selecting. The row and its box both tick it.
+      const b = el.dataset.out; if (deskSel.has(b)) deskSel.delete(b); else deskSel.add(b);
+      drawDesk(d, 0);
+    }; });
+    { const ss = document.getElementById('selseveral'); if (ss) ss.onclick = () => { deskSel = deskSel ? null : new Set(); drawDesk(d, 0); };
+      box.querySelectorAll('[data-also]').forEach(a => a.onclick = () => { deskSel.add(a.dataset.also); drawDesk(d, 0); });
+      const aa = document.getElementById('alsoall'); if (aa) aa.onclick = () => { box.querySelectorAll('[data-also]').forEach(a => deskSel.add(a.dataset.also)); drawDesk(d, 0); };
+      const rs = document.getElementById('relsel'); if (rs) rs.onclick = () => openMultiRelease(d); }
     box.querySelectorAll('.trow[data-pay]').forEach(el => { el.onclick = () => showDeer(el.dataset.pay); });
     box.querySelectorAll('[data-go2]').forEach(el => { el.onclick = () => GO[el.dataset.go2](); });
   }
@@ -7034,6 +7196,10 @@
       (!priv && !d.open && d.passCallout && d.charging
         ? '<label class="choice"><input type="checkbox" id="ocnc"> <span>This collection is <b>not</b> a call-out — we were here anyway</span></label>'
         : '') +
+      // v173: no confirmation number, no release, unless a manager says why (backend 150).
+      (x.noConf ? '<div class="note bad" id="ocnoconf"><b>No MassWildlife confirmation number.</b> ' +
+          (d.manager ? 'Enter it first (Owes a confirmation number), or say why it is going out without one.' : 'Enter it first (Owes a confirmation number), or ask a manager to release it.') + '</div>' +
+          (d.manager ? '<input id="occr" type="text" maxlength="200" placeholder="Why it is going out without a number">' : '') : '') +
       '<label for="octo">Who is collecting it?</label><input id="octo" type="text" autocomplete="off" value="' + esc(x.hunter || '') + '" autocapitalize="words" autocorrect="off" spellcheck="false">' +
       (priv ? '<label for="oclb">Pounds going out <span class="hint">Leave as is unless it was reweighed</span></label>' +
         '<input id="oclb" type="number" inputmode="decimal" value="' + esc(x.lb || '') + '">' : '') +
@@ -7060,6 +7226,11 @@
       const to = document.getElementById('octo').value.trim();
       if (!to) { err('Say who collected it. The record has to name a person.'); return null; }
       const f = { band: band, to: to };
+      if (x.noConf) {   // v173
+        const cr = document.getElementById('occr'), why = cr ? cr.value.trim() : '';
+        if (!why) { err(d.manager ? 'Say why it is going out without a confirmation number, or enter the number first.' : 'It has no confirmation number. Enter it first, or ask a manager to release it.'); return null; }
+        f.confReason = why;
+      }
       const nc = document.getElementById('ocnc');
       if (nc && nc.checked) f.callout = false;
       const lb = document.getElementById('oclb');
@@ -7606,6 +7777,12 @@
     bx.innerHTML = (said ? '<div class="note ok" id="lugsaid">' + esc(said) + '</div>' : '') +
       '<div class="card"><b id="lugsum" style="font-size:19px">In use: ' + out.inUse + ' · Empty: ' + out.empty + ' · Total: ' + out.total + '</b>' +
       (out.limit > 0 ? '<div class="status">Red: in use longer than ' + esc(out.limit) + ' hours (the Settings row “Processing stuck after”).</div>' : '') + '</div>' +
+      // v173: the deer that are off the rail, each with its lugs.
+      (l => '<div class="card" id="inlugs"><b>In lugs: ' + l.length + (l.length === 1 ? ' deer' : ' deer') + ' broken down</b>' +
+        '<div class="status">Off the rail, so in no unit\u2019s count. Each stays here until it is finished.</div>' +
+        l.map(d => '<button class="plain row-btn" data-lugopen="' + esc(band(d.Band)) + '" data-inlugrow style="text-decoration:none;border-top:1px solid var(--line)"><b>' + esc(d['Hunter name'] || 'No name') +
+          '</b> · band ' + esc(band(d.Band)) + ' <span class="status">lugs ' + esc(lugTxt(lugsOfD(d))) + '</span></button>').join('') + '</div>')(
+        deerList().filter(d => d.Status === 'Processing' && !placeOf(d) && lugsOfD(d).length)) +
       '<div class="card">' + (out.lugs || []).map(x => x.empty
         ? '<div class="lugrow empty" data-lugrow="' + x.lug + '" data-lugstate="empty"><span class="lugno">' + ('0' + x.lug).slice(-2) + '</span><div><b>Empty</b>' +
           (x.last ? '<div class="status">Last held band ' + esc(x.last.band) + (x.last.hunter ? ' (' + esc(x.last.hunter) + ')' : '') + ' · ' + esc(String(x.last.action || '').toLowerCase()) + ' ' + esc(when(x.last.at)) + '</div>' : '') + '</div></div>'
@@ -7820,10 +7997,36 @@
     const herr = m => { const h = document.getElementById('qherr'); if (h) { h.textContent = m; h.scrollIntoView({ block: 'center' }); }
       const p = document.getElementById('qphone'); if (p && !p.disabled) p.classList.add('bad'); return err(m); };
     const txtOk = () => !qd.txt ? null : String(qd.phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10;
+    /* v173: what is missing, every item, in the order the checks below would say it. The marks are
+       put back after this screen redraws itself (a tap on Donated redraws it), without moving it. */
+    const quickMissing = () => {
+      const M = [], phone = String(qd.phone || '').trim();
+      if (!String(qd.name || '').trim()) M.push({ el: document.getElementById('qname'), label: 'Hunter name', note: 'Enter the hunter’s name.' });
+      qd.deer.forEach((x, i) => {
+        const card = document.querySelector('.qdeer[data-qi="' + i + '"]'), w = 'Deer ' + (i + 1) + ': ';
+        const seg = k => { const r = card && card.querySelector('input[data-qf="' + k + '"]'); return r ? r.closest('.qseg') : null; };
+        if (!x.type || (x.type === 'Private' && paused)) M.push({ els: [seg('type')], label: 'Deer ' + (i + 1) + ' type', note: w + (paused ? 'donated or cold storage?' : 'donated, cold storage or private?') });
+        if (!x.kind) M.push({ els: [seg('kind')], label: 'Deer ' + (i + 1) + ' doe or buck', note: w + 'doe or buck?' });
+        if (asksSkull(x) && !x.skull) M.push({ els: [seg('skull')], label: 'Deer ' + (i + 1) + ' skull', note: w + 'ask him whether he wants the skull and antlers back. Once the head goes out with the waste it is gone.' });
+      });
+      const owes = qd.deer.map((x, i) => (!String(x.cf || '').trim() && x.type !== 'Cold storage') ? i + 1 : 0).filter(Boolean);
+      const pm = !qd.nomob && phone && !q10(phone) ? 'Check the mobile number: it should be 10 digits.'
+        : txtOk() === false ? 'He said yes to texts: enter his mobile number, or untick the box.'
+        : owes.length && !qd.nomob && !q10(phone) ? 'Deer ' + owes.join(' and ') + (owes.length > 1 ? ' have' : ' has') + ' no confirmation number, so we text him for it: enter his mobile number, or tick "No mobile phone".' : '';
+      if (pm) M.push({ el: document.getElementById('qphone'), label: 'Hunter phone', note: pm, phone: true });
+      return M.filter(it => it.el || (it.els && it.els[0]));
+    };
+    if (qd.missOn) { const M0 = quickMissing(); if (M0.length) missShow(M0, false); else qd.missOn = false; }
     box.querySelector('#qsave').onclick = async e => {
       const btn = e.currentTarget;
       const name = String(qd.name || '').trim(), phone = String(qd.phone || '').trim();
       { const he = document.getElementById('qherr'); if (he) he.textContent = ''; }
+      { const M = quickMissing();   // v173
+        if (M.length) { const said = M[0].note, ph = M.filter(it => it.phone)[0];
+          qd.missOn = true; missShow(M, true);
+          if (ph) { const h = document.getElementById('qherr'); if (h) h.textContent = ph.note; }
+          return err(M.length === 1 ? said : M.length + ' things are missing. They are marked, and named at the top.'); }
+        qd.missOn = false; missClear(); }
       if (!name) return err('Enter the hunter’s name.');
       const seen = {};
       for (let i = 0; i < qd.deer.length; i++) {
@@ -7929,7 +8132,8 @@
             '<div class="status">Approve writes the number to the deer’s record and texts the hunter “Thanks, we’ve got it.” Nothing is on the record until then.</div></div>').join('')
             : '<div class="card"><span class="status">No number is waiting.</span></div>') : '') +
         '<h2 ' + h2 + ' id="cfdh">Deer owing a number' + (out.deer.length ? ' <span class="tag red" id="cfdn">' + out.deer.length + '</span>' : '') + '</h2>' +
-        (out.deer.length ? out.deer.map(d => '<div class="card" data-cfd="' + esc(d.band) + '"' + (d.band === focus ? ' style="outline:3px solid #B3261E"' : '') + '>' +
+        (out.deer.length ? out.deer.map(d => '<div class="card" data-cfd="' + esc(d.band) + '" style="cursor:pointer' + (d.band === focus ? ';outline:3px solid #B3261E' : '') + '">' +
+          '<button type="button" class="plain" data-cfopen="' + esc(d.band) + '" style="float:right;padding:0 0 6px 10px">Open deer ›</button>' +   // v173: the whole card opens it too
           '<b>Band ' + esc(d.band) + '</b> <span class="tag ' + (d.type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span>' +
           (d.overdue ? ' <span class="tag red" data-overdue>OVERDUE</span>' : '') +
           '<div>' + esc(d.hunter || 'No name on the deer') + (d.phone ? ' <span class="status">' + esc(d.phone) + '</span>' : '') + '</div>' +
@@ -7950,6 +8154,13 @@
     };
     box.onclick = async e => {
       const b = e.target && e.target.closest ? e.target.closest('[data-cfsave],[data-cfok],[data-cfno]') : null;
+      /* v173: a tap on a row opens the deer's card. Not on its box, its buttons or its labels, which
+         do what they always did. Opened here, in the app: the address is never changed. */
+      if (!b && e.target && e.target.closest) {
+        const row = e.target.closest('[data-cfd]');
+        if (row && (e.target.closest('[data-cfopen]') || !e.target.closest('input,button,select,textarea,label,a'))) showDeer(row.dataset.cfd);
+        return;
+      }
       if (!b || b.dataset.pressing) return;
       const card = b.closest('.card'), err = m => { const x = card.querySelector('.err'); if (x) x.textContent = m; };
       const clean = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -7978,7 +8189,470 @@
     try { draw(await call({ action: 'confowed' }), said); }
     catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
   }
-  const GO = { lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+  /* ---------- v173: a refused check-in jumps to what is missing ----------
+     items: { el } for a box, or { els: [...] } for a radio group or a tick box (outlined as a
+     group), each with `label` (its name in the banner) and `note` (the line under it). Every one
+     is marked. With `jump`, the screen goes to the first and focuses it: that happens on the tap
+     of the button and at no other time, so nothing moves under somebody typing (v169). */
+  function missClear() {
+    document.querySelectorAll('[data-miss]').forEach(x => x.remove());
+    document.querySelectorAll('.missgroup').forEach(x => x.classList.remove('missgroup'));
+    document.querySelectorAll('[data-missbad]').forEach(x => { x.classList.remove('bad'); x.removeAttribute('data-missbad'); });
+    const b = document.getElementById('missban'); if (b) b.remove();
+  }
+  function missShow(items, jump) {
+    v173Css(); missClear();
+    const first = it => it.el || it.els[0];
+    items = (items || []).filter(it => it.el || (it.els && it.els.length && it.els[0]));
+    if (!items.length) return false;
+    items.sort((a, b) => first(a) === first(b) ? 0 : (first(a).compareDocumentPosition(first(b)) & 4) ? -1 : 1);
+    const go = it => { const box = first(it), tgt = it.els ? (box.matches('input,select,textarea,button') ? box : box.querySelector('input,select,textarea,button') || box) : box;
+      try { box.scrollIntoView({ block: 'center' }); } catch (e) {}
+      try { tgt.focus({ preventScroll: true }); } catch (e) {} };
+    const ban = document.createElement('div'); ban.id = 'missban'; ban.className = 'note bad'; ban.setAttribute('role', 'alert');
+    const drawBan = () => { const left = items.filter(it => !it.done);
+      if (!left.length) { ban.remove(); return; }
+      ban.innerHTML = '<b>' + left.length + (left.length === 1 ? ' thing missing:' : ' things missing:') + '</b> ' +
+        left.map(it => '<button type="button" class="plain" data-missgo="' + items.indexOf(it) + '">' + esc(it.label) + '</button>').join(', ');
+      ban.querySelectorAll('[data-missgo]').forEach(b => b.onclick = () => go(items[+b.dataset.missgo])); };
+    items.forEach(it => {
+      const els = it.els || [it.el], last = els[els.length - 1];
+      els.forEach(e => { if (it.els) e.classList.add('missgroup'); else { e.classList.add('bad'); e.setAttribute('data-missbad', '1'); } });
+      const note = document.createElement('div'); note.className = 'missnote'; note.setAttribute('data-miss', '1'); note.textContent = it.note;
+      last.insertAdjacentElement('afterend', note);
+      const fixed = () => { if (it.done) return; it.done = true; note.remove();
+        els.forEach(e => { e.classList.remove('missgroup'); if (!it.els) { e.classList.remove('bad'); e.removeAttribute('data-missbad'); } }); drawBan(); };
+      els.forEach(e => { e.addEventListener('input', fixed); e.addEventListener('change', fixed); });
+    });
+    drawBan();
+    // Under the Back and Home row, which stays at the top of the screen, so the names stay in reach.
+    const msg = document.getElementById('msg'), nav = document.querySelector('.navrow');
+    if (msg) msg.insertAdjacentElement('afterend', ban); else $app.insertBefore(ban, $app.firstChild);
+    try { ban.style.top = (nav && /sticky|fixed/.test(getComputedStyle(nav).position) ? nav.offsetHeight + (parseInt(getComputedStyle(nav).top, 10) || 0) : 0) + 'px'; } catch (e) {}
+    if (jump) go(items[0]);
+    return true;
+  }
+
+  /* ---------- v173: several deer released at once (Front desk) ----------
+     deskSel is the set of bands ticked, or null when nobody is selecting. */
+  let deskSel = null;
+  const deskSame = (a, b) => {
+    const ca = digitsOf(a.cid), cb = digitsOf(b.cid);
+    if (ca && cb) return ca === cb;
+    const pa = digitsOf(a.phone).replace(/^1(?=\d{10}$)/, ''), pb = digitsOf(b.phone).replace(/^1(?=\d{10}$)/, '');
+    if (pa.length === 10 && pb.length === 10) return pa === pb;
+    const na = split2(a.hunter), nb = split2(b.hunter);
+    return !!nkL(na[1]) && nkL(na[1]) === nkL(nb[1]) && !!nkF(na[0]) && nkF(na[0].split(/\s+/)[0]) === nkF(nb[0].split(/\s+/)[0]);
+  };
+  /* What would stop a single release stops this deer too. */
+  const deskBlocks = x => {
+    const out = [], priv = x.kind === 'private';
+    if (priv && x.status && x.status !== 'Ready') out.push({ k: 'notready', text: 'not finished: it is ' + String(x.status).toLowerCase() });
+    if (!x.waived && x.owing > 0) out.push({ k: 'unpaid', text: money(x.owing) + (priv ? ' private processing unpaid' : ' cold storage owed') });
+    if (x.noConf) out.push({ k: 'conf', text: 'no MassWildlife confirmation number' });
+    return out;
+  };
+  function openMultiRelease(d) {
+    const sel = d.collect.filter(x => deskSel && deskSel.has(x.band));
+    if (!sel.length) return;
+    const mgr = !!d.manager;
+    const staff = (st.home.staff || []).filter(p => p && p.number);
+    if (!staff.some(p => p.number === st.staff.number)) staff.unshift({ number: st.staff.number, name: st.staff.name });
+    const w = openSheet('<h2 id="mrh">Release ' + sel.length + ' deer</h2>' +
+      sel.map(x => { const bl = deskBlocks(x), priv = x.kind === 'private';
+        return '<div class="tlyrow" data-mr="' + esc(x.band) + '"><div><b>' + esc(x.band) + '</b> · ' + esc(x.deer || 'deer') + ' · ' + (priv ? 'private processing' : 'cold storage') +
+          '<div class="status">' + esc(x.hunter || 'no name') + ' · <span data-mrowed>' + (x.waived ? 'nothing to pay' : x.owing > 0 ? money(x.owing) + ' owed' : 'nothing owed') + '</span></div>' +
+          bl.map(b => '<div class="missnote" data-mrblock="' + b.k + '">Not released: ' + esc(b.text) + '.</div>' +
+            (b.k !== 'notready' && mgr
+              ? '<label class="choice"><input type="checkbox" data-mrover="' + b.k + '"> <span>' + (b.k === 'unpaid' ? 'Let it go <b>unpaid</b>' : 'Release it <b>without the number</b>') + ' <span class="hint">manager</span></span></label>' +
+                '<input type="text" data-mrwhy="' + b.k + '" maxlength="200" placeholder="' + (b.k === 'unpaid' ? 'Why it is going out unpaid' : 'Why it is going out without a number') + '" hidden>'
+              : '')).join('') +
+          (priv ? '<label>Pounds going out <span class="hint">leave as is unless it was reweighed</span></label><input type="number" inputmode="decimal" data-mrlb value="' + esc(x.lb || '') + '">' : '') +
+          '</div></div>'; }).join('') +
+      '<label for="mrto">Released to</label><input id="mrto" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(sel[0].hunter || '') + '">' +
+      '<label for="mrby">Released by</label><select id="mrby">' + staff.map(p => '<option value="' + esc(p.number) + '"' + (p.number === st.staff.number ? ' selected' : '') + '>' + esc(p.name || p.number) + '</option>').join('') + '</select>' +
+      (sel.some(x => deskBlocks(x).length) && !mgr ? '<p class="status">A deer marked not released stays here. A manager can let it go with a reason.</p>' : '') +
+      '<div class="err" id="mrerr"></div>' +
+      '<div class="actions" style="margin-top:10px"><button class="btn" id="mrgo"></button> <button class="btn ghost" id="mrno">Cancel</button></div>');
+    w.dataset.sheet = 'multirelease';
+    const card = b => w.querySelector('[data-mr="' + b + '"]');
+    const goes = x => deskBlocks(x).every(b => { const o = card(x.band).querySelector('[data-mrover="' + b.k + '"]'); return !!(o && o.checked); });
+    const label = () => { const k = sel.filter(goes).length, go = w.querySelector('#mrgo');
+      go.textContent = k === sel.length ? 'Release ' + k + ' deer' : 'Release ' + k + ' of ' + sel.length; go.disabled = !k; };
+    w.querySelectorAll('[data-mrover]').forEach(o => o.onchange = () => { const why = o.closest('[data-mr]').querySelector('[data-mrwhy="' + o.dataset.mrover + '"]'); if (why) { why.hidden = !o.checked; if (o.checked) why.focus(); } label(); });
+    label();
+    const err = m => { w.querySelector('#mrerr').textContent = m; };
+    w.querySelector('#mrno').onclick = () => closeSheet();
+    w.querySelector('#mrgo').onclick = () => {
+      const to = w.querySelector('#mrto').value.trim(), by = w.querySelector('#mrby').value;
+      if (!to) return err('Say who is collecting them. The record has to name a person.');
+      const jobs = [], left = [];
+      for (const x of sel) {
+        const c = card(x.band), f = { band: x.band, to: to, releasedBy: by };
+        if (!goes(x)) { left.push({ band: x.band, why: deskBlocks(x).filter(b => { const o = c.querySelector('[data-mrover="' + b.k + '"]'); return !(o && o.checked); }).map(b => b.text).join('; ') }); continue; }
+        for (const b of deskBlocks(x)) {
+          const why = c.querySelector('[data-mrwhy="' + b.k + '"]').value.trim();
+          if (!why) return err('Say why ' + x.band + ' is going out ' + (b.k === 'unpaid' ? 'unpaid.' : 'without a confirmation number.'));
+          if (b.k === 'unpaid') { f.unpaid = true; f.unpaidReason = why; } else f.confReason = why;
+        }
+        const lb = c.querySelector('[data-mrlb]'); if (lb && lb.value) f.pounds = lb.value;
+        jobs.push(f);
+      }
+      if (!jobs.length) return err('None of these can be released yet.');
+      jobs.forEach(f => { f.batch = jobs.length; });
+      const state = {}, ids = jobs.map(f => queue('checkout', f, 'Release ' + f.band));
+      const inner = w.querySelector('.hgsheetin');
+      inner.innerHTML = '<h2>Releasing ' + jobs.length + ' deer…</h2><p class="status">Each one is saved on its own.</p>';
+      let shown = false;
+      const done = () => {
+        if (shown || jobs.some((f, i) => !state[ids[i]])) return; shown = true;
+        const ok = jobs.filter((f, i) => state[ids[i]].ok), held = jobs.filter((f, i) => state[ids[i]].held), no = jobs.filter((f, i) => state[ids[i]].error);
+        inner.innerHTML = '<h2 id="mrdoneh">Released ' + ok.length + ' deer' + (held.length ? ', ' + held.length + ' waiting for signal' : '') + '</h2>' +
+          jobs.map((f, i) => { const r = state[ids[i]];
+            return '<div class="tlyrow" data-mrres="' + esc(f.band) + '" data-mrstate="' + (r.ok ? 'released' : r.held ? 'held' : 'refused') + '"><span class="tlymark">' + (r.ok ? '✓' : r.held ? '…' : '⚠') + '</span><div><b>' + esc(f.band) + '</b> ' +
+              (r.ok ? 'released to ' + esc(to) : r.held ? 'will be released when there is signal' : '<span class="missnote">not released: ' + esc(r.error) + '</span>') + '</div></div>'; }).join('') +
+          left.map(l => '<div class="tlyrow" data-mrres="' + esc(l.band) + '" data-mrstate="left"><span class="tlymark">⚠</span><div><b>' + esc(l.band) + '</b> <span class="missnote">not released: ' + esc(l.why) + '</span></div></div>').join('') +
+          '<p class="status">To take one back, open the deer and undo its release, with a reason.</p>' +
+          '<div class="actions"><button class="btn" id="mrdone">Done</button></div>';
+        inner.querySelector('#mrdone').onclick = () => { closeSheet(); deskSel = null; showDesk(); };
+      };
+      ids.forEach(id => {
+        whenLanded(id, () => { if (!state[id]) { state[id] = { held: true }; done(); } })
+          .then(() => { state[id] = { ok: true }; if (shown) { shown = false; } done(); },
+            e => { st.outbox = st.outbox.filter(x => x.clientId !== id); save(); status(); state[id] = { error: e.message }; done(); });
+      });
+      setTimeout(() => { ids.forEach(id => { if (!state[id]) state[id] = { held: true }; }); done(); }, 20000);
+    };
+  }
+
+  /* ---------- v173: the Deer tally ----------
+     st.tally is this person's session for today: { id, by, place, places: { place: [scan] } }, each
+     scan { band, at, typed, sent }. It is on the phone before it is anywhere else, and sent as the
+     signal allows; the backend's Tally tab is the record. */
+  const TALLY_PLACES = ['Cooler', 'MHU-1', 'MHU-2'];
+  const two = x => ('0' + x).slice(-2);
+  const tallyDay = () => isoDate(new Date()).replace(/-/g, '');
+  const tallyMine = () => { const t = st.tally; return t && t.by === st.number && String(t.id).slice(1, 9) === tallyDay() ? t : null; };
+  const tallyNew = () => { const d = new Date(); st.tally = { id: 'T' + tallyDay() + '-' + two(d.getHours()) + two(d.getMinutes()) + '-' + Math.random().toString(36).slice(2, 6), by: st.number, place: '', places: {} }; save(); return st.tally; };
+  let tallySending = false, tallyView = null, tallySaid = { band: '', at: 0 }, tallyTimer = null;
+  /* Which of the tally's screens is up. GO.tally is also what a background redraw and the Back
+     button call, and neither may throw away the camera with its running list, or the results. */
+  let tallyAt = { k: 'start' };
+  function tallyGo() {
+    if (current === 'tally' && tallyAt.k !== 'start') return;
+    if (current !== 'home' && tallyAt.k === 'results' && tallyAt.view) return tallyResults(tallyAt.view, tallyAt.focus);
+    showTally();
+  }
+  async function tallySend() {
+    const t = tallyMine(); if (!t) return true;
+    if (tallySending) return false;
+    tallySending = true;
+    try {
+      for (const p of TALLY_PLACES) {
+        const un = (t.places[p] || []).filter(x => !x.sent);
+        if (!un.length) continue;
+        await call({ action: 'tallyscan', session: t.id, place: p, scans: un.map(x => ({ band: x.band, at: x.at, typed: !!x.typed })) });
+        un.forEach(x => { x.sent = true; }); save();
+      }
+      return true;
+    } catch (e) { return false; }
+    finally { tallySending = false; tallyStatus(); }
+  }
+  function tallyStatus() {
+    const el = document.getElementById('tlysync'), t = tallyMine(); if (!el || !t) return;
+    const un = (t.places[t.place] || []).filter(x => !x.sent).length;
+    el.textContent = un ? un + ' not sent yet · kept on this phone, sent when there is signal' : 'All scans saved.';
+    el.dataset.unsent = un;
+  }
+  /* What the app has for a band, for the running list: ✓ here, or why not. */
+  function tallyKnows(b, place) {
+    const d = deerList().find(x => band(x.Band) === b);
+    if (!d) return { ok: false, why: 'not a deer the app has open', who: '', deer: '' };
+    const live = d.Status === 'Hanging' || d.Status === 'Processing', at = live ? placeOf(d) : '';
+    return { ok: live && at === place, who: d['Hunter name'] || '', deer: d.Deer || '',
+      why: live ? (at ? 'the app says ' + at : d.Status === 'Processing' ? 'the app says in lugs' : 'no place recorded') : 'the app says ' + String(d.Status || 'gone').toLowerCase() };
+  }
+  /* One band, from the camera or the box. Counts once; says so once when it is seen again. */
+  function tallyTake(text, typed) {
+    const t = tallyMine(); if (!t || !t.place) return 'none';
+    const raw = String(text || '').trim(), m = raw.match(/[#&]d=([^&]+)/);
+    const say = (h, cls) => { const el = document.getElementById('tlymsg'); if (el) el.innerHTML = '<div class="note' + (cls ? ' ' + cls : '') + '" id="tlysaid">' + h + '</div>'; };
+    if (!typed && !m) { say('That QR code isn’t a Home Ground band.', 'warn'); return 'notband'; }
+    let b = m ? m[1] : raw; try { b = decodeURIComponent(b); } catch (e) {}
+    b = band(b);
+    if (!b) return 'none';
+    const again = tallySaid.band === b && Date.now() - tallySaid.at < 4000;
+    if (!typed && /[#&]r=1/.test(raw)) { if (!again || tallySaid.what !== 'antler') { say('<b>' + esc(b) + '</b>: antler band — not counted. Scan the band on the carcass.', 'warn'); } tallySaid = { band: b, at: Date.now(), what: 'antler' }; return 'antler'; }
+    const list = t.places[t.place] = t.places[t.place] || [];
+    if (list.some(x => x.band === b)) {
+      if (!again) say('<b>' + esc(b) + '</b> already counted.', '');
+      tallySaid = { band: b, at: Date.now(), what: 'dup' };
+      return 'dup';
+    }
+    list.push({ band: b, at: stamp(), typed: !!typed, sent: false }); save();
+    tallySaid = { band: b, at: Date.now(), what: 'new' };
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+    try { if (scanAudio) { const o = scanAudio.createOscillator(), g = scanAudio.createGain(); o.frequency.value = 1320; g.gain.value = 0.08;
+      o.connect(g); g.connect(scanAudio.destination); o.start(); o.stop(scanAudio.currentTime + 0.09); } } catch (e) {}
+    const k = tallyKnows(b, t.place);
+    say('<b>' + esc(b) + '</b> counted' + (k.who ? ' · ' + esc(k.who) : '') + (k.ok ? ' ✓' : ' · ⚠ ' + esc(k.why)), k.ok ? 'ok' : 'warn');
+    tallyList(); tallySend();
+    return 'new';
+  }
+  window.__hgTallyScan = (text, typed) => tallyTake(text, typed);   // so a test can scan without a camera
+  function tallyList() {
+    const el = document.getElementById('tlylist'), t = tallyMine(); if (!el || !t) return;
+    const list = (t.places[t.place] || []).slice().reverse();
+    const cnt = document.getElementById('tlycount'); if (cnt) cnt.textContent = list.length;
+    el.innerHTML = list.length ? list.map(x => { const k = tallyKnows(x.band, t.place);
+      return '<div class="tlyrow" data-tly="' + esc(x.band) + '" data-tlyok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
+        (k.who ? ' ' + esc(k.who) : '') + (k.deer ? ' <span class="status">' + esc(k.deer) + '</span>' : '') + (k.ok ? '' : '<div class="status">' + esc(k.why) + (x.typed ? ' · typed by hand' : '') + '</div>') + '</div></div>'; }).join('')
+      : '<p class="status">Nothing scanned yet.</p>';
+    tallyStatus();
+  }
+  /* Where a tally starts, and where it comes back to between places. */
+  async function showTally(sid) {
+    v173Css(); pauseScan();
+    if (!atDoor()) return showHome();
+    if (sid) return tallyOpen(sid);
+    tallyAt = { k: 'start' };
+    let t = tallyMine();
+    if (!t && st.tally) { st.tally = null; save(); }
+    frame('tally', 'Deer tally', '<div id="tlybox"><p class="status">Loading…</p></div>', false, 'start');
+    // A session started on another phone today, or one this phone lost: the server has it.
+    if (!t) { try { const out = await call({ action: 'tally' }); if (out && out.session && out.session.open) { st.tally = { id: out.session.id, by: st.number, place: '', places: {} }; save(); t = st.tally; tallyView = out.session; } } catch (e) { /* offline: start fresh */ } }
+    else if (!tallyView || tallyView.id !== t.id) { try { const out = await call({ action: 'tally', session: t.id }); tallyView = out.session; } catch (e) { tallyView = null; } }
+    if (current !== 'tally') return;
+    const box = document.getElementById('tlybox'); if (!box) return;
+    const all = deerList().filter(d => d.Status === 'Hanging' || d.Status === 'Processing');
+    const done = p => tallyView && tallyView.id === (t || {}).id ? (tallyView.places || []).find(x => x.place === p) : null;
+    const local = p => t ? (t.places[p] || []).length : 0;
+    box.innerHTML = '<p class="status">Walk one place and scan every band in it. The app then says what matches, moves what it finds here, and explains what it cannot find. Nothing else is changed without a tap.</p>' +
+      '<div class="card"><b>Which place are you counting?</b>' +
+      TALLY_PLACES.map(p => { const dn = done(p), k = all.filter(d => placeOf(d) === p).length;
+        return '<button class="big ' + (dn && dn.done ? 'view' : '') + '" data-tlyplace="' + p + '" style="width:100%;margin-top:8px">' + (dn && dn.done ? 'Scan more in ' + p : p) +
+          '<small>' + (dn && dn.done ? esc(dn.summary) : 'The app has ' + k + ' here' + (local(p) ? ' · ' + local(p) + ' scanned so far' : '')) + '</small></button>'; }).join('') + '</div>' +
+      (t && tallyView && (tallyView.places || []).length
+        ? '<div class="card"><button class="btn" id="tlyresults" style="width:100%">Results so far</button>' +
+          '<button class="btn ghost" id="tlyfinish" style="width:100%;margin-top:8px">Finish tally</button>' +
+          '<div class="status">The tally stays open until it is finished, or midnight.</div></div>' : '');
+    box.querySelectorAll('[data-tlyplace]').forEach(b => b.onclick = () => { const s0 = tallyMine() || tallyNew(); s0.place = b.dataset.tlyplace; save(); tallyScan(); });
+    const rs = document.getElementById('tlyresults'); if (rs) rs.onclick = () => tallyResults(tallyView, '');
+    const fn = document.getElementById('tlyfinish'); if (fn) fn.onclick = () => tallyFinish();
+  }
+  /* The camera, on until the place is done. The Scan a band camera, stream and reader. */
+  async function tallyScan() {
+    const t = tallyMine(); if (!t || !t.place) return showTally();
+    pauseScan(); tallyAt = { k: 'scan' };
+    const gen = ++scanGen, place = t.place, gone = () => gen !== scanGen || current !== 'tally';
+    if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
+    try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
+    frame('tally', 'Deer tally · ' + esc(place),
+      '<div class="card" style="padding:10px"><div id="tlywrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
+      '<video id="tlyv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
+      '<div id="tlysq" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;aspect-ratio:1;max-height:88%;border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
+      '<div id="tlymsg" style="min-height:44px;margin-top:6px"><p class="status center" style="margin:0">Scan each band in ' + esc(place) + '. The camera stays on.</p></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px"><label for="tlyb" class="sr-only" style="position:absolute;left:-9999px">Band number</label>' +
+        '<input id="tlyb" type="text" placeholder="Or type a band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done" style="flex:1;margin:0">' +
+        '<button class="btn" id="tlyadd" style="margin:0">Count it</button></div></div>' +
+      '<div class="card"><b>Counted in ' + esc(place) + ': <span id="tlycount">0</span></b> <span class="status" id="tlysync"></span><div id="tlylist"></div></div>' +
+      '<div class="err" id="tlyerr"></div>' +
+      '<button class="submit" id="tlydone">Done with ' + esc(place) + '</button>' +
+      '<button class="btn ghost" id="tlyback" style="width:100%">Count another place first</button>', false, 'scan|' + place);
+    tallyList();
+    const add = () => { const i = document.getElementById('tlyb'), v = i.value.trim(); if (!v) return; tallyTake(v, true); i.value = ''; };
+    document.getElementById('tlyadd').onclick = add;
+    document.getElementById('tlyb').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    document.getElementById('tlyback').onclick = () => { pauseScan(); tallySend(); showTally(); };
+    document.getElementById('tlydone').onclick = () => tallyPlaceDone(place);
+    if (tallyTimer) clearInterval(tallyTimer);
+    tallyTimer = setInterval(() => { if (current !== 'tally') { clearInterval(tallyTimer); tallyTimer = null; return; } const s0 = tallyMine(); if (s0 && TALLY_PLACES.some(p => (s0.places[p] || []).some(x => !x.sent))) tallySend(); }, 15000);
+    const msg = h => { const el = document.getElementById('tlymsg'); if (el) el.innerHTML = h; };
+    if (!window.HGScanDecode) { msg('<div class="note warn">The band reader is not on this phone yet. Type each band number below.</div>'); return; }
+    window.HGScanDecode.ready().catch(() => {});
+    const state = await cameraState();
+    if (gone()) return;
+    if (state === 'denied' && !streamLive()) { msg('<div class="note warn" id="tlynocam">The camera is not allowed on this phone. Type each band number below.</div>'); return; }
+    try { await openCamera(); }
+    catch (e) { msg('<div class="note warn" id="tlynocam">The camera did not start on this device. Type each band number below.</div>'); return; }
+    if (gone()) return;
+    const v = document.getElementById('tlyv');
+    v.srcObject = scanStream; await v.play().catch(() => {});
+    if (gone()) return;
+    let busy = false;
+    const tick = async () => {
+      scanLoop = null;
+      if (gone() || !streamLive()) return;
+      const t0 = Date.now();
+      if (!busy && v.readyState >= 2 && v.videoWidth) {
+        busy = true;
+        try { const r = await window.HGScanDecode.frame(v, 0.7); if (r.text && !gone()) tallyTake(r.text, false); } catch (e) { /* the next frame tries again */ }
+        busy = false;
+      }
+      scanLoop = setTimeout(tick, Math.max(10, 83 - (Date.now() - t0)));
+    };
+    tick();
+  }
+  async function tallyPlaceDone(place) {
+    const t = tallyMine(); if (!t) return showTally();
+    const err = m => { const e = document.getElementById('tlyerr'); if (e) e.textContent = m; }, btn = document.getElementById('tlydone');
+    if (!(t.places[place] || []).length && !confirm('Nothing was scanned in ' + place + '.\n\nDone anyway? Every deer the app has in ' + place + ' will be listed as not scanned.')) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Working ' + place + ' out…'; }
+    pauseScan();
+    try {
+      const un = (t.places[place] || []).filter(x => !x.sent);
+      const out = await call({ action: 'tallydone', session: t.id, place: place, scans: un.map(x => ({ band: x.band, at: x.at, typed: !!x.typed })) });
+      un.forEach(x => { x.sent = true; }); save();
+      tallyView = out.session; refresh(true).catch(() => {});
+      tallyResults(tallyView, place, out.movedNow ? 'Moved ' + out.movedNow + ' deer to ' + place + '.' : '');
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Done with ' + place; }
+      err(e.offline ? 'Working a place out needs signal. Your scans are kept on this phone: tap Done again when there is signal.' : e.message);
+      if (current === 'tally') tallyScan();
+    }
+  }
+  async function tallyOpen(sid) {
+    frame('tally', 'Deer tally', '<div id="tlybox"><p class="status">Loading…</p></div>', false, 'read|' + sid);
+    try { const out = await call({ action: 'tally', session: sid }); if (current !== 'tally') return; tallyResults(out.session, ''); }
+    catch (e) { const b = document.getElementById('tlybox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The tally needs signal.' : e.message) + '</div>'; }
+  }
+  async function tallyFinish() {
+    const t = tallyMine(); if (!t) return;
+    if (!(await tallySend())) { toast('Finishing the tally needs signal. Your scans are kept on this phone.'); return; }
+    try { const out = await call({ action: 'tallyfinish', session: t.id }); st.tally = null; save(); tallyView = null; tallyResults(out.session, '', 'Tally finished. It is on the Day view.'); }
+    catch (e) { toast(e.offline ? 'Finishing the tally needs signal.' : e.message); }
+  }
+  /* The results. `view` is the backend's session; read-only when it is not open, or not mine. */
+  function tallyResults(view, focus, said) {
+    if (!view) return showTally();
+    pauseScan(); tallyAt = { k: 'results', view: view, focus: focus };
+    const mine = tallyMine(), live = !!(view.open && mine && mine.id === view.id);
+    const who = String(view.by || '').replace(/^\S+\s+/, '');
+    const whys = w => { const parts = String(w || '').replace(/\.\s+(?=[A-Z])/g, '.\n').split('\n').filter(String);   // no lookbehind: older iPhones
+      return parts.length ? '<ol class="tlywhy" style="margin:4px 0 0 18px;padding:0">' + parts.map(p => '<li>' + esc(p) + '</li>').join('') + '</ol>' : ''; };
+    const head = x => '<button type="button" class="dband plain" data-tlyopen="' + esc(x.band) + '" style="padding:0;font-weight:800">' + esc(x.band) + '</button>' +
+      (x.conf ? ' ' + esc(x.conf) : '') + (x.hunter ? ' · ' + esc(x.hunter) : '') + (x.deer ? ' <span class="status">' + esc(x.deer) + '</span>' : '');
+    const did = x => x.did ? '<div class="status" data-tlydid><b>Done:</b> ' + esc(x.did) + '</div>' : '';
+    const placeHtml = p => {
+      const moved = p.moved.filter(x => !/undone/.test(x.did));
+      return '<div class="card" data-tlyp="' + esc(p.place) + '"' + (p.place === focus ? ' style="outline:3px solid var(--green)"' : '') + '><b style="font-size:19px">' + esc(p.place) + '</b>' +
+        (p.done ? '<div class="status" data-tlysum>' + esc(p.summary) + '</div>' : '<div class="note warn">Scanned, not worked out yet: ' + p.pending.length + ' band' + (p.pending.length === 1 ? '' : 's') + '. Open this place and tap Done.</div>') +
+        (p.moved.length ? '<div class="note ok" data-tlymoved style="margin-top:8px"><b>' + (moved.length ? 'Moved ' + moved.length + ' deer to ' + esc(p.place) : 'The moves to ' + esc(p.place) + ' were undone') + '</b>' +
+            '<div class="status">Found here; the app had them somewhere else, or nowhere. Logged as moved by ' + esc(who || 'the counter') + ', reason “Deer tally”.</div>' +
+            p.moved.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="moved"><div>' + head(x) + '<div class="status">' + esc(x.did) + '</div>' + (x.why ? whys(x.why) : '') + '</div></div>').join('') +
+            (live && p.canUndo ? '<div data-tlyundo><button class="btn ghost" data-tlyundobtn style="margin-top:8px">Undo these moves</button>' +
+              '<div data-tlyundobox hidden><label>Why are the moves being undone?</label><input type="text" maxlength="200" data-tlyundowhy><div class="err"></div>' +
+              '<button class="btn" data-tlyundogo style="margin-top:6px">Undo ' + moved.length + ' move' + (moved.length === 1 ? '' : 's') + '</button></div></div>' : '') + '</div>' : '') +
+        '<details class="drop" style="margin-top:8px"><summary><span><b>Matched</b> · ' + p.matched.length + '</span><span class="status">here, as the app says</span></summary><div class="dropin">' +
+          (p.matched.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="matched"><span class="tlymark" style="color:var(--green)">✓</span><div>' + head(x) + '</div></div>').join('') || '<p class="status">None.</p>') + '</div></details>' +
+        '<div style="margin-top:10px"><b>The app says here, not scanned (' + p.notScanned.length + ')</b>' + (p.notScanned.length ? '<div class="status">Not changed. Most likely first.</div>' : '') +
+          p.notScanned.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="notscanned"><span class="tlymark" style="color:var(--bad,#B3261E)">?</span><div>' + head(x) + whys(x.why) + did(x) +
+            (live ? '<div class="tlyacts" style="margin-top:6px">' +
+              '<button class="btn ghost" data-tlyact="moved" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Moved elsewhere</button>' +
+              '<button class="btn ghost" data-tlyact="lugs" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Broken down into lugs</button>' +
+              '<button class="btn ghost" data-tlyact="released" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Released</button>' +
+              '<button class="btn ghost" data-tlyact="here" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Still here (scan missed)</button>' +
+              '<button class="plain" data-tlyact="later" style="margin:4px 6px 0 0">Leave for later</button>' +
+              '<div data-tlywhere hidden style="margin-top:6px"><b>Where is it?</b> ' + TALLY_PLACES.filter(q => q !== p.place).map(q => '<button class="btn" data-tlyto="' + q + '" style="margin:4px 6px 0 0;padding:8px 12px">' + q + '</button>').join('') + '</div>' +
+              '<div class="err"></div></div>' : '') + '</div></div>').join('') + '</div>' +
+        '<div style="margin-top:10px"><b>Scanned, but not a live deer in the app (' + p.unknown.length + ')</b>' + (p.unknown.length ? '<div class="status">Not changed. Open the deer to put it right.</div>' : '') +
+          p.unknown.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="unknown"><span class="tlymark" style="color:var(--bad,#B3261E)">⚠</span><div>' + head(x) + whys(x.why) + did(x) + '</div></div>').join('') + '</div>' +
+        (live ? '<button class="btn ghost" data-tlymore="' + esc(p.place) + '" style="width:100%;margin-top:10px">Scan more in ' + esc(p.place) + '</button>' : '') + '</div>';
+    };
+    frame('tally', 'Deer tally', (said ? '<div class="note ok" id="tlynote">' + esc(said) + '</div>' : '') +
+      '<div class="card" id="tlyhead"><b>' + esc(when(view.started) || 'Tally') + '</b> · ' + esc(who) +
+      '<div class="status">' + (view.finished ? 'Finished ' + esc(when(view.finished)) + '. Read only.' : live ? 'Open until it is finished, or midnight.' : view.open ? 'Open. Only ' + esc(who) + ' can add to it.' : 'Closed at midnight. Read only.') + '</div></div>' +
+      (view.places || []).map(placeHtml).join('') +
+      ((view.unplaced || []).length ? '<div class="card" id="tlyunplaced"><b>No place recorded (' + view.unplaced.length + ')</b><div class="status">Skinned, and nobody said where it was hung. A tally of the place it is in moves it there; or open it and tap Set where it is.</div>' +
+        view.unplaced.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="noplace"><div>' + head(x) + (x.skinned ? ' <span class="status">skinned ' + esc(x.skinned) + '</span>' : '') + '</div></div>').join('') + '</div>' : '') +
+      (live ? '<button class="btn" id="tlynext" style="width:100%">Count another place</button><button class="submit" id="tlyfin">Finish tally</button>' : ''), false, 'results|' + view.id);
+    const redraw = (out, note) => { tallyView = out.session; refresh(true).catch(() => {}); tallyResults(out.session, focus, note); };
+    $app.querySelectorAll('[data-tlyopen]').forEach(b => b.onclick = () => showDeer(b.dataset.tlyopen));
+    $app.querySelectorAll('[data-tlymore]').forEach(b => b.onclick = () => { mine.place = b.dataset.tlymore; save(); tallyScan(); });
+    const nx = document.getElementById('tlynext'); if (nx) nx.onclick = () => showTally();
+    const fn = document.getElementById('tlyfin'); if (fn) fn.onclick = () => tallyFinish();
+    $app.querySelectorAll('[data-tlyundo]').forEach(u => {
+      const place = u.closest('[data-tlyp]').dataset.tlyp, bx = u.querySelector('[data-tlyundobox]');
+      u.querySelector('[data-tlyundobtn]').onclick = () => { bx.hidden = false; u.querySelector('[data-tlyundowhy]').focus(); };
+      u.querySelector('[data-tlyundogo]').onclick = async () => {
+        const why = u.querySelector('[data-tlyundowhy]').value.trim(), er = u.querySelector('.err');
+        if (!why) { er.textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
+        try { const out = await call({ action: 'tallyundo', session: view.id, place: place, reason: why }); redraw(out, 'Undone: ' + out.undone.length + ' deer put back where the app had them.'); }
+        catch (e) { er.textContent = e.offline ? 'Undoing needs signal.' : e.message; }
+      };
+    });
+    $app.querySelectorAll('[data-tlyres="notscanned"]').forEach(row => {
+      const b = row.dataset.tlyrow, place = row.closest('[data-tlyp]').dataset.tlyp, er = row.querySelector('.err');
+      const item = ((view.places.find(p => p.place === place) || {}).notScanned || []).find(x => x.band === b) || {};
+      const note = didText => call({ action: 'tallynote', session: view.id, place: place, band: b, did: didText });
+      const fail = e => { if (er) er.textContent = e.offline ? 'This needs signal.' : e.message; };
+      const live1 = (action, fields) => call({ action: action, fields: fields, at: stamp(), clientId: uid() });
+      row.querySelectorAll('[data-tlyact]').forEach(a => a.onclick = async () => {
+        const k = a.dataset.tlyact; if (er) er.textContent = '';
+        try {
+          if (k === 'moved') { row.querySelector('[data-tlywhere]').hidden = false; return; }
+          if (k === 'later') return redraw(await note('Left for later'), '');
+          if (k === 'here') { await call({ action: 'tallyscan', session: view.id, place: place, scans: [{ band: b, typed: true }] }); await note('Still here (scan missed)');
+            return redraw(await call({ action: 'tallydone', session: view.id, place: place }), 'Band ' + b + ' counted in ' + place + '.'); }
+          if (k === 'lugs') {
+            if (item.status === 'Processing') { await live1('offrail', { band: b, reason: 'Deer tally' }); return redraw(await note('Broken down into lugs: taken off the rail'), 'Band ' + b + ' is off the rail, in lugs.'); }
+            await note('Opened to start processing'); toast('Start processing on its card. That records the lugs and takes it off the rail.'); return showDeer(b);
+          }
+          if (k === 'released') { await note('Opened to release');
+            if (item.type === 'Cold storage' || item.status === 'Ready') { toast('Release it from the Front desk: Collecting a deer.'); return showDesk(); }
+            toast('Release it from its card.'); return showDeer(b); }
+        } catch (e) { fail(e); }
+      });
+      row.querySelectorAll('[data-tlyto]').forEach(a => a.onclick = async () => {
+        try { await live1('move', { band: b, to: a.dataset.tlyto, found: true, reason: 'Deer tally' }); redraw(await note('Moved to ' + a.dataset.tlyto), 'Band ' + b + ' is recorded in ' + a.dataset.tlyto + '.'); }
+        catch (e) { fail(e); }
+      });
+    });
+    const f = focus && $app.querySelector('[data-tlyp="' + focus + '"]');
+    if (f && said) { try { f.scrollIntoView({ block: 'start' }); } catch (e) {} }
+  }
+
+  /* ---------- v173: places to confirm ----------
+     A manager's one-time cleanup of what the old guess left behind. The tile is on Home only while
+     something is listed; "Leave these for the next tally" takes it off this device. */
+  function placesTile() {
+    if (!isMgr() || st.placesLater) return '';
+    const k = placesOwed().length;
+    return k ? big('places', 'Places to confirm (' + k + ')', 'Deer whose place was a guess · one tap each, once', 'alt') : '';
+  }
+  function showPlaces(said) {
+    const list = placesOwed().sort((a, b) => String(a.Band).localeCompare(String(b.Band)));
+    const btn = (attr, label, ghost) => '<button class="btn' + (ghost ? ' ghost' : '') + '" ' + attr + ' style="margin:4px 6px 0 0">' + esc(label) + '</button>';
+    const head = d => '<b>' + esc(confOrBand(d)) + '</b> · ' + esc(d['Hunter name'] || 'No name') + ' <span class="status">band ' + esc(band(d.Band)) + ' · ' + esc(d.Type || '') + '</span>';
+    frame('places', 'Places to confirm',
+      (said ? '<div class="note ok" id="plsaid">' + esc(said) + '</div>' : '') +
+      '<p class="status">The app used to guess where a carcass was: a skinned deer nobody had moved was shown in MHU-2, and a deer stayed in its unit after it was broken down into lugs. It no longer guesses. Say where each of these is, once. Each tap is saved with your name.</p>' +
+      (list.length ? list.map(d => '<div class="card" data-pl="' + esc(band(d.Band)) + '" data-plkind="' + (placeGuess(d) ? 'guess' : 'stale') + '">' + head(d) +
+          (placeGuess(d)
+            ? '<div class="status">Skinned' + (d['Skinned at'] ? ' ' + esc(when(d['Skinned at'])) : '') + (d['Skinner name'] ? ' by ' + esc(d['Skinner name']) : '') +
+              '. No place was ever recorded; the app showed it in MHU-2 on a guess.</div><div><b>Where is it hanging?</b></div>' +
+              ['MHU-2', 'MHU-1', 'Cooler'].map(p => btn('data-plset="' + p + '"', p)).join('')
+            : '<div class="status">Being processed since ' + esc(when(d['Processing started'])) + (d.Butcher ? ' (' + esc(d.Butcher) + ')' : '') + ', lugs ' + esc(lugTxt(lugsOfD(d))) +
+              ', and still recorded in ' + esc(d.Location) + (d['Moved at'] ? ' since ' + esc(when(d['Moved at'])) : '') + '.</div>' +
+              btn('data-ploff="1"', 'Broken down: it is in lugs') + btn('data-plset="' + esc(d.Location) + '"', 'Still hanging in ' + d.Location, true)) +
+          '</div>').join('') +
+          '<button class="btn ghost" id="pllater" style="width:100%;margin-top:10px">Leave these for the next tally</button>'
+        : '<div class="note ok" id="plnone"><b>Nothing to confirm.</b> Every open deer has a recorded place, or is in lugs.</div>'));
+    $app.querySelectorAll('[data-pl]').forEach(card => {
+      const b = card.dataset.pl;
+      card.querySelectorAll('[data-plset]').forEach(x => x.onclick = () => {
+        queue('move', { band: b, to: x.dataset.plset, found: true, reason: 'Places to confirm' }, 'Place of ' + b + ': ' + x.dataset.plset);
+        showPlaces('Band ' + b + ' is recorded in ' + x.dataset.plset + '.');
+      });
+      card.querySelectorAll('[data-ploff]').forEach(x => x.onclick = () => {
+        queue('offrail', { band: b, reason: 'Places to confirm' }, 'Off the rail ' + b);
+        showPlaces('Band ' + b + ' is off the rail, in lugs.');
+      });
+    });
+    const later = document.getElementById('pllater');
+    if (later) later.onclick = () => { st.placesLater = isoDate(new Date()); save(); showHome('Left for the next tally. The Deer tally lists every deer with no place recorded.'); };
+  }
+  const GO = { places: () => showPlaces(), tally: () => tallyGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
