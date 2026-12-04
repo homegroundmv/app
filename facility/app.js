@@ -70,6 +70,18 @@
   const lugHolderD = (k, exceptBand) => deerList().find(x => lugOpenD(x) && band(x.Band) !== band(exceptBand || '') && lugsOfD(x).indexOf(k) >= 0) || null;
   const lugBusyText = (k, h) => 'Lug ' + ('0' + k).slice(-2) + ' is in use by band ' + band(h.Band) + (h['Hunter name'] ? ' (' + h['Hunter name'] + ')' : '') + '. Pick another lug, or ask a manager to free it.';
   const LUG_Q = /^\s*(?:lug\s*#?\s*|l\s*#?\s*)(\d{1,3})\s*$/i;
+  /* v174 (backend 151): every lug is weighed full at the end of breakdown. "Lug weights (gross lb)"
+     is "03: 24.6 (21.9 net), 07: ..."; "not weighed yet" (or a lug with no weight) means packaging
+     is locked. A deer from before v174 has a blank there and is packaged as it always was. */
+  const emptyLug = () => Number(nz(S().emptyLug, 2.7));
+  const lugWeightsD = d => { const o = {}; String((d && d['Lug weights (gross lb)']) || '').split(',').forEach(p => { const m = p.match(/(\d+)\s*:\s*([\d.]+)/); if (m) o[parseInt(m[1], 10)] = Number(m[2]); }); return o; };
+  const weighOwedD = d => { if (!d || d.Status !== 'Processing' || !String(d['Lug weights (gross lb)'] || '').trim()) return false;
+    const w = lugWeightsD(d); return !Object.keys(w).length || lugsOfD(d).some(k => !(w[k] > 0)); };
+  const netVenD = d => num(d && d['Net venison (lb)']);
+  // Packaged pounds over the carcass weight: the yield the limits are set on.
+  const packYield = d => { const cw = num(d['Carcass weight (lb)']), lb = num(d['Pounds packaged']); return cw > 0 && lb > 0 ? r1(lb / cw * 100) : null; };
+  const yieldOut = p => { const l = S().yieldStop || [15, 55]; return p !== null && (p < l[0] || p > l[1]); };
+  const weighOff = d => weighOwedD(d) ? ' disabled aria-disabled="true" data-weighoff style="opacity:.38;filter:grayscale(1);cursor:not-allowed" title="Weigh the lugs first"' : '';
   const isTribalDeer = d => /^y/i.test(String((d && d['Tribal deer']) || '')) || !!String((d && d['Tribal tag']) || '').trim();
   /* Martin, 10 November: on a tribal row his Last Name field holds the town of harvest. The six
      Island towns, because that is what every deer through this door has been taken in; the backend
@@ -329,7 +341,8 @@
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
-    'tally'];               // v173
+    'tally',                // v173
+    'refusalstate', 'refusals'];   // v174
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -453,7 +466,12 @@
       if (!body.__again) { await new Promise(r => setTimeout(r, 1500)); return call(Object.assign({}, body, { __again: true, __fresh: true, __by: by })); }
       const e = new Error(out.error || 'The server is busy. Try again in a moment.'); e.busy = true; st.busy = { at: Date.now() }; throw e;
     }
-    if (!out.ok) { const e = new Error(out.error || 'Something went wrong.'); e.fatal = true; throw e; }
+    if (!out.ok) { const e = new Error(out.error || 'Something went wrong.'); e.fatal = true;
+      /* v174 (backend 151): a refusal of something done to a deer or a lug is a stop. The red card
+         goes up here, so it does for every caller: a form, a button, the outbox sending later. */
+      if (out.ask) e.ask = out.ask;
+      if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
+      throw e; }
     st.busy = null;
     /* Keep the last slow request, so "it took fifteen seconds" can be answered with where the
        fifteen seconds went instead of a guess. The server reports its own time and how much of
@@ -1394,6 +1412,11 @@
     else if ((m = tag.match(/^eye-([^-]+)-/)) && m[1] !== 'x') showDeer(m[1]);
     else if (/^eye-x-/.test(tag) && isMgr()) showDay();
     else if (/^(ot40|ot36|autoclose|notclean|clockfix)-/.test(tag) && isMgr()) showHoursFlags();
+    /* v174 (backend 151): a refusal somebody wants a manager for; an approval coming back to the
+       person who was stopped; the day's unrecorded work. */
+    else if ((m = tag.match(/^stop-(.+)$/)) && isMgr()) showStop(m[1]);
+    else if ((m = tag.match(/^stopok-(.+)$/))) { if (stopNow && stopNow.id === m[1] && document.getElementById('hgstop')) stopAsk(); else return false; }
+    else if (/^day-\d{4}-\d\d-\d\d$/.test(tag) && isMgr()) showDay();
     else return false;
     return true;
   }
@@ -1770,14 +1793,12 @@
    * screen that only lists buttons puts the work two screens down. This one leads with the one
    * thing to do now — and when a deer is on your table, with that deer and its button.
    */
+  /* v174 (Joe, 3 December 2026): the "Start this one next" card is gone: it confused the crew and
+     was not needed. What is left is the deer this person started and has on the table. The order
+     itself is unchanged: the Deer Board still sorts donated first, then oldest, and shows urgency. */
   function leadDeer() {
-    const list = deerList();
-    const mine = list.find(d => d.Status === 'Processing' && d['Processor number'] === st.staff.number);
-    if (mine) return { d: mine, kind: 'mine' };
-    const hanging = list.filter(d => d.Status === 'Hanging')
-      .sort((a, b) => (a.Type === 'Donated' ? 0 : 1) - (b.Type === 'Donated' ? 0 : 1) || hoursHung(b) - hoursHung(a));
-    const next = hanging.find(d => urgency(d).i >= 2);        // High, Urgent or Overdue
-    return next ? { d: next, kind: 'next' } : null;
+    const mine = deerList().find(d => d.Status === 'Processing' && d['Processor number'] === st.staff.number);
+    return mine ? { d: mine } : null;
   }
   /* v129 (Joe, 21 November): skinning is started, then finished. "Skin it" takes the lug number;
      "Finished skinning" takes the two checks. Which button a deer gets is whether it was started. */
@@ -1791,26 +1812,21 @@
     ? '<button class="btn alt" data-' + attr + '="skindone"' + confOff(d) + '>Finished skinning</button> '
     : '<button class="btn alt" data-' + attr + '="skin"' + confOff(d) + '>Skin it</button> ';
   function leadCard(lead) {
-    const d = lead.d, u = urgency(d), s = S();
-    const donatedNoPack = d.Type === 'Donated' && !d['First pack #'];
-    const act = lead.kind === 'mine'
-      ? (donatedNoPack ? '<button class="btn alt" data-la="grind">Get package numbers</button> ' : '') +
-        '<button class="btn" data-la="finish">Finished</button>'
-      // v124: skinning is its own job, so it is offered here too and not only on the deer's card.
-      : (d['Skinner'] || isViewer() ? '' : skinBtn(d, 'la')) +
-        '<button class="btn" data-la="start"' + confOff(d) + '>Start processing</button>' + confHold(d);
-    return '<div class="lead' + (lead.kind === 'mine' ? ' on' : '') + '" data-band="' + esc(d.Band) + '">' +
-      '<div class="lh">' + (lead.kind === 'mine' ? 'On your table' : 'Start this one next') + '</div>' +
-      '<div class="lb">' + esc(d.Band) + ' <span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span>' +
-      (lead.kind === 'next' ? '<span class="pill" style="background:' + u.colour + ';color:#fff;font-weight:700">' + u.level.toUpperCase() + '</span>' : '') + '</div>' +
+    const d = lead.d;
+    const donatedNoPack = d.Type === 'Donated' && !d['First pack #'], owed = weighOwedD(d);   // v174: the lugs are weighed before packaging
+    const act = (owed ? '<button class="btn" data-la="weigh">Weigh lugs</button> ' : '') +
+      (donatedNoPack ? '<button class="btn alt" data-la="grind"' + weighOff(d) + '>Get package numbers</button> ' : '') +
+      '<button class="btn" data-la="finish"' + weighOff(d) + '>Finished</button>';
+    return '<div class="lead on" data-band="' + esc(d.Band) + '">' +
+      '<div class="lh">On your table</div>' +
+      '<div class="lb">' + esc(d.Band) + ' <span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span></div>' +
       '<div class="ls">' + esc(d.Deer || 'Deer') + ' · ' + Math.floor(hoursHung(d)) + ' hours hung' +
-      (lead.kind === 'mine'
-        ? (d['Processing started'] ? ' · started ' + esc(when(d['Processing started'])) : '') +
-          (d['Intake weight (lb)'] ? ' · ' + esc(d['Intake weight (lb)']) + ' lb in' + (d['Weighed as'] === 'Not dressed' ? ' (not dressed)' : '') : '') +
-        (d['Carcass weight (lb)'] ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb carcass' + corrTag(d, 'Carcass weight (lb)') : '') +
-          (d['First pack #'] ? ' · packages from ' + esc(d['First pack #']) + corrTag(d, 'First pack #') : '')
-        : ' · in ' + esc(when(d.Intake))) + '</div>' +
-      (lead.kind === 'mine' && donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Get package numbers before the grinder, so every label runs in order.</div>' : '') +
+      (d['Processing started'] ? ' · started ' + esc(when(d['Processing started'])) : '') +
+      (d['Intake weight (lb)'] ? ' · ' + esc(d['Intake weight (lb)']) + ' lb in' + (d['Weighed as'] === 'Not dressed' ? ' (not dressed)' : '') : '') +
+      (d['Carcass weight (lb)'] ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb carcass' + corrTag(d, 'Carcass weight (lb)') : '') +
+      (d['First pack #'] ? ' · packages from ' + esc(d['First pack #']) + corrTag(d, 'First pack #') : '') + '</div>' +
+      (owed ? '<div class="note bad" style="margin:8px 0 0">Weigh the lugs at the end of breakdown. Packaging is locked until every lug is weighed.</div>'
+        : donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Get package numbers before the grinder, so every label runs in order.</div>' : '') +
       // v132: the hunter of the deer in front of you, from Home as well as from its card.
       '<div class="actions">' + act + (isViewer() ? '' : ' <button class="btn ghost" data-la="msg">Message hunter</button>') + '</div><div class="form"></div></div>';
   }
@@ -1959,6 +1975,8 @@
         '<div id="mgrbox"' + (st.mgrOpen ? '' : ' hidden') + '>' +
         // v171 (backend 148)
         big('day', 'Day', 'What happened on a day: who did what, every deer, the logs, and what needs your eye', 'view') +
+        // v174 (backend 151)
+        big('stops', 'Refusals', (h.stops || []).length ? (h.stops || []).length + ' waiting for a manager to open' : 'Every time the app said no in the last day, and who was told', (h.stops || []).length ? 'red' : 'view') +
         big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' shift' + (h.hoursFlags === 1 ? '' : 's') + ' closed automatically, to check'
           : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours', h.hoursFlags ? 'red' : 'view') +
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
@@ -2003,6 +2021,7 @@
     frame('home', '',
       (note ? '<div class="note ok">' + note + '</div>' : '') +
       '<div id="alerts">' + alertsHtml() + dropCardsHtml() + '</div><div id="push"></div>' +
+      stopsHtml() +   // v174: a refusal somebody wants a manager for
       issuesHtml() + tasksHtml() +
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
         '. Donated deer and cold storage are open as usual.</div>' : '') +
@@ -2104,6 +2123,7 @@
       const card = $app.querySelector('.lead'), box = card.querySelector('.form');
       card.querySelectorAll('[data-la]').forEach(b => b.onclick = () => act(b.dataset.la, lead.d, box, showHome));
     }
+    $app.querySelectorAll('[data-stop]').forEach(b => b.onclick = () => showStop(b.dataset.stop));   // v174
 
     const clockErr = msg => { const e = document.getElementById('clock-err'); if (e) e.innerHTML = msg; };
     /* v137 (Joe, 23 November: "pushing a button gives us an immediate result"). The card changes
@@ -2713,6 +2733,8 @@
           '<button class="btn" id="nextup" data-next="' + esc(up.Band) + '" style="width:100%">Open this deer</button>';
       })() +
       '<div class="status">Each list runs longest-hanging first. Tap a deer for its card. Amber: ' + s.startBy + ' hours hung, start processing. Red: over the maximum hold, tell Joe.</div>' +
+      // v174: several deer broken down together are started together, each as its own start.
+      (isViewer() ? '' : '<button class="btn alt" id="startmany" style="width:100%;margin:8px 0 0">Start several</button>') +
       '<button class="plain" id="reload">Refresh now</button></div>' +
       '<div class="card"><label for="bsearch">Find a deer <span class="hint">hunter ID, confirmation # or name</span></label>' +
       '<input id="bsearch" type="text" enterkeyhint="search" autocomplete="off" value="' + esc(boardQuery) + '" placeholder="1690575, MY4M3P or Bellabuono" autocorrect="off" spellcheck="false" autocapitalize="off">' +
@@ -2743,6 +2765,7 @@
       bandKeyHtml());
     { const nx = document.getElementById('nextup'); if (nx) nx.onclick = () => showDeer(nx.dataset.next); }
     coldFeesWire();
+    { const many = document.getElementById('startmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
     document.getElementById('reload').onclick = () => refresh();
     $app.querySelectorAll('[data-bandkey]').forEach(r => r.onclick = () => {
       bandFilter = bandFilter === r.dataset.bandkey ? '' : r.dataset.bandkey; showBoard();
@@ -2815,7 +2838,7 @@
      tapping is ticked and cannot be unticked; anybody else on staff can be added. `had` is a crew
      already saved on the deer. `o.free` is the close-out, where nobody is fixed; `o.wage` marks
      the people on a weekly wage, who are listed and not paid the fee. */
-  const FLOOR_ACTIONS = ['start', 'finish', 'skinbegin', 'skin', 'setlugs'];
+  const FLOOR_ACTIONS = ['start', 'finish', 'skinbegin', 'skin', 'setlugs', 'lugweights'];
   /* The lug-label scan can be switched off by config, for the browser suites written before it
      (tests/serve-ui.py sets PACK_SCAN: false; crewpayui.js serves its own config with it on).
      The live config.js does not name it, so it is on. */
@@ -2828,36 +2851,70 @@
   const crewLine = d => (d['Breakdown crew'] || d['Packaging crew']) ? '<div class="status" data-crewline>' +
     (d['Breakdown crew'] ? 'Breakdown crew: <b>' + esc(crewNames(d['Breakdown crew'])) + '</b>' : '') + (d['Breakdown crew'] && d['Packaging crew'] ? ' · ' : '') +
     (d['Packaging crew'] ? 'Packaging crew: <b>' + esc(crewNames(d['Packaging crew'])) + '</b>' : '') + '</div>' : '';
-  const crewRow = (id, x, ticked, mine, o) => '<label class="choice" data-crewrow><input type="checkbox" data-crew="' + id + '" value="' + esc(x.number) + '"' +
-    (ticked || mine ? ' checked' : '') + (mine ? ' disabled' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
-    (o.wage && x.wage ? ' <span class="hint">on a weekly wage: listed, not paid the fee</span>' : '') + '</span></label>';
+  /* v174 (Joe, 3 December 2026): nobody is on a crew by default but the person tapping. The picker
+     used to tick everyone clocked in, people tapped through it, and whoever was on the clock (Joe
+     in the office, a manager on Other time) landed on crews they were never on: Joe on five deer
+     on 3 December. Now everyone else clocked in is listed unticked; somebody on Other time is
+     listed last, greyed. A crew already saved is shown as saved. `o.all` is the close-out's
+     picker, which is as it was. */
+  const otherNums = () => ((st.home || {}).onSite || []).filter(x => x.other).map(x => x.number);
+  const crewRow = (id, x, ticked, mine, o) => { const other = !mine && otherNums().indexOf(x.number) >= 0;
+    return '<label class="choice" data-crewrow' + (other ? ' data-crewother style="opacity:.6"' : '') + '><input type="checkbox" data-crew="' + id + '" value="' + esc(x.number) + '" data-crewname="' + esc(first(x.name)) + '"' +
+      (ticked || mine ? ' checked' : '') + (mine ? ' disabled' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
+      (other ? ' <span class="hint">(on Other time)</span>' : '') +
+      (o.wage && x.wage ? ' <span class="hint">on a weekly wage: listed, not paid the fee</span>' : '') + '</span></label>'; };
   function crewPick(id, label, had, o) {
     o = o || {};
     const me = st.staff.number, all = (st.home.staff || []).slice();
     if (!all.some(x => x.number === me)) all.unshift({ number: me, name: st.staff.name });
     const hadList = String(had || '').split(/[,;\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
-    const here = (st.home.onSite || []).map(x => x.number);
-    // With nobody clocked in and no crew saved, it is whoever is tapping, who is always on the list.
-    const on = hadList.length ? hadList : (here.length ? here : [me]);
-    const shown = all.filter(x => x.number === me || on.indexOf(x.number) >= 0 || here.indexOf(x.number) >= 0);
+    const here = (st.home.onSite || []).map(x => x.number), oth = otherNums();
+    const on = hadList.length ? hadList : o.all ? (here.length ? here : [me]) : (o.free ? [] : [me]);
+    // The person tapping, then everyone else clocked in, then anybody on Other time who is not on the crew.
+    const rank = x => (x.number === me ? 0 : oth.indexOf(x.number) >= 0 && on.indexOf(x.number) < 0 ? 2 : 1);
+    const shown = all.filter(x => x.number === me || on.indexOf(x.number) >= 0 || here.indexOf(x.number) >= 0).map((x, i) => ({ x: x, i: i }))
+      .sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map(q => q.x);
     const rest = all.filter(x => shown.indexOf(x) < 0);
-    return '<div class="crew" data-crewbox="' + id + '" data-keep style="margin:10px 0">' + (label ? '<label>' + label + '</label>' : '') +
+    // "Same crew as last time": the crew this person was last on for this stage, to be looked at before saving.
+    const last = o.stage ? (((st.home || {}).lastCrew || {})[o.stage] || []).filter(k => all.some(x => x.number === k)) : [];
+    return '<div class="crew" data-crewbox="' + id + '" data-keep style="margin:10px 0"' + (o.wage ? ' data-wage="1"' : '') + '>' + (label ? '<label>' + label + '</label>' : '') +
+      (last.some(k => k !== me) ? '<button type="button" class="btn ghost" data-crewlast="' + esc(last.join(',')) + '" style="margin:2px 0 6px">Same crew as last time</button>' : '') +
       shown.map(x => crewRow(id, x, on.indexOf(x.number) >= 0, x.number === me && !o.free, o)).join('') +
-      (rest.length ? '<select data-crewadd="' + id + '"' + (o.wage ? ' data-wage="1"' : '') + ' aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+      (rest.length ? '<select data-crewadd="' + id + '" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div>';
   }
   const crewRead = id => Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked).map(x => x.value);
+  /* The button that saves names the crew it is about to save: "Save — crew: Ben, Hunter". */
+  function crewBtn(id) {
+    const names = Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked).map(x => x.dataset.crewname || x.value);
+    document.querySelectorAll('button[data-crewfor="' + id + '"]').forEach(b => { if (b.dataset.pressing) return;
+      b.textContent = (b.dataset.crewbase || 'Save') + ' — crew: ' + (names.length ? names.join(', ') : 'nobody'); });
+  }
   function wireCrew(root) {
-    (root || document).querySelectorAll('select[data-crewadd]').forEach(sel => { sel.onchange = () => {
-      const x = (st.home.staff || []).find(y => y.number === sel.value);
-      if (!x) return;
-      const tmp = document.createElement('div');
-      tmp.innerHTML = crewRow(sel.dataset.crewadd, x, true, false, { wage: sel.dataset.wage === '1' });
-      sel.parentNode.insertBefore(tmp.firstChild, sel);
-      sel.querySelector('option[value="' + CSS.escape(sel.value) + '"]').remove();
-      sel.value = '';
-      if (sel.options.length < 2) sel.remove();
-    }; });
+    (root || document).querySelectorAll('[data-crewbox]').forEach(bx => {
+      const id = bx.dataset.crewbox;
+      if (bx.dataset.wired) { crewBtn(id); return; }
+      bx.dataset.wired = '1';
+      bx.addEventListener('change', e => { if (e.target && e.target.matches && e.target.matches('input[data-crew]')) crewBtn(id); });
+      const addRow = k => {
+        const x = (st.home.staff || []).find(y => y.number === k), sel = bx.querySelector('select[data-crewadd]');
+        if (!x) return;
+        const tmp = document.createElement('div');
+        tmp.innerHTML = crewRow(id, x, true, false, { wage: bx.dataset.wage === '1' });
+        if (sel) bx.insertBefore(tmp.firstChild, sel); else bx.appendChild(tmp.firstChild);
+        if (sel) { const op = sel.querySelector('option[value="' + CSS.escape(k) + '"]'); if (op) op.remove(); sel.value = ''; if (sel.options.length < 2) sel.remove(); }
+      };
+      const sel = bx.querySelector('select[data-crewadd]');
+      if (sel) sel.onchange = () => { if (sel.value) { addRow(sel.value); crewBtn(id); } };
+      const last = bx.querySelector('[data-crewlast]');
+      if (last) last.onclick = () => {
+        const want = String(last.dataset.crewlast || '').split(',').filter(Boolean);
+        want.forEach(k => { if (!bx.querySelector('input[data-crew][value="' + CSS.escape(k) + '"]')) addRow(k); });
+        bx.querySelectorAll('input[data-crew]').forEach(i => { if (!i.disabled) i.checked = want.indexOf(i.value) >= 0; });
+        crewBtn(id);
+      };
+      crewBtn(id);
+    });
   }
 
   /* ---------- v171: one lug, one deer at packaging ----------
@@ -2904,6 +2961,7 @@
     if (!w) return false;
     if (g !== w.band) {
       showScan(Object.assign({}, w, { err: 'That label is band ' + g + '. The card open is band ' + w.band + '. Nothing was opened: that lug belongs to another deer.' }));
+      stopLocal('packscan', w.band, '', 'That lug label is band ' + g + '. The card open is band ' + w.band + '. That lug belongs to another deer.');   // v174
       return false;
     }
     st.packing = { band: w.band, at: Date.now(), how: how }; save();
@@ -3079,8 +3137,10 @@
     const eyeHtml = '<div class="card" id="dayeye"><b' + (eye.length ? ' style="color:var(--bad)"' : '') + '>Needs your eye' + (eye.length ? ' (' + eye.length + ')' : '') + '</b>' +
       (eye.length ? eye.map(e => '<div class="dline eye" data-eye><div class="tm">' + esc(e.at) + '</div><div class="tx"><b>' + esc(e.who) + '</b>: ' + esc(e.what) +
         (e.band ? ' · <button type="button" class="dband" data-dband="' + esc(e.band) + '">' + esc(e.band) + '</button>' + (e.hunter ? ' (' + esc(e.hunter) + ')' : '') : '') +
-        '<div class="status">' + (e.reason ? 'Reason: ' + esc(e.reason) : 'No reason recorded') + '</div></div></div>').join('')
-        : '<p class="status" style="margin:6px 0 0">Nothing: no undo, void, discard, correction, auto clock-out, override or station left unclean' + (who ? ' by this person' : '') + '.</p>') + '</div>';
+        // v174: a refusal and unrecorded work say what happened next in place of a reason; a refusal opens.
+        '<div class="status">' + (e.note ? esc(e.note) : e.reason ? 'Reason: ' + esc(e.reason) : 'No reason recorded') + '</div>' +
+        (e.stop ? '<button type="button" class="plain" data-daystop="' + esc(e.stop) + '" style="padding:4px 0">Open this refusal</button>' : '') + '</div></div>').join('')
+        : '<p class="status" style="margin:6px 0 0">Nothing: no refusal, undo, void, discard, correction, auto clock-out, override, unrecorded work or station left unclean' + (who ? ' by this person' : '') + '.</p>') + '</div>';
     // v173: each Deer tally that day, with its counts. It opens read-only.
     const tallyHtml = (o.tallies || []).length ? '<div class="card" id="daytally"><b>Deer tally</b>' + o.tallies.map(t =>
       '<div class="dline" data-dtally="' + esc(t.id) + '"><div class="tm">' + esc(hhmm(t.started)) + '</div><div class="tx"><b>' + esc(t.by) + '</b>' + (t.finished ? '' : ' <span class="status">not finished</span>') +
@@ -3116,6 +3176,7 @@
       ' · ' + (o.deer || []).length + ' deer</span><div style="margin-top:8px"><button class="btn ghost" id="daycopy">Copy summary</button></div></div>' +
       eyeHtml + tallyHtml + chips + tabs + body;
     box.querySelectorAll('[data-dtallyopen]').forEach(b => { b.onclick = () => showTally(b.dataset.dtallyopen); });
+    box.querySelectorAll('[data-daystop]').forEach(b => { b.onclick = () => showStop(b.dataset.daystop); });   // v174
     box.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => { dayWho = b.dataset.who === dayWho && b.classList.contains('dname') ? '' : b.dataset.who; drawDay(); }; });
     box.querySelectorAll('[data-cat]').forEach(b => { b.onclick = () => { dayCat = b.dataset.cat; drawDay(); }; });
     box.querySelectorAll('[data-dtab]').forEach(b => { b.onclick = () => { dayTab = b.dataset.dtab; drawDay(); }; });
@@ -3152,7 +3213,11 @@
       'on the door — or tap <b>Need help</b> if nobody is here.</div>';
     const act = isViewer() ? '' : d.Status === 'Hanging' ? (isCold ? (counter ? '<button class="btn" data-a="release">Hunter collected it</button>' : getSomeone('Handing a deer back'))
       : (d['Skinner'] ? '' : skinBtn(d, 'a')) + '<button class="btn" data-a="start"' + confOff(d) + '>Start processing</button>' + confHold(d))
-      : d.Status === 'Processing' ? ((d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind">Get package numbers</button> ' : '') + '<button class="btn" data-a="finish">Finished</button>')   // v171: anybody on staff; the packaging crew is often not who started it
+      // v171: anybody on staff; the packaging crew is often not who started it. v174: the lugs are weighed first.
+      : d.Status === 'Processing' ? ((weighOwedD(d) ? '<button class="btn" data-a="weigh">Weigh lugs</button> ' : '') +
+        (d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind"' + weighOff(d) + '>Get package numbers</button> ' : '') +
+        '<button class="btn" data-a="finish"' + weighOff(d) + '>Finished</button>' +
+        (weighOwedD(d) ? '' : ' <button class="btn ghost" data-a="weigh">' + (Object.keys(lugWeightsD(d)).length ? 'Re-weigh lugs' : 'Weigh lugs') + '</button>'))
       : d.Status === 'Ready' ? (counter ? '<button class="btn alt" data-a="release">Release</button>' : getSomeone('Releasing a deer')) : '';
     // A duplicate or a mistaken entry is not deleted, it is voided: the row stays and says so.
     const moveBtn = !isViewer() && !isCold && (d.Status === 'Hanging' || d.Status === 'Processing')
@@ -3209,6 +3274,28 @@
     const hasCw = num(d['Carcass weight (lb)']) > 0;
     const cwBtn = !isViewer() && d.Status !== 'Voided' && (d['Skinner'] || d.Status !== 'Hanging')
       ? ' <button class="btn ghost" data-a="cw">' + (hasCw ? 'Change carcass weight' : 'Add carcass weight') + '</button>' : '';
+    /* v174: a crew is edited while the deer is on the bench, by somebody on that crew or a manager.
+       After Finish it is a record correction, as before. */
+    const onCrew = v => String(v || '').toUpperCase().split(/[,;\s]+/).indexOf(String(st.staff.number || '').toUpperCase()) >= 0;
+    const crewBtns = isViewer() || d.Status !== 'Processing' ? ''
+      : ((isMgr() || onCrew(d['Breakdown crew'] || d['Processor number']) ? ' <button class="btn ghost" data-a="crewb">Edit breakdown crew</button>' : '') +
+        ((String(d['Packaging crew'] || '').trim() || String(d['First pack #'] || '').trim()) && (isMgr() || onCrew(d['Packaging crew'])) ? ' <button class="btn ghost" data-a="crewp">Edit packaging crew</button>' : ''));
+    // The lug weights, or that they are owed; and a finished deer's yield.
+    const weighLine = (() => { const cell = String(d['Lug weights (gross lb)'] || '').trim(), w = lugWeightsD(d);
+      if (!cell) return '';
+      if (weighOwedD(d)) { const miss = lugsOfD(d).filter(k => !(w[k] > 0));
+        return '<div class="note bad" data-weighowed style="font-size:17px"><b>Weigh the lugs at the end of breakdown.</b> ' +
+          (miss.length && Object.keys(w).length ? 'Lug' + (miss.length > 1 ? 's ' : ' ') + esc(lugTxt(miss)) + (miss.length > 1 ? ' are' : ' is') + ' not weighed yet. ' : '') +
+          'Get package numbers and Finished stay locked until every lug on this deer is weighed.</div>'; }
+      if (!Object.keys(w).length) return '';
+      const cw = num(d['Carcass weight (lb)']), net = netVenD(d);
+      return '<div class="status" data-weighed>Lugs weighed: ' + esc(cell) + ' · net venison <b>' + esc(d['Net venison (lb)']) + ' lb</b>' + (cw > 0 ? ' · ' + r1(net / cw * 100) + '% of the carcass' : '') +
+        (d['Lugs weighed by'] ? ' · ' + esc(String(d['Lugs weighed by']).replace(/^\S+\s+/, '')) : '') + '</div>'; })();
+    const yieldLine = (() => { const p = d['Processing finished'] ? packYield(d) : null;
+      if (p === null) return '';
+      const out = yieldOut(p), seen = /\[yield [^\]]*(checked|approved)/.test(String(d['Notes'] || ''));
+      return '<div class="' + (out ? 'note ' + (seen ? 'warn' : 'bad') : 'status') + '" data-yield="' + p + '">Yield: <b>' + p + '%</b> · ' + esc(d['Pounds packaged']) + ' lb packaged from a ' + esc(d['Carcass weight (lb)']) + ' lb carcass' +
+        (out ? (seen ? ' · outside what one deer usually gives; a manager has looked at it' : ' · <b>' + (p > (S().yieldStop || [15, 55])[1] ? 'more' : 'much less') + ' than one deer gives</b>: a manager checks it') : '') + '</div>'; })();
     return '<div class="card' + cls + (d.Type === 'Donated' ? ' donated' : '') + '" data-band="' + esc(d.Band) + '">' +
       '<div class="deer"><div><span class="band">' + esc(d.Band) + '</span> ' +
       '<span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">' + (isCold ? 'COLD STORAGE' : 'PRIVATE')) + '</span>' + (d['DDP deer'] === 'Yes' ? '<span class="tag">DDP</span>' : '') +
@@ -3255,12 +3342,14 @@
       (lugOpenD(d) ? (lugsOfD(d).length ? '<div class="note ok" data-luglist><b>Lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d))) + '</b> — where this deer\'s meat is now</div>' : '')
         : d['Lug'] ? '<div class="note ok"><b>Lug ' + esc(d['Lug']) + '</b> — where this deer\'s trim went</div>' : '') +   // v165
       crewLine(d) + packLine(d) +   // v171
+      weighLine + yieldLine +       // v174
       (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)</div>'
         : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Label the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …</div>' : '') +
       (d.Status === 'Released' ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
       quickNote(d, live) +   /* v163 */
       tagPhotoRow(d) +
       '<div class="actions">' + payBtn + act + moveBtn + (live && !isViewer() && lugOpenD(d) ? '<button class="btn ghost" data-a="lugs">Lugs</button>' : '') +   // v165
+      crewBtns +   // v174
       (live && !isViewer() ? '<button class="btn ghost" data-a="print">Print band</button>' : '') +
       (live && !isViewer() && antlerBandFor(d) ? '<button class="btn ghost" data-a="antlerprint">Print antler band</button>' : '') + msgBtn + noteBtn + cwBtn + editBtn + chargeBtn + undoBtn + discardBtn + voidBtn + '</div><div class="form"></div></div>';
   }
@@ -3379,6 +3468,8 @@
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
+    // v174: packaging waits for the lug weights. Any way into the two forms lands on the weights instead.
+    if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Weigh the lugs first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
     // v171: one lug, one deer. The band on the lug label is scanned before package numbers or the finish form open.
     if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
     lugCss();   // v165
@@ -3531,6 +3622,15 @@
         '<div class="lugchips" data-lugfor="' + id + '">' + chips + '</div>' +
         '<input id="' + id + '" type="text" inputmode="text" autocomplete="off" value="' + esc(lugTxt(mine)) + '" placeholder="e.g. 7 or 7, 12 (1 to ' + max + ')">';
     };
+    /* v174: the lug's tag is written when the lug is chosen. "Write <band> / <confirmation #> on
+       lug <n>'s tag now", and "Tag written" has to be ticked before anything saves. A change of
+       lug unticks it. */
+    const confNo = String(d['MassWildlife confirmation'] || d['Tribal tag'] || '').trim() || 'no confirmation number';
+    const tagText = L => 'Write <b>' + esc(band(d.Band)) + ' / ' + esc(confNo) + '</b> on ' +
+      (L.length > 1 ? 'the tags of lugs ' + esc(lugTxt(L).replace(/, ([^,]*)$/, ' and $1')) : 'lug ' + esc(lugTxt(L)) + '’s tag') + ' now';
+    const tagAsk = (lugId, tickId) => '<div class="note warn" data-tagline="' + lugId + '" style="font-size:17px" hidden></div>' +
+      '<label class="choice" data-tagrow="' + lugId + '" hidden><input id="' + tickId + '" type="checkbox"> <span><b>Tag written</b></span></label>';
+    const crewNow = v => String(v || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
     const lugsAsked = (id, err, allowNone) => {
       const max = Number(s.lugs) || 24, raw = v(id).trim(), out = [];
       for (const t of raw.split(/[^0-9]+/).filter(Boolean)) {
@@ -3539,7 +3639,8 @@
         if (out.indexOf(k) < 0) out.push(k);
       }
       if (!out.length && !allowNone) { err('Which lug is this deer\u2019s meat going into? Read the number off the side of it.'); return null; }
-      for (const k of out) { const h = lugHolderD(k, d.Band); if (h) { err(lugBusyText(k, h)); return null; } }
+      // v174: a lug that is another deer's is a stop, not a line of small print to work around.
+      for (const k of out) { const h = lugHolderD(k, d.Band); if (h) { err(lugBusyText(k, h)); stopLocal('lug', d.Band, ('0' + k).slice(-2), lugBusyText(k, h)); return null; } }
       return out.sort((a, b) => a - b);
     };
     // v167 (Joe, 30 November): optional at skinning. One that is given is checked as everywhere else.
@@ -3637,7 +3738,20 @@
          (Joe, 7 November). A warning nobody should heed teaches people to dismiss the ones that
          matter, so it is gone rather than softened. */
       // v165: the Lugs button on the card. Also how a deer handed to another processor gets its lugs right.
-      lugs: () => '<p class="status">Which lugs is ' + esc(d['Hunter name'] || band(d.Band)) + '\u2019s meat in? Leave none chosen to take every lug off this deer.</p>' + lugPick('llug', 'Lugs'),
+      lugs: () => '<p class="status">Which lugs is ' + esc(d['Hunter name'] || band(d.Band)) + '\u2019s meat in? Leave none chosen to take every lug off this deer.</p>' + lugPick('llug', 'Lugs') + tagAsk('llug', 'ltag'),
+      /* v174 (backend 151): every lug weighed full at the end of breakdown. The app takes the
+         empty lug off and shows the net and the yield before anything is saved. */
+      weigh: () => { const L = lugsOfD(d), w = lugWeightsD(d);
+        return '<p class="status">Weigh every lug of ' + esc(d['Hunter name'] || band(d.Band)) + '’s meat at the end of breakdown, <b>with the meat in it</b>. Enter the full weight: the app takes off the ' + esc(emptyLug()) + ' lb an empty lug weighs.</p>' +
+          (L.length ? L.map(k => '<label for="wl' + k + '">Lug ' + ('0' + k).slice(-2) + ': full weight (lb)</label><input id="wl' + k + '" data-wlug="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(w[k] > 0 ? w[k] : '') + '">').join('')
+            : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first, then weigh them.</div>') +
+          '<div class="calc" id="wcalc"></div>'; },
+      crewb: () => '<p class="status">Who is breaking ' + esc(d['Hunter name'] || band(d.Band)) + ' down? Tick or untick, and say why. The $' + esc(nz(s.breakdownRate, 75)) + ' breakdown rate is split across the crew as it is saved.</p>' +
+        crewPick('ecrew', 'Breakdown crew', d['Breakdown crew'] || d['Processor number'], { free: true, stage: 'breakdown' }) +
+        '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
+      crewp: () => '<p class="status">Who is grinding and packaging ' + esc(d['Hunter name'] || band(d.Band)) + '? Tick or untick, and say why. The $' + esc(nz(s.packRate, 50)) + ' grind and package rate is split across the crew as it is saved.</p>' +
+        crewPick('ecrew', 'Packaging crew', d['Packaging crew'], { free: true, stage: 'packaging' }) +
+        '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
       move: () => '<p class="status">Where is ' + esc(d['Hunter name'] || band(d.Band)) + ' now? ' + (placeOf(d) ? 'Records who moved it and when.' : 'Nobody has recorded where it hangs. Records who said so and when.') + '</p>' +
         PLACES.filter(p => p !== placeOf(d)).map(p => '<label class="choice"><input type="radio" name="mv" value="' + p + '"> <span><b>' + p + '</b></span></label>').join(''),
       skin: () => (d['Skull kept'] === 'Yes'
@@ -3734,9 +3848,8 @@
         '<label>Carcass weight (lb) <span class="hint">On the hanging scale: field dressed, skin and head off</span></label><input id="f1" type="number" inputmode="decimal" min="0" step="0.1" value="' +
           // v129: weighed at Finished skinning, so it is usually here already.
           esc(num(d['Carcass weight (lb)']) > 0 ? d['Carcass weight (lb)'] : '') + '">' +
-        // Somewhere to say "we didn't weigh it". Without one, a number gets invented, and an
-        // invented number is worse than a blank because the yield figure is built on it.
-        '<label class="choice"><input id="f1na" type="checkbox"> Not weighed <span class="hint">No scale reading for this deer. Leaves the weight and the yield blank rather than guessing.</span></label>' +
+        /* v174 (Joe, 3 December 2026): no carcass weight, no Start. "Not weighed" is gone: the
+           yield is the check that catches two deer in one lug, and it is built on this figure. */
         /* The lug, asked when the deer goes ON the table and not only when it comes off (Joe,
            19 November, v122). Until now the number was written down at Finished, so for the whole
            time the meat was actually sitting in a lug the record did not say whose it was, which
@@ -3744,12 +3857,13 @@
            filled in from here, for the deer whose trim ended up somewhere else. Required in the
            app and not by the server, for the same reason as at Finished. */
         lugPick('slug', 'Lugs') +   // v165: several, one deer to a lug
-        crewPick('screw', 'Breakdown crew <span class="hint">everyone breaking this deer down; they share the $' + esc(nz(s.breakdownRate, 75)) + ' breakdown rate evenly</span>', d['Breakdown crew']),
+        tagAsk('slug', 'stag') +    // v174
+        crewPick('screw', 'Breakdown crew <span class="hint">everyone breaking this deer down; they share the $' + esc(nz(s.breakdownRate, 75)) + ' breakdown rate evenly</span>', d['Breakdown crew'], { stage: 'breakdown' }),
       // Donated deer get their numbers before grinding, so by the time this form opens the first
       // number is known and the last one is on the bench in front of them.
       finish: () => '<p class="status">Started ' + esc(d['Processing started'] || '') + corrTag(d, 'Processing started') + ' · carcass ' + esc(d['Carcass weight (lb)'] || '?') + ' lb' + corrTag(d, 'Carcass weight (lb)') + '</p>' +
         // v171: who ground and packaged it. Filled in from Get package numbers where that was tapped.
-        crewPick('fcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(s.packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew']) +
+        crewPick('fcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(s.packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
         // A processor at the end of a donated deer knows the number on the last label they wrote.
         // Counting the packages back is a second, avoidable chance to get it wrong, so ask for the
         // thing they are holding and work the count out from it. Private deer have no package
@@ -3787,6 +3901,10 @@
            Required here, in the app, rather than refused by the server: the server takes the
            finish either way, because bouncing the packages and the lot number back over a lug
            number is how a record gets stranded and then thrown away. */
+        /* v174 (backend 151): where the lugs were weighed, the pork fat that went in is weighed
+           too. It is the record, and the package count is checked against the two together. */
+        (fatOn && netVenD(d) > 0 ? '<div id="fporkbox"><label for="fpork">Pork fat added (lb) <span class="hint">weighed. At ' + esc(fatPct) + '% this deer’s ' + esc(one(netVenD(d))) + ' lb of venison wants about ' + esc(one(netVenD(d) * fat / (1 - fat))) + ' lb</span></label>' +
+          '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1"></div>' : '') +
         '<label for="flug">Lug number <span class="hint">the number on the lug this deer’s trim went into</span></label>' +
         '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 24) +
         '" value="' + esc(String(d['Lug'] || '').replace(/^0+/, '')) + '" placeholder="1 to ' + esc(s.lugs || 24) + '">' +
@@ -3840,7 +3958,34 @@
        left somebody holding a form with no way out. A way out is the one control that must never
        depend on the rest of the screen being right. */
     document.getElementById('fx').onclick = () => { box.innerHTML = ''; };
+    // v174: the save button names the crew it is about to save.
+    { const cid = ({ start: 'screw', finish: 'fcrew', crewb: 'ecrew', crewp: 'ecrew' })[kind];
+      if (cid) { const fb = document.getElementById('fok'); fb.dataset.crewfor = cid; fb.dataset.crewbase = 'Save'; } }
     wireCrew(box);   // v171
+    // v174: the tag line follows the lugs in the box. On the Lugs form it is about the lugs being added.
+    box.querySelectorAll('[data-tagline]').forEach(line => {
+      const inp = document.getElementById(line.dataset.tagline), row = box.querySelector('[data-tagrow="' + line.dataset.tagline + '"]'), tick = row ? row.querySelector('input') : null;
+      let was = null;
+      const paint = () => {
+        let L = String(inp.value || '').split(/[^0-9]+/).filter(Boolean).map(Number).filter(k => k >= 1);
+        if (kind === 'lugs') L = L.filter(k => lugsOfD(d).indexOf(k) < 0);
+        const sig = L.join(',');
+        line.hidden = !L.length; if (row) row.hidden = !L.length;
+        if (L.length) line.innerHTML = tagText(L);
+        if (was !== null && sig !== was && tick) tick.checked = false;
+        was = sig;
+      };
+      inp.addEventListener('input', paint); paint();
+    });
+    // v174: the weights as they are typed: each lug's net, the total, and what that is of the carcass.
+    if (kind === 'weigh') {
+      const wc = () => { const el = document.getElementById('wcalc'); if (!el) return;
+        const e = emptyLug(), cw = num(d['Carcass weight (lb)']); let net = 0, any = false;
+        const parts = lugsOfD(d).map(k => { const g = num(v('wl' + k)); if (!(g > 0)) return ''; any = true; const nt = Math.max(0, r1(g - e)); net += nt; return ('0' + k).slice(-2) + ': ' + one(nt) + ' lb net'; }).filter(String);
+        net = r1(net);
+        el.innerHTML = any ? parts.join(' · ') + '<br>Net venison: <b>' + one(net) + ' lb</b>' + (cw > 0 ? ' · <b>' + r1(net / cw * 100) + '%</b> of the ' + esc(d['Carcass weight (lb)']) + ' lb carcass' : ' · no carcass weight to compare it with') : ''; };
+      box.querySelectorAll('[data-wlug]').forEach(i => i.addEventListener('input', wc)); wc();
+    }
     const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
     on('e_martin', 'onchange', e => { const sel = document.getElementById('e_type'); if (sel) sel.disabled = !e.target.checked; });
     if (kind === 'release') on('f1', 'onchange', e => {
@@ -3870,16 +4015,22 @@
       const pk = byLast ? (entered >= firstPack ? entered - firstPack + 1 : 0) : entered;
       const il = num(v('f3')), groundLb = pk * s.pkgSize;
       const ven = r1(groundLb * (1 - fr)), pork = r1(groundLb * fr), total = r1(groundLb + il), carcass = num(d['Carcass weight (lb)']);
+      // v174: with no pork fat going in there is none to weigh; and the yield the limits are set on is said as it is typed.
+      { const fp = document.getElementById('fpork'); if (fp) { fp.disabled = drop; const fb = document.getElementById('fporkbox'); if (fb) fb.hidden = drop; } }
+      const ylim = s.yieldStop || [15, 55], yp = carcass && total > 0 ? r1(total / carcass * 100) : null;
       const el = document.getElementById('calc');
       if (el) el.innerHTML = (byLast ? '<b>' + pk + ' package' + (pk === 1 ? '' : 's') + '</b> · ' : '') +
         'Ground: <b>' + fmt(groundLb) + ' lb</b> (' + fmt(ven) + ' lb venison + ' + fmt(pork) + ' lb pork fat) · Intact: <b>' + fmt(il) + ' lb</b><br>' +
         'Total packaged: <b>' + fmt(total) + ' lb</b>' + (carcass ? ' · Venison yield: <b>' + Math.round((ven + il) / carcass * 100) + '%</b> of ' + fmt(carcass) + ' lb carcass' : '') +
-        (d['First pack #'] && pk + num(v('f2')) > 0 ? '<br>Package numbers: <b>' + esc(d['First pack #']) + '–' + ('000' + (firstPack + pk + Math.round(num(v('f2'))) - 1)).slice(-4) + '</b>' : '');
+        (d['First pack #'] && pk + num(v('f2')) > 0 ? '<br>Package numbers: <b>' + esc(d['First pack #']) + '–' + ('000' + (firstPack + pk + Math.round(num(v('f2'))) - 1)).slice(-4) + '</b>' : '') +
+        (yp !== null && (yp < ylim[0] || yp > ylim[1]) ? '<br><b style="color:var(--bad)" id="calcyield">' + (yp > ylim[1] ? 'More meat than one deer gives' : 'Much less than one deer gives') + ': ' + fmt(total) + ' lb packaged is ' + yp + '% of the carcass. A manager will have to approve it.</b>' : '');
       return { pk, il, total };
     };
     if (kind === 'finish') {
       ['f1', 'f2', 'f3'].forEach(id => on(id, 'oninput', calc));
       on('f7', 'onchange', calc);
+      // v174: a figure confirmed after "Are you sure?" is confirmed for that figure only.
+      ['f1', 'f2', 'f3', 'fpork'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('input', () => { finSure = {}; }); });
       /* Draw the number from inside the form and re-open it, so the processor never has to go
          looking for the button on another screen. */
       on('fother', 'onclick', () => { const g = (st.home.packs || {}).grinder; if (g && g.band) showDeer(band(g.band)); });
@@ -3896,14 +4047,17 @@
     /* v165: a lug chip adds its number to the box, or takes it out; one holding another deer says whose. */
     box.querySelectorAll('[data-lugpick]').forEach(c => c.onclick = () => {
       const inp = document.getElementById(c.dataset.lugpick), fe = document.getElementById('ferr');
-      if (c.dataset.lugby) { if (fe) fe.textContent = c.dataset.lugby; return; }
+      // v174: another deer's lug is a stop. (Max could not enter lug 1 and picked another: that is the deer that was lost.)
+      if (c.dataset.lugby) { if (fe) fe.textContent = c.dataset.lugby; stopLocal('lug', d.Band, ('0' + c.dataset.lug).slice(-2), c.dataset.lugby); return; }
       const k = +c.dataset.lug, cur = String(inp.value || '').split(/[^0-9]+/).filter(Boolean).map(Number).filter(x => x >= 1);
       const next = cur.indexOf(k) >= 0 ? cur.filter(x => x !== k) : cur.concat(k);
       inp.value = lugTxt(Array.from(new Set(next)).sort((a, b) => a - b));
       c.classList.toggle('on', next.indexOf(k) >= 0);
       if (fe) fe.textContent = '';
+      inp.dispatchEvent(new Event('input'));   // v174: the tag line follows
     });
     let skinTo = '';   // v173: where the skinned carcass was hung, from the prompt
+    let weighSure = '', weighFirst = '', finSure = {};   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
     document.getElementById('fok').onclick = () => {
       const err = m => { document.getElementById('ferr').textContent = m; };
       if (kind === 'edit') {
@@ -4000,7 +4154,9 @@
       const say = m => { said = m; };
       if (kind === 'lugs') {   // v165
         const L = lugsAsked('llug', err, true); if (!L) return;
-        q('setlugs', { band: d.Band, lugs: L }, 'Lugs ' + d.Band);
+        const added = L.filter(k => lugsOfD(d).indexOf(k) < 0);   // v174: a lug put on this deer has its tag written first
+        if (added.length && !(document.getElementById('ltag') || {}).checked) return err('Write ' + band(d.Band) + ' / ' + confNo + ' on the tag of lug ' + lugTxt(added) + ', then tick Tag written.');
+        q('setlugs', Object.assign({ band: d.Band, lugs: L }, added.length ? { tagWritten: true } : {}), 'Lugs ' + d.Band);
         say(L.length ? 'Band ' + d.Band + ' is in lug' + (L.length > 1 ? 's ' : ' ') + lugTxt(L) + '.' : 'Band ' + d.Band + ' has no lugs now.', true);
       }
       if (kind === 'move') {
@@ -4040,6 +4196,39 @@
         q('carcassweight', { band: d.Band, weight: v('cwv') }, 'Carcass weight ' + d.Band);
         say(d.Band + ': carcass weight ' + cw + ' lb.', true);
       }
+      if (kind === 'weigh') {   // v174
+        const L = lugsOfD(d), e = emptyLug(), W = {};
+        let net = 0;
+        if (!L.length) return err('This deer has no lugs on its record. Tap Lugs on its card first, then weigh them.');
+        for (const k of L) {
+          const raw = v('wl' + k).trim(), g = Math.round(num(raw) * 10) / 10, kk = ('0' + k).slice(-2);
+          if (raw === '' || !(g > 0) || g < e) return err('Lug ' + kk + ': weigh the lug with the meat in it — enter the full weight.' + (g > 0 ? ' An empty lug alone is ' + e + ' lb.' : ''));
+          if (g > 120) return err('Lug ' + kk + ': ' + g + ' lb is more than a lug holds. Check the scale.');
+          W[k] = g; net += Math.max(0, g - e);
+        }
+        net = r1(net);
+        const cw = num(d['Carcass weight (lb)']), pct = cw > 0 ? r1(net / cw * 100) : null, lim = s.yieldStop || [15, 55], ask = s.yieldAsk || [20, 50];
+        const sig = L.map(k => W[k]).join('/'), said1 = L.map(k => ('0' + k).slice(-2) + ': ' + W[k]).join(', ') + ' lb';
+        const inAsk = pct !== null && pct >= lim[0] && pct <= lim[1] && (pct < ask[0] || pct > ask[1]);
+        /* Between the limits it is asked once: re-weigh, or say the weights are right. Both are
+           recorded. Outside the limits it is sent as it is: the backend refuses it with the stop
+           card, and it saves once a manager has approved it. */
+        if (inAsk && weighSure !== sig) {
+          return sureAsk('Are you sure?', net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. Re-weigh the lug.', 'Re-weigh', 'The weights are right',
+            () => { weighSure = sig; const b = document.getElementById('fok'); if (b) b.click(); }, () => { if (!weighFirst) weighFirst = said1; });
+        }
+        q('lugweights', Object.assign({ band: d.Band, weights: W }, inAsk ? { sure: true } : {}, weighFirst && weighFirst !== said1 ? { reweighed: weighFirst } : {}), 'Lug weights ' + d.Band);
+        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. Packaging is open.', true);
+      }
+      if (kind === 'crewb' || kind === 'crewp') {   // v174
+        const stage = kind === 'crewb' ? 'breakdown' : 'packaging', crew = crewRead('ecrew'), why = v('ecwhy').trim();
+        const was = crewNow(kind === 'crewb' ? d['Breakdown crew'] : d['Packaging crew']);
+        if (!crew.length) return err('A crew needs at least one person.');
+        if (was.slice().sort().join(',') === crew.slice().sort().join(',')) return err('That is the crew already on the record. Tick or untick somebody first.');
+        if (!why) return err('Say why the crew is changing. The reason is the record.');
+        q('setcrew', { band: d.Band, stage: stage, crew: crew, reason: why }, 'Crew ' + d.Band);
+        say('Band ' + d.Band + ': the ' + stage + ' crew is now ' + crew.map(x => first(staffName(x))).join(', ') + '.', true);
+      }
       if (kind === 'recharge') {
         q('nocharge', { band: d.Band, charge: true }, 'Charge put back ' + d.Band);
         say('The charge is back on ' + d.Band + '.', true);
@@ -4067,13 +4256,13 @@
         if (!document.getElementById('f0').checked) return err('Check the confirmation number on the tag first. If it doesn\'t match, stop and tell Joe.');
         if (!document.getElementById('f8').checked) return err('Skin it and remove the head inside MHU #1, then check the box.');
         if (!document.getElementById('f9').checked) return err('Apply the antimicrobial spray in MHU #1, then check the box.');
-        const naW = document.getElementById('f1na').checked, wv = num(v('f1'));
-        if (!naW) {
-          if (!(wv > 0)) return err('Weigh the carcass and enter the weight, or check Not weighed.');
-          // 1 lb and 880 lb both reached the log on 4 November. One slipped finger either way.
-          if (wv < 15 || wv > 250) return err(v('f1') + ' lb is outside the range a deer carcass falls in (15–250 lb). Check the scale, or check Not weighed.');
-        }
+        // v174 (Joe, 3 December 2026): no carcass weight, no Start.
+        const naW = false, wv = num(v('f1'));
+        if (!(wv > 0)) return err('No carcass weight, no Start. Weigh the carcass on the hanging scale and enter it.');
+        // 1 lb and 880 lb both reached the log on 4 November. One slipped finger either way.
+        if (wv < 15 || wv > 250) return err(v('f1') + ' lb is outside the range a deer carcass falls in (15–250 lb). Check the scale.');
         const lugS = lugsAsked('slug', err); if (!lugS) return;   // v165
+        if (!(document.getElementById('stag') || {}).checked) return err('Write ' + band(d.Band) + ' / ' + confNo + ' on the lug tag, then tick Tag written.');   // v174
         const p = st.staff.number;   // v171: whoever tapped Start
         const pn = ((st.home.staff || []).find(x => x.number === p) || st.staff).name;
         const skWho = d['Skinner'] ? '' : (v('fsk') || p);
@@ -4093,6 +4282,7 @@
         }
         q('start', { band: d.Band, processor: p, processorName: pn, weight: naW ? 'N/A' : v('f1'), notWeighed: naW, confirmationChecked: true, skinned: true, antimicrobial: true, ack: ahead.length > 0, lug: lugS[0], lugs: lugS,
           crew: crewRead('screw'),   // v171: saved to Breakdown crew
+          tagWritten: true, weigh: true,   // v174: the lug tag was written; this deer's lugs are weighed before it is packaged
           // v124: only when the deer was skinned here and now. One already skinned keeps its skinner.
           skinner: skWho, skinnerName: skName,
           unpaidReason: (owe && !owe.settled) ? v('fup').trim() : '' }, 'Start ' + d.Band);
@@ -4116,9 +4306,34 @@
             ? 'Which lug did the trim go into? Read the number off the side of it.'
             : 'There is no lug ' + esc(v('flug').trim()) + '. The lugs are numbered 1 to ' + maxLug + '.');
         }
+        /* v174 (backend 151): the count and the pork fat against the weighed lugs. Each is asked
+           once ("Are you sure?"); a confirmation is sent with the finish and goes on its Log row.
+           Intact cuts are left out of the count. A yield outside the limits is not asked here: it
+           is sent, refused with the stop card, and saves once a manager has approved it. */
+        const netV = netVenD(d), porkOn = fatOn && !(document.getElementById('f7') || {}).checked && netV > 0 && c.pk > 0;
+        let porkLb = '';
+        if (porkOn) {
+          const raw = v('fpork').trim(); porkLb = Math.round(num(raw) * 10) / 10;
+          if (raw === '' || !(porkLb >= 0)) return err('Weigh the pork fat that went into the grind and enter it.');
+        }
+        if (netV > 0) {
+          const through = Math.max(0, netV - c.il) + (porkOn ? porkLb : 0), size = Number(s.pkgSize) || 2, slack = Number(nz(s.pkgSlack, 2));
+          const most = through / size, least = through * (1 - Number(nz(s.grindLoss, 5)) / 100) / size, fb = s.fatBand || [7, 13];
+          const want = Math.round(least) === Math.round(most) ? String(Math.round(most)) : Math.round(least) + ' to ' + Math.round(most);
+          const again = () => { const b = document.getElementById('fok'); if (b) b.click(); };
+          if ((c.pk > most + slack || c.pk < least - slack) && !finSure.count) {
+            return sureAsk('Are you sure of the count?', 'The weighed lugs give about ' + want + ' ground packages; ' + c.pk + ' were entered.', 'Count again', 'The count is right', () => { finSure.count = true; again(); });
+          }
+          if (porkOn && through > 0) {
+            const fp = r1(porkLb / through * 100);
+            if ((fp < fb[0] || fp > fb[1]) && !finSure.pork) {
+              return sureAsk('Are you sure of the pork fat?', porkLb + ' lb is ' + fp + '% of the grind; it should be ' + fb[0] + ' to ' + fb[1] + '%.', 'Weigh it again', 'The weight is right', () => { finSure.pork = true; again(); });
+            }
+          }
+        }
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), scan: packHow, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, trim: num(v('f4')), lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked }, 'Finish ' + d.Band);
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), scan: packHow, porkLb: porkOn ? porkLb : '', sure: finSure, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, trim: num(v('f4')), lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -5025,7 +5240,7 @@
       if (!iap) return err('Say whether it\'s an Island Access Program (IAP) deer.');
       if (!v('sd')) return err('Enter the date of the shot.');
       const b = genId();
-      if (!intakeFin && deerList().some(d => band(d.Band) === b && d.Status !== 'Released')) return err('Band ' + b + ' is already in the cooler.');
+      if (!intakeFin && deerList().some(d => band(d.Band) === b && d.Status !== 'Released')) { stopLocal('number', b, '', 'Band ' + b + ' is already in the cooler. A band number is one deer’s.'); return err('Band ' + b + ' is already in the cooler.'); }   // v174
       if (!type) return err('Choose donated, private or cold storage only.');
       const privPaused = type === 'Private' && S().privateOpen === false;
       if (privPaused && !isMgr() && !intakeFin) return err('Private processing is paused' + (S().privateNote ? ' (' + S().privateNote + ')' : '') + '. Offer donation or cold storage, or ask a manager to check it in.');
@@ -5760,6 +5975,17 @@
     b = band(b); shownBand = b;
     if (rackView && rackView !== b) rackView = null;
     const d = deerList().filter(x => band(x.Band) === b).pop();
+    if (d && scanMissed === b) scanMissed = '';
+    /* v174: a scanned band the app does not have. The list is fetched once, in case this phone is
+       behind; if it is still not there, it is a stop. */
+    if (!d && fromScan && scanMissed !== b && navigator.onLine !== false) {
+      scanMissed = b;
+      frame('deer', 'Band ' + esc(b), '<div class="card"><span class="status" id="dlook">Looking for band ' + esc(b) + '…</span></div>', false, b);
+      const back = () => { if (current === 'deer' && shownBand === b) showDeer(b, true); };
+      refresh(true).then(back, back);
+      return;
+    }
+    if (!d && fromScan) stopLocal('scan', b, '', 'Band ' + b + ' is not a deer the app has. It may be one digit off, released over a week ago, or never checked in.');
     if (!d) {
       frame('deer', 'Band ' + esc(b), '<div class="card"><div class="note warn">This band isn\'t in the app\'s list. It may have been released over a week ago, or the list needs refreshing.</div>' +
         '<button class="btn" id="dr">Refresh and try again</button> <button class="btn ghost" id="ds">Scan next</button></div>' + seenHtml(b), false, b);
@@ -5829,7 +6055,7 @@
   function stopScan() { pauseScan(); if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } scanTorch = false; }
   window.__hgScanStream = () => ({ live: streamLive(), tracks: scanStream ? scanStream.getTracks().length : 0 });   // for the tests
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
-  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer' && current !== 'tally') stopScan(); }, 1000);   // v173: the tally keeps it on
+  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer' && current !== 'tally' && current !== 'startmany') stopScan(); }, 1000);   // v173: the tally keeps it on; v174: and Start several
   /* What a decoded code does. A band's link opens that deer here, in the app; nothing is ever
      handed to the browser. Anything else is said to be not a band, and the camera keeps looking. */
   function scanned(text) {
@@ -6159,8 +6385,8 @@
   function grindAsk(d, box, after) {
     if (!box) return grind(d, box, after);
     box.innerHTML = '<div class="card" style="margin:0"><b>Get package numbers</b>' +
-      crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(S().packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew']) +
-      '<button class="btn" id="gpok" style="margin-top:10px">Get package numbers</button> <button class="btn ghost" id="gpx">Cancel</button></div>';
+      crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(S().packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
+      '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Get package numbers" style="margin-top:10px">Get package numbers</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
     wireCrew(box);
     document.getElementById('gpx').onclick = () => { box.innerHTML = ''; };
     document.getElementById('gpok').onclick = () => grind(d, box, after, crewRead('gcrew'));
@@ -7776,7 +8002,8 @@
     const ago = h => h >= 48 ? Math.floor(h / 24) + ' days ago' : h >= 1 ? Math.floor(h) + ' h ago' : Math.max(1, Math.round(h * 60)) + ' min ago';
     bx.innerHTML = (said ? '<div class="note ok" id="lugsaid">' + esc(said) + '</div>' : '') +
       '<div class="card"><b id="lugsum" style="font-size:19px">In use: ' + out.inUse + ' · Empty: ' + out.empty + ' · Total: ' + out.total + '</b>' +
-      (out.limit > 0 ? '<div class="status">Red: in use longer than ' + esc(out.limit) + ' hours (the Settings row “Processing stuck after”).</div>' : '') + '</div>' +
+      (out.limit > 0 ? '<div class="status">Red: in use longer than ' + esc(out.limit) + ' hours (the Settings row “Processing stuck after”).</div>' : '') +
+      (isViewer() ? '' : '<button class="btn alt" id="lugstartmany" style="width:100%;margin:8px 0 0">Start several</button>') + '</div>' +   // v174
       // v173: the deer that are off the rail, each with its lugs.
       (l => '<div class="card" id="inlugs"><b>In lugs: ' + l.length + (l.length === 1 ? ' deer' : ' deer') + ' broken down</b>' +
         '<div class="status">Off the rail, so in no unit\u2019s count. Each stays here until it is finished.</div>' +
@@ -7795,6 +8022,7 @@
               '<div class="actions"><button class="btn" data-lugdo="' + x.lug + '">Free lug ' + ('0' + x.lug).slice(-2) + '</button> <button class="btn ghost" data-lugno>Cancel</button></div>'
             : '<button class="btn ghost" data-lugfree="' + x.lug + '" style="margin-top:6px">Free this lug</button>') : '') +
           '</div></div>').join('') + '</div>';
+    { const many = document.getElementById('lugstartmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
     bx.querySelectorAll('[data-lugopen]').forEach(b => b.onclick = () => showDeer(b.dataset.lugopen));
     bx.querySelectorAll('[data-lugfree]').forEach(b => b.onclick = () => { lugFree = +b.dataset.lugfree; drawLugs(out); const w = document.getElementById('lugwhy'); if (w) w.focus(); });
     bx.querySelectorAll('[data-lugno]').forEach(b => b.onclick = () => { lugFree = 0; drawLugs(out); });
@@ -8612,13 +8840,426 @@
     if (f && said) { try { f.scrollIntoView({ block: 'start' }); } catch (e) {} }
   }
 
+  /* ---------- v174 (backend 151): every refusal is a stop sign ----------
+     Joe, 3 December 2026: three deer were combined or lost in a week because somebody hit a
+     refusal and worked around it. A refusal of something done to a deer or a lug now covers the
+     screen. Cancel is the only way out of it; "Get a manager" tells every manager on the clock,
+     and Joe always. Every one is written down (the Refusals tab) whether or not the button is
+     tapped. */
+  const STOP_WORDS = { start: 'Start processing', finish: 'Finished', grind: 'Get package numbers', skinbegin: 'Skin it', skin: 'Finished skinning',
+    setlugs: 'Change the lugs', offrail: 'Take off the rail', move: 'Move to', carcassweight: 'Carcass weight', lugweights: 'Weigh the lugs', setcrew: 'Edit a crew',
+    undo: 'Undo', checkout: 'Release', release: 'Release', freelug: 'Free a lug', intake: 'Check-in',
+    lug: 'Choose a lug', scan: 'Scan a band', packscan: 'Scan the lug label', number: 'Enter a number' };
+  let stopNow = null, stopTimer = null, stopQuiet = false, stopHeld = [], scanMissed = '';
+  function stopCss() {
+    if (document.getElementById('stopcss')) return;
+    const c = document.createElement('style'); c.id = 'stopcss';
+    c.textContent = '.hgstop{position:fixed;inset:0;z-index:950;background:rgba(30,0,0,.6);overflow:auto}' +
+      '.hgstopin{background:#B3261E;color:#fff;width:100%;padding:26px 18px 22px;box-shadow:0 10px 40px rgba(0,0,0,.5)}' +
+      '.hgstopin .stoph{font-size:44px;font-weight:900;line-height:1;letter-spacing:.02em}' +
+      '.hgstopin .stopl{font-size:24px;font-weight:800;line-height:1.2;margin:10px 0 12px}' +
+      '.hgstopin .stopwhy{font-size:19px;line-height:1.35;background:rgba(0,0,0,.2);border-radius:10px;padding:12px}' +
+      '.hgstopin .stopwhat{font-size:15px;margin:8px 0 0}' +
+      '.hgstopin .stopsaid{font-size:18px;font-weight:700;margin:14px 0 0}.hgstopin .stopsaid:empty{display:none}' +
+      '.hgstopin label{color:#fff}.hgstopin a{color:#fff}' +
+      '.stopbtn{display:block;width:100%;margin:16px 0 0;padding:20px;font:inherit;font-size:22px;font-weight:800;border:0;border-radius:14px;background:#fff;color:#8C1D18;cursor:pointer}' +
+      '.stopbtn:disabled{opacity:.8}' +
+      '.stopx{display:block;width:100%;margin:12px 0 0;padding:14px;font:inherit;font-size:17px;font-weight:700;background:none;border:2px solid rgba(255,255,255,.75);border-radius:12px;color:#fff;cursor:pointer}' +
+      '.stoprow{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:10px 0;font:inherit;color:inherit;cursor:pointer}';
+    document.head.appendChild(c);
+  }
+  /* What a refused request was, for the card and for "Get a manager". */
+  function stopInfo(body, out) {
+    const f = (body && body.fields && typeof body.fields === 'object') ? body.fields : (body || {});
+    const lugs = Array.isArray(f.lugs) ? f.lugs.map(Number).filter(k => k >= 1) : [];
+    return { id: out.refusal, tried: body.action, band: band(f.band || ''), lug: lugs.length ? lugTxt(lugs) : (f.lug != null && f.lug !== '' ? String(f.lug) : ''),
+      message: out.error || '', kind: out.kind || 'stop', approve: !!out.approve, told: out.told || null };
+  }
+  // While several deer are being started, the cards wait: each refusal is listed with its deer.
+  function stopRaise(o) { if (stopQuiet) { stopHeld.push(o); return; } stopShow(o); }
+  /* Something the app refuses itself. It is sent to the Refusals tab like any other (queued, so it
+     is kept without signal), and the same card goes up. */
+  function stopLocal(tried, bnd, lug, message, kind) {
+    const o = { id: 'R-' + uid(), tried: tried, band: band(bnd || ''), lug: lug == null ? '' : String(lug), message: message, kind: kind || 'stop', approve: false, told: null };
+    lastTap = { el: null, at: 0 };   // the button just tapped must not read "Saved" for a refusal
+    if (!isViewer() && st.pin) queue('refusal', { id: o.id, tried: o.tried, band: o.band, lug: o.lug, message: o.message, kind: o.kind }, 'Refusal noted');
+    stopRaise(o);
+    return o;
+  }
+  function stopClose(quiet) {
+    if (stopTimer) { clearInterval(stopTimer); stopTimer = null; }
+    const w = document.getElementById('hgstop'); if (w) w.remove();
+    if (!quiet) stopNow = null;
+  }
+  const stopOffice = () => (CFG.OFFICE_PHONE ? ' Or call the office: <a href="tel:' + esc(String(CFG.OFFICE_PHONE).replace(/[^0-9+]/g, '')) + '">' + esc(CFG.OFFICE_PHONE) + '</a>.' : '');
+  function stopSaid(html) { const el = document.getElementById('stopsaid'); if (el) el.innerHTML = html; }
+  /* What the Refusals tab says about this one: who was told, who has opened it, and an approval. */
+  function stopState(v) {
+    if (!v || !stopNow || v.id !== stopNow.id) return;
+    stopNow.state = v;
+    const get = document.getElementById('stopget');
+    if (v.approved) {
+      if (stopTimer) { clearInterval(stopTimer); stopTimer = null; }
+      const fok = document.getElementById('fok');
+      stopSaid('<span id="stopapproved">' + esc(v.approved.by) + ' approved it: ' + esc(v.approved.reason) + '.</span>' +
+        (fok ? '<button class="stopbtn" id="stopsave">Save it now</button>' : ' Close this and save it again.'));
+      const sv = document.getElementById('stopsave');
+      if (sv) sv.onclick = () => { stopClose(); const b = document.getElementById('fok'); if (b) b.click(); };
+      const ap = document.getElementById('stopapp'); if (ap) ap.remove();
+      if (get) get.hidden = true;
+      return;
+    }
+    if (v.answered) { stopSaid('<span id="stoptold">' + esc(v.answered) + ' has been told.</span>' + (/^yield-/.test(stopNow.kind || '') ? ' Waiting for the approval…' : '')); if (get) { get.disabled = true; get.textContent = 'A manager has been told'; } return; }
+    if (v.told && v.told !== 'nobody to tell') { stopSaid('<span id="stopsent">Sent to ' + esc(v.told.replace(/, ([^,]*)$/, ' and $1')) + '.</span> Waiting for one of them to open it…');
+      if (get) { get.disabled = true; get.textContent = 'A manager has been told'; } return; }
+    if (v.told === 'nobody to tell') stopSaid('No manager is clocked in, and there is nobody the app can tell from here. Find one before you carry on.' + stopOffice());
+  }
+  async function stopAsk() {
+    if (!stopNow) return;
+    try { const out = await callRaw({ action: 'refusalstate', id: stopNow.id }); if (out && out.refusal) stopState(out.refusal); } catch (e) { /* asked again in a moment */ }
+  }
+  function stopWatch() { if (stopTimer) clearInterval(stopTimer); stopTimer = setInterval(() => { if (!document.getElementById('hgstop')) { clearInterval(stopTimer); stopTimer = null; return; } stopAsk(); }, 6000); }
+  window.__hgStopAsk = stopAsk;   // so a test does not wait six seconds
+  function stopShow(o) {
+    stopCss(); stopClose(true);
+    stopNow = Object.assign({ state: null }, o);
+    const yieldKind = /^yield-/.test(o.kind || ''), d = o.band ? deerList().filter(x => band(x.Band) === o.band).pop() : null;
+    const msg = String(o.message || ''), cut = msg.indexOf('? '), mgr = isMgr();
+    const getWord = mgr ? 'Tell the other managers' : 'Get a manager';
+    const w = document.createElement('div'); w.id = 'hgstop'; w.className = 'hgstop'; w.setAttribute('role', 'alertdialog'); w.setAttribute('aria-modal', 'true');
+    w.innerHTML = '<div class="hgstopin" data-stopkind="' + esc(o.kind || 'stop') + '" data-stopid="' + esc(o.id || '') + '"><div class="stoph">STOP.</div>' +
+      (yieldKind && cut > 0
+        ? '<div class="stopl" id="stopline">' + esc(msg.slice(0, cut + 1)) + '</div><div class="stopwhy" id="stopwhy">' + esc(msg.slice(cut + 2)) + '</div>'
+        : '<div class="stopl" id="stopline">Don’t work around this. Tell a manager now.</div><div class="stopwhy" id="stopwhy">' + esc(msg) + '</div>') +
+      '<div class="stopwhat" id="stopwhat">' + esc(STOP_WORDS[o.tried] || o.tried || '') + (o.band ? ' · band ' + esc(o.band) + (d && d['Hunter name'] ? ' (' + esc(d['Hunter name']) + ')' : '') : '') +
+        (o.lug ? ' · lug ' + esc(o.lug) : '') + '</div>' +
+      '<div id="stopsaid" class="stopsaid"></div>' +
+      (yieldKind && mgr ? '<div id="stopapp"><label for="stopwhyin">You are a manager: approve it with a reason, or leave it for another manager</label>' +
+        '<input id="stopwhyin" type="text" maxlength="200" placeholder="Why this figure is right"><button class="stopbtn" id="stopapprove">Approve it</button></div>' : '') +
+      '<button class="stopbtn" id="stopget">' + getWord + '</button><button class="stopx" id="stopcancel">Cancel</button></div>';
+    document.body.appendChild(w);
+    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) { /* no vibration here */ }
+    document.getElementById('stopcancel').onclick = () => stopClose();
+    const get = document.getElementById('stopget');
+    get.onclick = async () => {
+      get.disabled = true; get.textContent = 'Telling a manager…';
+      try {
+        const out = await callRaw({ action: 'refusalhelp', id: o.id, tried: o.tried, band: o.band, lug: o.lug, message: o.message, kind: o.kind });
+        if (!document.getElementById('hgstop') || !stopNow || stopNow.id !== o.id) return;
+        get.textContent = 'A manager has been told';
+        stopState(out.refusal);
+        if (!(out.refusal && out.refusal.told && out.refusal.told !== 'nobody to tell')) { get.disabled = false; get.textContent = getWord; }
+        stopWatch();
+      } catch (e) {
+        get.disabled = false; get.textContent = getWord;
+        stopSaid((e.offline || e.busy ? 'That needs signal and there is none. Go and find a manager now.' : esc(e.message)) + stopOffice());
+      }
+    };
+    const ap = document.getElementById('stopapprove');
+    if (ap) ap.onclick = async () => {
+      const why = String(document.getElementById('stopwhyin').value || '').trim();
+      if (!why) { stopSaid('Say why it is approved. The reason is the record.'); return; }
+      ap.disabled = true;
+      try { const out = await callRaw({ action: 'yieldapprove', id: o.id, reason: why, clientId: uid() }); stopState(out.refusal); }
+      catch (e) { ap.disabled = false; stopSaid(e.offline || e.busy ? 'Approving it needs signal.' : esc(e.message)); }
+    };
+    // The second refusal in 15 minutes told the managers as it was written down.
+    if (o.told && o.told.length) { stopSaid('<span id="stopsent">The managers were told as this was refused: ' + esc(o.told.join(' and ')) + '.</span> Waiting for one of them to open it…'); get.disabled = true; get.textContent = 'A manager has been told'; stopWatch(); }
+  }
+  /* A manager's side: the refusal somebody wants him for, and every refusal of the last day. */
+  const stopsHtml = () => !isMgr() ? '' : ((st.home || {}).stops || []).map(x => '<button class="htban" data-stop="' + esc(x.id) + '"><b>' + esc(x.who) + ' needs a manager</b>' +
+    '<span>' + esc(x.what || 'A refusal') + (x.band ? ' · band ' + esc(x.band) : '') + (x.at ? ' · ' + esc(when(x.at)) : '') + ' · tap to open</span></button>').join('');
+  async function showStop(id, said) {
+    if (!isMgr()) return showHome();
+    stopCss();
+    frame('stops', id ? 'Refusal' : 'Refusals', '<div id="stopbox"><p class="status">Loading…</p></div>', false, id || 'list');
+    let one = null, list = [], fail = '';
+    try {
+      if (id) one = (await callRaw({ action: 'refusalseen', id: id })).refusal;
+      list = (await call({ action: 'refusals' })).refusals || [];
+    } catch (e) { fail = e.offline ? 'The refusals need signal.' : e.message; }
+    if (current !== 'stops') return;
+    if (id && st.home && st.home.stops) { st.home.stops = st.home.stops.filter(x => x.id !== id); save(); }
+    const box = document.getElementById('stopbox'); if (!box) return;
+    const line = v => esc(v.what || v.action || '') + (v.band ? ' · band ' + esc(v.band) + (v.hunter ? ' (' + esc(v.hunter) + ')' : '') : '') + (v.lug ? ' · lug ' + esc(v.lug) : '');
+    const fate = v => (v.told ? 'Told: ' + esc(v.told) + (v.toldAuto ? ' (unasked: a second refusal inside 15 minutes)' : '') : 'No manager was told') +
+      (v.answered ? ' · opened by ' + esc(v.answered) : v.told ? ' · not opened yet' : '') + (v.approved ? ' · approved by ' + esc(v.approved.by) : '');
+    box.innerHTML = (said ? '<div class="note ok" id="stopsaid2">' + esc(said) + '</div>' : '') + (fail ? '<div class="note bad">' + esc(fail) + '</div>' : '') +
+      (one ? '<div class="card" id="stopone" data-stopid="' + esc(one.id) + '" data-stopkind="' + esc(one.kind) + '"><b style="font-size:19px">' + esc(one.who) + '</b> <span class="status">' + esc(when(one.when)) + '</span>' +
+        '<div class="note bad" style="font-size:17px"><b>Tried: ' + line(one) + '</b><br>The app said: ' + esc(one.message) + '</div>' +
+        '<div class="status" id="stopfate">' + fate(one) + '</div>' +
+        (one.band ? '<button class="btn" id="stopdeer" style="margin-top:8px">Open band ' + esc(one.band) + '</button>' : '') +
+        (/^yield-/.test(one.kind) ? (one.approved
+          ? '<div class="note ok" id="stopappd"><b>Approved by ' + esc(one.approved.by) + ':</b> ' + esc(one.approved.reason) + (one.approved.used ? ' · used: it has been saved' : ' · ' + esc(first(one.who)) + ' saves it again') + '</div>'
+          : '<label for="stopwhyin2">Approve it, with the reason <span class="hint">it then saves once when ' + esc(first(one.who)) + ' taps Save again. If the figure is wrong, do not approve: have it weighed or counted again.</span></label>' +
+            '<input id="stopwhyin2" type="text" maxlength="200"><div class="err" id="stoperr2"></div><button class="btn alt" id="stopapprove2" style="margin-top:8px">Approve</button>') : '') +
+        '</div>' : '') +
+      '<div class="card" id="stoplist"><b>The last 24 hours</b>' + (list.length ? list.map(v => '<button type="button" class="stoprow" data-stoprow="' + esc(v.id) + '"><b>' + esc(v.who) + '</b> <span class="status">' + esc(when(v.when)) + '</span>' +
+        '<div>' + line(v) + '</div><div class="status">' + esc(String(v.message || '').slice(0, 140)) + '</div><div class="status">' + fate(v) + '</div></button>').join('')
+        : '<p class="status" id="stopnone">Nothing was refused in the last day.</p>') + '</div>';
+    box.querySelectorAll('[data-stoprow]').forEach(b => b.onclick = () => showStop(b.dataset.stoprow));
+    const dz = document.getElementById('stopdeer'); if (dz) dz.onclick = () => showDeer(one.band);
+    const ap = document.getElementById('stopapprove2');
+    if (ap) ap.onclick = async () => {
+      const why = String(document.getElementById('stopwhyin2').value || '').trim(), er = document.getElementById('stoperr2');
+      if (!why) { er.textContent = 'Say why it is approved. The reason is the record.'; return; }
+      ap.disabled = true;
+      try { await callRaw({ action: 'yieldapprove', id: one.id, reason: why, clientId: uid() }); showStop(one.id, 'Approved. ' + first(one.who) + ' has been told to save it again.'); }
+      catch (e) { ap.disabled = false; er.textContent = e.offline ? 'Approving it needs signal.' : e.message; }
+    };
+  }
+
+  /* ---------- v174: "Are you sure?" ----------
+     A figure the weighed lugs do not support is asked about once. The first button goes back to
+     the form; the second sends it, and the confirmation goes on the record. */
+  function sureAsk(title, text, noWord, yesWord, onYes, onNo) {
+    const w = openSheet('<h2 id="suretitle">' + esc(title) + '</h2><p id="suretext" style="font-size:18px;margin:0 0 14px">' + esc(text) + '</p>' +
+      '<button class="btn" id="sureno" style="width:100%;margin:0 0 8px">' + esc(noWord) + '</button><button class="btn ghost" id="sureyes" style="width:100%">' + esc(yesWord) + '</button>');
+    w.querySelector('#sureno').onclick = () => { closeSheet(); if (onNo) onNo(); };
+    w.querySelector('#sureyes').onclick = () => { closeSheet(); onYes(); };
+  }
+
+  /* ---------- v174: start several deer at once ----------
+     Deer broken down together are ticked (or their bands scanned, one after another), the crew is
+     picked once, and each deer is given its lug. Every deer is then saved as its own start: its
+     own time, Processor number, crew, lug and Log row. One that fails does not hold the rest. */
+  let sm = null;
+  const smNew = () => ({ picked: [], rows: {}, crew: null, results: null, said: '' });
+  function startBlock(d) {
+    if (!d || d.Status !== 'Hanging' || d.Type === 'Cold storage') return 'it is not waiting to be processed';
+    if (owesConf(d)) return 'no MassWildlife confirmation number';
+    const iss = stopIssue(); if (iss) return 'processing is stopped until an equipment issue is fixed: ' + iss.affected;
+    const g = preopBlock('start', d); if (g) return g.why;
+    if (opsDuty().blocking) return 'Operational sanitation is yours to sign first';
+    const owe = owedOn(d); if (owe && !owe.settled) return 'private and not paid: $' + owe.owing + ' owing';
+    if (!d['Skinner']) return d['Skinning started'] ? 'skinning is not finished' : 'not skinned yet';
+    if (!(num(d['Carcass weight (lb)']) > 0)) return 'no carcass weight';
+    return '';
+  }
+  const smConf = d => String(d['MassWildlife confirmation'] || d['Tribal tag'] || '').trim() || 'no confirmation number';
+  const smLugList = t => String(t || '').split(/[^0-9]+/).filter(Boolean).map(x => parseInt(x, 10)).filter(k => k >= 1);
+  /* The next empty lug that nobody in this batch has been given. */
+  function smNextLug(skipBand) {
+    const max = Number(S().lugs) || 24, taken = [];
+    Object.keys(sm.rows).forEach(b => { if (b !== skipBand && sm.picked.indexOf(b) >= 0) smLugList(sm.rows[b].lugs).forEach(k => taken.push(k)); });
+    for (let k = 1; k <= max; k++) if (!lugHolderD(k, '') && taken.indexOf(k) < 0) return k;
+    return 0;
+  }
+  function smPick(b, on) {
+    const d = deerList().filter(x => band(x.Band) === b).pop();
+    if (!d) return;
+    sm.picked = sm.picked.filter(x => x !== b);
+    if (!on) return;
+    sm.picked.push(b);
+    if (!sm.rows[b]) { const mine = lugsOfD(d), k = mine.length ? 0 : smNextLug(b); sm.rows[b] = { ok: false, tag: false, lugs: mine.length ? lugTxt(mine) : (k ? two(k) : '') }; }
+  }
+  const smTagText = (d, L) => 'Write <b>' + esc(band(d.Band)) + ' / ' + esc(smConf(d)) + '</b> on ' +
+    (L.length > 1 ? 'the tags of lugs ' + esc(lugTxt(L).replace(/, ([^,]*)$/, ' and $1')) : 'lug ' + esc(lugTxt(L)) + '’s tag') + ' now';
+  function showStartMany(said) {
+    if (isViewer()) return showHome();
+    lugCss(); v173Css(); pauseScan();
+    if (!sm) sm = smNew();
+    if (sm.results) return smResults();
+    const hanging = deerList().filter(d => d.Status === 'Hanging' && d.Type !== 'Cold storage').sort((a, b) => sortKey(a) - sortKey(b));
+    sm.picked = sm.picked.filter(b => hanging.some(d => band(d.Band) === b && !startBlock(d)));
+    const picked = sm.picked.map(b => hanging.find(d => band(d.Band) === b));
+    const n = picked.length, word = 'Start ' + n + ' deer';
+    const row = d => { const b = band(d.Band), why = startBlock(d), about = '<b>' + esc(d['Hunter name'] || 'No name') + '</b> · ' + esc(smConf(d)) + ' <span class="status">band ' + esc(b) + ' · ' + esc(d.Type || '') + ' · ' +
+        Math.floor(hoursHung(d)) + ' h' + (num(d['Carcass weight (lb)']) > 0 ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb' : '') + (placeOf(d) ? ' · ' + esc(placeOf(d)) : '') + '</span>';
+      return why ? '<div class="choice" data-smblocked="' + esc(b) + '" style="opacity:.75"><span style="width:22px;flex:none;font-weight:800;color:var(--bad)">✕</span><span>' + about +
+          '<div class="err" style="margin:2px 0 0">Can’t be started: ' + esc(why) + '. <button type="button" class="plain" data-smopen="' + esc(b) + '" style="padding:0">Open its card</button></div></span></div>'
+        : '<label class="choice" data-smrow="' + esc(b) + '"><input type="checkbox" data-smpick="' + esc(b) + '"' + (sm.picked.indexOf(b) >= 0 ? ' checked' : '') + '> <span>' + about + '</span></label>'; };
+    frame('startmany', 'Start several',
+      (said || sm.said ? '<div id="smmsg">' + (said || sm.said) + '</div>' : '<div id="smmsg"></div>') +
+      '<p class="status">Tick the deer being broken down together, or scan their bands one after another. Each is saved as its own start, with its own time, lug and Log row.</p>' +
+      '<div class="card"><button class="btn" id="smscan">Scan bands</button> <span class="status" id="smcount" style="margin-left:8px">' + n + ' ticked</span></div>' +
+      '<div class="card" id="smlist"><b>Hanging, in the order they should go</b>' + (hanging.length ? hanging.map(row).join('') : '<p class="status" id="smnone">Nothing is hanging and waiting to be processed.</p>') + '</div>' +
+      (n ? '<div class="card" id="smcrewbox"><b>The breakdown crew, for all ' + n + '</b>' +
+          crewPick('bcrew', '<span class="hint">everyone breaking these deer down; they share each deer’s $' + esc(nz(S().breakdownRate, 75)) + ' breakdown rate evenly</span>', sm.crew ? sm.crew.join(', ') : '', { stage: 'breakdown' }) + '</div>' +
+        '<div id="smeach">' + picked.map(d => { const b = band(d.Band), r = sm.rows[b], L = smLugList(r.lugs);
+          return '<div class="card" data-smdeer="' + esc(b) + '"><b style="font-size:19px">' + esc(smConf(d)) + '</b> · ' + esc(d['Hunter name'] || 'No name') + ' <span class="status">band ' + esc(b) + ' · carcass ' + esc(d['Carcass weight (lb)']) + ' lb</span>' +
+            '<label class="choice"><input type="checkbox" data-smok="' + esc(b) + '"' + (r.ok ? ' checked' : '') + '> <span>The confirmation number on the deer’s tag matches: <b>' + esc(smConf(d)) + '</b></span></label>' +
+            '<label for="smlug-' + esc(b) + '">Lug <span class="hint">one deer to a lug; the next empty one is offered</span></label>' +
+            '<input id="smlug-' + esc(b) + '" data-smlug="' + esc(b) + '" type="text" inputmode="numeric" autocomplete="off" value="' + esc(r.lugs) + '">' +
+            '<div class="note warn" data-smtagline="' + esc(b) + '" style="font-size:17px"' + (L.length ? '' : ' hidden') + '>' + (L.length ? smTagText(d, L) : '') + '</div>' +
+            '<label class="choice"><input type="checkbox" data-smtag="' + esc(b) + '"' + (r.tag ? ' checked' : '') + '> <span><b>Tag written</b></span></label>' +
+            '<div class="err" data-smerr="' + esc(b) + '">' + esc(r.err || '') + '</div></div>'; }).join('') + '</div>' +
+        '<div class="err" id="smerr"></div><button class="submit" id="smgo" data-crewfor="bcrew" data-crewbase="' + esc(word) + '">' + esc(word) + '</button>'
+        : '<p class="status" id="smhint">Tick at least one deer.</p>'), false, 'pick');
+    sm.said = '';
+    document.getElementById('smscan').onclick = () => smScan();
+    $app.querySelectorAll('[data-smopen]').forEach(x => x.onclick = () => showDeer(x.dataset.smopen));
+    $app.querySelectorAll('[data-smpick]').forEach(x => x.onchange = () => { smKeep(); smPick(x.dataset.smpick, x.checked); showStartMany(); });
+    $app.querySelectorAll('[data-smok]').forEach(x => x.onchange = () => { sm.rows[x.dataset.smok].ok = x.checked; });
+    $app.querySelectorAll('[data-smtag]').forEach(x => x.onchange = () => { sm.rows[x.dataset.smtag].tag = x.checked; });
+    $app.querySelectorAll('[data-smlug]').forEach(x => x.oninput = () => { const b = x.dataset.smlug, r = sm.rows[b], d = hanging.find(q => band(q.Band) === b), L = smLugList(x.value);
+      r.lugs = x.value; r.tag = false; const tk = $app.querySelector('[data-smtag="' + b + '"]'); if (tk) tk.checked = false;
+      const ln = $app.querySelector('[data-smtagline="' + b + '"]'); if (ln) { ln.hidden = !L.length; if (L.length) ln.innerHTML = smTagText(d, L); } });
+    if (n) { wireCrew($app); const go = document.getElementById('smgo'); go.onclick = () => smStart(); }
+  }
+  // The crew ticked so far, kept before the screen is drawn again.
+  function smKeep() { if (sm && document.querySelector('[data-crewbox="bcrew"]')) sm.crew = crewRead('bcrew'); }
+  const smRowErr = (b, m) => { if (sm.rows[b]) sm.rows[b].err = m; const e = $app.querySelector('[data-smerr="' + b + '"]'); if (e) { e.textContent = m; if (m) { try { e.scrollIntoView({ block: 'center' }); } catch (x) {} } } };
+  async function smStart() {
+    const err = m => { const e = document.getElementById('smerr'); if (e) e.textContent = m; };
+    const all = deerList(), max = Number(S().lugs) || 24;
+    smKeep();
+    const crew = sm.crew || [st.staff.number];
+    const list = sm.picked.map(b => all.filter(d => band(d.Band) === b).pop()).filter(Boolean).sort((a, b) => sortKey(a) - sortKey(b));
+    if (!list.length) return err('Tick the deer to start.');
+    const used = {}, jobs = [];
+    for (const d of list) {
+      const b = band(d.Band), r = sm.rows[b] || {}, bad = m => { smRowErr(b, m); err('Not started yet: see ' + smConf(d) + ', band ' + b + '.'); };
+      smRowErr(b, '');
+      const why = startBlock(d); if (why) return bad('This deer cannot be started: ' + why + '.');
+      if (!r.ok) return bad('Check the confirmation number on the tag, then tick the box. If it doesn’t match, stop and tell a manager.');
+      const L = [];
+      for (const t of String(r.lugs || '').split(/[^0-9]+/).filter(Boolean)) { const k = parseInt(t, 10);
+        if (!(k >= 1 && k <= max)) return bad('There is no lug ' + t + '. The lugs are numbered 1 to ' + max + '.');
+        if (L.indexOf(k) < 0) L.push(k); }
+      if (!L.length) return bad('Which lug is this deer’s meat going into? Read the number off the side of it.');
+      for (const k of L) {
+        const h = lugHolderD(k, d.Band); if (h) { stopLocal('lug', b, two(k), lugBusyText(k, h)); return bad(lugBusyText(k, h)); }
+        if (used[k]) return bad('Lug ' + two(k) + ' is given to band ' + used[k] + ' in this batch. One deer to a lug.');
+      }
+      L.forEach(k => { used[k] = b; });
+      if (!r.tag) return bad('Write ' + b + ' / ' + smConf(d) + ' on the lug tag, then tick Tag written.');
+      jobs.push({ d: d, band: b, lugs: L.sort((x, y) => x - y) });
+    }
+    /* Priority, asked once for the batch: deer that are ahead of any of these and are not in it. */
+    const inBatch = jobs.map(j => j.band), ahead = [];
+    jobs.forEach(j => aheadOf(j.d, all).forEach(x => { if (inBatch.indexOf(band(x.Band)) < 0 && ahead.indexOf(x) < 0) ahead.push(x); }));
+    if (ahead.length && !window.confirm(ahead.length + ' deer ' + (ahead.length === 1 ? 'is' : 'are') + ' ahead of these in the queue:\n\n' + ahead.slice(0, 4).map(x =>
+        '  ' + x.Band + ' — ' + rankName(rankOf(x)) + ', ' + Math.round(hoursHung(x)) + ' h' + (urgentDeer(x) ? ' (near the maximum hold)' : '')).join('\n') +
+        (ahead.length > 4 ? '\n  …and ' + (ahead.length - 4) + ' more' : '') + '\n\nStart these ' + jobs.length + ' anyway? This is recorded.')) return err('Start ' + ahead[0].Band + ' first, or confirm the override.');
+    if (!st.home.clockedIn && window.confirm('You’re not clocked in. Clock in now and carry on?')) { try { await clockInNow(); } catch (x) { /* carries on without, as a single start may */ } }
+    const btn = document.getElementById('smgo'); if (btn) { btn.disabled = true; btn.textContent = 'Starting ' + jobs.length + ' deer…'; }
+    const batchId = uid(), me = st.staff.number, at = stamp();
+    sm.crewSent = crew.slice();
+    sm.results = jobs.map(j => ({ band: j.band, hunter: j.d['Hunter name'] || '', conf: smConf(j.d), lugs: j.lugs, state: 'wait', why: '', stop: null, id: uid(), at: at,
+      fields: { band: j.d.Band, processor: me, processorName: st.staff.name, weight: String(j.d['Carcass weight (lb)']), confirmationChecked: true, skinned: true, antimicrobial: true,
+        ack: ahead.length > 0, lug: j.lugs[0], lugs: j.lugs, crew: crew, skinner: '', skinnerName: '', unpaidReason: '', tagWritten: true, weigh: true, batch: jobs.length, batchId: batchId } }));
+    await smSend(sm.results);
+  }
+  /* One request a deer, one after another. A refusal's red card waits and is offered beside its deer. */
+  async function smSend(items) {
+    stopQuiet = true; stopHeld = [];
+    try {
+      for (const it of items) {
+        it.state = 'sending'; if (current === 'startmany') smResults();
+        try { await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; }
+        catch (e) {
+          if (e.fatal) { it.state = 'refused'; it.why = e.message; it.stop = e.stop || null; it.id = uid(); }
+          else { it.state = 'unsent'; it.why = e.busy ? 'The server was busy. Nothing was saved for this deer.' : 'No signal. Nothing was saved for this deer yet.'; }
+        }
+      }
+    } finally { stopQuiet = false; stopHeld = []; }
+    st.floorDay = isoDate(new Date()); save();
+    refresh(true).catch(() => {});
+    if (current === 'startmany') smResults();
+  }
+  function smResults() {
+    const R = sm.results || [], ok = R.filter(x => x.state === 'ok').length, busy = R.some(x => x.state === 'sending' || x.state === 'wait'), bad = R.filter(x => x.state === 'refused' || x.state === 'unsent').length;
+    const crewTxt = (sm.crewSent || []).map(x => first(staffName(x))).join(', ');
+    frame('startmany', 'Start several',
+      '<div class="note ' + (busy ? 'warn' : bad ? 'bad' : 'ok') + '" id="smsum" style="font-size:18px"><b>' + (busy ? 'Starting… ' : '') + ok + ' of ' + R.length + ' started</b>' + (crewTxt ? ' · crew: ' + esc(crewTxt) : '') +
+        (!busy && bad ? '<br>' + bad + ' not started. The others are saved.' : '') + '</div>' +
+      R.map(x => '<div class="card" data-smres="' + esc(x.band) + '" data-smstate="' + x.state + '"><b style="font-size:19px">' + esc(x.conf) + '</b> · ' + esc(x.hunter || 'No name') +
+        ' <span class="status">band ' + esc(x.band) + ' · lug' + (x.lugs.length > 1 ? 's ' : ' ') + esc(lugTxt(x.lugs)) + '</span>' +
+        (x.state === 'ok' ? '<div class="note ok">✓ Started. In lug' + (x.lugs.length > 1 ? 's ' : ' ') + esc(lugTxt(x.lugs)) + '. Weigh its lug' + (x.lugs.length > 1 ? 's' : '') + ' at the end of breakdown.</div>'
+          : x.state === 'refused' ? '<div class="note bad" style="font-size:17px">' + (x.stop ? '<b>STOP. Don’t work around this. Tell a manager now.</b><br>' : '<b>Not started.</b> ') + esc(x.why) + '</div>' +
+            (x.stop ? '<button class="btn" data-smget="' + esc(x.band) + '" style="background:var(--bad);color:#fff">Get a manager</button> ' : '') + '<button class="btn ghost" data-smretry="' + esc(x.band) + '">Try again</button>'
+          : x.state === 'unsent' ? '<div class="note warn"><b>Not sent.</b> ' + esc(x.why) + '</div><button class="btn" data-smretry="' + esc(x.band) + '">Try again</button>'
+          : '<div class="status">' + (x.state === 'sending' ? 'Saving…' : 'Waiting its turn…') + '</div>') + '</div>').join('') +
+      (busy ? '' : '<button class="btn" id="smdone" style="width:100%;margin-top:10px">Done</button><button class="btn ghost" id="smmore" style="width:100%;margin-top:8px">Start more deer</button>'), false, 'done');
+    const find = b => R.find(x => x.band === b);
+    $app.querySelectorAll('[data-smget]').forEach(b => b.onclick = () => { const x = find(b.dataset.smget); if (x && x.stop) stopShow(x.stop); });
+    $app.querySelectorAll('[data-smretry]').forEach(b => b.onclick = () => { const x = find(b.dataset.smretry); if (x) smSend([x]); });
+    const dn = document.getElementById('smdone'); if (dn) dn.onclick = () => { sm = null; showBoard(); };
+    const mr = document.getElementById('smmore'); if (mr) mr.onclick = () => { sm = null; showStartMany(); };
+  }
+  /* Bands scanned one after another: the tally's camera and reader. A band is ticked once. */
+  let smSaid = { band: '', at: 0 };
+  function smTake(text, typed) {
+    if (!sm) sm = smNew();
+    const raw = String(text || '').trim(), m = raw.match(/[#&]d=([^&]+)/);
+    const say = (h, cls) => { const el = document.getElementById('smsmsg'); if (el) el.innerHTML = '<div class="note' + (cls ? ' ' + cls : '') + '" id="smssaid">' + h + '</div>'; sm.said = '<div class="note' + (cls ? ' ' + cls : '') + '">' + h + '</div>'; };
+    if (!typed && !m) { say('That QR code isn’t a Home Ground band.', 'warn'); return 'notband'; }
+    let b = m ? m[1] : raw; try { b = decodeURIComponent(b); } catch (e) { /* as it is */ }
+    b = band(b);
+    if (!b) return 'none';
+    const again = smSaid.band === b && Date.now() - smSaid.at < 4000;
+    smSaid = { band: b, at: Date.now() };
+    if (!typed && /[#&]r=1/.test(raw)) { if (!again) say('<b>' + esc(b) + '</b>: that is the antler band. Scan the band on the carcass.', 'warn'); return 'antler'; }
+    const d = deerList().filter(x => band(x.Band) === b).pop();
+    if (!d) { if (!again) { say('<b>' + esc(b) + '</b> is not a deer the app has.', 'bad'); stopLocal('scan', b, '', 'Band ' + b + ' is not a deer the app has. It may be one digit off, released over a week ago, or never checked in.'); } return 'unknown'; }
+    if (sm.picked.indexOf(b) >= 0) { if (!again) say('<b>' + esc(b) + '</b> is already ticked.', ''); return 'dup'; }
+    const why = startBlock(d);
+    if (why) { if (!again) say('<b>' + esc(b) + '</b> · ' + esc(d['Hunter name'] || '') + ' can’t be started: ' + esc(why) + '.', 'bad'); return 'blocked'; }
+    smPick(b, true);
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+    try { if (scanAudio) { const o = scanAudio.createOscillator(), g = scanAudio.createGain(); o.frequency.value = 1320; g.gain.value = 0.08;
+      o.connect(g); g.connect(scanAudio.destination); o.start(); o.stop(scanAudio.currentTime + 0.09); } } catch (e) {}
+    say('<b>' + esc(b) + '</b> ticked · ' + esc(d['Hunter name'] || '') + ' ✓', 'ok');
+    const c = document.getElementById('smscount'); if (c) c.textContent = sm.picked.length;
+    return 'new';
+  }
+  window.__hgStartScan = (text, typed) => smTake(text, typed);   // so a test can scan without a camera
+  async function smScan() {
+    smKeep(); pauseScan();
+    const gen = ++scanGen, gone = () => gen !== scanGen || current !== 'startmany';
+    if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
+    try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
+    frame('startmany', 'Start several · scan',
+      '<div class="card" style="padding:10px"><div style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
+      '<video id="smsv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
+      '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;aspect-ratio:1;max-height:88%;border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
+      '<div id="smsmsg" style="min-height:44px;margin-top:6px"><p class="status center" style="margin:0">Scan the band on each carcass being started. The camera stays on.</p></div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px"><input id="smsb" type="text" placeholder="Or type a band number" aria-label="Band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done" style="flex:1;margin:0">' +
+        '<button class="btn" id="smsadd" style="margin:0">Tick it</button></div></div>' +
+      '<div class="card"><b>Ticked: <span id="smscount">' + sm.picked.length + '</span></b></div>' +
+      '<button class="submit" id="smsdone">Done scanning</button>', false, 'scan');
+    const add = () => { const i = document.getElementById('smsb'), v = i.value.trim(); if (!v) return; smTake(v, true); i.value = ''; };
+    document.getElementById('smsadd').onclick = add;
+    document.getElementById('smsb').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    document.getElementById('smsdone').onclick = () => { pauseScan(); showStartMany(); };
+    const msg = h => { const el = document.getElementById('smsmsg'); if (el) el.innerHTML = h; };
+    if (!window.HGScanDecode) { msg('<div class="note warn">The band reader is not on this phone yet. Type each band number below.</div>'); return; }
+    window.HGScanDecode.ready().catch(() => {});
+    const state = await cameraState();
+    if (gone()) return;
+    if (state === 'denied' && !streamLive()) { msg('<div class="note warn" id="smsnocam">The camera is not allowed on this phone. Type each band number below.</div>'); return; }
+    try { await openCamera(); }
+    catch (e) { msg('<div class="note warn" id="smsnocam">The camera did not start on this device. Type each band number below.</div>'); return; }
+    if (gone()) return;
+    const v = document.getElementById('smsv');
+    v.srcObject = scanStream; await v.play().catch(() => {});
+    if (gone()) return;
+    let busy = false;
+    const tick = async () => {
+      scanLoop = null;
+      if (gone() || !streamLive() || !document.getElementById('smsv')) return;
+      const t0 = Date.now();
+      if (!busy && v.readyState >= 2 && v.videoWidth) {
+        busy = true;
+        try { const r = await window.HGScanDecode.frame(v, 0.7); if (r.text && !gone()) smTake(r.text, false); } catch (e) { /* the next frame tries again */ }
+        busy = false;
+      }
+      scanLoop = setTimeout(tick, Math.max(10, 83 - (Date.now() - t0)));
+    };
+    tick();
+  }
+
   /* ---------- v173: places to confirm ----------
      A manager's one-time cleanup of what the old guess left behind. The tile is on Home only while
      something is listed; "Leave these for the next tally" takes it off this device. */
+  // v174: and finished deer whose yield is outside what one deer gives, each to be looked at once.
+  const yieldsOwed = () => (isMgr() ? ((st.home || {}).yieldOdd || []) : []);
   function placesTile() {
-    if (!isMgr() || st.placesLater) return '';
-    const k = placesOwed().length;
-    return k ? big('places', 'Places to confirm (' + k + ')', 'Deer whose place was a guess · one tap each, once', 'alt') : '';
+    if (!isMgr()) return '';
+    const k = st.placesLater ? 0 : placesOwed().length, y = yieldsOwed().length;
+    return k + y ? big('places', 'Places to confirm (' + (k + y) + ')', y && k ? 'Places that were a guess, and yields to check · once each' : y ? 'Yields outside what one deer gives · check each once'
+      : 'Deer whose place was a guess · one tap each, once', 'alt') : '';
   }
   function showPlaces(said) {
     const list = placesOwed().sort((a, b) => String(a.Band).localeCompare(String(b.Band)));
@@ -8637,7 +9278,26 @@
               btn('data-ploff="1"', 'Broken down: it is in lugs') + btn('data-plset="' + esc(d.Location) + '"', 'Still hanging in ' + d.Location, true)) +
           '</div>').join('') +
           '<button class="btn ghost" id="pllater" style="width:100%;margin-top:10px">Leave these for the next tally</button>'
-        : '<div class="note ok" id="plnone"><b>Nothing to confirm.</b> Every open deer has a recorded place, or is in lugs.</div>'));
+        : '<div class="note ok" id="plnone"><b>' + (yieldsOwed().length ? 'No place to confirm.' : 'Nothing to confirm.') + '</b> Every open deer has a recorded place, or is in lugs.</div>') +
+      /* v174 (backend 151): deer already on the record whose packaged pounds are over 55% or under
+         15% of the carcass. Each is looked at once: the manager says what he found, and it leaves. */
+      (yl => yl.length ? '<h2 style="margin-top:22px">Yields to check</h2><p class="status">Packaged pounds over ' + esc((S().yieldStop || [15, 55])[1]) + '% or under ' + esc((S().yieldStop || [15, 55])[0]) +
+        '% of the carcass weight. Look at each once and say what you found: two lugs combined, a lug missing, a weight typed wrong.</p>' +
+        yl.map(x => '<div class="card" data-yl="' + esc(x.band) + '"><b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + ' · ' + esc(x.type || '') + ' · ' + esc(String(x.status || '').toLowerCase()) + ' · finished ' + esc(when(x.finished)) + '</span>' +
+          '<div class="note bad"><b>Yield ' + esc(x.pct) + '%</b>: ' + esc(x.lb) + ' lb packaged from a ' + esc(x.carcass) + ' lb carcass. ' + (x.high ? 'More meat than one deer gives: were two lugs combined?' : 'Much less than one deer gives: is a lug missing?') + '</div>' +
+          '<label for="yl-' + esc(x.band) + '">What did you find?</label><input id="yl-' + esc(x.band) + '" type="text" maxlength="200" autocomplete="off"><div class="err" data-ylerr></div>' +
+          '<button class="btn" data-ylok="' + esc(x.band) + '" style="margin-top:8px">Checked</button> <button class="btn ghost" data-ylopen="' + esc(x.band) + '" style="margin-top:8px">Open the deer</button></div>').join('') : '')(yieldsOwed()));
+    $app.querySelectorAll('[data-yl]').forEach(card => {
+      const b = card.dataset.yl;
+      card.querySelector('[data-ylopen]').onclick = () => showDeer(b);
+      card.querySelector('[data-ylok]').onclick = () => {
+        const why = String(card.querySelector('input').value || '').trim();
+        if (!why) { card.querySelector('[data-ylerr]').textContent = 'Say what you found. The note is the record.'; return; }
+        queue('yieldchecked', { band: b, reason: why }, 'Yield checked ' + b);
+        st.home.yieldOdd = (st.home.yieldOdd || []).filter(x => x.band !== b); save();
+        showPlaces('Band ' + b + ': yield checked, with your note.');
+      };
+    });
     $app.querySelectorAll('[data-pl]').forEach(card => {
       const b = card.dataset.pl;
       card.querySelectorAll('[data-plset]').forEach(x => x.onclick = () => {
@@ -8652,7 +9312,8 @@
     const later = document.getElementById('pllater');
     if (later) later.onclick = () => { st.placesLater = isoDate(new Date()); save(); showHome('Left for the next tally. The Deer tally lists every deer with no place recorded.'); };
   }
-  const GO = { places: () => showPlaces(), tally: () => tallyGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+  const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showStop(); },   // v174
+    places: () => showPlaces(), tally: () => tallyGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: showCloseOut,
@@ -8773,7 +9434,7 @@
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. They share the day's fee.
       (cfg.crew ? '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Everybody clocked in is ticked. Untick anyone who did not help. They share today’s $' +
-        esc(nz(S().closeFee, 50)) + ' close-out fee evenly.</p>' + crewPick('ccrew', '', '', { free: true, wage: true }) + '</div>' : '') +
+        esc(nz(S().closeFee, 50)) + ' close-out fee evenly.</p>' + crewPick('ccrew', '', '', { free: true, wage: true, all: true }) + '</div>' : '') +
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
