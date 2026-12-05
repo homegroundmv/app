@@ -470,6 +470,7 @@
       /* v174 (backend 151): a refusal of something done to a deer or a lug is a stop. The red card
          goes up here, so it does for every caller: a form, a button, the outbox sending later. */
       if (out.ask) e.ask = out.ask;
+      if (out.already) e.already = out.already;   // v175 (backend 152): a deer already being processed: who has it
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
       throw e; }
     st.busy = null;
@@ -564,11 +565,14 @@
           const mv = it.action === 'intake' ? null : rebandFor((it.fields || {}).band, it.created);
           const out = await call({ action: it.action, fields: mv ? Object.assign({}, it.fields, { band: mv.to }) : it.fields, at: it.at, clientId: it.clientId });
           if (it.action === 'intake' && out && out.band && band(out.band) !== band((it.fields || {}).band)) rebanded(it, band(out.band));
+          if (it.action === 'start') startedLocal(it.fields || {}, it.at);   // v175: it stays Processing on this phone until Home says so too
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0;
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
         } catch (e) {
           if (e.fatal) {
+            // v175 (backend 152): a second Start on a deer already being processed is nothing to put right. It leaves the queue.
+            if (e.already && !waiters[it.clientId]) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); alreadyLocal(e.already); toast(alreadyText(e.already), true); save(); continue; }
             it.error = e.message;
             // v149: a form is waiting on this one and shows the refusal itself, where the finger is.
             if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; save(); w.rej(e); continue; }
@@ -1411,7 +1415,7 @@
        with no deer (a 40-hour override) opens the Day view; the hours alerts open the flagged shifts. */
     else if ((m = tag.match(/^eye-([^-]+)-/)) && m[1] !== 'x') showDeer(m[1]);
     else if (/^eye-x-/.test(tag) && isMgr()) showDay();
-    else if (/^(ot40|ot36|autoclose|notclean|clockfix)-/.test(tag) && isMgr()) showHoursFlags();
+    else if (/^(ot40|ot36|autoclose|notclean|clockfix|closeflag)-/.test(tag) && isMgr()) showHoursFlags();
     /* v174 (backend 151): a refusal somebody wants a manager for; an approval coming back to the
        person who was stopped; the day's unrecorded work. */
     else if ((m = tag.match(/^stop-(.+)$/)) && isMgr()) showStop(m[1]);
@@ -1977,8 +1981,8 @@
         big('day', 'Day', 'What happened on a day: who did what, every deer, the logs, and what needs your eye', 'view') +
         // v174 (backend 151)
         big('stops', 'Refusals', (h.stops || []).length ? (h.stops || []).length + ' waiting for a manager to open' : 'Every time the app said no in the last day, and who was told', (h.stops || []).length ? 'red' : 'view') +
-        big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' shift' + (h.hoursFlags === 1 ? '' : 's') + ' closed automatically, to check'
-          : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours', h.hoursFlags ? 'red' : 'view') +
+        big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' to check: shifts closed automatically, or close-out answers not confirmed'
+          : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours, close-out answers', h.hoursFlags ? 'red' : 'view') +
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
           s.privateOpen === false ? 'red' : 'view') +
@@ -2022,6 +2026,7 @@
       (note ? '<div class="note ok">' + note + '</div>' : '') +
       '<div id="alerts">' + alertsHtml() + dropCardsHtml() + '</div><div id="push"></div>' +
       stopsHtml() +   // v174: a refusal somebody wants a manager for
+      closeMissHtml() +   // v175: a day with a deer packaged and no close-out signed
       issuesHtml() + tasksHtml() +
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
         '. Donated deer and cold storage are open as usual.</div>' : '') +
@@ -2124,6 +2129,7 @@
       card.querySelectorAll('[data-la]').forEach(b => b.onclick = () => act(b.dataset.la, lead.d, box, showHome));
     }
     $app.querySelectorAll('[data-stop]').forEach(b => b.onclick = () => showStop(b.dataset.stop));   // v174
+    $app.querySelectorAll('[data-closemiss]').forEach(b => b.onclick = () => showCloseOut(b.dataset.closemiss === isoDate(new Date()) ? '' : b.dataset.closemiss));   // v175
 
     const clockErr = msg => { const e = document.getElementById('clock-err'); if (e) e.innerHTML = msg; };
     /* v137 (Joe, 23 November: "pushing a button gives us an immediate result"). The card changes
@@ -2147,7 +2153,7 @@
         st.home.clockedIn = out.clockedIn; st.home.week = out.week;
         st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
         if (out.onSite) st.home.onSite = out.onSite;
-        if (out_) { st.home.floorToday = false; delete st.floorDay; }
+        if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
         if (out.warn) { toast(out.warn); homeNote = { text: esc(out.warn), until: Date.now() + 20000 }; }   // v171: 36 hours this week
         save();
         if (current === 'home') {
@@ -2184,19 +2190,15 @@
       const b = e.target;
       if (h.clockedIn) {
         /* v171 (Joe, 2 December): anybody who worked a deer today is asked before the clock-out
-           goes. The answer is on the Hours row, and a No goes to the managers with the name. */
-        if (!(h.floorToday || st.floorDay === isoDate(new Date()))) return sendClock(b, { action: 'clock', dir: 'out' });
-        // Inside .form with data-keep, so a background refresh of Home does not wipe the question while it is being read.
-        clockErr('<div class="form"><div class="card" id="cleanq" data-keep style="margin:10px 0 0;text-align:left"><b style="font-size:18px">Is your station and gear clean?</b>' +
-          '<p class="status">Knives, boards, lugs, the table and the floor around it. A No is told to the managers.</p>' +
-          '<button class="btn" id="cleany">Yes</button> <button class="btn alt" id="cleann">No</button> <button class="btn ghost" id="cleanx">Cancel</button></div></div>');
-        document.getElementById('cleanx').onclick = () => showHome();
-        document.getElementById('cleany').onclick = e2 => sendClock(e2.target, { action: 'clock', dir: 'out', clean: 'Yes' });
-        document.getElementById('cleann').onclick = e2 => sendClock(e2.target, { action: 'clock', dir: 'out', clean: 'No' });
-        return;
+           goes. v175: the close-out question and the station tick, and the last one off the floor
+           on a processing day with no close-out signed. Nothing here can stop a clock-out. */
+        return clockOutAsk(b, h, sendClock, clockErr);
       }
       // One tap. The finish time is filled in and shown on the card, with "change my finish time" under it.
-      sendClock(b, { action: 'clock', dir: 'in', expected: finishGuess() });
+      const goIn = () => sendClock(document.getElementById('clock') || b, { action: 'clock', dir: 'in', expected: finishGuess() });
+      // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
+      if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn);
+      goIn();
     };
     const still = document.getElementById('still');
     /* Forgetting to clock out is the normal failure, not the rare one, and the honest fix is to
@@ -2993,11 +2995,14 @@
         '<div class="card" id="hfshifts"><b>Shifts to check' + (shifts.length ? ' (' + shifts.length + ')' : '') + '</b>' +
         (shifts.length ? shifts.map((x, i) => '<div class="trow" data-shift="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> · ' + esc(when(x.clockIn)) + ' to ' + esc(t12(hhmm(x.clockOut))) + ' · ' + esc(one(x.hours)) + ' h · ' +
           esc(x.kind === 'Other' ? 'Other' + (x.otherReason ? ': ' + x.otherReason : '') : 'Processing') +
-          (x.why.indexOf('auto') >= 0 ? '<div class="status" style="color:var(--bad)">Auto closed — needs manager check. Left out of overtime until it is checked.</div>' : '') +
+          (x.why.indexOf('auto') >= 0 ? '<div class="status" style="color:var(--bad)" data-shwhy>' + (x.left ? 'Left site: seen away from Home Ground with no answer, clocked out at the time first seen away. Needs manager check.'
+            : x.claim ? 'Closed automatically. They say they finished at ' + esc(t12(x.claim)) + ', which is later: approve the automatic time, or correct it to theirs.'
+            : 'Auto closed — needs manager check.') + ' Left out of overtime until it is checked.</div>' : '') +
+          (x.away ? '<div class="status" data-shaway>Away check: ' + esc(x.away) + '</div>' : '') +
           (x.why.indexOf('taps') >= 0 ? '<div class="status" style="color:var(--bad)">Other time with ' + esc(x.taps) + ' processing tap' + (x.taps === 1 ? '' : 's') + ' inside it.</div>' : '') +
           (x.note ? '<div class="status">' + esc(x.note) + '</div>' : '') +
           '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button> <button class="btn ghost" data-shfix="' + i + '">Correct</button></div><div data-shform="' + i + '"></div></div>').join('')
-          : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, and no Other time has processing taps inside it.</p>') + '</div>';
+          : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
       box.querySelectorAll('[data-ovok]').forEach(b => b.onclick = async () => {
         const x = over[+b.dataset.ovok], why = (document.getElementById('ovwhy' + b.dataset.ovok).value || '').trim();
         if (!why) return fail({ message: 'Say why the extra hours are approved. The reason is the record.' });
@@ -3010,7 +3015,7 @@
       box.querySelectorAll('[data-shfix]').forEach(b => b.onclick = () => {
         const i = b.dataset.shfix, x = shifts[+i], host = box.querySelector('[data-shform="' + i + '"]');
         host.innerHTML = '<div class="card" data-keep style="margin:10px 0 0"><label for="shout">Right clock-out time <span class="hint">leave as it is if only the category is wrong</span></label>' +
-          '<input id="shout" type="time" value="' + esc(hm2(hhmm(x.clockOut))) + '" data-was="' + esc(hm2(hhmm(x.clockOut))) + '">' +
+          '<input id="shout" type="time" value="' + esc(hm2(x.claim || hhmm(x.clockOut))) + '" data-was="' + esc(hm2(hhmm(x.clockOut))) + '">' +   // v175: the time they gave, to approve
           '<label for="shkind">Category</label><select id="shkind"><option value="Processing"' + (x.kind !== 'Other' ? ' selected' : '') + '>Processing</option>' +
           reasons.map(r => '<option value="Other|' + esc(r) + '"' + (x.kind === 'Other' && x.otherReason === r ? ' selected' : '') + '>Other: ' + esc(r) + '</option>').join('') + '</select>' +
           '<label for="shwhy">Why <span class="hint">goes on the Hours row and in the Log, with your name</span></label><input id="shwhy" type="text" maxlength="200" autocomplete="off">' +
@@ -3025,6 +3030,7 @@
           try { draw(await call(body), 'Corrected: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { e2(e.offline ? 'This needs signal.' : e.message); }
         };
       });
+      hfWire(out, box, draw, fail);   // v175
     };
     try { draw(await call({ action: 'hoursflags' }), said); }
     catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</div>'; }
@@ -3472,6 +3478,8 @@
     if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Weigh the lugs first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
     // v171: one lug, one deer. The band on the lug label is scanned before package numbers or the finish form open.
     if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
+    // v175: Start on a deer that is already being processed (a card drawn before it was) shows who has it.
+    if (kind === 'start' && d) { const live = deerList().filter(x => band(x.Band) === band(d.Band)).pop(); if (live && live.Status === 'Processing') return showDeer(d.Band, false, 'already'); }
     lugCss();   // v165
     // v154: the buttons are disabled; this is for any other way into the three forms.
     if ((kind === 'skin' || kind === 'skindone' || kind === 'start') && owesConf(d)) { toast(CONF_BLOCK); return; }
@@ -3536,6 +3544,8 @@
        Every input carries what it showed when the form opened (data-was), and only a value that
        was changed is sent, so opening the form and correcting a phone number corrects nothing else. */
     const FULL_FIELDS = [
+      // v175 (backend 152): what the deer is. Managers only; the backend moves the money with it and says what moved.
+      ['h', 'What it is'], ['type', 'Type', ['Donated', 'Cold storage'], 'Type'],
       ['h', 'Check-in'],
       ['intakeAt', 'Checked in', 'time', 'Intake', 1], ['shotAt', 'Shot', 'text', 'Shot at', 1],
       ['intakeBy', 'Checked in by', 'text', 'Intake by'], ['hunterNumber', 'Hunter number', 'text', 'Hunter number'],
@@ -3571,13 +3581,15 @@
       const fs = '<span class="hint">food-safety record</span>';
       const one = r => {
         if (r[0] === 'h') return '</div><h3 style="margin:14px 0 4px">' + esc(r[1]) + '</h3><div class="grid2">';
+        if (r[0] === 'type' && !isMgr()) return '';   // v175
         const k = r[0], id = 'x_' + k, kind = r[2], raw = String(d[r[3]] == null ? '' : d[r[3]]).trim();
         const lab = '<label for="' + id + '">' + esc(r[1]) + (r[4] ? ' ' + fs : '') + '</label>';
         const was = w => ' data-full="' + k + '" data-was="' + esc(w) + '"';
         if (Array.isArray(kind) || kind === 'yn') {
           const list = kind === 'yn' ? ['Yes', 'No'] : kind, cur = list.indexOf(raw) >= 0 ? raw : '';
           return '<div>' + lab + '<select id="' + id + '"' + was(cur) + '>' + opts(list, cur) + '</select>' +
-            (raw && !cur ? '<p class="status">Now: ' + esc(raw) + '. Left alone unless you choose.</p>' : '') + '</div>';
+            (raw && !cur ? '<p class="status">Now: ' + esc(raw) + '. Left alone unless you choose.</p>' : '') +
+            (k === 'type' ? '<p class="status" id="x_type_hint"></p>' : '') + '</div>';
         }
         if (kind === 'staff') {
           const list = (st.home.staff || []).slice();
@@ -3681,7 +3693,7 @@
            what happens to it (Joe, 10 November: Bill Courtney moving a deer from cold storage to
            donation). Managers only, and never once it is on Martin's sheet, because changing it
            then means retracting a row from a state record. */
-        (isMgr()
+        (isMgr() && !canFullEdit()   /* v175: somebody with the full form changes the type there */
           ? (d['Sent to Martin']
               ? '<p class="status"><b>This deer is already on MassWildlife’s sheet.</b> Change its type only once Martin has changed it on his sheet.</p>' +
                 '<label class="choice"><input id="e_martin" type="checkbox"> <span>Martin has already changed this deer on his sheet</span></label>' +
@@ -3988,6 +4000,7 @@
     }
     const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
     on('e_martin', 'onchange', e => { const sel = document.getElementById('e_type'); if (sel) sel.disabled = !e.target.checked; });
+    on('x_type', 'onchange', () => typeHint(d));   // v175
     if (kind === 'release') on('f1', 'onchange', e => {
       const f3 = document.getElementById('f3'); if (f3) f3.hidden = e.target.value !== 'other'; });
     /* Square leaves the app, so whatever is needed to finish has to be handed over before it goes.
@@ -4100,6 +4113,15 @@
           if (now === el.dataset.was) return;
           changes[el.dataset.full] = el.dataset.time ? localToStamp(now) : now;
         });
+        // v175 (backend 152): Type. Blocked once the TFMV check has gone; to donated with no number, it is said once and then it owes one.
+        if (changes.type && changes.type !== d.Type) {
+          if (!isMgr()) return err('A manager changes what a deer is.');
+          if (d.Type === 'Donated' && changes.type === 'Cold storage' && String(d['TFMV check sent'] || '').trim())
+            return err('The TFMV check for this deer has been sent (' + d['TFMV check sent'] + '), so it cannot become cold storage here. Speak to Joe.');
+          const conf = String(changes.confirmation !== undefined ? changes.confirmation : (d['MassWildlife confirmation'] || '')).trim();
+          if (changes.type === 'Donated' && !conf && !isTribalDeer(d) && box.dataset.owesok !== '1') { box.dataset.owesok = '1';
+            return err('This deer has no MassWildlife confirmation number. Enter it above; or tap Save again and it will owe one: no skinning or processing until it has it.'); }
+        }
         // Live, like a void: the duplicate check and the Martin flag both need the whole log, and
         // replaying a blind correction from a phone that was offline is how records get worse.
         const btn = document.getElementById('fok');
@@ -4112,6 +4134,7 @@
             if (out.martin) toast('Flagged: MassWildlife’s copy of this row needs correcting.', true);
             if (changes.skull && changes.skull !== (d['Skull kept'] || '') && d['Type'] !== 'Cold storage')
               toast('Skull answer is now ' + changes.skull + '. Print a new antler band from the card and swap it on the rack.', true);
+            if (out.also && out.also.length) toast('Also changed: ' + out.also.join('; ') + '.', true);   // v175: what moved with the type, said last so it is the line that stays
             refresh(); if (after) after();
           })
           .catch(e => { btn.disabled = false; err(e.offline ? 'Needs signal to correct a record.' : e.message); });
@@ -4148,7 +4171,7 @@
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
       const sent = []; let H = null, said = '';
-      const q = function () { if (!H) H = pressOn(document.getElementById('fok'), d.Band);
+      const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
         const id = queue.apply(null, arguments); sent.push(id); return id; };
       const say = m => { said = m; };
@@ -4349,7 +4372,8 @@
         }
         q('release', Object.assign({ band: d.Band, to, pounds: v('f2') }, pay), 'Release ' + d.Band);
       }
-      const go = after || showBoard;
+      // v175: a start that lands goes straight to that deer's processing view, Finish showing, whatever screen it was tapped on.
+      const go = kind === 'start' ? () => showDeer(d.Band, false, 'started') : (after || showBoard);
       if (!H) return go();
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
@@ -4369,6 +4393,8 @@
         st.outbox = st.outbox.filter(x => sent.indexOf(x.clientId) < 0); save(); status();
         sent.forEach(id => { delete waiters[id]; });
         pressOff(H, false);
+        // v175 (backend 152): already being processed. Not an error on a form: who has it, and what to do.
+        if (e.already) { alreadyLocal(e.already); return showDeer(d.Band, false, 'already'); }
         err(e.message);
       });
     };
@@ -5555,7 +5581,7 @@
     try {
       const out = await call({ action: 'queueprint', band: job.band, pages: pages, row: row, clientId: job.id });
       if (out.station && out.station.online === false) {
-        return printBar(job, 'offline', 'The print station looks offline — is the laptop on?' +
+        return printBar(job, 'offline', 'The print station looks offline — is the print station computer on?' +
           (out.station.seen ? ' It last checked in ' + when(out.station.seen) + '.' : '') + ' Band ' + job.band + ' is waiting in its queue.');
       }
       toast('Sent to the band printer.' + (pages === 'both' ? ' The ' + (d['Skull kept'] === 'Yes' ? 'SAVE FOR HUNTER' : 'OK TO DISCARD') + ' antler band prints second: put it round the antlers.' : ''), true);
@@ -5651,11 +5677,13 @@
       st.station.note = e.offline ? 'No signal: the queue cannot be reached.' : e.message;
     } finally { stationBusy = false; stationPaint(); }
   }
-  /* The once-a-minute check. It asks only whether anything is waiting, which the backend answers
-     from its cache without opening the book; a job is claimed only when there is one. Not while
-     the tab is hidden. */
+  /* The check. It asks only whether anything is waiting, which the backend answers from its cache
+     without opening the book; a job is claimed only when there is one. v175 (Joe, 5 December
+     2026): every 15 seconds from 6 AM to 10 PM and every 60 overnight, and it keeps running when
+     the window is covered or behind another: a band asked for at the door must not wait for
+     somebody to click on the station. Only the wake lock waits for the window to be seen. */
   async function stationPoll() {
-    if (!stationOn() || !st.pin || document.hidden || !navigator.onLine || stationBusy) return;
+    if (!stationOn() || !st.pin || !navigator.onLine || stationBusy) return;
     try {
       let pending;
       try { pending = !!(await call({ action: 'printpending', device: st.device, key: st.station.key || '' })).pending; }
@@ -5692,7 +5720,8 @@
     try { await stationBeat(); } catch (e) { /* the minute's check will try again */ }
     stationDrain();
   }
-  setInterval(stationPoll, 60000);
+  const stationGap = () => { const hr = new Date().getHours(); return hr >= 6 && hr < 22 ? 15000 : 60000; };
+  (function stationLoop() { setTimeout(() => { stationPoll(); stationLoop(); }, stationGap()); })();
   document.addEventListener('visibilitychange', () => { if (document.hidden) stationSleep(); else stationWakeUp(); });
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener)
     navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgPush && e.data.tag === 'print') stationDrain(); });
@@ -5971,8 +6000,9 @@
     if (sh) sh.onclick = () => swap(false);
   };
 
-  function showDeer(b, fromScan) {
+  function showDeer(b, fromScan, why) {
     b = band(b); shownBand = b;
+    if (fromScan || why) startedFor = b; else if (startedFor !== b) startedFor = '';   // v175: who started it stays up through a background redraw of this deer
     if (rackView && rackView !== b) rackView = null;
     const d = deerList().filter(x => band(x.Band) === b).pop();
     if (d && scanMissed === b) scanMissed = '';
@@ -6007,12 +6037,13 @@
     const rack = rackView === b && antlerBandFor(d);
     /* v169: after a scan, Scan next is a bar along the bottom of the screen, so it and the most
        urgent line of Needs attention (right under the title) are both in view without scrolling. */
-    frame('deer', 'Band ' + esc(band(d.Band)), attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
+    frame('deer', 'Band ' + esc(band(d.Band)), startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
       '<div id="scanbar" style="position:sticky;bottom:0;z-index:5;margin:8px -16px 0;padding:8px 16px calc(8px + env(safe-area-inset-bottom));background:var(--paper,#F9F6EE);box-shadow:0 -1px 0 var(--line)">' +
       '<button class="btn" id="ds" style="width:100%;margin:0">Scan next</button></div>', false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
     document.getElementById('ds').onclick = () => showScan();
+    startedWire(d, b);   // v175
     wireSeen();
     /* A checklist button opens the fix on the card below and brings it into view. One the person
        signed in has no button for on the card is taken off the line. */
@@ -6035,7 +6066,7 @@
     // Arrived from a scan: open the form for what you are plainly about to do. Clicking the real
     // button rather than calling act() keeps the clock-in nudge and everything else that hangs
     // off it.
-    if (fromScan && !rack) {
+    if (fromScan && !rack && !(d.Status === 'Processing' && !onDeer(d))) {   // v175: somebody else's deer opens no form by itself
       const auto = outAction(d);
       const btn = auto && c.querySelector('[data-a="' + auto + '"]');
       if (btn) btn.click();
@@ -7663,7 +7694,7 @@
       (w.intakePay ? row('At the door', usd(w.intakePay), (w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)) +
         (w.turnedAway ? ', including ' + w.turnedAway + ' turned away' : '')) : '') +
       (w.otherPay ? row('Other time', usd(w.otherPay), fmt((w.otherHours || 0) - (w.otherWagedHours || 0)) + ' h at $' + (nz(s.otherHourly, 25))) : '') +
-      (w.closePay || w.closeDays ? row('Close-out fee', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' on the close-out crew' + (w.closeDays && !w.closePay ? ': listed, not paid (weekly wage)' : '')) : '') +
+      (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' on the close-out crew' + (w.closeDays && !w.closePay ? ': listed, not paid (weekly wage)' : '')) : '') +
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'in place of the hourly rate for Other time') : '') +
       row('This week', usd(total), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
@@ -7700,9 +7731,10 @@
       const out = await call({ action: 'team' }), t = out.totals;
       box.innerHTML = '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
         tile(fmt(t.packagedLb), 'lb packaged') + tile(fmt(t.groundVenisonLb), 'lb ground venison') + '</div><div class="status">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div></div>' +
-        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th><th>Week: door</th><th>Week: hours</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
+        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th><th>Week: door</th><th>Week: hours</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
         out.people.map(p => '<tr><td><b>' + esc(p.name) + '</b><br><span class="status">' + esc(p.number) + '</span></td><td>' + p.season.deer + '</td><td>' + (p.season.skinned || 0) + '</td><td>' + (p.season.checkedIn || 0) + '</td><td>' + (p.season.turnedAway || 0) + '</td><td>' + p.season.donated + '</td><td>' + fmt(p.season.packagedLb) +
           '</td><td>' + fmt(p.season.groundVenisonLb) + '</td><td>' + (p.season.avgYield ? p.season.avgYield + '%' : '—') + '</td><td>' + p.week.deer + '</td><td>' + (p.week.skinned || 0) + '</td><td>' + (p.week.intakes || 0) + '</td><td>' + fmt(p.week.hours) +
+          '</td><td data-teamclose>' + (p.week.closePay ? usd(p.week.closePay) : '') +   // v175: the close-out, as its own column
           '</td><td>' + usd(p.week.total === undefined ? p.week.pay : p.week.total) +
           '</td><td>' + (p.week.hours ? '$' + fmt(p.week.perHour) : '—') + '</td><td' + (p.week.topUp ? ' class="warn"' : '') + '>' + (p.week.topUp ? '$' + fmt(p.week.topUp) : '') +
           '</td><td' + (p.week.overtime ? ' class="warn"' : '') + '>' +
@@ -9147,15 +9179,20 @@
     try {
       for (const it of items) {
         it.state = 'sending'; if (current === 'startmany') smResults();
-        try { await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; }
+        try { await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; startedLocal(it.fields, it.at); }
         catch (e) {
-          if (e.fatal) { it.state = 'refused'; it.why = e.message; it.stop = e.stop || null; it.id = uid(); }
+          // v175 (backend 152): already being processed. Theirs: it is started. Somebody else's: said so, with no stop.
+          if (e.already) { alreadyLocal(e.already); it.state = e.already.mine ? 'ok' : 'refused'; it.why = alreadyText(e.already); it.stop = null; it.id = uid(); }
+          else if (e.fatal) { it.state = 'refused'; it.why = e.message; it.stop = e.stop || null; it.id = uid(); }
           else { it.state = 'unsent'; it.why = e.busy ? 'The server was busy. Nothing was saved for this deer.' : 'No signal. Nothing was saved for this deer yet.'; }
         }
       }
     } finally { stopQuiet = false; stopHeld = []; }
     st.floorDay = isoDate(new Date()); save();
     refresh(true).catch(() => {});
+    // v175: one deer, started, and nothing else to read: straight to its processing view.
+    const all = (sm && sm.results) || [];
+    if (current === 'startmany' && all.length === 1 && all[0].state === 'ok') { const b1 = all[0].band; sm = null; return showDeer(b1, false, 'started'); }
     if (current === 'startmany') smResults();
   }
   function smResults() {
@@ -9173,6 +9210,9 @@
           : '<div class="status">' + (x.state === 'sending' ? 'Saving…' : 'Waiting its turn…') + '</div>') + '</div>').join('') +
       (busy ? '' : '<button class="btn" id="smdone" style="width:100%;margin-top:10px">Done</button><button class="btn ghost" id="smmore" style="width:100%;margin-top:8px">Start more deer</button>'), false, 'done');
     const find = b => R.find(x => x.band === b);
+    // v175: each deer that started opens its processing view, where Finish is.
+    $app.querySelectorAll('[data-smres][data-smstate="ok"]').forEach(c => { const o = document.createElement('button'); o.className = 'btn ghost'; o.dataset.smopen = c.dataset.smres;
+      o.textContent = 'Open it'; o.onclick = () => { sm = null; showDeer(c.dataset.smres, false, 'started'); }; c.appendChild(o); });
     $app.querySelectorAll('[data-smget]').forEach(b => b.onclick = () => { const x = find(b.dataset.smget); if (x && x.stop) stopShow(x.stop); });
     $app.querySelectorAll('[data-smretry]').forEach(b => b.onclick = () => { const x = find(b.dataset.smretry); if (x) smSend([x]); });
     const dn = document.getElementById('smdone'); if (dn) dn.onclick = () => { sm = null; showBoard(); };
@@ -9312,11 +9352,350 @@
     const later = document.getElementById('pllater');
     if (later) later.onclick = () => { st.placesLater = isoDate(new Date()); save(); showHome('Left for the next tally. The Deer tally lists every deer with no place recorded.'); };
   }
+  /* ---------- v175 (backend 152; Joe's eight-part brief of 5 December 2026) ---------- */
+  const clockPM = hm => { const p = String(hm || '').split(':').map(Number); return String(hm || '').indexOf(':') > 0 && isFinite(p[0]) ? (p[0] % 12 || 12) + ':' + pad(p[1] || 0) + (p[0] >= 12 ? ' PM' : ' AM') : ''; };
+  const usDate = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] : String(iso || ''); };
+  const feetTxt = v => Math.round(Number(v) || 0).toLocaleString('en-US');
+
+  /* --- no second Start ---
+     On 12/4 a deer was started at 6:33 PM and Start was tapped again at 6:34 and 6:36: once the
+     save had landed and left the queue, the board showed the deer as Hanging again until the next
+     Home answer came back, with Start on it. A start that lands is now written onto the deer this
+     phone holds, and the app goes to that deer's processing view. */
+  function startedLocal(f, at) {
+    const b = band((f || {}).band); if (!b || !st.home) return;
+    (st.home.deer || []).forEach(d => {
+      if (band(d.Band) !== b || d.Status !== 'Hanging') return;
+      if (f.skinned && !d['Skinner']) { d['Skinner'] = f.skinner || f.processor || st.staff.number; d['Skinner name'] = f.skinnerName || f.processorName || st.staff.name; d['Skinned at'] = at; }
+      d.Status = 'Processing'; d['Processing started'] = at; d['Processor number'] = f.processor || st.staff.number; d.Butcher = f.processorName || st.staff.name;
+      if (num(f.weight) > 0) d['Carcass weight (lb)'] = f.weight;
+      if (f.crew && f.crew.length) d['Breakdown crew'] = f.crew.join(', ');
+      if (f.lugs && f.lugs.length) { d['Lugs'] = f.lugs.map(k => ('0' + k).slice(-2)).join(', '); d['Lug'] = ('0' + f.lugs[0]).slice(-2); d.Location = ''; }
+      if (f.weigh === true) d['Lug weights (gross lb)'] = 'not weighed yet';
+    });
+    save();
+  }
+  /* What the server said about a deer already being processed, kept on the deer this phone holds. */
+  function alreadyLocal(a) {
+    const b = band((a || {}).band); if (!b || !st.home) return;
+    (st.home.deer || []).forEach(d => { if (band(d.Band) !== b) return;
+      d.Status = 'Processing'; if (a.at) d['Processing started'] = a.at; if (a.by) d['Processor number'] = a.by; if (a.name) d.Butcher = a.name;
+      if (a.crew && a.crew.length) d['Breakdown crew'] = a.crew.join(', '); });
+    save();
+  }
+  let startedFor = '';   // the band whose "who started this" notice is showing
+  const alreadyText = a => (a && a.say) || (first((a || {}).name || 'Somebody') + ' started this' + (a && a.time ? ' at ' + a.time : '') + '.');
+  const onDeer = d => { const me = st.staff.number; return d['Processor number'] === me || (String(d['Breakdown crew'] || '') + ',' + String(d['Packaging crew'] || '')).split(/[,;\s]+/).indexOf(me) >= 0; };
+  /* On a deer being processed, for somebody who scanned it or tapped Start on it. Theirs: finish it.
+     Somebody else's: who has it, and a way onto its crew. It is never started again. */
+  function startedHtml(d, show) {
+    if (!show || !d || d.Status !== 'Processing' || isViewer()) return '';
+    const t = clockPM(hhmm(d['Processing started'] || '')), at = t ? ' at ' + t : '', who = first(d.Butcher || staffName(d['Processor number']) || 'Somebody');
+    if (onDeer(d)) return '<div class="card" id="startedby" data-mine="1" style="border-left:5px solid var(--green)"><b style="font-size:18px">' +
+      (d['Processor number'] === st.staff.number ? 'You started this' + esc(at) + '.' : 'You are on the crew of this deer. ' + esc(who) + ' started it' + esc(at) + '.') + '</b>' +
+      '<p class="status" style="margin:4px 0 8px">Finish processing when it’s done.</p><button class="btn" id="sbfin">Finish processing</button></div>';
+    return '<div class="card" id="startedby" data-mine="0" style="border-left:5px solid var(--brown)"><b style="font-size:18px">' + esc(who) + ' started this' + esc(at) + '.</b>' +
+      '<p class="status" style="margin:4px 0 8px">It is already being processed. It cannot be started again, and ' + esc(who) + ' stays its processor.</p>' +
+      '<button class="btn" id="sbjoin">Add me to the crew</button> <button class="btn ghost" id="sbback">Back</button></div>';
+  }
+  function startedWire(d, b) {
+    const fin = document.getElementById('sbfin'), join = document.getElementById('sbjoin'), back = document.getElementById('sbback');
+    if (fin) fin.onclick = () => { const c = $app.querySelector('[data-band]'), t = c && ((weighOwedD(d) && c.querySelector('[data-a="weigh"]')) || c.querySelector('[data-a="finish"]'));
+      if (t) { t.click(); const f = c.querySelector('.form'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' }); } };
+    if (back) back.onclick = () => showBoard();
+    if (join) join.onclick = () => {
+      join.disabled = true; join.textContent = 'Adding you…';
+      queue('joincrew', { band: d.Band }, 'Join the crew of ' + b);
+      (st.home.deer || []).forEach(x => { if (band(x.Band) !== b) return;
+        const col = String(x['Packaging crew'] || '').trim() || String(x['First pack #'] || '').trim() ? 'Packaging crew' : 'Breakdown crew', cur = String(x[col] || '').trim() || String(x['Processor number'] || '');
+        x[col] = (cur ? cur + ', ' : '') + st.staff.number; });
+      st.floorDay = isoDate(new Date()); save();
+      toast('You are on the crew of band ' + b + '.', true); showDeer(b, false, 'already');
+    };
+  }
+
+  /* --- "when did you finish?" ---
+     Before a clock-in, when the last shift was closed automatically. Asked once; whatever happens,
+     the clock-in goes ahead. */
+  function finishAsk(fa, say, go) {
+    const t = clockPM(fa.out);
+    const through = keep => { if (!keep && st.home) { delete st.home.finishAsk; save(); } go(); };
+    say('<div class="form"><div class="card" id="finq" data-keep style="margin:10px 0 0;text-align:left"><b style="font-size:18px">Your last shift was closed automatically at ' + esc(t) + '.</b>' +
+      '<p class="status">' + (fa.left ? 'This phone was seen away from Home Ground and nobody answered. ' : '') + 'Shift of ' + esc(fa.date || '') + '. Is that when you finished?</p>' +
+      '<button class="btn" id="finyes">Yes</button> <button class="btn alt" id="finno">No, another time</button> <button class="btn ghost" id="finskip">Skip</button>' +
+      '<div id="finform" hidden><label for="fint">When did you finish?</label><input id="fint" type="time" value="' + esc(hm2(fa.out || '0:00')) + '">' +
+      '<p class="status">Earlier is saved straight away. Later needs a manager’s approval, and the shift stays at ' + esc(t) + ' until one gives it.</p>' +
+      '<button class="btn" id="finsave">Save and clock in</button></div><div class="err" id="finerr"></div></div></div>');
+    const send = async (answer, out, btn) => {
+      if (btn) btn.disabled = true;
+      try {
+        const r = await call(Object.assign({ action: 'finishanswer', clockIn: fa.clockIn, answer: answer }, out ? { out: out } : {}));
+        if (r.answer === 'earlier') toast('Saved: your last shift now ends at ' + clockPM(hhmm(r.clockOut)) + '.', true);
+        else if (r.answer === 'later') toast('Sent to the managers. Your last shift stays at ' + t + ' until one of them approves the later time.', true);
+        through(false);
+      } catch (e) {
+        // A time the server will not take is shown, to put right or skip. Anything else never holds up the clock-in.
+        if (out && e.fatal) { if (btn) btn.disabled = false; const x = document.getElementById('finerr'); if (x) x.textContent = e.message; return; }
+        through(!!e.offline || !!e.busy);
+      }
+    };
+    document.getElementById('finyes').onclick = e => send('yes', '', e.target);
+    document.getElementById('finskip').onclick = e => send('skip', '', e.target);
+    document.getElementById('finno').onclick = () => { document.getElementById('finform').hidden = false; document.getElementById('fint').focus(); };
+    document.getElementById('finsave').onclick = e => {
+      const v = document.getElementById('fint').value;
+      if (!/^\d{1,2}:\d{2}$/.test(v)) { document.getElementById('finerr').textContent = 'Give the time you finished.'; return; }
+      send(v < hm2(fa.out || '0:00') ? 'earlier' : 'later', v, e.target);
+    };
+  }
+
+  /* --- clocking out ---
+     Anybody who worked a deer today answers the close-out question and ticks the station box. The
+     last one off the floor on a processing day with no close-out signed is asked to sign it, or to
+     say who still here will. None of it can stop a clock-out. */
+  function clockOutAsk(b, h, sendClock, say) {
+    const me = st.staff.number, floor = !!(h.floorToday || st.floorDay === isoDate(new Date()));
+    const cd = h.closeDay || {}, signed = !!(h.closeoutToday && h.closeoutToday.done);
+    const others = (h.onSite || []).filter(x => x.number !== me);
+    const lastOff = !!cd.processed && !signed && h.clockKind !== 'Other' && !others.some(x => !x.other);
+    if (!floor && !lastOff) return sendClock(b, { action: 'clock', dir: 'out' });
+    // Inside .form with data-keep, so a background refresh of Home does not wipe the questions while they are being read.
+    say('<div class="form"><div class="card" id="coq" data-keep style="margin:10px 0 0;text-align:left">' +
+      (lastOff ? '<div class="note warn" id="colast" style="margin-top:0"><b>No close-out has been signed today.</b> You are the last one on the floor. Sign it now' +
+          (others.length ? ', or say who still here will' : '') + '. You can clock out either way.</div>' +
+        '<button class="btn" id="cosign">Sign the close-out now</button>' +
+        (others.length ? '<label for="coleft">Or who still here will sign it?</label><select id="coleft"><option value="">Nobody named</option>' +
+          others.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name) + '</option>').join('') + '</select>' : '') : '') +
+      (floor ? '<b style="font-size:18px;display:block;margin-top:' + (lastOff ? '14px' : '0') + '">Did you take part in today’s close-out?</b><p class="status">MHU wash-down, grinder teardown, floors.</p>' +
+        '<label class="choice"><input type="radio" name="coans" value="yes"> <span>Yes</span></label>' +
+        '<label class="choice"><input type="radio" name="coans" value="left"> <span>No, I’m leaving before close-out</span></label>' +
+        (!cd.processed ? '<label class="choice"><input type="radio" name="coans" value="notoday"> <span>Close-out isn’t today</span></label>' : '') +
+        '<label class="choice" style="margin-top:12px"><input type="checkbox" id="coclean"> <span><b>My station and tools are clean.</b></span></label>' : '') +
+      '<div class="err" id="coerr"></div><button class="btn" id="cogo">Clock out</button> <button class="btn ghost" id="cox">Cancel</button>' +
+      (floor ? '<button class="plain" id="codirty">My station is not clean: clock out anyway</button>' : '') + '</div></div>');
+    const err = m => { const e = document.getElementById('coerr'); if (e) e.textContent = m; };
+    const body = clean => { const a = document.querySelector('input[name="coans"]:checked'), l = document.getElementById('coleft');
+      return Object.assign({ action: 'clock', dir: 'out' }, a ? { close: a.value } : {}, clean ? { clean: clean } : {}, l && l.value ? { leftTo: l.value } : {}); };
+    document.getElementById('cox').onclick = () => showHome();
+    const sg = document.getElementById('cosign'); if (sg) sg.onclick = () => showCloseOut();
+    document.getElementById('cogo').onclick = e => {
+      if (floor) {
+        if (!document.querySelector('input[name="coans"]:checked')) return err('Answer the close-out question first.');
+        if (!document.getElementById('coclean').checked) return err('Tick the box when your station and tools are clean. If they are not, use the line under the buttons.');
+      }
+      sendClock(e.target, body(floor ? 'Yes' : ''));
+    };
+    const dz = document.getElementById('codirty'); if (dz) dz.onclick = e => sendClock(e.target, body('No'));
+  }
+
+  /* --- the close-out's crew ---
+     Whoever answered Yes at clock-out and whoever is still clocked in, the person signing first,
+     and nobody ticked: the signer ticks who actually helped (as at Start since v174). */
+  function closeCrewHtml(forDate) {
+    const h = st.home || {}, s = S(), me = st.staff.number, staff = (h.staff || []).slice();
+    if (!staff.some(x => x.number === me)) staff.unshift({ number: me, name: st.staff.name });
+    const miss = forDate ? ((h.closeMissing || []).find(x => x.iso === forDate) || {}) : null;
+    const said = (forDate ? (miss.said || []) : ((h.closeDay || {}).said || [])).map(x => x.number);
+    const here = forDate ? [] : (h.onSite || []).map(x => x.number);
+    const list = [me].concat(said, here).filter((x, i, a) => a.indexOf(x) === i).map(k => staff.find(x => x.number === k)).filter(Boolean);
+    const rest = staff.filter(x => list.indexOf(x) < 0);
+    const packed = forDate ? (miss.deer || 0) : ((h.closeDay || {}).packed || 0);
+    const pool = s.poolPerDeer === undefined ? 'They share the close-out fee evenly.'
+      : 'The pool is $' + esc(s.poolPerDeer) + ' for every deer packaged ' + (forDate ? 'that day' : 'today') + ' (' + packed + (forDate ? '' : ' so far') + ') plus $' + esc(s.poolBase) +
+        ', split evenly among those ticked who worked a deer ' + (forDate ? 'that day' : 'today') + '. Anybody else who helped is paid by the hour, as Other time.';
+    return '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Nobody is ticked for you. Tick who actually helped, yourself too if you did. Listed: ' +
+      (said.length ? 'who answered Yes at clock-out' + (here.length ? ', and who is still clocked in' : '') : 'who is still clocked in') + '. ' + pool + '</p>' +
+      '<div class="crew" data-crewbox="ccrew" data-keep data-wage="1" style="margin:10px 0">' +
+      list.map(x => { const row = crewRow('ccrew', x, false, false, { wage: true });
+        return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
+      (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+        rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
+  }
+  /* Home: every day with a deer packaged and no close-out signed, until somebody signs it. */
+  function closeMissHtml() {
+    const m = (st.home || {}).closeMissing || [];
+    if (!m.length || isViewer()) return '';
+    const today = isoDate(new Date());
+    return m.map(x => '<div class="note bad" data-closemissrow style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>No close-out signed ' +
+      (x.iso === today ? 'today' : 'for ' + esc(x.date)) + '.</b> ' + esc(x.deer) + ' deer packaged.</span><button class="btn" data-closemiss="' + esc(x.iso) + '" style="margin:0;white-space:nowrap">Sign it</button></div>').join('');
+  }
+
+  /* --- Flagged shifts and hours: what backend 152 adds --- */
+  function hfMore(out) {
+    const info = out.info || [], disp = out.disputes || [], le = out.leftEarly || {}, miss = out.closeMissing || [], site = out.site || null;
+    const leRow = x => '<div class="trow" data-left="' + esc(x.number) + '" style="display:block"><b>' + esc(x.name) + '</b> · ' + esc((x.dates || []).join(', ')) + ' · ' + esc(x.count) + (x.count === 1 ? ' time' : ' times') + '</div>';
+    return '<div class="card" id="hfinfo"><b>Managers past ' + esc(out.cap || 40) + ' hours</b> <span class="hint">information only: nothing to approve</span>' +
+        (info.length ? info.map(x => '<div class="trow" style="display:block"><b>' + esc(x.name) + '</b> clocked in ' + esc(when(x.clockIn)) + ' · ' + esc(x.note) + '</div>').join('')
+          : '<p class="status" style="margin:6px 0 0">None this week. A manager is not stopped at ' + esc(out.cap || 40) + ' hours; it is noted here.</p>') + '</div>' +
+      '<div class="card" id="hfdisp"><b>Close-out answers not confirmed' + (disp.length ? ' (' + disp.length + ')' : '') + '</b>' +
+        (disp.length ? disp.map((x, i) => '<div class="trow" data-disp="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> answered <b>' + esc(x.said) + '</b> on ' + esc(x.date) + ' to “Did you take part in today’s close-out?”' +
+          '<div class="status"><b>' + esc(x.signer) + '</b> signed that close-out and ticked: ' + esc((x.crew || []).join(', ') || 'nobody') + '.</div>' +
+          '<label for="dpwhy' + i + '">Why <span class="hint">goes in the Log with your name</span></label><input id="dpwhy' + i + '" type="text" maxlength="200" autocomplete="off">' +
+          '<div style="margin-top:8px"><button class="btn" data-dpadd="' + i + '">Add ' + esc(first(x.name)) + ' to the crew</button> <button class="btn ghost" data-dpoff="' + i + '">Leave ' + esc(first(x.name)) + ' off</button></div></div>').join('')
+          : '<p class="status" style="margin:6px 0 0">None. A Yes at clock-out that the person signing the close-out did not tick comes here, with both sides.</p>') + '</div>' +
+      '<div class="card" id="hfleft"><b>Left before close-out</b> <span class="hint">this week' + (le.since ? ', from ' + esc(usDate(le.since)) : '') + '</span>' +
+        ((le.week || []).length ? le.week.map(leRow).join('') : '<p class="status" style="margin:6px 0 0">Nobody this week.</p>') +
+        ((le.last || []).length ? '<div class="status" style="margin-top:8px"><b>Last week</b></div>' + le.last.map(leRow).join('') : '') + '</div>' +
+      (miss.length ? '<div class="card" id="hfmiss"><b>No close-out signed</b>' + miss.map(x => '<div class="trow" style="display:block">' + esc(x.date) + ' · ' + esc(x.deer) +
+        ' deer packaged <button class="btn ghost" data-hfsign="' + esc(x.iso) + '">Sign it</button></div>').join('') + '</div>' : '') +
+      '<div class="card" id="hfsite"><b>Away from Home Ground check</b><p class="status" style="margin:6px 0 8px" id="hfsitesay">' +
+        (site ? 'Home Ground is set. Anybody clocked in and more than ' + esc(feetTxt(site.radiusFt)) + ' ft from it is asked whether to clock out.' : 'Not set, so nothing is checked. Stand at the facility and set it.') +
+        ' Only on site or away, the distance and the time are kept: never where somebody is.</p>' +
+        '<button class="btn ghost" id="setsite">Use my current location as Home Ground</button><div class="status" id="setsitemsg"></div></div>';
+  }
+  function hfWire(out, box, draw, fail) {
+    const disp = out.disputes || [];
+    const settle = async (i, add) => {
+      const x = disp[i], why = (document.getElementById('dpwhy' + i).value || '').trim();
+      if (!why) return fail({ message: 'Say why. The reason is the record.' });
+      try {
+        await call({ action: 'closecrew', fields: add ? { date: x.date, crew: (x.crewNumbers || []).concat([x.number]), reason: why } : { date: x.date, setAside: [x.number], reason: why } });
+        draw(await call({ action: 'hoursflags' }), add ? first(x.name) + ' is on the close-out crew of ' + x.date + '.' : first(x.name) + '’s answer is set aside.'); refresh(true);
+      } catch (e) { fail(e); }
+    };
+    box.querySelectorAll('[data-dpadd]').forEach(b => b.onclick = () => settle(+b.dataset.dpadd, true));
+    box.querySelectorAll('[data-dpoff]').forEach(b => b.onclick = () => settle(+b.dataset.dpoff, false));
+    box.querySelectorAll('[data-hfsign]').forEach(b => b.onclick = () => showCloseOut(b.dataset.hfsign));
+    const ss = document.getElementById('setsite');
+    if (ss) ss.onclick = () => {
+      const msg = m => { const e = document.getElementById('setsitemsg'); if (e) e.textContent = m; };
+      if (!navigator.geolocation) return msg('This phone or browser has no location.');
+      ss.disabled = true; msg('Finding this phone…');
+      navigator.geolocation.getCurrentPosition(async pos => {
+        const acc = Math.round(pos.coords.accuracy * 3.28084);
+        if (!window.confirm('Set Home Ground to where this phone is now? It is accurate to about ' + acc + ' ft. Do this standing at the facility.')) { ss.disabled = false; return msg(''); }
+        try {
+          const r = await call({ action: 'setsite', lat: pos.coords.latitude, lng: pos.coords.longitude });
+          if (st.home && st.home.settings) { st.home.settings.site = r.site; save(); }
+          msg('Home Ground is set. The check starts with the next reading.');
+        } catch (e) { msg(e.offline ? 'This needs signal.' : e.message); }
+        ss.disabled = false;
+      }, () => { ss.disabled = false; msg('Location is off or was refused for this app. Turn it on and try again.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    };
+  }
+
+  /* --- Correct the record: what moves with the type, said before it is saved --- */
+  function typeHint(d) {
+    const sel = document.getElementById('x_type'), p = document.getElementById('x_type_hint'); if (!sel || !p) return;
+    const to = sel.value, s = S(), sent = String(d['Sent to Martin'] || '').trim();
+    if (!to || to === d.Type) { p.innerHTML = ''; return; }
+    if (to === 'Cold storage') p.innerHTML = (String(d['TFMV check sent'] || '').trim() ? '<b style="color:var(--bad)">Blocked: the TFMV check for this deer has been sent (' + esc(d['TFMV check sent']) + ').</b> ' : '') +
+      'To cold storage: the TFMV payment, the check status and the donation type are cleared, and a storage charge is raised' + (sent ? '. MassWildlife’s row is flagged for correcting' : '') + '.';
+    else p.innerHTML = 'To donated: the TFMV payment is set to $' + esc(/doe/i.test(String(d['Deer'] || '')) ? nz(s.payDoe, 150) : nz(s.payBuck, 100)) + ', the check status to ' +
+      (String(d['Hunter mailing address'] || '').trim() ? 'Owed' : 'Needs address') + ' and the donation type to whole' + (sent ? '. MassWildlife’s row is flagged for correcting' : '') + '.' +
+      (!String(d['MassWildlife confirmation'] || '').trim() && !isTribalDeer(d) ? ' <b>This deer has no confirmation number:</b> enter it above, or it will owe one.' : '');
+  }
+
+  /* --- away from Home Ground ---
+     A web app cannot read the Wi-Fi network, so it asks the phone where it is, works out how far
+     that is from the facility, and keeps only that: on site or away, how far, and when. Nothing is
+     checked while the phone is locked or the app is closed; the 3 am rule still covers that. */
+  const AWAY = { busy: false, out: false, timer: null };
+  const awaySite = () => { const x = S().site; return x && isFinite(Number(x.lat)) && isFinite(Number(x.lng)) && Number(x.radiusFt) > 0 ? x : null; };
+  const feetBetween = (la1, lo1, la2, lo2) => { const R = 20902231, r = Math.PI / 180, dLa = (la2 - la1) * r, dLo = (lo2 - lo1) * r;
+    const a = Math.sin(dLa / 2) * Math.sin(dLa / 2) + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dLo / 2) * Math.sin(dLo / 2);
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)); };
+  const awayTold = () => { try { return localStorage.getItem('hg-away-told') === '1'; } catch (e) { return true; } };
+  function awayClose() { const q = document.getElementById('awayq'); if (q) q.remove(); if (AWAY.timer) { clearTimeout(AWAY.timer); AWAY.timer = null; } }
+  function awayReset() { awayClose(); if (st.away) { delete st.away; save(); } }
+  const awaySheet = id => { const el = document.createElement('div'); el.id = id;
+    el.setAttribute('style', 'position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--paper,#F9F6EE);box-shadow:0 -2px 14px #0006;padding:14px 16px calc(14px + env(safe-area-inset-bottom));max-height:80vh;overflow:auto');
+    return el; };
+  function awayTell(then) {
+    if (document.getElementById('awaytold')) return;
+    const el = awaySheet('awaytold');
+    el.innerHTML = '<p style="margin:0 0 10px">While you are clocked in, the app checks every five minutes whether this phone is at Home Ground, so a forgotten clock-out can be put right. ' +
+      'It keeps only on site or away, the distance and the time, never where you are.</p><button class="btn" id="awaytoldok">OK</button>';
+    document.body.appendChild(el);
+    document.getElementById('awaytoldok').onclick = () => { try { localStorage.setItem('hg-away-told', '1'); } catch (e) {} el.remove(); then(); };
+  }
+  const awayRead = site => new Promise(res => {
+    if (!navigator.geolocation) return res({ off: true });
+    navigator.geolocation.getCurrentPosition(
+      pos => res({ dist: feetBetween(pos.coords.latitude, pos.coords.longitude, Number(site.lat), Number(site.lng)), acc: Number(pos.coords.accuracy) * 3.28084 }),
+      err => res(err && err.code === 1 ? { off: true } : { fail: true }), { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });   // never a remembered position: where the phone is now
+  });
+  async function awayCheck(why) {
+    const site = awaySite();
+    if (!st.home || !st.home.clockedIn) { if (st.away || document.getElementById('awayq')) awayReset(); return; }
+    if (!site || !st.pin || !st.staff || isViewer() || document.hidden || AWAY.busy || AWAY.out || clockPending) return;
+    const now = Date.now();
+    if (!st.away || st.away.shift !== st.home.clockedIn) st.away = { shift: st.home.clockedIn };
+    const a = st.away;
+    if (a.quietUntil && now < a.quietUntil) return;
+    if (a.last && now - a.last < 60000 && why !== 'force') return;
+    if (!awayTold()) return awayTell(() => awayCheck('force'));
+    AWAY.busy = true;
+    let r;
+    try { r = await awayRead(site); } finally { AWAY.busy = false; }
+    if (st.away !== a || !st.home.clockedIn) return;            // clocked out while the phone was thinking
+    a.last = now;
+    if (r.off) { if (!a.off) { a.off = true; call({ action: 'awaynote', state: 'off' }).catch(() => { a.off = false; }); } save(); return; }
+    if (r.fail || !(r.acc < Number(site.radiusFt))) { save(); return; }     // a reading only counts when it is surer than the radius is wide
+    if (r.dist <= Number(site.radiusFt)) {
+      if (a.asked) call({ action: 'awaynote', state: 'back' }).catch(() => {});
+      a.first = null; a.asked = 0; awayClose(); save(); return;
+    }
+    if (!a.first) { a.first = { at: now, dist: Math.round(r.dist) }; save(); return; }
+    if (now - a.first.at < Number(nz(S().awayGapMin, 5)) * 60000) { save(); return; }
+    if (!a.asked) { a.asked = now; save(); call({ action: 'awaynote', state: 'away', dist: Math.round(r.dist) }).catch(() => {}); return awayAsk(); }
+    if (now - a.asked >= Number(nz(S().awayAutoMin, 15)) * 60000) return awayOut(true);
+    save(); awayAsk();
+  }
+  function awayAsk() {
+    const a = st.away; if (!a || !a.first) return;
+    const auto = Number(nz(S().awayAutoMin, 15)) * 60000;
+    if (!AWAY.timer) AWAY.timer = setTimeout(() => { AWAY.timer = null; awayCheck('force'); }, Math.max(5000, a.asked + auto - Date.now() + 2000));
+    if (document.getElementById('awayq')) return;
+    const t = clockPM(hhmm(stamp(new Date(a.first.at)))), el = awaySheet('awayq');
+    el.innerHTML = '<b style="font-size:19px">You’re away from Home Ground. Clock out at ' + esc(t) + '?</b>' +
+      '<p class="status" style="margin:4px 0 10px">This phone was first seen about ' + esc(feetTxt(a.first.dist)) + ' ft away at ' + esc(t) + '. With no answer for ' + esc(nz(S().awayAutoMin, 15)) +
+      ' minutes you are clocked out at that time.</p>' +
+      '<button class="btn" id="awayout">Clock out</button> <button class="btn ghost" id="awaystay">I’m still working</button>' +
+      '<div id="awaywhybox" hidden><label for="awaywhy">What are you doing? <span class="hint">goes on your shift</span></label><input id="awaywhy" type="text" maxlength="200" autocomplete="off">' +
+      '<button class="btn" id="awaysave" style="margin-top:8px">Stay clocked in</button></div><div class="err" id="awayerr"></div>';
+    document.body.appendChild(el);
+    const err = m => { const e = document.getElementById('awayerr'); if (e) e.textContent = m; };
+    document.getElementById('awayout').onclick = () => awayOut(false);
+    document.getElementById('awaystay').onclick = () => { document.getElementById('awaywhybox').hidden = false; document.getElementById('awaywhy').focus(); };
+    document.getElementById('awaysave').onclick = async e => {
+      const why = (document.getElementById('awaywhy').value || '').trim();
+      if (!why) return err('Say what you are doing. The reason goes on your shift.');
+      e.target.disabled = true;
+      try {
+        const r = await call({ action: 'awaynote', state: 'stay', dist: a.dist || a.first.dist, reason: why });
+        a.quietUntil = Date.now() + Number(r.quietHours || nz(S().awayStayHours, 2)) * 36e5; a.first = null; a.asked = 0; save();
+        awayClose(); toast('Noted. You stay clocked in, and the app will not ask again for two hours.', true);
+      } catch (x) { e.target.disabled = false; err(x.offline ? 'This needs signal. Try again in a moment.' : x.message); }
+    };
+  }
+  async function awayOut(auto) {
+    const a = st.away; if (!a || !a.first || AWAY.out) return;
+    AWAY.out = true;
+    try {
+      const out = await call({ action: 'clock', dir: 'out', away: { at: a.first.at, dist: a.first.dist, auto: !!auto } });
+      const t = clockPM(hhmm(stamp(new Date(a.first.at))));
+      st.home.clockedIn = out.clockedIn; st.home.week = out.week; st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
+      if (out.onSite) st.home.onSite = out.onSite;
+      st.home.floorToday = false; delete st.floorDay;
+      awayReset();
+      const msg = auto ? 'You were clocked out at ' + t + ', when this phone was first seen away from Home Ground: nobody answered for ' + nz(S().awayAutoMin, 15) + ' minutes. A manager will check the shift.'
+        : 'Clocked out at ' + t + ', the time this phone was first seen away from Home Ground.';
+      toast(msg, !auto); homeNote = { text: esc(msg), until: Date.now() + 60000 };
+      if (current === 'home') showHome();
+    } catch (e) { const x = document.getElementById('awayerr'); if (x) x.textContent = e.offline ? 'Clocking out needs signal. It will be tried again.' : e.message; }
+    finally { AWAY.out = false; }
+  }
+  setInterval(() => awayCheck(), 5 * 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) awayCheck(); });
+  setTimeout(() => awayCheck(), 5000);
+  window.__hgAway = { check: w => awayCheck(w), state: () => st.away || null };   // so a suite can take a reading without waiting five minutes
+
   const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showStop(); },   // v174
     places: () => showPlaces(), tally: () => tallyGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
-    closeout: showCloseOut,
+    closeout: () => showCloseOut(),
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     sensors: showSensors, temprecord: () => showTempRecord(),
     raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
@@ -9425,16 +9804,15 @@
       '<div class="seg">' + cfg.choices.map(ch => '<button type="button" data-set="' + ch[0] + '" class="' + ch[2] + '">' + esc(ch[1]) + '</button>').join('') + '</div></div>' +
       '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>';
     frame(cfg.name, '',
-      '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(stamp().split(' ')[0]) + '" readonly></div>' +
+      '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(cfg.forDate ? usDate(cfg.forDate) : stamp().split(' ')[0]) + '" readonly></div>' +
       '<div><label for="stm">Time</label><input id="stm" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
       '<label for="sin">Your initials</label><input id="sin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '" autocorrect="off" autocomplete="off" spellcheck="false">' +
       '<p class="status">' + cfg.intro + '</p></div>' +
       '<div class="card"><button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>' +
       '<p class="status" style="margin-top:8px">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
-      // v171 (backend 148): who did the close-out. They share the day's fee.
-      (cfg.crew ? '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Everybody clocked in is ticked. Untick anyone who did not help. They share today’s $' +
-        esc(nz(S().closeFee, 50)) + ' close-out fee evenly.</p>' + crewPick('ccrew', '', '', { free: true, wage: true, all: true }) + '</div>' : '') +
+      // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
+      (cfg.crew ? closeCrewHtml(cfg.forDate) : '') +
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
@@ -9482,7 +9860,9 @@
       const extra = cfg.extraCheck ? cfg.extraCheck(items, state, label) : '';
       if (extra) return err(extra);
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
-      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}), cfg.title);
+      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}), cfg.title);
+      // v175: signed, so that day is no longer flagged on Home.
+      if (cfg.crew && st.home) { const day = cfg.forDate || isoDate(new Date()); st.home.closeMissing = (st.home.closeMissing || []).filter(x => x.iso !== day); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.
       cfg.done(bad.map(label), held.map(label));
     };
@@ -9529,9 +9909,10 @@
      because this is a list of jobs rather than a judgement of conditions, and a line marked No has
      to say why: waste or a drain left overnight is the thing the pest control program exists to
      prevent, so "no" on its own is not a record of anything. */
-  function showCloseOut() {
+  function showCloseOut(forDate) {
+    forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
     lineRecord({
-      name: 'closeout', title: 'Close-out', formTitle: 'End-of-Shift Close-Out Record', action: 'closeout', crew: true,
+      name: 'closeout', title: forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out', formTitle: 'End-of-Shift Close-Out Record' + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
       goodValue: 'Done', badValue: 'No', badWord: 'not done', heldWord: 'to write up',
