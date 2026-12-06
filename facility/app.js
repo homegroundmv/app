@@ -81,7 +81,15 @@
   // Packaged pounds over the carcass weight: the yield the limits are set on.
   const packYield = d => { const cw = num(d['Carcass weight (lb)']), lb = num(d['Pounds packaged']); return cw > 0 && lb > 0 ? r1(lb / cw * 100) : null; };
   const yieldOut = p => { const l = S().yieldStop || [15, 55]; return p !== null && (p < l[0] || p > l[1]); };
-  const weighOff = d => weighOwedD(d) ? ' disabled aria-disabled="true" data-weighoff style="opacity:.38;filter:grayscale(1);cursor:not-allowed" title="Weigh the lugs first"' : '';
+  const weighOff = d => weighOwedD(d) ? ' disabled aria-disabled="true" data-weighoff style="opacity:.38;filter:grayscale(1);cursor:not-allowed" title="Done breaking down comes first"' : '';
+  /* v176: broken down means every lug the deer holds has a weight (backend 153 stamps "Breakdown
+     finished" the first time that is so). A deer from before the weights owes nothing. */
+  const bdDoneD = d => { const cell = String((d && d['Lug weights (gross lb)']) || '').trim(); return !cell || (Object.keys(lugWeightsD(d)).length > 0 && !weighOwedD(d)); };
+  const readyGrindD = d => !!d && d.Status === 'Processing' && !!String(d['Lug weights (gross lb)'] || '').trim() && bdDoneD(d) && !String(d['First pack #'] || '').trim();
+  const bdAt = d => parse(d['Breakdown finished'] || d['Lugs weighed at'] || d['Processing started']) || 0;
+  // v176: a deer that cannot wait skin-on in the cooler, until it is skinned; and its red tag.
+  const skinFirstD = d => !!d && d['Skin first'] === 'Yes' && d.Status === 'Hanging' && !d['Skinner'];
+  const skinFirstTag = d => skinFirstD(d) ? '<span class="tag red" data-skinfirst>SKIN FIRST' + (d['Skin first reason'] ? ': ' + esc(d['Skin first reason']) : '') + '</span>' : '';
   const isTribalDeer = d => /^y/i.test(String((d && d['Tribal deer']) || '')) || !!String((d && d['Tribal tag']) || '').trim();
   /* Martin, 10 November: on a tribal row his Last Name field holds the town of harvest. The six
      Island towns, because that is what every deer through this door has been taken in; the backend
@@ -342,6 +350,7 @@
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
     'tally',                // v173
+    'skulls',               // v176
     'refusalstate', 'refusals'];   // v174
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
@@ -566,6 +575,7 @@
           const out = await call({ action: it.action, fields: mv ? Object.assign({}, it.fields, { band: mv.to }) : it.fields, at: it.at, clientId: it.clientId });
           if (it.action === 'intake' && out && out.band && band(out.band) !== band((it.fields || {}).band)) rebanded(it, band(out.band));
           if (it.action === 'start') startedLocal(it.fields || {}, it.at);   // v175: it stays Processing on this phone until Home says so too
+          if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);   // v176: and in lugs, ready to grind
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0;
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
@@ -1586,6 +1596,7 @@
         // Carried so a check-in made with no signal still shouts about the rack on the card the
         // skinner is about to read — that is the whole point of asking at the door.
         'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '',
+        'Skin first': f.skinFirst ? 'Yes' : '', 'Skin first reason': f.skinFirstReason || '',   // v176
         Location: 'Cooler', Status: 'Hanging', pending: true });
       if (!d) return;
       d.pending = true;
@@ -1818,9 +1829,9 @@
   function leadCard(lead) {
     const d = lead.d;
     const donatedNoPack = d.Type === 'Donated' && !d['First pack #'], owed = weighOwedD(d);   // v174: the lugs are weighed before packaging
-    const act = (owed ? '<button class="btn" data-la="weigh">Weigh lugs</button> ' : '') +
-      (donatedNoPack ? '<button class="btn alt" data-la="grind"' + weighOff(d) + '>Get package numbers</button> ' : '') +
-      '<button class="btn" data-la="finish"' + weighOff(d) + '>Finished</button>';
+    const act = (owed ? '<button class="btn" data-la="weigh" data-bddone>Done breaking down: meat is in lugs</button> ' : '') +   // v176
+      (donatedNoPack ? '<button class="btn alt" data-la="grind"' + weighOff(d) + '>Start packaging (get package numbers)</button> ' : '') +
+      (bdDoneD(d) ? '<button class="btn" data-la="finish">Finish packaging</button>' : '');
     return '<div class="lead on" data-band="' + esc(d.Band) + '">' +
       '<div class="lh">On your table</div>' +
       '<div class="lb">' + esc(d.Band) + ' <span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span></div>' +
@@ -1829,8 +1840,8 @@
       (d['Intake weight (lb)'] ? ' · ' + esc(d['Intake weight (lb)']) + ' lb in' + (d['Weighed as'] === 'Not dressed' ? ' (not dressed)' : '') : '') +
       (d['Carcass weight (lb)'] ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb carcass' + corrTag(d, 'Carcass weight (lb)') : '') +
       (d['First pack #'] ? ' · packages from ' + esc(d['First pack #']) + corrTag(d, 'First pack #') : '') + '</div>' +
-      (owed ? '<div class="note bad" style="margin:8px 0 0">Weigh the lugs at the end of breakdown. Packaging is locked until every lug is weighed.</div>'
-        : donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Get package numbers before the grinder, so every label runs in order.</div>' : '') +
+      (owed ? '<div class="note bad" style="margin:8px 0 0">When the meat is in lugs, tap Done breaking down: it takes the lug weights. Packaging is locked until then.</div>'
+        : donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Start packaging (get package numbers) before the grinder, so every label runs in order.</div>' : '') +
       // v132: the hunter of the deer in front of you, from Home as well as from its card.
       '<div class="actions">' + act + (isViewer() ? '' : ' <button class="btn ghost" data-la="msg">Message hunter</button>') + '</div><div class="form"></div></div>';
   }
@@ -2375,6 +2386,8 @@
   const unpaidDeer = d => { const o = owedOn(d); return !!(o && !o.settled); };
   const orderOf = d => urgentDeer(d) ? 0 : rankOf(d) + (unpaidDeer(d) ? 0.5 : 0);
   const sortKey = d => orderOf(d) * 1e6 - hoursHung(d);
+  // v176: the queue as the board shows it. A Skin first deer still to skin is ahead of donated-first and oldest-first.
+  const queueKey = d => skinFirstD(d) ? -1e12 - hoursHung(d) : sortKey(d);
   /* Deer of a higher priority than this one that are still waiting. Computed here rather than
      asked of the server, because the warning has to land before the action is queued \u2014 a
      queued start that bounces off the server tells the processor nothing until much later. */
@@ -2657,7 +2670,8 @@
   function deerRow(d) {
     const s = S(), h = hoursHung(d), bc = colourOf(d), isCold = d.Type === 'Cold storage', owe = owedOn(d);
     const flags =
-      (d.Status === 'Processing' ? '<span class="tag">ON THE TABLE</span>' : '') +
+      skinFirstTag(d) +   // v176
+      (d.Status === 'Processing' ? (readyGrindD(d) ? '<span class="tag" data-rg>IN LUGS: READY TO GRIND</span>' : '<span class="tag">ON THE TABLE</span>') : '') +
       (d.Status === 'Processing' && !placeOf(d) && lugsOfD(d).length ? '<span class="tag" data-inlugs>LUGS ' + esc(lugTxt(lugsOfD(d))) + '</span>' : '') +   // v173
       (placeGuess(d) ? '<span class="tag red" data-noplace>PLACE NOT RECORDED</span>' : '') +
       (!isCold && h >= s.maxHold ? '<span class="tag red">OVER MAX HOLD</span>'
@@ -2677,7 +2691,7 @@
       (open ? deerCard(d) : '') + '</div>';
   }
   // Longest hanging on top, whatever the type or payment — the flags say the rest (Joe, 7 November).
-  const byAge = list => list.slice().sort((a, b) => hoursHung(b) - hoursHung(a));
+  const byAge = list => list.slice().sort((a, b) => (skinFirstD(b) ? 1 : 0) - (skinFirstD(a) ? 1 : 0) || hoursHung(b) - hoursHung(a));   // v176: a Skin first deer still to skin is on top
   /* `note` replaces the right-hand summary text. The Released list uses it: "oldest 300 h" is
      meaningless for a deer that has already gone home. */
   function drop(key, title, list, inner, cap, note) {
@@ -2699,7 +2713,8 @@
     // v173: off the rail and in lugs; and skinned with no place recorded. In no unit's list or count.
     const inLugs = inside.filter(d => d.Status === 'Processing' && !placeOf(d));
     const noPlace = inside.filter(d => d.Status === 'Hanging' && !placeOf(d));
-    const hanging = all.filter(d => d.Status === 'Hanging').sort((a, b) => sortKey(a) - sortKey(b));
+    const hanging = all.filter(d => d.Status === 'Hanging').sort((a, b) => queueKey(a) - queueKey(b));   // v176: Skin first, then donated first and oldest first
+    const readyGrind = inside.filter(readyGrindD).sort((a, b) => bdAt(a) - bdAt(b));   // v176: broken down and waiting for the grinder, oldest first
     const ready = all.filter(d => d.Status === 'Ready');
     /* Everything that has gone out, most recently released first — not by age, which for a deer
        that has left the building only says how long it hung. Shown even when empty: a category
@@ -2724,7 +2739,7 @@
       (() => {
         const up = hanging.filter(d => d.Type !== 'Cold storage')[0];
         if (!up) return '<div class="status">Nothing waiting to be processed.</div>';
-        return '<div class="note' + (urgentDeer(up) ? ' bad' : ' ok') + '"><b>Next up: ' + esc(up['Hunter name'] || up.Band) + '</b> · ' +
+        return '<div class="note' + (urgentDeer(up) || skinFirstD(up) ? ' bad' : ' ok') + '"><b>Next up: ' + esc(up['Hunter name'] || up.Band) + '</b> ' + skinFirstTag(up) + (skinFirstD(up) ? ' <b>Skin and hang it next.</b>' : '') + ' · ' +
           esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung' +
           (urgentDeer(up) ? ' — <b>near the maximum hold, so it goes first whatever its priority</b>'
             : unpaidDeer(up) ? ' — <b>unpaid</b>, so it cannot be started until the money is in' : '') +
@@ -2753,6 +2768,7 @@
       drop('Cooler', 'Cooler', cooler, coolerInner) +
       drop('MHU-2', 'MHU-2', m2, null, s.mhu2Cap || 20) +
       drop('MHU-1', 'MHU-1', m1, null, s.mhu1Cap || 20) +
+      drop('Ready to grind', 'Ready to grind', readyGrind, readyGrind.length ? readyGrind.map(deerRow).join('') : '<p class="status">Nothing is waiting for the grinder.</p>', null, readyGrind.length ? 'in lugs, oldest first' : 'none') +   // v176
       drop('In lugs', 'In lugs', inLugs, null, null, inLugs.length ? 'broken down, off the rail' : 'none') +
       drop('Ready', 'Ready for pickup or delivery', ready) +
       drop('Released', 'Released', released,
@@ -2841,10 +2857,11 @@
      already saved on the deer. `o.free` is the close-out, where nobody is fixed; `o.wage` marks
      the people on a weekly wage, who are listed and not paid the fee. */
   const FLOOR_ACTIONS = ['start', 'finish', 'skinbegin', 'skin', 'setlugs', 'lugweights'];
-  /* The lug-label scan can be switched off by config, for the browser suites written before it
-     (tests/serve-ui.py sets PACK_SCAN: false; crewpayui.js serves its own config with it on).
-     The live config.js does not name it, so it is on. */
-  const PACK_SCAN = CFG.PACK_SCAN !== false;
+  /* v176: nothing on a lug can be scanned, so the scan is gone. A tick that the tag on the lug
+     says this band takes its place. It can be switched off by config, for the browser suites
+     written before it (tests/serve-ui.py sets LUG_TAG_TICK: false). The live config.js does not
+     name it, so it is on. */
+  const TAG_TICK = CFG.LUG_TAG_TICK !== false;
   const deerTxt = v => (Math.round((Number(v) || 0) * 10) % 10 === 0 ? String(Math.round(Number(v) || 0)) : one(v));   // 3, or 0.4
   const usd = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
   const one = n => (Math.round((Number(n) || 0) * 10) / 10).toFixed(1);
@@ -2919,10 +2936,11 @@
     });
   }
 
-  /* ---------- v171: one lug, one deer at packaging ----------
-     Before Get package numbers or the finish form opens, the band on the lug label is scanned and
-     has to be the deer whose card is open. The device then holds that one deer open for packaging
-     until it is finished or closed here; a second deer is refused meanwhile. */
+  /* ---------- one lug, one deer at packaging (v171; v176: a tick, not a scan) ----------
+     Nothing on a lug can be scanned. Before Start packaging or the finish form opens, the band and
+     the hunter are shown large and "The tag on this lug says band ..." has to be ticked. The
+     device then holds that one deer open for packaging until it is finished or closed here; a
+     second deer is refused meanwhile. */
   function packOpen() {
     const p = st.packing;
     if (!p || !p.band) return null;
@@ -2931,10 +2949,10 @@
     return p;
   }
   const packLine = d => { const p = st.packing;
-    return (p && p.band === band(d.Band) && d.Status === 'Processing') ? '<div class="note ok" data-packing><b>Open for packaging on this device.</b> Lug label ' + esc(p.how || 'scanned') +
+    return (p && p.band === band(d.Band) && d.Status === 'Processing') ? '<div class="note ok" data-packing><b>Open for packaging on this device.</b> Lug tag checked' +
       '. <button class="plain" data-a="packclose" style="padding:0">Close packaging</button></div>' : ''; };
   function packGate(kind, d, box, after) {
-    if (!PACK_SCAN) return true;
+    if (!TAG_TICK) return true;
     const b = band(d.Band), p = packOpen();
     if (p && p.band === b) return true;
     if (!box) return false;
@@ -2947,31 +2965,23 @@
       document.getElementById('pgx').onclick = () => { box.innerHTML = ''; };
       return false;
     }
-    box.innerHTML = '<div class="note warn" data-packscan style="font-size:17px"><b>Scan the band on the lug label first.</b> It has to be band ' + esc(b) +
-      (d['Hunter name'] ? ' (' + esc(d['Hunter name']) + ')' : '') + ': one lug, one deer. A label for another deer is refused.</div>' +
-      '<button class="btn" id="pgscan">Scan the lug label</button> <button class="btn ghost" id="pgx">Cancel</button>';
-    document.getElementById('pgscan').onclick = () => showScan({ band: b, kind: kind, hunter: d['Hunter name'] || '' });
+    box.innerHTML = '<div class="card" data-packtick style="margin:0"><div class="status">One lug, one deer. Read the tag on the lug before you go on.</div>' +
+      '<div id="ptband" style="font-size:38px;font-weight:800;letter-spacing:1px;line-height:1.1;margin:6px 0 0">' + esc(b) + '</div>' +
+      '<div id="pthunter" style="font-size:26px;font-weight:700;margin:2px 0 10px">' + esc(d['Hunter name'] || 'No hunter name') + '</div>' +
+      '<label class="choice" style="font-size:18px"><input type="checkbox" id="pttick"> <span><b>The tag on this lug says band ' + esc(b) + '.</b></span></label>' +
+      '<div class="err" id="pterr"></div>' +
+      '<button class="btn" id="ptgo">' + (kind === 'grind' ? 'Start packaging (get package numbers)' : 'Finish packaging') + '</button> <button class="btn ghost" id="pgx">Cancel</button></div>';
+    try { box.scrollIntoView({ block: 'center' }); } catch (e) { /* an older browser: it is under the buttons */ }
+    document.getElementById('ptgo').onclick = () => {
+      if (!document.getElementById('pttick').checked) { document.getElementById('pterr').textContent = 'Read the tag on the lug, then tick the box. Nothing goes ahead without it.'; return; }
+      st.packing = { band: b, at: Date.now(), how: 'tag ticked' }; save();
+      // The card says so at once, with its way out, without waiting for a redraw.
+      const cardEl = box.closest ? box.closest('[data-band]') : null, ac = cardEl && !cardEl.querySelector('[data-packing]') ? cardEl.querySelector('.actions') : null;
+      if (ac) { ac.insertAdjacentHTML('beforebegin', packLine(d)); const pc = cardEl.querySelector('[data-packing] [data-a="packclose"]'); if (pc) pc.onclick = () => act('packclose', d, box, after); }
+      act(kind, d, box, after);
+    };
     document.getElementById('pgx').onclick = () => { box.innerHTML = ''; };
     return false;
-  }
-  const scanWantHtml = () => !scanWant ? '' : '<div class="card" id="swant"><div class="note warn" style="font-size:17px;margin:0"><b>Lug label for band ' + esc(scanWant.band) + '</b>' +
-    (scanWant.hunter ? ' (' + esc(scanWant.hunter) + ')' : '') + '. Scan the band on the lug this deer’s meat is in. It has to match the card you opened.</div>' +
-    (scanWant.err ? '<div class="note bad" id="swanterr" style="font-size:17px"><b>Wrong lug.</b> ' + esc(scanWant.err) + '</div>' : '') +
-    '<button class="btn ghost" id="swantx" style="margin-top:8px">Cancel</button></div>';
-  function scanCheck(got, how) {
-    const w = scanWant, g = band(got);
-    if (!w) return false;
-    if (g !== w.band) {
-      showScan(Object.assign({}, w, { err: 'That label is band ' + g + '. The card open is band ' + w.band + '. Nothing was opened: that lug belongs to another deer.' }));
-      stopLocal('packscan', w.band, '', 'That lug label is band ' + g + '. The card open is band ' + w.band + '. That lug belongs to another deer.');   // v174
-      return false;
-    }
-    st.packing = { band: w.band, at: Date.now(), how: how }; save();
-    scanWant = null; pauseScan();
-    showDeer(w.band);
-    const btn = $app.querySelector('[data-band] [data-a="' + w.kind + '"]');
-    if (btn) btn.click();
-    return true;
   }
 
   /* ---------- v171: flagged shifts, and a clock-in past 40 hours (managers) ---------- */
@@ -3220,9 +3230,10 @@
     const act = isViewer() ? '' : d.Status === 'Hanging' ? (isCold ? (counter ? '<button class="btn" data-a="release">Hunter collected it</button>' : getSomeone('Handing a deer back'))
       : (d['Skinner'] ? '' : skinBtn(d, 'a')) + '<button class="btn" data-a="start"' + confOff(d) + '>Start processing</button>' + confHold(d))
       // v171: anybody on staff; the packaging crew is often not who started it. v174: the lugs are weighed first.
-      : d.Status === 'Processing' ? ((weighOwedD(d) ? '<button class="btn" data-a="weigh">Weigh lugs</button> ' : '') +
-        (d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind"' + weighOff(d) + '>Get package numbers</button> ' : '') +
-        '<button class="btn" data-a="finish"' + weighOff(d) + '>Finished</button>' +
+      // v176: "Done breaking down" is the big button until the lugs are weighed; Finish packaging is only here once they are.
+      : d.Status === 'Processing' ? ((weighOwedD(d) ? '<button class="btn" data-a="weigh" data-bddone style="font-size:20px;padding:16px 18px;flex-basis:100%">Done breaking down: meat is in lugs</button> ' : '') +
+        (d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind"' + weighOff(d) + '>Start packaging (get package numbers)</button> ' : '') +
+        (bdDoneD(d) ? '<button class="btn" data-a="finish">Finish packaging</button>' : '') +
         (weighOwedD(d) ? '' : ' <button class="btn ghost" data-a="weigh">' + (Object.keys(lugWeightsD(d)).length ? 'Re-weigh lugs' : 'Weigh lugs') + '</button>'))
       : d.Status === 'Ready' ? (counter ? '<button class="btn alt" data-a="release">Release</button>' : getSomeone('Releasing a deer')) : '';
     // A duplicate or a mistaken entry is not deleted, it is voided: the row stays and says so.
@@ -3290,12 +3301,14 @@
     const weighLine = (() => { const cell = String(d['Lug weights (gross lb)'] || '').trim(), w = lugWeightsD(d);
       if (!cell) return '';
       if (weighOwedD(d)) { const miss = lugsOfD(d).filter(k => !(w[k] > 0));
-        return '<div class="note bad" data-weighowed style="font-size:17px"><b>Weigh the lugs at the end of breakdown.</b> ' +
+        return '<div class="note bad" data-weighowed style="font-size:17px"><b>When the meat is in lugs, tap Done breaking down.</b> It takes the lug weights. ' +
           (miss.length && Object.keys(w).length ? 'Lug' + (miss.length > 1 ? 's ' : ' ') + esc(lugTxt(miss)) + (miss.length > 1 ? ' are' : ' is') + ' not weighed yet. ' : '') +
-          'Get package numbers and Finished stay locked until every lug on this deer is weighed.</div>'; }
+          'Start packaging and Finish packaging stay locked until every lug on this deer is weighed.</div>'; }
       if (!Object.keys(w).length) return '';
       const cw = num(d['Carcass weight (lb)']), net = netVenD(d);
-      return '<div class="status" data-weighed>Lugs weighed: ' + esc(cell) + ' · net venison <b>' + esc(d['Net venison (lb)']) + ' lb</b>' + (cw > 0 ? ' · ' + r1(net / cw * 100) + '% of the carcass' : '') +
+      return (readyGrindD(d) ? '<div class="note ok" data-readygrind style="font-size:17px"><b>In lugs: ready to grind.</b>' +
+          (d['Breakdown finished'] ? ' Breakdown finished ' + esc(when(d['Breakdown finished'])) + (d['Breakdown finished by'] ? ' by ' + esc(String(d['Breakdown finished by']).replace(/^\S+\s+/, '')) : '') + '.' : '') + '</div>' : '') +
+        '<div class="status" data-weighed>Lugs weighed: ' + esc(cell) + ' · net venison <b>' + esc(d['Net venison (lb)']) + ' lb</b>' + (cw > 0 ? ' · ' + r1(net / cw * 100) + '% of the carcass' : '') +
         (d['Lugs weighed by'] ? ' · ' + esc(String(d['Lugs weighed by']).replace(/^\S+\s+/, '')) : '') + '</div>'; })();
     const yieldLine = (() => { const p = d['Processing finished'] ? packYield(d) : null;
       if (p === null) return '';
@@ -3306,7 +3319,7 @@
       '<div class="deer"><div><span class="band">' + esc(d.Band) + '</span> ' +
       '<span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">' + (isCold ? 'COLD STORAGE' : 'PRIVATE')) + '</span>' + (d['DDP deer'] === 'Yes' ? '<span class="tag">DDP</span>' : '') +
       (d.Type !== 'Donated' && d['Pork fat added'] === 'Yes' ? '<span class="tag">+ PORK FAT</span>' : '') +
-      (d['Skull kept'] === 'Yes' ? '<span class="tag skull">KEEP THE SKULL</span>' : '') +
+      (d['Skull kept'] === 'Yes' ? '<span class="tag skull">KEEP THE SKULL</span>' : '') + skinFirstTag(d) +
       (d.pending ? '<span class="pill wait">not sent yet</span>' : '') +
       (u ? '<span class="pill" style="background:' + u.colour + ';color:#fff;font-weight:700">' + u.level.toUpperCase() + '</span>' : '') +
       '<div class="status">' + (bc ? swatch(bc) + ' · ' : '') +
@@ -3475,8 +3488,8 @@
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
     // v174: packaging waits for the lug weights. Any way into the two forms lands on the weights instead.
-    if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Weigh the lugs first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
-    // v171: one lug, one deer. The band on the lug label is scanned before package numbers or the finish form open.
+    if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
+    // v171: one lug, one deer. v176: the tag on the lug is ticked before package numbers or the finish form open.
     if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
     // v175: Start on a deer that is already being processed (a card drawn before it was) shows who has it.
     if (kind === 'start' && d) { const live = deerList().filter(x => band(x.Band) === band(d.Band)).pop(); if (live && live.Status === 'Processing') return showDeer(d.Band, false, 'already'); }
@@ -3563,7 +3576,7 @@
       ['processor', 'Butcher and processor', 'staff', 'Processor number'], ['processingStarted', 'Processing started', 'time', 'Processing started', 1],
       ['breakdownCrew', 'Breakdown crew (staff numbers, like P-002, P-005)', 'text', 'Breakdown crew'], ['packagingCrew', 'Packaging crew (staff numbers)', 'text', 'Packaging crew'],   // v171
       ['processingFinished', 'Processing finished', 'time', 'Processing finished', 1], ['carcassWeight', 'Carcass weight (lb), or N/A', 'text', 'Carcass weight (lb)', 1],
-      ['trim', 'Trim discarded (lb)', 'num', 'Trim discarded (lb)', 1], ['porkFat', 'Pork fat added', ['Yes', 'No', 'No (out of stock)'], 'Pork fat added'],
+      ['porkFat', 'Pork fat added', ['Yes', 'No', 'No (out of stock)'], 'Pork fat added'],
       ['groundPackages', 'Ground packages', 'int', 'Ground packages', 1], ['groundLb', 'Ground venison (lb)', 'num', 'Ground venison (lb)', 1],
       ['porkLb', 'Pork fat (lb)', 'num', 'Pork fat (lb)', 1], ['intactPackages', 'Intact cut packages', 'int', 'Intact cut packages', 1],
       ['intactLb', 'Intact cuts (lb)', 'num', 'Intact cuts (lb)', 1], ['poundsPackaged', 'Pounds packaged', 'num', 'Pounds packaged', 1],
@@ -3714,14 +3727,14 @@
             opts(['Yes', 'No'], d['Skull kept']) + '</select>' +
             '<p class="status">Yes keeps the head for the hunter. Once it has gone out with the waste, changing this to Yes does not bring it back.</p>'
           : '') +
+        (isMgr() && d.Type !== 'Cold storage' ? skfEditHtml(d) : '') +   // v176: a manager sets or clears Skin first
         /* v146 (MassWildlife, 24 November): the license year of the free replacement permit, on a
            donated deer. A manager's field; blank means 2027. */
         (isMgr() && d.Type === 'Donated'
           ? '<label for="e_permitYear">Free permit license year <span class="hint">shotgun season; blank means ' + esc(((S().shotgun || {}).years || ['2026', '2027'])[1]) + '</span></label>' +
             '<select id="e_permitYear" style="max-width:200px">' + opts((S().shotgun || {}).years || ['2026', '2027'], d['Permit year']) + '</select>'
           : '') +
-        '<div class="grid2"><div><label for="e_takenWith">Taken with</label><select id="e_takenWith">' + opts(['Archery', 'Shotgun slug', 'Muzzleloader', 'Not known'], d['Taken with']) + '</select></div>' +
-        '<div><label for="e_ammunition">Ammunition</label><select id="e_ammunition">' + opts(['Lead', 'Non-lead', 'Not known'], d['Ammunition']) + '</select></div></div>' +
+        '<label for="e_takenWith">Taken with</label><select id="e_takenWith" style="max-width:260px">' + opts(['Archery', 'Shotgun slug', 'Muzzleloader', 'Not known'], d['Taken with']) + '</select>' +   // v176: no ammunition
         /* The weight at the door (Joe, 20 November, v125; needs backend 109). It is asked at
            check-in and often not known until the deer is on the scale later, and there was no way
            to add it afterward. Labeled as what it is, because the carcass weight from the hanging
@@ -3754,7 +3767,7 @@
       /* v174 (backend 151): every lug weighed full at the end of breakdown. The app takes the
          empty lug off and shows the net and the yield before anything is saved. */
       weigh: () => { const L = lugsOfD(d), w = lugWeightsD(d);
-        return '<p class="status">Weigh every lug of ' + esc(d['Hunter name'] || band(d.Band)) + '’s meat at the end of breakdown, <b>with the meat in it</b>. Enter the full weight: the app takes off the ' + esc(emptyLug()) + ' lb an empty lug weighs.</p>' +
+        return (weighOwedD(d) ? '<b style="font-size:18px">Done breaking down: meat is in lugs</b>' : '') + '<p class="status">Weigh every lug of ' + esc(d['Hunter name'] || band(d.Band)) + '’s meat at the end of breakdown, <b>with the meat in it</b>. Enter the full weight: the app takes off the ' + esc(emptyLug()) + ' lb an empty lug weighs.</p>' +
           (L.length ? L.map(k => '<label for="wl' + k + '">Lug ' + ('0' + k).slice(-2) + ': full weight (lb)</label><input id="wl' + k + '" data-wlug="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(w[k] > 0 ? w[k] : '') + '">').join('')
             : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first, then weigh them.</div>') +
           '<div class="calc" id="wcalc"></div>'; },
@@ -3766,10 +3779,11 @@
         '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
       move: () => '<p class="status">Where is ' + esc(d['Hunter name'] || band(d.Band)) + ' now? ' + (placeOf(d) ? 'Records who moved it and when.' : 'Nobody has recorded where it hangs. Records who said so and when.') + '</p>' +
         PLACES.filter(p => p !== placeOf(d)).map(p => '<label class="choice"><input type="radio" name="mv" value="' + p + '"> <span><b>' + p + '</b></span></label>').join(''),
-      skin: () => (d['Skull kept'] === 'Yes'
+      skin: () => (skinFirstD(d) ? '<div class="note bad" data-skinfirstnote style="font-size:17px"><b>SKIN FIRST' + (d['Skin first reason'] ? ': ' + esc(d['Skin first reason']) : '') + '.</b> This deer cannot wait skin-on in the cooler. Skin and hang it next.</div>' : '') +
+        (d['Skull kept'] === 'Yes'
           ? '<div class="note warn" style="font-size:17px"><b>This hunter wants the skull and antlers.</b> ' +
             'Check the antler band reads SAVE FOR HUNTER, ' + esc(band(d.Band)) + ', and put the head in the <b>original deer cooler</b>. ' +
-            'Saving this texts the hunter that it is ready for pickup there.</div>'
+            'He is texted to collect it after a skull trailer check.</div>'
           : antlerBandFor(d) ? '<div class="note ok">The hunter gave up the head. Its antler band reads <b>OK TO DISCARD</b>; it goes out with the waste.</div>' : '') +
         '<p class="status">Records that this deer is being skinned, and which lug is its lug from here on. ' +
         'When it is skinned, tap <b>Finished skinning</b> on this card.</p>' +
@@ -3874,7 +3888,7 @@
       // Donated deer get their numbers before grinding, so by the time this form opens the first
       // number is known and the last one is on the bench in front of them.
       finish: () => '<p class="status">Started ' + esc(d['Processing started'] || '') + corrTag(d, 'Processing started') + ' · carcass ' + esc(d['Carcass weight (lb)'] || '?') + ' lb' + corrTag(d, 'Carcass weight (lb)') + '</p>' +
-        // v171: who ground and packaged it. Filled in from Get package numbers where that was tapped.
+        // v171: who ground and packaged it. Filled in from Start packaging where that was tapped.
         crewPick('fcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(s.packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
         // A processor at the end of a donated deer knows the number on the last label they wrote.
         // Counting the packages back is a second, avoidable chance to get it wrong, so ask for the
@@ -3898,7 +3912,7 @@
                   '<button class="plain" id="fother" style="margin-top:6px">Open ' + esc(band(g.band)) + '</button></div>'
                 : '';
             })() +
-            '<button class="btn" id="fgp">Get package numbers</button>' +
+            '<button class="btn" id="fgp">Start packaging (get package numbers)</button>' +
             '<p class="status">Then come back here and enter the number on your last label.</p>'
           : '') +
         '<div class="grid2"' + (needsPack ? ' hidden' : '') + '><div>' + (byLast
@@ -3921,7 +3935,7 @@
         '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 24) +
         '" value="' + esc(String(d['Lug'] || '').replace(/^0+/, '')) + '" placeholder="1 to ' + esc(s.lugs || 24) + '">' +
         '<div class="calc" id="calc"></div>' +
-        (d.Type === 'Donated' && !d['First pack #'] ? '<div class="note bad">Tap <b>Get package numbers</b> before grinding, so the labels run in order.</div>' : '') +
+        (d.Type === 'Donated' && !d['First pack #'] ? '<div class="note bad">Tap <b>Start packaging (get package numbers)</b> before grinding, so the labels run in order.</div>' : '') +
         '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>.' : 'ok">All-venison grind: <b>no pork fat</b>.') + '</div>' +
         (fatOn && d.Type !== 'Donated' ? '<label class="choice"><input id="f7" type="checkbox"> Out of pork fat: grind all venison and take the $' + esc(nz(s.porkAddOn, 20)) + ' off the hunter\'s price</label>' : '') +
         // The one hazard in this process that reaches a food pantry as an undeclared allergen. It is
@@ -3929,19 +3943,18 @@
         // CCP 4. The wording follows how the deer was taken, because a broadhead and a lead slug
         // are not the same hazard and asking the same question about both teaches people to tick
         // without reading.
-        '<label for="f4">Trim discarded (lb)</label><input id="f4" type="number" inputmode="decimal" min="0" step="0.1">' +
         '<label class="choice"><input id="fw" type="checkbox"> ' +
         (/archery/i.test(d['Taken with'] || '')
           ? 'Wound channel trimmed out, and no broadhead fragments in the meat'
-          : 'No meat within 6 inches of the wound channel went into the grind' +
-            (/^lead$/i.test(d['Ammunition'] || '') ? ', and this was a <b>lead</b> projectile' : '')) + '</label>' +
+          : 'No meat within 6 inches of the wound channel went into the grind') + '</label>' +   // v176: the ammunition is no longer asked
         '<label class="choice"><input id="f5" type="checkbox"> Allergen sticker on every package' +
         (fatOn ? ', and \u201cContains pork\u201d where pork fat was added' : '') + '</label>' +
         (d.Type === 'Private' ? '<label class="choice"><input id="f6" type="checkbox"> Grinder cleared before the next hunter\'s deer, so no meat is mixed</label>' : '') +
         '<p class="status">Same food-safety steps for every deer. Full clean-down of the grinder and equipment at least once a day, signed off on the next morning\'s pre-op record.</p>',
       release: () => (d['Skull kept'] === 'Yes'
           ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +
-            'It is tagged ' + esc(band(d.Band)) + '. Do not let him leave without it.</div>' : '') +
+            'It is tagged ' + esc(band(d.Band)) + '. Do not let him leave without it.</div>' +
+            (!d['Skull picked up'] && !d['Skull discarded'] ? '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') : '') +   // v176
         '<label>Released to</label><select id="f1"><option value="">Choose…</option><option' + (isCold ? ' selected' : '') + '>Hunter pickup</option>' +
         (s.pantries || []).map(p => '<option>' + esc(p) + '</option>').join('') + '<option value="other">Other…</option></select>' +
         '<input id="f3" type="text" placeholder="Who?" hidden style="margin-top:8px">' +
@@ -4076,9 +4089,10 @@
       if (kind === 'edit') {
         const why = v('er').trim();
         if (!why) return err('Say why it is being corrected. The reason goes on the record.');
-        const fields = ['firstName', 'lastName', 'customerId', 'phone', 'email', 'address', 'confirmation', 'deer', 'points', 'takenWith', 'ammunition', 'notes'];
+        const fields = ['firstName', 'lastName', 'customerId', 'phone', 'email', 'address', 'confirmation', 'deer', 'points', 'takenWith', 'skinFirst', 'skinFirstReason', 'notes'];
         const changes = {};
         fields.forEach(k => { if (document.getElementById('e_' + k)) changes[k] = v('e_' + k).trim(); });
+        if (changes.skinFirst === '') changes.skinFirstReason = '';   // v176: no Skin first, no reason
         // Only on the form for a manager, and only while the deer is off Martin's sheet.
         if (document.getElementById('e_type') && !document.getElementById('e_type').disabled) changes.type = v('e_type').trim();
         if ((document.getElementById('e_martin') || {}).checked) changes.martinChanged = true;
@@ -4134,6 +4148,7 @@
             if (out.martin) toast('Flagged: MassWildlife’s copy of this row needs correcting.', true);
             if (changes.skull && changes.skull !== (d['Skull kept'] || '') && d['Type'] !== 'Cold storage')
               toast('Skull answer is now ' + changes.skull + '. Print a new antler band from the card and swap it on the rack.', true);
+            if ((out.fields || []).some(x => x.field === 'Skin first')) toast('Skin first is now ' + (changes.skinFirst === 'Yes' ? 'on' : 'off') + '. Print a new band from the card and put it on the deer.', true);   // v176
             if (out.also && out.also.length) toast('Also changed: ' + out.also.join('; ') + '.', true);   // v175: what moved with the type, said last so it is the line that stays
             refresh(); if (after) after();
           })
@@ -4170,7 +4185,7 @@
       /* v149: every action below is queued through q(), which darkens this button and blocks a
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
-      const sent = []; let H = null, said = '';
+      const sent = []; let H = null, said = '', bdJust = false;   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
         const id = queue.apply(null, arguments); sent.push(id); return id; };
@@ -4240,8 +4255,9 @@
           return sureAsk('Are you sure?', net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. Re-weigh the lug.', 'Re-weigh', 'The weights are right',
             () => { weighSure = sig; const b = document.getElementById('fok'); if (b) b.click(); }, () => { if (!weighFirst) weighFirst = said1; });
         }
-        q('lugweights', Object.assign({ band: d.Band, weights: W }, inAsk ? { sure: true } : {}, weighFirst && weighFirst !== said1 ? { reweighed: weighFirst } : {}), 'Lug weights ' + d.Band);
-        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. Packaging is open.', true);
+        bdJust = weighOwedD(d);   // v176: these weights are the end of breakdown
+        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, inAsk ? { sure: true } : {}, weighFirst && weighFirst !== said1 ? { reweighed: weighFirst } : {}), 'Lug weights ' + d.Band);
+        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.', true);
       }
       if (kind === 'crewb' || kind === 'crewp') {   // v174
         const stage = kind === 'crewb' ? 'breakdown' : 'packaging', crew = crewRead('ecrew'), why = v('ecwhy').trim();
@@ -4311,16 +4327,15 @@
           unpaidReason: (owe && !owe.settled) ? v('fup').trim() : '' }, 'Start ' + d.Band);
       }
       if (kind === 'finish') {
-        if (needsPack) return err('Tap Get package numbers first. A donated deer is labeled from the state\u2019s sequence, not from a bag count.');
+        if (needsPack) return err('Tap Start packaging first. A donated deer is labeled from the state\u2019s sequence, not from a bag count.');
         const c = calc(), ip = Math.round(num(v('f2')));
         if (byLast && Math.round(num(v('f1'))) > 0 && Math.round(num(v('f1'))) < firstPack) {
           return err('The last package number can\'t be below ' + d['First pack #'] + ', which is where this deer started.');
         }
         if (!(c.pk + ip > 0)) return err(byLast ? 'Enter the number on the last label.' : 'Enter the packages.');
-        if (d.Type === 'Donated' && !d['First pack #']) return err('Get package numbers first (needs signal), so every label carries its MassWildlife number.');
+        if (d.Type === 'Donated' && !d['First pack #']) return err('Start packaging first (needs signal), so every label carries its MassWildlife number.');
         if (ip && !(c.il > 0)) return err('Weigh the intact cuts and enter the total.');
         if (!document.getElementById('fw').checked) return err(/archery/i.test(d['Taken with'] || '') ? 'Trim the wound channel out and check for broadhead fragments, then check the box.' : 'Trim 6 inches around the wound channel out of the grind, then check the box. Fragments travel further than the damage you can see.');
-        if (!(Number(v('f4')) >= 0) || v('f4') === '') return err('Weigh the trim you discarded and enter it.');
         if (!document.getElementById('f5').checked) return err('Put the allergen sticker on every package, then check the box. No package leaves without one.');
         if (d.Type === 'Private' && !document.getElementById('f6').checked) return err('Clear the grinder before the next hunter\'s deer goes through, then check the box.');
         const maxLug = Number(s.lugs) || 24, lug = Math.round(num(v('flug')));
@@ -4356,7 +4371,7 @@
         }
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), scan: packHow, porkLb: porkOn ? porkLb : '', sure: finSure, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, trim: num(v('f4')), lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked }, 'Finish ' + d.Band);
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), tagOk: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -4370,10 +4385,12 @@
           if (pay.paid === '' || !(Number(pay.paid) >= 0)) return err('Enter the amount collected.');
           if (Number(pay.paid) !== owe.owing && !pay.payNote) return err('That isn\'t the $' + owe.owing + ' owing. Say why in the note.');
         }
-        q('release', Object.assign({ band: d.Band, to, pounds: v('f2') }, pay), 'Release ' + d.Band);
+        q('release', Object.assign({ band: d.Band, to, pounds: v('f2') }, (document.getElementById('skullwent') || {}).checked ? { skullWent: true } : {}, pay), 'Release ' + d.Band);
       }
       // v175: a start that lands goes straight to that deer's processing view, Finish showing, whatever screen it was tapped on.
-      const go = kind === 'start' ? () => showDeer(d.Band, false, 'started') : (after || showBoard);
+      const go = kind === 'start' ? () => showDeer(d.Band, false, 'started')
+        : bdJust ? () => { showDeer(d.Band, false, 'nextup'); setTimeout(() => { if (document.getElementById('nextupcard')) window.scrollTo(0, 0); }, 80); }   // v176: "Nice work. Next up:", at the top, in view
+        : (after || showBoard);
       if (!H) return go();
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
@@ -4590,7 +4607,9 @@
          hunter while he is standing there costs two seconds (Joe, 7 November). */
       '<div id="skullbox" hidden><label>Does he want the skull and antlers back?</label>' +
       '<label class="choice"><input type="radio" name="skull" value="Yes"> <span><b>Yes</b> — keep the head. It gets a <b>SAVE FOR HUNTER</b> antler band now and is set aside at the skinning station.</span></label>' +
-      '<label class="choice"><input type="radio" name="skull" value="No"> <span><b>No</b> — the head goes out with the waste. It gets an <b>OK TO DISCARD</b> antler band now.</span></label></div>' +
+      '<label class="choice"><input type="radio" name="skull" value="No"> <span><b>No</b> — the head goes out with the waste. It gets an <b>OK TO DISCARD</b> antler band now.</span></label>' +
+      '<p class="status" data-skulltext style="margin:6px 0 0">We text you when it’s ready. It must be picked up within 1 week of that text or it’s forfeited.</p></div>' +
+      skfHtml() +   // v176
       /* v146 (MassWildlife, 24 November): a deer donated during the island shotgun season. The
          hunter chooses the license year of his free replacement permit. Optional: left alone, it
          is 2027. Shown only for a donated deer taken or brought in during the season. */
@@ -4601,7 +4620,7 @@
       // Only the hunter knows this, so it is asked at the door. It decides how hard the wound
       // channel is trimmed later, and it is the one thing that makes the lead question answerable.
       '<div class="grid2"><div><label for="tw">Taken with</label><select id="tw"><option value="">Choose\u2026</option><option>Archery</option><option>Shotgun slug</option><option>Muzzleloader</option><option>Not known</option></select></div>' +
-      '<div id="ammobox" hidden><label for="am">Ammunition <span class="hint">lead or copper/solid</span></label><select id="am"><option value="">Choose\u2026</option><option>Lead</option><option>Non-lead</option><option>Not known</option></select></div></div>' +
+      '</div>' +   // v176: the ammunition is no longer asked (MassWildlife, 5 December 2026)
       '<div class="grid2">' +
       '<div><label for="fn">Hunter first name</label><input id="fn" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
       '<div><label for="ln">Hunter last name</label><input id="ln" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
@@ -4639,7 +4658,7 @@
          And it is no longer donated-only. An address is worth having on any deer: the day-5 cold
          storage reminder is emailed, and a private hunter gets told when his meat is ready. Asking
          only on donated deer meant losing it on the two kinds where somebody is coming back. */
-      '<div><label for="hem">Hunter email <span class="hint">the W-9 goes here, and collection reminders</span></label><input id="hem" type="email" inputmode="email" autocomplete="email" autocapitalize="off"></div>' +
+      '<div><label for="hem">Hunter email <span class="hint">the W-9 goes here, and collection reminders</span></label><input id="hem" type="email" inputmode="email" autocomplete="email" autocapitalize="off"><div class="note warn" id="noemail" hidden style="margin-top:6px"><b>No email on file: ask for it.</b></div></div>' +
       /* Asked out loud, ticked only on a yes (Joe, 14 Nov). Shown only when there will be something
          to pick up. A hunter who never texts the drop-off line has no other way to agree, and
          without it the pickup texts never reach him (backend 88). */
@@ -4842,7 +4861,7 @@
           ? '<div class="note warn" data-licfrom>Customer ID <b>' + esc(String(p.customerId).replace(/^'/, '')) + '</b> was filled in from our records, not by the hunter. Check it against the license.</div>' : ''; }
       setVal('ph', p.phone); setVal('hem', p.email);
       if (p.noConfirmation) setCheck('#cfna', true); else { setCheck('#cfna', false); setVal('cf', p.confirmation); }
-      setVal('sd', p.shotDate); setVal('htown', p.townOfHarvest); setVal('tw', p.takenWith); setVal('am', p.ammunition);
+      setVal('sd', p.shotDate); setVal('htown', p.townOfHarvest); setVal('tw', p.takenWith);
       /* v146: the license year he chose when he pre-registered, for staff to confirm or change.
          Set after the type and the shot date, which decide whether the question is there at all. */
       syncSkull();
@@ -4964,6 +4983,7 @@
     function clearAuto() {
       autoIds.forEach(id => { const el = document.getElementById(id); if (el) el.value = id === 'ads' ? 'MA' : ''; });
       autoIds = []; autoFrom = null;
+      { const ne = document.getElementById('noemail'); if (ne) ne.hidden = true; }   // v176
       w9For(null);   // v172
     }
     /* v172 (backend 149): a hunter whose W-9 already went is not asked again. */
@@ -4998,6 +5018,7 @@
       if (names) { const f = document.getElementById('fn'), l = document.getElementById('ln'); if (f && h.first) f.value = h.first; if (l && h.last) l.value = h.last; }
       if (!split) put('lic', h.id);
       put('ph', h.phone); put('hem', h.email);
+      { const ne = document.getElementById('noemail'), hm = document.getElementById('hem'); if (ne) ne.hidden = !!String(h.email || '').trim() || !!(hm && hm.value.trim()); }   // v176: none of his records has one
       const a = splitAddress(h.address);
       if (a) { put('ad1', a.street); put('adt', a.town); put('ads', a.state); put('adz', a.zip); }
       autoFrom = h;
@@ -5061,11 +5082,7 @@
     ['fn', 'ln', 'ph', 'lic'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('input', suggestHunters); });
     document.querySelectorAll('input[name=iap]').forEach(r => r.onchange = showId);
     document.getElementById('sd').onchange = () => { showId(); syncSkull(); };   // v146: the shot date can put a donated deer inside the shotgun season
-    document.getElementById('tw').onchange = e => {
-      const fire = e.target.value === 'Shotgun slug' || e.target.value === 'Muzzleloader';
-      document.getElementById('ammobox').hidden = !fire;
-      if (!fire) document.getElementById('am').value = '';
-    };
+    skfWire();   // v176
     // Revealed only when asked for, and pre-filled with the shot date so a backfill is one tap and
     // a time rather than a whole date typed in again.
     /* The cooler duty sits at the top of this screen and is rebuilt with it, so it is wired here
@@ -5236,7 +5253,6 @@
         need(val('deer') === 'Antlered buck' && !(ptsM >= 1 && ptsM <= 40), el('pts'), 'Points', 'Count the points 1 inch and longer and enter the number.');
         need(skullAsked() && !document.querySelector('input[name=skull]:checked'), radios('skull'), 'Skull and antlers', 'Ask him whether he wants the skull and antlers back.');
         need(!val('tw'), el('tw'), 'How it was taken', 'Say how the deer was taken.');
-        need((val('tw') === 'Shotgun slug' || val('tw') === 'Muzzleloader') && !val('am'), el('am'), 'Lead or non-lead', 'Lead or non-lead? Ask the hunter.');
         need(!val('fn'), el('fn'), 'First name', 'Enter the hunter\u2019s first name.');
         need(!val('ln'), el('ln'), 'Last name', 'Enter the hunter\u2019s last name.');
         need(tribalM && !val('ttag'), el('ttag'), 'Tribal band number', 'Enter the tribal band number. It is the only number this deer has.');
@@ -5298,7 +5314,6 @@
       const noAddr = (document.getElementById('adna') || {}).checked;
       if (type === 'Donated' && !noAddr && (!v('ad1') || !v('adt') || !v('adz'))) return err('Enter the hunter\'s mailing address (street, town and ZIP), or check "No address to hand". TFMV mails the donation check there.');
       if (!v('tw')) return err('Say how the deer was taken. It decides how hard the wound channel is trimmed.');
-      if ((v('tw') === 'Shotgun slug' || v('tw') === 'Muzzleloader') && !v('am')) return err('Lead or non-lead? Ask the hunter \u2014 it changes how the meat is trimmed.');
       const noCf = !tribal && !!(document.getElementById('cfna') || {}).checked;
       if (!tribal && !noCf && !v('cf')) return err('Enter the MassWildlife confirmation number, or check "Hunter unable to obtain number" if the state system would not give one.');
       /* v154: a deer with no confirmation number is asked for it by text, so it needs a mobile number. */
@@ -5341,7 +5356,7 @@
         ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.'
         : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box and say why.');
       const noCall = document.getElementById('nocallout');
-      const f = { band: b, completes: intakeFin ? b : undefined, iap: iap === 'Yes', type, deer: v('deer'), points: v('deer') === 'Antlered buck' ? pts : '', firstName: v('fn'), lastName: v('ln'), customerId: lic, hunterPhone: v('ph'), confirmation: tribal ? '' : v('cf'), takenWith: v('tw'), ammunition: v('am'),
+      const f = { band: b, completes: intakeFin ? b : undefined, iap: iap === 'Yes', type, deer: v('deer'), points: v('deer') === 'Antlered buck' ? pts : '', firstName: v('fn'), lastName: v('ln'), customerId: lic, hunterPhone: v('ph'), confirmation: tribal ? '' : v('cf'), takenWith: v('tw'), skinFirst: skfRead().on, skinFirstReason: skfRead().why,
         skull: skullAsked() ? skullPick === 'Yes' : undefined,
         permitYear: pyAsked() ? v('py') : undefined,                                  // v146: '' is "no answer", which is 2027
         textConsent: txtYes || undefined,
@@ -5378,7 +5393,7 @@
         privateOverride: privPaused || undefined };
       const inRow = { Band: b, Intake: stamp(), Type: type, Deer: f.deer, 'MassWildlife confirmation': f.confirmation,
         'Antler points': f.points, 'Hunter name': (f.firstName + ' ' + f.lastName).trim(),
-        'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '' };
+        'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '', 'Skin first': f.skinFirst ? 'Yes' : '', 'Skin first reason': f.skinFirstReason || '' };
       /* v169: the drop-off this deer closes. Named by the card it came from; otherwise worked out
          here (the pre-check code, his phone, his name), and asked when more than one could be his. */
       if (!intakeFin && !f.dropId) {
@@ -5435,6 +5450,7 @@
       if (d['IAP deer'] === 'Yes' || d['IAP deer'] === 'No') setCheck('input[name=iap][value="' + d['IAP deer'] + '"]', true);
       setVal('deer', d.Deer); setVal('pts', d['Antler points']);
       if (d['Skull kept'] === 'Yes' || d['Skull kept'] === 'No') setCheck('input[name=skull][value="' + d['Skull kept'] + '"]', true);
+      skfSet(d['Skin first'] === 'Yes', d['Skin first reason']);   // v176
       setVal('fn', d['Hunter first name'] || sp.first); setVal('ln', d['Hunter last name'] || sp.last);
       setVal('ph', d['Hunter phone']); setVal('hem', d['Hunter email']); setVal('cf', d['MassWildlife confirmation']);
       setVal('lic', String(d['Customer ID'] || '').replace(/\D/g, '')); setVal('htown', d['Town of harvest']); setVal('tw', d['Taken with']);
@@ -5560,7 +5576,7 @@
      Which way a band goes: on a device that IS a print station, or while the queue is switched
      off (Settings "Band print queue", which the backend turns on when a station is first set up),
      it prints here exactly as it always did. Otherwise it is sent. */
-  const PRINT_KEYS = ['Band', 'Intake', 'Type', 'Deer', 'MassWildlife confirmation', 'Antler points', 'Hunter name', 'Hunter first name', 'Hunter last name', 'Skull kept', 'Band colour'];
+  const PRINT_KEYS = ['Band', 'Intake', 'Type', 'Deer', 'MassWildlife confirmation', 'Antler points', 'Hunter name', 'Hunter first name', 'Hunter last name', 'Skull kept', 'Band colour', 'Skin first', 'Skin first reason'];   // v176
   const stationOn = () => !!(st.station && st.station.on);
   const queueOn = () => S().printQueue === true;
   function printBand(d, withAntler) {
@@ -5835,7 +5851,7 @@
     return '<div class="bw">' +
       /* v153: the type word reads across the band, at the end away from the QR code; then the logo. */
       (d.Type === 'Donated' ? bandBlockV('DONATED', 36, 105, true, 24, 96) : bandBlockV('PRIVATE', 36, 105, false, 24, 90)) +
-      '<img class="bl" alt="Home Ground" src="' + BAND_LOGO + '">' +
+      (d['Skin first'] === 'Yes' ? skinFirstBlock() : '<img class="bl" alt="Home Ground" src="' + BAND_LOGO + '">') +   // v176: a solid star over SKIN FIRST where the logo was
       '<div><div class="bi">' + esc(band(d.Band)) + '</div>' +
       (who ? '<div class="bx bn">' + esc(who) + '</div>' : '') +
       '<div class="bx">IN ' + (w ? w.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase() + ' ' + (w.getMonth() + 1) + '/' + w.getDate() : '') +
@@ -6002,7 +6018,9 @@
 
   function showDeer(b, fromScan, why) {
     b = band(b); shownBand = b;
-    if (fromScan || why) startedFor = b; else if (startedFor !== b) startedFor = '';   // v175: who started it stays up through a background redraw of this deer
+    if (why === 'nextup') { nextUpFor = b; startedFor = ''; }   // v176
+    else { if (fromScan || why) startedFor = b; else if (startedFor !== b) startedFor = '';   // v175: who started it stays up through a background redraw of this deer
+      if (nextUpFor !== b) nextUpFor = ''; }
     if (rackView && rackView !== b) rackView = null;
     const d = deerList().filter(x => band(x.Band) === b).pop();
     if (d && scanMissed === b) scanMissed = '';
@@ -6037,13 +6055,14 @@
     const rack = rackView === b && antlerBandFor(d);
     /* v169: after a scan, Scan next is a bar along the bottom of the screen, so it and the most
        urgent line of Needs attention (right under the title) are both in view without scrolling. */
-    frame('deer', 'Band ' + esc(band(d.Band)), startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
+    frame('deer', 'Band ' + esc(band(d.Band)), nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
       '<div id="scanbar" style="position:sticky;bottom:0;z-index:5;margin:8px -16px 0;padding:8px 16px calc(8px + env(safe-area-inset-bottom));background:var(--paper,#F9F6EE);box-shadow:0 -1px 0 var(--line)">' +
       '<button class="btn" id="ds" style="width:100%;margin:0">Scan next</button></div>', false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
     document.getElementById('ds').onclick = () => showScan();
     startedWire(d, b);   // v175
+    nextUpWire();        // v176
     wireSeen();
     /* A checklist button opens the fix on the card below and brings it into view. One the person
        signed in has no button for on the card is taken off the line. */
@@ -6080,20 +6099,18 @@
      scanner and the deer it opened, or the app goes to the background. Decoding runs only while
      the scanner is showing. */
   let scanStream = null, scanLoop = null, scanAudio = null, scanTorch = false, scanLast = '', scanGen = 0;
-  let scanWant = null;   // v171: { band, kind } while the scanner is checking a lug label against one deer
   const streamLive = () => !!(scanStream && scanStream.getVideoTracks().some(t => t.readyState === 'live'));
   function pauseScan() { if (scanLoop) { clearTimeout(scanLoop); scanLoop = null; } }
   function stopScan() { pauseScan(); if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } scanTorch = false; }
   window.__hgScanStream = () => ({ live: streamLive(), tracks: scanStream ? scanStream.getTracks().length : 0 });   // for the tests
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
-  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer' && current !== 'tally' && current !== 'startmany') stopScan(); }, 1000);   // v173: the tally keeps it on; v174: and Start several
+  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer' && current !== 'tally' && current !== 'startmany' && current !== 'skulls') stopScan(); }, 1000);   // v173: the tally keeps it on; v174: and Start several
   /* What a decoded code does. A band's link opens that deer here, in the app; nothing is ever
      handed to the browser. Anything else is said to be not a band, and the camera keeps looking. */
   function scanned(text) {
     const m = String(text || '').match(/[#&]d=([^&]+)/);
     if (!m) { const el = document.getElementById('sm'); if (el) el.innerHTML = '<div class="note warn">That QR code isn\'t a Home Ground band.</div>'; return false; }
     let rb = m[1]; try { rb = decodeURIComponent(rb); } catch (e) { /* as it is */ }
-    if (scanWant) { scanLast = String(text); return scanCheck(rb, 'scanned'); }   // v171: a lug label, checked against the open card
     pauseScan(); scanLast = String(text);
     const isRack = /[#&]r=1/.test(String(text));
     rackView = isRack ? band(rb) : null;
@@ -6129,8 +6146,7 @@
       if (c.focusMode && c.focusMode.indexOf('continuous') >= 0) await t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
     return scanStream;
   }
-  async function showScan(want) {
-    scanWant = want && want.band ? want : null;   // v171
+  async function showScan() {
     pauseScan();
     const gen = ++scanGen;   // a later opening of the scanner wins; an earlier one still waiting stops
     const gone = () => gen !== scanGen || current !== 'scan';
@@ -6139,7 +6155,7 @@
     /* v169 (Joe: "The Scan a band screen is too tall and makes us scroll"): the camera is 40% of the
        screen's height, the three ways in are one row, the number box opens only when asked for,
        and the deer scanned are one line. Fits 390 x 844 and an iPad without scrolling. */
-    frame('scan', scanWant ? 'Scan the lug label' : 'Scan a band', scanWantHtml() + '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:40vh;height:40svh;min-height:220px">' +
+    frame('scan', 'Scan a band', '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:40vh;height:40svh;min-height:220px">' +
       '<video id="sv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
       '<canvas id="sfreeze" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></canvas>' +
       '<div id="sbox" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
@@ -6156,7 +6172,6 @@
       seenHtml(''));
     if (!document.getElementById('scan-css')) { const c = document.createElement('style'); c.id = 'scan-css'; c.textContent = '#sbox.ok{border-color:#2fbf4f;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}'; document.head.appendChild(c); }
     wireSeen();
-    { const wx = document.getElementById('swantx'); if (wx) wx.onclick = () => { const b0 = scanWant && scanWant.band; scanWant = null; if (b0) showDeer(b0); else showHome(); }; }   // v171
     const msg = h => { const el = document.getElementById('sm'); if (el) el.innerHTML = h; };
     // Each of these may run after a wait, when the person has already gone to another screen.
     // v169: "Not reading?" is the tip itself, and Take a photo is lit, rather than a new line pushing the screen down.
@@ -6169,7 +6184,6 @@
       if (ty && row) ty.onclick = () => typeBox(row.hidden, true); }
     { const sbi = document.getElementById('sb'); if (sbi) sbi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('sg').click(); } }); }
     document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (!v) return;
-      if (scanWant) { scanCheck(v, 'typed'); return; }   // v171: typed off the lug label, and recorded as typed
       pauseScan(); showDeer(v, true); };
     // Take a photo: the phone's own camera, read at full size with the same passes.
     document.getElementById('sphoto').onchange = async e => {
@@ -6412,12 +6426,12 @@
       again, a way back to the finish form, and — when another donated deer really is holding the
       numbers — its band and a button straight to it, because "finish that one first" is no use to
       somebody who cannot see which one it is. */
-  /* v171: Get package numbers asks who is grinding and packaging, then draws the number. */
+  /* v171: Start packaging (it was "Get package numbers") asks who is grinding and packaging, then draws the number. */
   function grindAsk(d, box, after) {
     if (!box) return grind(d, box, after);
-    box.innerHTML = '<div class="card" style="margin:0"><b>Get package numbers</b>' +
+    box.innerHTML = '<div class="card" style="margin:0"><b>Start packaging (get package numbers)</b>' +
       crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(S().packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
-      '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Get package numbers" style="margin-top:10px">Get package numbers</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
+      '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Start packaging" style="margin-top:10px">Start packaging</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
     wireCrew(box);
     document.getElementById('gpx').onclick = () => { box.innerHTML = ''; };
     document.getElementById('gpok').onclick = () => grind(d, box, after, crewRead('gcrew'));
@@ -6428,7 +6442,7 @@
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call(Object.assign({ action: 'grind', band: d.Band, scan: (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '' }, crew ? { crew: crew } : {}));
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, tagOk: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew } : {}));
       st.floorDay = isoDate(new Date());
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
@@ -7391,6 +7405,7 @@
       'Private processing ' + money(d.privatePrice) + ', paid before the deer is cut. Donating is free' + (d.charging ? ' and waives cold storage' : '') + '. ' +
       (d.passCallout && d.charging ? 'Outside posted hours adds ' + money(d.calloutFee) + ' per trip.' : '') +
       '</div></div>' +
+      group('Skulls and antlers') + skullDeskHtml() +   // v176
       '<div id="outbox"></div>';
 
     box.querySelectorAll('.trow[data-out]').forEach(el => { el.onclick = e => {
@@ -7448,7 +7463,8 @@
       (x.confirmation ? ' · ' + esc(x.confirmation) : '') +
       (priv ? ' · finished ' + esc(x.since) : ' · in ' + x.daysHeld + ' days') + '</div>' +
       (x.skull ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +
-        'It is tagged ' + esc(band) + ' at the skinning station. Do not let him leave without it.</div>' : '') +
+        'It is tagged ' + esc(band) + ' at the skinning station. Do not let him leave without it.</div>' +
+        '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') +   // v176
       breakdown +
       (!priv && !d.open && d.passCallout && d.charging
         ? '<label class="choice"><input type="checkbox" id="ocnc"> <span>This collection is <b>not</b> a call-out — we were here anyway</span></label>'
@@ -7492,6 +7508,7 @@
       if (nc && nc.checked) f.callout = false;
       const lb = document.getElementById('oclb');
       if (lb && lb.value) f.pounds = lb.value;
+      { const sw = document.getElementById('skullwent'); if (sw && sw.checked) f.skullWent = true; }   // v176
       return f;
     };
 
@@ -7696,7 +7713,9 @@
       (w.otherPay ? row('Other time', usd(w.otherPay), fmt((w.otherHours || 0) - (w.otherWagedHours || 0)) + ' h at $' + (nz(s.otherHourly, 25))) : '') +
       (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' paid on the close-out crew') : '') +   // v175: its own line; the weekly wage no longer leaves anybody unpaid
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'in place of the hourly rate for Other time') : '') +
-      row('This week', usd(total), '') +
+      (!w.pay && w.deer > 0 ? '<div class="status" data-nopiece style="margin:2px 0 6px">No piece or skinning pay is earned on this number (Settings “No piece pay for”).</div>' : '') +   // v176
+      (w.adjustPay ? (w.adjustments && w.adjustments.length ? w.adjustments : [{ amount: w.adjustPay, reason: '' }]).map(a => row('Adjustment', usd(a.amount), (a.reason || 'Pay adjustments') + (a.date ? ' · ' + a.date : ''))).join('') : '') +
+      row('This week', usd(total + (w.adjustPay || 0)), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
       (w.otherTapHours ? row('Other hours with processing taps', one(w.otherTapHours), 'a manager has to check these', 'warnrow') : '') +
       '<div class="status" style="margin-top:8px">All clocked time counts, including cleaning, waiting and training.' +
@@ -8130,7 +8149,8 @@
     const h = qd && qd.from;
     return h ? conflictHtml(h) + '<div class="note ok" data-qpicked>Filled in from our records for <b>' + esc(h.name) + '</b>' + (qd.email || qd.address ? '; ' +
       [qd.email ? 'email' : '', qd.address ? 'mailing address' : ''].filter(Boolean).join(' and ') + ' on file go with each deer' : '') +
-      '. Check the customer ID against the license. <button type="button" class="plain" id="qunpick" style="padding:0">Not him</button></div>' : '';
+      '. Check the customer ID against the license. <button type="button" class="plain" id="qunpick" style="padding:0">Not him</button></div>' +
+      (qd.noEmail ? '<div class="note warn" data-qnoemail style="margin-top:6px"><b>No email on file: ask for it.</b><input id="qemail" type="email" inputmode="email" autocapitalize="off" autocomplete="off" placeholder="Hunter email (optional)" value="' + esc(qd.email || '') + '" style="margin-top:6px"></div>' : '') : '';   // v176
   }
   function showQuick() {
     if (!qd) qd = qdNew();
@@ -8180,13 +8200,16 @@
         (x.type === 'Cold storage' ? '<div class="status" data-qcold>' + coldWords + '</div>' : '') +
         seg(i, 'kind', QKINDS, ['Doe', 'Button buck', 'Sub-legal male', 'Antlered buck']) +
         (asksSkull(x) ? '<div class="qskull"><label>Does he want the skull and antlers back?</label>' +
-          seg(i, 'skull', ['Yes', 'No'], ['Yes, keep the head', 'No, discard it']) + '</div>' : '') +
+          seg(i, 'skull', ['Yes', 'No'], ['Yes, keep the head', 'No, discard it']) +
+          '<p class="status" data-skulltext style="margin:4px 0 0">We text you when it’s ready. It must be picked up within 1 week of that text or it’s forfeited.</p></div>' : '') +
+        qSkfHtml(x, i) +   // v176
         '</div>').join('') +
       '<button class="btn ghost" id="qadd" style="width:100%">Add another deer</button>' +
       '<div class="err" id="qerr"></div>' +
       '<button class="submit" id="qsave">Check in ' + qd.deer.length + ' deer and print ' + (qd.deer.length + antlers) + ' band' + (qd.deer.length + antlers === 1 ? '' : 's') + '</button>' +
       '<button class="btn ghost" id="qfull" style="width:100%">Use the full check-in instead</button>');
     const box = $app;
+    qSkfWire(box);   // v176
     /* v166: the roster fills the mobile in for a hunter already on file. Only into an empty box, or
        over what it filled itself; "Not him" takes it back out and stops it for that name. */
     const qFill = () => {
@@ -8224,12 +8247,12 @@
         if (!(h.otherIds || []).length && h.id) qd.lic = h.id;
         // Chosen, not filled by the name match: so the name match (qFill) does not take it back out.
         if (!qd.nomob && h.phone && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = h.phone; qd.phAuto = ''; }
-        qd.email = h.email || ''; qd.address = h.address || ''; qd.from = h; qd.found = null;
+        qd.email = h.email || ''; qd.address = h.address || ''; qd.from = h; qd.found = null; qd.noEmail = !String(h.email || '').trim();   // v176
         showQuick();
       });
     };
     const qun = document.getElementById('qunpick');
-    if (qun) qun.onclick = () => { if (qd.from && qd.lic === qd.from.id) qd.lic = ''; if (qd.from && qd.phone === qd.from.phone) qd.phone = ''; qd.email = qd.address = ''; qd.from = null; showQuick(); };
+    if (qun) qun.onclick = () => { if (qd.from && qd.lic === qd.from.id) qd.lic = ''; if (qd.from && qd.phone === qd.from.phone) qd.phone = ''; qd.email = qd.address = ''; qd.noEmail = false; qd.from = null; showQuick(); };
     qSugg();
     // v169: Return in a confirmation number box closes the keyboard; nothing moves the cursor.
     box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => { el.setAttribute('enterkeyhint', 'done'); el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }); });
@@ -8324,10 +8347,11 @@
           customerId: digitsOf(qd.lic) || undefined, hunterEmail: qd.email || undefined, address: qd.address || undefined,
           dropId: qDrops[i] || undefined, dropNone: qDropNone || undefined,
           skull: asksSkull(x) ? x.skull === 'Yes' : undefined,
+          skinFirst: x.skf === true ? true : undefined, skinFirstReason: x.skf === true ? String(x.skfwhy || '').trim() : undefined,   // v176
           textConsent: qd.txt || undefined, textConsentV: qd.txt ? 2 : undefined,
           notes: ((owesCf ? '[no MassWildlife confirmation number at check-in]' : '') + (qd.nomob ? ' [no mobile phone]' : '')).trim() };
         const inRow = { Band: b, Intake: stamp(), Type: x.type, Deer: x.kind, 'MassWildlife confirmation': cf.toUpperCase(), 'Hunter name': name,
-          'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '' };
+          'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '', 'Skin first': f.skinFirst ? 'Yes' : '', 'Skin first reason': f.skinFirstReason || '' };
         queue('intake', f, 'Quick check-in ' + b, { print: inRow });
         rows.push(inRow);
       });
@@ -8528,6 +8552,7 @@
                 '<input type="text" data-mrwhy="' + b.k + '" maxlength="200" placeholder="' + (b.k === 'unpaid' ? 'Why it is going out unpaid' : 'Why it is going out without a number') + '" hidden>'
               : '')).join('') +
           (priv ? '<label>Pounds going out <span class="hint">leave as is unless it was reweighed</span></label><input type="number" inputmode="decimal" data-mrlb value="' + esc(x.lb || '') + '">' : '') +
+          (x.skull ? '<label class="choice"><input type="checkbox" data-mrskull> <span>The skull went with him</span></label>' : '') +   // v176
           '</div></div>'; }).join('') +
       '<label for="mrto">Released to</label><input id="mrto" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(sel[0].hunter || '') + '">' +
       '<label for="mrby">Released by</label><select id="mrby">' + staff.map(p => '<option value="' + esc(p.number) + '"' + (p.number === st.staff.number ? ' selected' : '') + '>' + esc(p.name || p.number) + '</option>').join('') + '</select>' +
@@ -8556,6 +8581,7 @@
           if (b.k === 'unpaid') { f.unpaid = true; f.unpaidReason = why; } else f.confReason = why;
         }
         const lb = c.querySelector('[data-mrlb]'); if (lb && lb.value) f.pounds = lb.value;
+        { const sw = c.querySelector('[data-mrskull]'); if (sw && sw.checked) f.skullWent = true; }   // v176
         jobs.push(f);
       }
       if (!jobs.length) return err('None of these can be released yet.');
@@ -8878,10 +8904,10 @@
      screen. Cancel is the only way out of it; "Get a manager" tells every manager on the clock,
      and Joe always. Every one is written down (the Refusals tab) whether or not the button is
      tapped. */
-  const STOP_WORDS = { start: 'Start processing', finish: 'Finished', grind: 'Get package numbers', skinbegin: 'Skin it', skin: 'Finished skinning',
-    setlugs: 'Change the lugs', offrail: 'Take off the rail', move: 'Move to', carcassweight: 'Carcass weight', lugweights: 'Weigh the lugs', setcrew: 'Edit a crew',
+  const STOP_WORDS = { start: 'Start processing', finish: 'Finish packaging', grind: 'Start packaging', skinbegin: 'Skin it', skin: 'Finished skinning',
+    setlugs: 'Change the lugs', offrail: 'Take off the rail', move: 'Move to', carcassweight: 'Carcass weight', lugweights: 'Done breaking down', setcrew: 'Edit a crew',
     undo: 'Undo', checkout: 'Release', release: 'Release', freelug: 'Free a lug', intake: 'Check-in',
-    lug: 'Choose a lug', scan: 'Scan a band', packscan: 'Scan the lug label', number: 'Enter a number' };
+    lug: 'Choose a lug', scan: 'Scan a band', number: 'Enter a number' };   // v176: the new names; no lug label to scan
   let stopNow = null, stopTimer = null, stopQuiet = false, stopHeld = [], scanMissed = '';
   function stopCss() {
     if (document.getElementById('stopcss')) return;
@@ -9357,6 +9383,337 @@
   const usDate = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] : String(iso || ''); };
   const feetTxt = v => Math.round(Number(v) || 0).toLocaleString('en-US');
 
+  /* ---------- v176 (backend 153; Joe's nine-part brief of 5 December 2026) ---------- */
+
+  /* --- Done breaking down ---
+     The lug weights landing is the end of breakdown. It is written onto the deer this phone holds,
+     so the card says "In lugs: ready to grind" before the next Home answer comes back. */
+  function weighedLocal(f, at) {
+    const b = band((f || {}).band), W = (f || {}).weights || {}; if (!b || !st.home) return;
+    const e = emptyLug();
+    (st.home.deer || []).forEach(d => {
+      if (band(d.Band) !== b || d.Status !== 'Processing') return;
+      const L = lugsOfD(d), was = lugWeightsD(d), w = {};
+      L.forEach(k => { const g = num(W[k] !== undefined ? W[k] : W[('0' + k).slice(-2)]); w[k] = g > 0 ? g : was[k]; });
+      if (!L.length || L.some(k => !(w[k] > 0))) return;
+      d['Lug weights (gross lb)'] = L.map(k => ('0' + k).slice(-2) + ': ' + Number(w[k]).toFixed(1) + ' (' + (Math.round(Math.max(0, w[k] - e) * 10) / 10).toFixed(1) + ' net)').join(', ');
+      d['Net venison (lb)'] = Math.round(L.reduce((t, k) => t + Math.max(0, w[k] - e), 0) * 10) / 10;
+      if (!d['Breakdown finished']) { d['Breakdown finished'] = at || ''; d['Breakdown finished by'] = st.staff.number + ' ' + st.staff.name; }
+    });
+    save();
+  }
+  let nextUpFor = '';   // the band whose "Nice work. Next up:" card is showing
+  /* The next deer in the queue: a Skin first deer still to skin, then the board's own order. */
+  const nextDeerUp = except => deerList().filter(x => x.Status === 'Hanging' && x.Type !== 'Cold storage' && band(x.Band) !== except).sort((a, b) => queueKey(a) - queueKey(b))[0] || null;
+  function nextUpHtml(d, show) {
+    if (!show || !d || isViewer()) return '';
+    const up = nextDeerUp(band(d.Band));
+    return '<div class="card" id="nextupcard" style="border-left:5px solid var(--green)"><b style="font-size:20px">Nice work. Next up:</b>' +
+      (up ? '<div style="font-size:18px;margin:6px 0 2px" data-nuband="' + esc(band(up.Band)) + '"><b>' + esc(up['Hunter name'] || up.Band) + '</b> · band ' + esc(band(up.Band)) + ' ' + skinFirstTag(up) + '</div>' +
+          '<p class="status" style="margin:0 0 8px">' + (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung</p>' +
+          '<button class="btn" id="nuopen" data-next="' + esc(up.Band) + '">Open it</button> '
+        : '<p class="status" style="margin:6px 0 8px">Nothing is waiting to be skinned or processed.</p>') +
+      '<button class="btn ghost" id="nuboard">Back to the board</button></div>';
+  }
+  function nextUpWire() {
+    const o = document.getElementById('nuopen'), bk = document.getElementById('nuboard');
+    if (o) o.onclick = () => { nextUpFor = ''; showDeer(o.dataset.next); };
+    if (bk) bk.onclick = () => { nextUpFor = ''; showBoard(); };
+  }
+
+  /* --- Skin first (v176) ---
+     A deer that cannot wait skin-on in the cooler. An optional tick at check-in, with an optional
+     reason; a manager sets or clears it in Correct the record. */
+  const SKF_HELP = 'For mange or heavy hair loss, a destroyed or badly damaged back end (remove it, then skin), heavy contamination, or anything else that shouldn’t hang with its hide on.';
+  const SKF_PICKS = ['Mange', 'Damaged back end', 'Other'];
+  const skfHtml = () => '<label class="choice" id="skfbox" style="margin-top:10px"><input id="skf" type="checkbox"> <span><b>Skin first:</b> this deer can’t wait skin-on in the cooler</span></label>' +
+    '<p class="status" style="margin:2px 0 6px">' + SKF_HELP + '</p>' +
+    '<div id="skfwhybox" hidden><label for="skfwhy">Why? <span class="hint">optional</span></label>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">' + SKF_PICKS.map(x => '<button type="button" class="btn ghost" data-skfpick="' + x + '" style="margin:0">' + x + '</button>').join('') + '</div>' +
+    '<input id="skfwhy" type="text" maxlength="120" autocomplete="off" placeholder="Mange, damaged back end, or say what"></div>';
+  const skfRead = () => { const on = !!(document.getElementById('skf') || {}).checked, w = document.getElementById('skfwhy'); return { on: on, why: on && w ? w.value.trim() : '' }; };
+  function skfSet(on, why) {
+    const sk = document.getElementById('skf'), wb = document.getElementById('skfwhybox'), wi = document.getElementById('skfwhy');
+    if (!sk) return;
+    sk.checked = !!on; if (wb) wb.hidden = !on; if (wi) wi.value = on ? (why || '') : '';
+  }
+  function skfWire() {
+    const sk = document.getElementById('skf'), wb = document.getElementById('skfwhybox'), wi = document.getElementById('skfwhy');
+    if (sk) sk.onchange = () => { if (wb) wb.hidden = !sk.checked; };
+    document.querySelectorAll('[data-skfpick]').forEach(b => b.onclick = () => { if (!wi) return;
+      if (b.dataset.skfpick === 'Other') { wi.value = 'Other: '; wi.focus(); } else wi.value = b.dataset.skfpick; });
+    // v176: the "No email on file" note goes once an email is typed.
+    const hem = document.getElementById('hem'), ne = document.getElementById('noemail');
+    if (hem && ne) hem.addEventListener('input', () => { if (hem.value.trim()) ne.hidden = true; });
+  }
+  const skfEditHtml = d => { const yes = d['Skin first'] === 'Yes';
+    return '<div class="grid2"><div><label for="e_skinFirst">Skin first <span class="hint">can’t wait skin-on in the cooler</span></label><select id="e_skinFirst"><option value=""' + (yes ? '' : ' selected') + '>No</option><option value="Yes"' + (yes ? ' selected' : '') + '>Yes</option></select></div>' +
+      '<div><label for="e_skinFirstReason">Why <span class="hint">mange, damaged back end, other</span></label><input id="e_skinFirstReason" type="text" maxlength="120" autocomplete="off" value="' + esc(d['Skin first reason'] || '') + '"></div></div>'; };
+  // The quick check-in: a tick on each deer's row, and the reason once it is ticked.
+  const qSkfHtml = (x, i) => '<label class="choice" style="margin-top:8px"><input type="checkbox" data-qskf="' + i + '"' + (x.skf ? ' checked' : '') + '> <span><b>Skin first:</b> this deer can’t wait skin-on in the cooler</span></label>' +
+    (x.skf ? '<p class="status" style="margin:2px 0 4px">' + SKF_HELP + '</p><input type="text" data-qskfwhy="' + i + '" maxlength="120" autocomplete="off" value="' + esc(x.skfwhy || '') + '" placeholder="Why? Mange, damaged back end, or say what (optional)">' : '');
+  function qSkfWire(box) {
+    box.querySelectorAll('[data-qskf]').forEach(c => c.onchange = () => { const x = qd.deer[+c.dataset.qskf]; if (!x) return; x.skf = c.checked; if (!c.checked) x.skfwhy = ''; showQuick(); });
+    box.querySelectorAll('[data-qskfwhy]').forEach(c => c.oninput = () => { const x = qd.deer[+c.dataset.qskfwhy]; if (x) x.skfwhy = c.value; });
+    const qe = document.getElementById('qemail'); if (qe) qe.oninput = () => { qd.email = qe.value.trim(); };
+  }
+  /* The band of a Skin first deer: where the logo was, a solid star over SKIN FIRST, white on a
+     solid black block the size of the logo. An SVG, so it prints solid like the type block. */
+  function skinFirstBlock() {
+    const pts = [];
+    for (let k = 0; k < 10; k++) { const a = (-90 + 36 * k) * Math.PI / 180, r = k % 2 ? 27 : 68; pts.push((99.5 + r * Math.cos(a)).toFixed(1) + ',' + (78 + r * Math.sin(a)).toFixed(1)); }
+    return '<svg class="bl bsf" data-skinfirstband xmlns="http://www.w3.org/2000/svg" viewBox="0 0 199 193" role="img" aria-label="SKIN FIRST"><rect x="0" y="0" width="199" height="193" fill="#000"/>' +
+      '<polygon points="' + pts.join(' ') + '" fill="#fff"/>' +
+      '<text x="99.5" y="172" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="900" font-size="30" fill="#fff" textLength="176" lengthAdjust="spacingAndGlyphs">SKIN FIRST</text></svg>';
+  }
+
+  /* --- the skull trailer check (v176, backend 153; Front desk) ---
+     st.skull is this person's check for today: { id, by, scans: [{ band, at, typed, sent, result,
+     why, who }] }. Scans are kept on the phone and sent as they are made; the backend says which
+     are skulls we hold ("seen") and which nobody expected. Nothing is ever marked picked up
+     without a tap. */
+  const skullDay = () => isoDate(new Date()).replace(/-/g, '');
+  const skullMine = () => { const t = st.skull; return t && t.by === st.number && String(t.id).slice(1, 9) === skullDay() ? t : null; };
+  const skullNew = () => { const d = new Date(); st.skull = { id: 'K' + skullDay() + '-' + two(d.getHours()) + two(d.getMinutes()) + '-' + Math.random().toString(36).slice(2, 6), by: st.number, scans: [] }; save(); return st.skull; };
+  let skullAt = { k: 'start' }, skullView = null, skullSending = false, skullSaid = { band: '', at: 0 }, skullTimer = null, skullNote = '';
+  function skullsGo() { if (current === 'skulls' && skullAt.k !== 'start') return; showSkulls(); }
+  const skullDeskHtml = () => { const k = (st.home || {}).skulls || null;
+    return '<div class="card" id="skulldesk"><b>Skulls and antlers</b><div class="status">' +
+      (k ? '<span data-skheld>' + k.held + '</span> being held for hunters' + (k.forfeited ? ' · <b>' + k.forfeited + ' forfeited: OK to discard</b>' : '') + (k.notFound ? ' · <b>' + k.notFound + ' not found</b>' : '') + '. ' : '') +
+      'Scan the antler band on every skull in the trailer, new ones included.</div>' +
+      '<div class="deskrow"><button class="btn alt" data-go2="skulls">Skull trailer check</button></div></div>'; };
+  async function skullSend() {
+    const t = skullMine(); if (!t) return true;
+    if (skullSending) return false;
+    const un = t.scans.filter(x => !x.sent); if (!un.length) return true;
+    skullSending = true;
+    try {
+      const out = await call({ action: 'skullscan', session: t.id, scans: un.map(x => ({ band: x.band, at: x.at, typed: !!x.typed })) });
+      ((out && out.scans) || []).forEach(r => { const x = t.scans.find(y => y.band === r.band); if (x) { x.result = r.result; x.why = r.why || ''; if (r.hunter) x.who = r.hunter; } });
+      un.forEach(x => { x.sent = true; }); save();
+      return true;
+    } catch (e) { return false; }
+    finally { skullSending = false; skullList(); }
+  }
+  /* What this phone can say about a band before the server answers. */
+  function skullKnows(b) {
+    const d = deerList().filter(x => band(x.Band) === b).pop();
+    if (!d) return { ok: false, who: '', why: 'not a deer this phone has; the server will say' };
+    const held = d['Skull kept'] === 'Yes' && d.Type !== 'Cold storage' && !!d['Skinner'] && !d['Skull picked up'] && !d['Skull discarded'];
+    return { ok: held, who: d['Hunter name'] || '', why: held ? '' : d['Skull kept'] !== 'Yes' ? 'not marked to keep the skull' : d['Skull picked up'] ? 'the book says picked up' : d['Skull discarded'] ? 'the book says discarded' : 'not recorded as skinned' };
+  }
+  /* One band, from the camera or the box. An antler band or a carcass band: both carry the deer's number. */
+  function skullTake(text, typed) {
+    const t = skullMine(); if (!t) return 'none';
+    const raw = String(text || '').trim(), m = raw.match(/[#&]d=([^&]+)/);
+    const say = (h, cls) => { const el = document.getElementById('skmsg'); if (el) el.innerHTML = '<div class="note' + (cls ? ' ' + cls : '') + '" id="sksaid">' + h + '</div>'; };
+    if (!typed && !m) { say('That QR code isn’t a Home Ground band.', 'warn'); return 'notband'; }
+    let b = m ? m[1] : raw; try { b = decodeURIComponent(b); } catch (e) {}
+    b = band(b);
+    if (!b) return 'none';
+    const again = skullSaid.band === b && Date.now() - skullSaid.at < 4000;
+    if (t.scans.some(x => x.band === b)) { if (!again) say('<b>' + esc(b) + '</b> already scanned.', ''); skullSaid = { band: b, at: Date.now() }; return 'dup'; }
+    t.scans.push({ band: b, at: stamp(), typed: !!typed, sent: false }); save();
+    skullSaid = { band: b, at: Date.now() };
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+    try { if (scanAudio) { const o = scanAudio.createOscillator(), g = scanAudio.createGain(); o.frequency.value = 1320; g.gain.value = 0.08;
+      o.connect(g); g.connect(scanAudio.destination); o.start(); o.stop(scanAudio.currentTime + 0.09); } } catch (e) {}
+    const k = skullKnows(b);
+    say('<b>' + esc(b) + '</b> scanned' + (k.who ? ' · ' + esc(k.who) : '') + (k.ok ? ' ✓' : ' · ⚠ ' + esc(k.why)), k.ok ? 'ok' : 'warn');
+    skullList(); skullSend();
+    return 'new';
+  }
+  window.__hgSkullScan = (text, typed) => skullTake(text, typed);   // so a test can scan without a camera
+  function skullList() {
+    const el = document.getElementById('sklist'), t = skullMine(); if (!el || !t) return;
+    const list = t.scans.slice().reverse();
+    const cnt = document.getElementById('skcount'); if (cnt) cnt.textContent = list.length;
+    el.innerHTML = list.length ? list.map(x => { const k0 = skullKnows(x.band), k = x.result ? { ok: x.result === 'seen', who: x.who || k0.who, why: x.why || 'not expected' } : k0;
+      return '<div class="tlyrow" data-sk="' + esc(x.band) + '" data-skok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
+        (k.who ? ' ' + esc(k.who) : '') + (k.ok ? '' : '<div class="status">' + esc(k.why) + (x.typed ? ' · typed by hand' : '') + '</div>') + '</div></div>'; }).join('')
+      : '<p class="status">Nothing scanned yet.</p>';
+    const sy = document.getElementById('sksync'); if (sy) { const un = t.scans.filter(x => !x.sent).length; sy.textContent = un ? un + ' not sent yet · kept on this phone, sent when there is signal' : 'All scans saved.'; sy.dataset.unsent = un; }
+  }
+  const skState = x => x.forfeited ? 'forfeited' : x.notFound ? 'notfound' : x.firstText ? 'texted' : !x.lastSeen ? 'unseen' : x.canText ? 'ready' : 'cant';
+  function skullRowHtml(x, mgr) {
+    return '<div class="trow" data-skrow="' + esc(x.band) + '" data-skstate="' + skState(x) + '" style="display:block"><b>' + esc(x.band) + '</b> ' + esc(x.hunter || 'no name') +
+      (x.points ? ' · ' + esc(x.points) + ' points' : '') + ' <span class="status">in ' + esc(x.intake) + '</span>' +
+      (x.forfeited ? ' <span class="tag red">FORFEITED</span>' : '') + (x.notFound ? ' <span class="tag red">CAN’T FIND</span>' : '') +
+      '<div class="status">' + (x.lastSeen ? 'Last seen in the trailer ' + esc(when(x.lastSeen)) : 'Not seen in a trailer check yet') + ' · ' +
+      (x.firstText ? 'pickup text sent ' + esc(when(x.firstText)) + ', collect by <b>' + esc(x.pickupBy) + '</b>' + (x.reminder ? ' · reminder ' + esc(when(String(x.reminder).replace(/^Failed /, ''))) : '')
+        : x.canText ? 'not texted yet' : 'cannot be texted: ' + esc(x.cantWhy)) +
+      (x.lastTexted ? ' · <span data-sklast>last texted ' + esc(when(x.lastTexted)) + '</span>' : '') + '</div>' +
+      '<div style="margin-top:6px"><button class="btn ghost" data-skpick="' + esc(x.band) + '" style="margin:0 6px 0 0">Picked up</button>' +
+      (x.notFound ? '<button class="btn ghost" data-skfound="' + esc(x.band) + '" style="margin:0 6px 0 0">Found it</button>' : '') +
+      (x.forfeited && mgr ? '<button class="btn" data-skdiscard="' + esc(x.band) + '" style="margin:0">Confirm discarded</button>' : '') + '</div></div>';
+  }
+  async function showSkulls(note) {
+    v173Css(); pauseScan();
+    if (!atDoor()) return showHome();
+    skullAt = { k: 'start' };
+    if (note !== undefined) skullNote = note || '';
+    frame('skulls', 'Skull trailer check', '<div id="skbox"><p class="status">Loading…</p></div>', false, 'start');
+    try { skullView = await call({ action: 'skulls' }); }
+    catch (e) { const b = document.getElementById('skbox'); if (b && current === 'skulls') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The skull list needs signal.' : e.message) + '</div>'; return; }
+    if (current !== 'skulls' || skullAt.k !== 'start') return;
+    skullDraw();
+  }
+  function skullDraw() {
+    const box = document.getElementById('skbox'), v = skullView || { held: [], unexpected: [] }, mgr = isMgr(), t = skullMine();
+    if (!box) return;
+    const held = v.held || [], forf = held.filter(x => x.forfeited), live = held.filter(x => !x.forfeited);
+    const ready = live.filter(x => skState(x) === 'ready'), cant = live.filter(x => skState(x) === 'cant'), unseen = live.filter(x => skState(x) === 'unseen');
+    box.innerHTML = (skullNote ? '<div class="note ok" id="sknote">' + skullNote + '</div>' : '') + '<div class="err" id="skerr"></div>' +
+      '<p class="status">Scan the antler band on every skull in the trailer, including new ones going in. The app then lists what it saw, what it expected and did not see, and what it did not expect. Nothing is marked picked up without a tap.</p>' +
+      '<button class="submit" id="skstart">' + (t && t.scans.length ? 'Carry on with this check (' + t.scans.length + ' scanned)' : 'Start a check') + '</button>' +
+      (v.lastCheck ? '<div class="status" style="margin:6px 2px" id="sklastcheck">Last check ' + esc(when(v.lastCheck.at)) + ' by ' + esc(String(v.lastCheck.by).replace(/^\S+\s+/, '')) + ': ' + esc(v.lastCheck.what) + '.</div>' : '') +
+      '<div class="card" id="sktextcard"><b>Pickup texts</b>' +
+      (ready.length ? '<div class="status" data-skready>Still in the trailer and not texted yet: ' + ready.map(x => '<b>' + esc(x.hunter || x.band) + '</b> (' + esc(x.band) + ')').join(', ') +
+          '. The first text gives ' + esc(v.days || 7) + ' days to collect; one reminder goes on day ' + esc(v.remindDay || 5) + '.</div>'
+        : '<div class="status" data-sknoready>Nobody is waiting for a first text.</div>') +
+      (cant.length ? '<div class="status" data-skcant>Cannot be texted: ' + cant.map(x => esc(x.hunter || x.band) + ' (' + esc(x.cantWhy) + ')').join(', ') + '. Ring them.</div>' : '') +
+      (unseen.length ? '<div class="status" data-skunseen>' + unseen.length + ' not seen in a check yet: no text until ' + (unseen.length === 1 ? 'it is' : 'they are') + ' scanned in the trailer.</div>' : '') +
+      (mgr ? '<button class="btn" id="sktexts" style="margin-top:8px"' + (ready.length ? '' : ' disabled') + '>Send pickup texts (' + ready.length + ')</button>'
+        : (ready.length ? '<div class="status" data-skmgr>A manager sends the pickup texts.</div>' : '')) + '</div>' +
+      (forf.length ? '<div class="card" id="skforf"><b>Forfeited: OK to discard (' + forf.length + ')</b><div class="status">Past the pickup day. A manager confirms each one as it is discarded. One collected before then is simply marked picked up.</div>' +
+        forf.map(x => skullRowHtml(x, mgr)).join('') + '</div>' : '') +
+      '<div class="card" id="skheld"><b>Held for hunters (' + live.length + ')</b>' + (live.length ? live.map(x => skullRowHtml(x, mgr)).join('') : '<p class="status">No skulls are being held.</p>') + '</div>' +
+      ((v.unexpected || []).length ? '<div class="card" id="skunexp"><b>Scanned but not expected (' + v.unexpected.length + ')</b><div class="status">For a manager to look at.</div>' +
+        v.unexpected.map(u => '<div class="trow" data-skunexp="' + esc(u.band) + '" style="display:block"><b>' + esc(u.band) + '</b> <span class="status">' + esc(when(u.at)) + '</span><div class="status">' + esc(u.why) + '</div>' +
+          (mgr ? '<button class="btn ghost" data-sknote="' + esc(u.id) + '" style="margin:6px 0 0">Seen</button>' : '') + '</div>').join('') + '</div>' : '');
+    const err = m => { const e = document.getElementById('skerr'); if (e) { e.textContent = m; if (m && e.scrollIntoView) e.scrollIntoView({ block: 'center' }); } };
+    const fail = e => err(e.offline ? 'This needs signal.' : e.message);
+    /* A tap that cannot be taken back is tapped twice: the button says what the second tap does. */
+    const twice = (b, words, go) => { b.onclick = () => { if (b.dataset.armed) { b.disabled = true; go(); return; } b.dataset.armed = '1'; b.textContent = words; setTimeout(() => { if (b.isConnected && !b.disabled) { delete b.dataset.armed; skullDraw(); } }, 6000); }; };
+    document.getElementById('skstart').onclick = () => { if (!skullMine()) skullNew(); skullScan(); };
+    const tx = document.getElementById('sktexts');
+    if (tx) tx.onclick = async () => {
+      tx.disabled = true; tx.textContent = 'Sending…';
+      try {
+        const out = await call({ action: 'skulltexts' });
+        skullView = out;
+        const sent = out.sent || [], not = (out.skipped || []).filter(x => !/not yet seen/.test(x.why));
+        skullNote = (sent.length ? 'Pickup text sent to ' + sent.map(x => esc(x.hunter || x.band) + ' (collect by ' + esc(x.pickupBy) + ')').join(', ') + '.' : 'No text was sent.') +
+          (not.length ? ' Not sent: ' + not.map(x => esc(x.hunter || x.band) + ' (' + esc(x.why) + ')').join(', ') + '.' : '');
+        skullDraw();
+      } catch (e) { skullDraw(); fail(e); }
+    };
+    const mark = (b, what, said) => call({ action: 'skullmark', band: b, what: what }).then(() => { refresh(true).catch(() => {}); showSkulls(said); }).catch(e => { skullDraw(); fail(e); });
+    box.querySelectorAll('[data-skpick]').forEach(b => twice(b, 'Tap again: picked up', () => mark(b.dataset.skpick, 'pickedup', 'Band ' + esc(b.dataset.skpick) + ': skull picked up.')));
+    box.querySelectorAll('[data-skfound]').forEach(b => b.onclick = () => { b.disabled = true; mark(b.dataset.skfound, 'found', 'Band ' + esc(b.dataset.skfound) + ': found, and back on the list.'); });
+    box.querySelectorAll('[data-skdiscard]').forEach(b => twice(b, 'Tap again: discarded', () =>
+      call({ action: 'skulldiscard', band: b.dataset.skdiscard }).then(() => { refresh(true).catch(() => {}); showSkulls('Band ' + esc(b.dataset.skdiscard) + ': skull discarded.'); }).catch(e => { skullDraw(); fail(e); })));
+    box.querySelectorAll('[data-sknote]').forEach(b => b.onclick = () => { b.disabled = true;
+      call({ action: 'skullnote', id: b.dataset.sknote }).then(() => showSkulls('')).catch(e => { skullDraw(); fail(e); }); });
+  }
+  /* The camera, on until the check is done. The Scan a band camera, stream and reader, as the tally uses them. */
+  async function skullScan(said) {
+    const t = skullMine() || skullNew();
+    pauseScan(); skullAt = { k: 'scan' };
+    const gen = ++scanGen, gone = () => gen !== scanGen || current !== 'skulls';
+    if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
+    try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
+    frame('skulls', 'Skull trailer check',
+      '<div class="card" style="padding:10px"><div id="skwrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
+      '<video id="skv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
+      '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;aspect-ratio:1;max-height:88%;border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
+      '<div id="skmsg" style="min-height:44px;margin-top:6px">' + (said ? '<div class="note bad">' + esc(said) + '</div>' : '<p class="status center" style="margin:0">Scan the antler band on every skull in the trailer. The camera stays on.</p>') + '</div>' +
+      '<div style="display:flex;gap:6px;margin-top:6px"><label for="skb" class="sr-only" style="position:absolute;left:-9999px">Band number</label>' +
+        '<input id="skb" type="text" placeholder="Or type the number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done" style="flex:1;margin:0">' +
+        '<button class="btn" id="skadd" style="margin:0">Add it</button></div></div>' +
+      '<div class="card"><b>Scanned: <span id="skcount">0</span></b> <span class="status" id="sksync"></span><div id="sklist"></div></div>' +
+      '<button class="submit" id="skdone">Done: show what is missing</button>' +
+      '<button class="btn ghost" id="skback" style="width:100%">Back to the skull list</button>', false, 'scan');
+    skullList();
+    const add = () => { const i = document.getElementById('skb'), v = i.value.trim(); if (!v) return; skullTake(v, true); i.value = ''; };
+    document.getElementById('skadd').onclick = add;
+    document.getElementById('skb').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    document.getElementById('skback').onclick = () => { pauseScan(); skullSend(); showSkulls(); };
+    document.getElementById('skdone').onclick = () => skullDone();
+    if (skullTimer) clearInterval(skullTimer);
+    skullTimer = setInterval(() => { if (current !== 'skulls') { clearInterval(skullTimer); skullTimer = null; return; } const s0 = skullMine(); if (s0 && s0.scans.some(x => !x.sent)) skullSend(); }, 15000);
+    const msg = h => { const el = document.getElementById('skmsg'); if (el) el.innerHTML = h; };
+    if (!window.HGScanDecode) { if (!said) msg('<div class="note warn">The band reader is not on this phone yet. Type each number below.</div>'); return; }
+    window.HGScanDecode.ready().catch(() => {});
+    const state = await cameraState();
+    if (gone()) return;
+    if (state === 'denied' && !streamLive()) { if (!said) msg('<div class="note warn" id="sknocam">The camera is not allowed on this phone. Type each number below.</div>'); return; }
+    try { await openCamera(); }
+    catch (e) { if (!said) msg('<div class="note warn" id="sknocam">The camera did not start on this device. Type each number below.</div>'); return; }
+    if (gone()) return;
+    const v = document.getElementById('skv');
+    v.srcObject = scanStream; await v.play().catch(() => {});
+    if (gone()) return;
+    let busy = false;
+    const tick = async () => {
+      scanLoop = null;
+      if (gone() || !streamLive()) return;
+      const t0 = Date.now();
+      if (!busy && v.readyState >= 2 && v.videoWidth) {
+        busy = true;
+        try { const r = await window.HGScanDecode.frame(v, 0.7); if (r.text && !gone()) skullTake(r.text, false); } catch (e) { /* the next frame tries again */ }
+        busy = false;
+      }
+      scanLoop = setTimeout(tick, Math.max(10, 83 - (Date.now() - t0)));
+    };
+    tick();
+  }
+  async function skullDone() {
+    const t = skullMine(); if (!t) return showSkulls();
+    const btn = document.getElementById('skdone');
+    if (btn) { btn.disabled = true; btn.textContent = 'Working it out…'; }
+    pauseScan();
+    try {
+      await skullSend();
+      if (t.scans.some(x => !x.sent)) throw { offline: true };
+      const out = await call({ action: 'skulldone', session: t.id });
+      refresh(true).catch(() => {});
+      skullResults(out);
+    } catch (e) {
+      if (current === 'skulls') skullScan(e.offline ? 'Working the check out needs signal. Your scans are kept on this phone: tap Done again when there is signal.' : e.message);
+    }
+  }
+  const SK_ANS = { 'picked up': 'Picked up: recorded.', 'not found': 'Can’t find: flagged for a manager.', 'skipped': 'Skipped: still on the list.' };
+  const skAnsHtml = (b, ans) => (ans && SK_ANS[ans] ? '<div class="status" data-skanswer="' + esc(ans) + '"><b>' + SK_ANS[ans] + '</b></div>' : '') +
+    (ans === 'picked up' ? '' : '<button class="btn ghost" data-skdo="pickedup" data-b="' + esc(b) + '" style="margin:4px 6px 0 0">Picked up</button>' +
+      '<button class="btn ghost" data-skdo="cantfind" data-b="' + esc(b) + '" style="margin:4px 6px 0 0">Can’t find</button>' +
+      '<button class="btn ghost" data-skdo="skip" data-b="' + esc(b) + '" style="margin:4px 0 0">Skip</button>');
+  function skullResults(out) {
+    skullAt = { k: 'results', view: out };
+    const seen = out.seen || [], missing = out.missing || [], un = out.unexpected || [];
+    frame('skulls', 'Skull trailer check',
+      '<div class="card" id="skseen"><b>Scanned (' + seen.length + ')</b>' + (seen.length ? seen.map(x => '<div class="tlyrow" data-skseen="' + esc(x.band) + '"><span class="tlymark" style="color:var(--green)">✓</span><div><b>' + esc(x.band) + '</b> ' + esc(x.hunter || '') + '</div></div>').join('')
+        : '<p class="status">No skull we are holding was scanned.</p>') + '</div>' +
+      '<div class="card" id="skmissing"><b>Expected but not scanned (' + missing.length + ')</b>' +
+      (missing.length ? '<div class="status">The book says each of these should be in the trailer. Say what you know. Nothing is marked picked up unless you tap it.</div>' +
+          missing.map(x => '<div class="trow" data-skmiss="' + esc(x.band) + '" style="display:block"><b>' + esc(x.band) + '</b> ' + esc(x.hunter || 'no name') + (x.points ? ' · ' + esc(x.points) + ' points' : '') +
+            '<div class="status">in ' + esc(x.intake) + (x.lastSeen ? ' · last seen ' + esc(when(x.lastSeen)) : ' · never seen in a check') + '</div>' +
+            '<div data-skans="' + esc(x.band) + '" style="margin-top:4px">' + skAnsHtml(x.band, x.answer) + '</div></div>').join('')
+        : '<p class="status">Every skull the book expects was scanned.</p>') + '</div>' +
+      '<div class="card" id="sknotexp"><b>Scanned but not expected (' + un.length + ')</b>' +
+      (un.length ? '<div class="status">Listed for a manager. Nothing about these deer was changed.</div>' +
+          un.map(u => '<div class="trow" data-sknx="' + esc(u.band) + '" style="display:block"><b>' + esc(u.band) + '</b><div class="status">' + esc(u.why) + '</div></div>').join('')
+        : '<p class="status">Nothing unexpected.</p>') + '</div>' +
+      '<div class="err" id="skerr3"></div>' +
+      '<button class="submit" id="sktolist">Skulls still here, and pickup texts</button>' +
+      '<button class="btn ghost" id="skmore" style="width:100%">Scan more</button>', false, 'results');
+    const err = m => { const e = document.getElementById('skerr3'); if (e) e.textContent = m; };
+    const wire = () => $app.querySelectorAll('[data-skdo]').forEach(b => b.onclick = async () => {
+      const bd = b.dataset.b, what = b.dataset.skdo, cell = $app.querySelector('[data-skans="' + CSS.escape(bd) + '"]');
+      $app.querySelectorAll('[data-skdo][data-b="' + CSS.escape(bd) + '"]').forEach(x => { x.disabled = true; });
+      try {
+        const r = await call({ action: 'skullmark', session: (skullMine() || {}).id || out.session, band: bd, what: what });
+        const m = missing.find(x => x.band === bd); if (m) m.answer = r.done;
+        if (cell) cell.innerHTML = skAnsHtml(bd, r.done);
+        err(''); wire();
+        if (what === 'pickedup') refresh(true).catch(() => {});
+      } catch (e) { $app.querySelectorAll('[data-skdo][data-b="' + CSS.escape(bd) + '"]').forEach(x => { x.disabled = false; }); err(e.offline ? 'This needs signal.' : e.message); }
+    });
+    wire();
+    document.getElementById('sktolist').onclick = () => showSkulls('');
+    document.getElementById('skmore').onclick = () => skullScan();
+  }
+
   /* --- no second Start ---
      On 12/4 a deer was started at 6:33 PM and Start was tapped again at 6:34 and 6:36: once the
      save had landed and left the queue, the board showed the deer as Hanging again until the next
@@ -9393,7 +9750,8 @@
     const t = clockPM(hhmm(d['Processing started'] || '')), at = t ? ' at ' + t : '', who = first(d.Butcher || staffName(d['Processor number']) || 'Somebody');
     if (onDeer(d)) return '<div class="card" id="startedby" data-mine="1" style="border-left:5px solid var(--green)"><b style="font-size:18px">' +
       (d['Processor number'] === st.staff.number ? 'You started this' + esc(at) + '.' : 'You are on the crew of this deer. ' + esc(who) + ' started it' + esc(at) + '.') + '</b>' +
-      '<p class="status" style="margin:4px 0 8px">Finish processing when it’s done.</p><button class="btn" id="sbfin">Finish processing</button></div>';
+      '<p class="status" style="margin:4px 0 8px">' + (weighOwedD(d) ? 'When the meat is in lugs, tap Done breaking down.' : 'Finish packaging when it’s done.') + '</p><button class="btn" id="sbfin">' +
+      (weighOwedD(d) ? 'Done breaking down: meat is in lugs' : 'Finish packaging') + '</button></div>';   // v176: the next step by its name
     return '<div class="card" id="startedby" data-mine="0" style="border-left:5px solid var(--brown)"><b style="font-size:18px">' + esc(who) + ' started this' + esc(at) + '.</b>' +
       '<p class="status" style="margin:4px 0 8px">It is already being processed. It cannot be started again, and ' + esc(who) + ' stays its processor.</p>' +
       '<button class="btn" id="sbjoin">Add me to the crew</button> <button class="btn ghost" id="sbback">Back</button></div>';
@@ -9695,7 +10053,7 @@
   window.__hgAway = { check: w => awayCheck(w), state: () => st.away || null };   // so a suite can take a reading without waiting five minutes
 
   const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showStop(); },   // v174
-    places: () => showPlaces(), tally: () => tallyGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+    places: () => showPlaces(), tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => showCloseOut(),
