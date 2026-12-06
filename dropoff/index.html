@@ -337,7 +337,7 @@ footer a{color:var(--orange)}
           <button type="button" class="linkb" id="pfillOpen">New phone? Fill in my details</button>
           <div id="pfillBox" class="pfbox" hidden>
             <label class="fl" for="pfPh">The mobile number you used before</label>
-            <div class="pfrow"><input id="pfPh" type="tel" inputmode="tel" autocomplete="tel" name="pf-tel" placeholder="(508) 555-0123"><button type="button" class="btn2 solid" id="pfSend">Text me a code</button></div>
+            <div class="pfrow"><input id="pfPh" type="tel" inputmode="numeric" autocomplete="tel" name="pf-tel" placeholder="(508) 555-0123"><button type="button" class="btn2 solid" id="pfSend">Text me a code</button></div>
             <div id="pfCodeRow" hidden>
               <label class="fl" for="pfCode">The 6-digit code</label>
               <div class="pfrow"><input id="pfCode" type="text" inputmode="numeric" autocomplete="one-time-code" name="pf-code" maxlength="6"><button type="button" class="btn2 solid" id="pfGo">Fill in</button></div>
@@ -350,7 +350,7 @@ footer a{color:var(--orange)}
           <div><label class="fl" for="ln">Last name</label><input id="ln" name="family-name" type="text" autocomplete="family-name" autocapitalize="words"></div>
         </div>
         <div class="row2" style="margin-top:14px">
-          <div><label class="fl" for="ph">Mobile phone</label><input id="ph" name="tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="(508) 555-0123"></div>
+          <div><label class="fl" for="ph">Mobile phone</label><input id="ph" name="tel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="(508) 555-0123"></div>
           <div><label class="fl" for="em">Email <span class="hint">optional</span></label><input id="em" name="email" type="email" inputmode="email" autocomplete="email"></div>
         </div>
         <label class="fl" for="lic">MassWildlife customer ID <span class="hint" id="licHint">on your license · optional</span></label>
@@ -494,6 +494,32 @@ function $(id){ return document.getElementById(id); }
 function pick(n){ var x = document.querySelector('input[name="' + n + '"]:checked'); return x ? x.value : ""; }
 function setPick(n, v){ document.querySelectorAll('input[name="' + n + '"]').forEach(function(x){ if (x.value === v) x.checked = true; }); }   // by value, not a selector: 1" has a quote in it
 function g(id){ return ($(id).value || "").trim(); }
+
+/* ---------- v18: the phone number formats as it is typed ----------
+   Digits only, shown as (508) 555-1234. A paste works too: "+1", spaces, dots and dashes go.
+   Ten digits, or it is "Phone needs 10 digits". */
+function phDigits(v){ var d = String(v == null ? "" : v).replace(/\D/g, ""); if (d.charAt(0) === "1") d = d.slice(1); return d.slice(0, 10); }
+function phFmt(v){ var d = phDigits(v); return !d ? "" : d.length < 4 ? "(" + d : d.length < 7 ? "(" + d.slice(0, 3) + ") " + d.slice(3) : "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6); }
+function phType(el, e){
+  var raw = String(el.value), focused = document.activeElement === el, caret = raw.length;
+  try { if (focused && el.selectionStart != null) caret = el.selectionStart; } catch (x) {}
+  var lead = raw.replace(/\D/g, "").charAt(0) === "1" ? 1 : 0, d = phDigits(raw);
+  var k = Math.max(0, Math.min(d.length, raw.slice(0, caret).replace(/\D/g, "").length - lead));
+  if (e && e.inputType === "deleteContentBackward" && d === (el.getAttribute("data-phd") || "") && k > 0) { d = d.slice(0, k - 1) + d.slice(k); k--; }
+  var out = phFmt(d);
+  el.setAttribute("data-phd", d);
+  if (out !== raw) el.value = out;
+  if (focused) {
+    var pos = 0, seen = 0;
+    while (pos < out.length && seen < k) { if (/\d/.test(out.charAt(pos))) seen++; pos++; }
+    if (k >= d.length) pos = out.length;
+    try { el.setSelectionRange(pos, pos); } catch (x) {}
+  }
+}
+document.addEventListener("input", function(e){ var el = e.target; if (el && (el.id === "ph" || el.id === "pfPh")) phType(el, e); }, true);
+/* A number we already hold (remembered on this phone, or filled in from our records), shown in the one format when it is a real one. */
+function phShow(v){ var r = String(v == null ? "" : v).replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""); return r.length === 10 ? phFmt(r) : String(v == null ? "" : v); }
+function phTidy(){ var el = $("ph"); if (el && el.value) el.value = phShow(el.value); }
 function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){ return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]; }); }
 function money(n){ return "$" + Number(n || 0).toLocaleString("en-US"); }
 
@@ -789,7 +815,7 @@ function check(step){
   if (step === "you") {
     var ph = g("ph").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""), lic = g("lic").replace(/\D/g, "");
     if (!g("fn") || !g("ln")) return "Enter your first and last name.";
-    if (ph.length !== 10) return "Enter a 10-digit phone number.";
+    if (ph.length !== 10) return "Phone needs 10 digits.";   // v18
     if (g("em") && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(g("em"))) return "That email doesn’t look right. Fix it or leave it empty.";
     if (t === "Donated" && !lic) return "Enter your MassWildlife customer ID. It’s needed to donate.";
     if (lic && (lic.length < 5 || lic.length > 8)) return "Your MassWildlife customer ID is 5 to 8 digits.";
@@ -917,7 +943,7 @@ $("pfGo").onclick = function(){
   PF("precheckfill", { phone: ph, code: code }).then(function(j){
     if (!j || !j.ok || !j.fields) throw new Error((j && j.error) || "That code isn’t right, or it has run out.");
     var f = j.fields, put = function(id, v){ if (v) $(id).value = v; };
-    put("fn", f.firstName); put("ln", f.lastName); put("ph", f.phone); put("em", f.email); put("lic", f.customerId);
+    put("fn", f.firstName); put("ln", f.lastName); put("ph", phShow(f.phone)); put("em", f.email); put("lic", f.customerId);
     put("ad1", f.street); put("adt", f.town); put("ads", f.state); put("adz", f.zip);
     if (f.type && !pick("type")) setPick("type", f.type);
     if (f.takenWith) setPick("tw", f.takenWith);
@@ -973,10 +999,11 @@ function restore(){
     if (!d) Object.keys(me.r || {}).forEach(function(nm){ setPick(nm, me.r[nm]); });   // a draft in progress says what he chose this time
     if (me.fn || me.ln || me.ph) $("meNote").hidden = false;
   }
+  phTidy();   // v18: what this phone remembered, in the one format
   if (d && Date.now() - d.at < 6 * 36e5) {
     Object.keys(d.v || {}).forEach(function(id){ if (id === "cfna") { $("cfna").checked = !!d.v.cfna; $("cf").disabled = !!d.v.cfna; } else if ($(id) && d.v[id] !== "") $(id).value = d.v[id]; });
     Object.keys(d.r || {}).forEach(function(n){ setPick(n, d.r[n]); });
-    pts = d.pts || 0; drawPts();
+    pts = d.pts || 0; drawPts(); phTidy();
     return d.step || 0;
   }
   return 0;

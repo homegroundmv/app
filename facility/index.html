@@ -167,6 +167,13 @@
 .tag.amb { background: #D99A00; color: #fff; }
 .hit { display: flex; align-items: center; gap: 8px; width: 100%; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 8px 0 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .drow.open .card { margin: 4px 0 12px; }
+/* v177: the time wheel on the clock card (phones). Three columns that snap; the middle row is the time. */
+.twheel { position: relative; display: flex; justify-content: center; gap: 6px; height: 132px; margin: 8px 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; overflow: hidden; }
+.twheel::before { content: ''; position: absolute; left: 8px; right: 8px; top: 44px; height: 44px; border-radius: 10px; background: var(--ok-bg); pointer-events: none; }
+.twcol { position: relative; width: 76px; height: 132px; overflow-y: scroll; scroll-snap-type: y mandatory; padding: 44px 0; box-sizing: border-box; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.twcol::-webkit-scrollbar { display: none; }
+.twi { height: 44px; line-height: 44px; text-align: center; font-size: 22px; font-weight: 600; color: #8A8271; scroll-snap-align: center; user-select: none; -webkit-user-select: none; }
+.twi.on { color: var(--ink); font-weight: 800; }
 </style>
 </head>
 <body>
