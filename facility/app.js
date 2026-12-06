@@ -3783,7 +3783,7 @@
         (d['Skull kept'] === 'Yes'
           ? '<div class="note warn" style="font-size:17px"><b>This hunter wants the skull and antlers.</b> ' +
             'Check the antler band reads SAVE FOR HUNTER, ' + esc(band(d.Band)) + ', and put the head in the <b>original deer cooler</b>. ' +
-            'He is texted to collect it after a skull trailer check.</div>'
+            (S().skullAuto === false ? 'He is texted to collect it after a skull trailer check.' : 'Saving this texts the hunter that it is ready for pickup there.') + '</div>'
           : antlerBandFor(d) ? '<div class="note ok">The hunter gave up the head. Its antler band reads <b>OK TO DISCARD</b>; it goes out with the waste.</div>' : '') +
         '<p class="status">Records that this deer is being skinned, and which lug is its lug from here on. ' +
         'When it is skinned, tap <b>Finished skinning</b> on this card.</p>' +
