@@ -9450,15 +9450,19 @@
   }
 
   /* --- clocking out ---
-     Anybody who worked a deer today answers the close-out question and ticks the station box. The
-     last one off the floor on a processing day with no close-out signed is asked to sign it, or to
-     say who still here will. None of it can stop a clock-out. */
+     Anybody who worked a deer today answers the close-out question and ticks the station box.
+     Anybody else clocking out on a day a deer was processed is asked the question alone (Joe, 5
+     December 2026: a helper with no deer shares the close-out pool, so he has to be able to say
+     Yes); his "No" records nothing, since he was never due at the close-out. The last one off the
+     floor on a processing day with no close-out signed is asked to sign it, or to say who still
+     here will. None of it can stop a clock-out. */
   function clockOutAsk(b, h, sendClock, say) {
     const me = st.staff.number, floor = !!(h.floorToday || st.floorDay === isoDate(new Date()));
     const cd = h.closeDay || {}, signed = !!(h.closeoutToday && h.closeoutToday.done);
     const others = (h.onSite || []).filter(x => x.number !== me);
     const lastOff = !!cd.processed && !signed && h.clockKind !== 'Other' && !others.some(x => !x.other);
-    if (!floor && !lastOff) return sendClock(b, { action: 'clock', dir: 'out' });
+    const helper = !floor && !!cd.processed, ask = floor || helper;
+    if (!ask && !lastOff) return sendClock(b, { action: 'clock', dir: 'out' });
     // Inside .form with data-keep, so a background refresh of Home does not wipe the questions while they are being read.
     say('<div class="form"><div class="card" id="coq" data-keep style="margin:10px 0 0;text-align:left">' +
       (lastOff ? '<div class="note warn" id="colast" style="margin-top:0"><b>No close-out has been signed today.</b> You are the last one on the floor. Sign it now' +
@@ -9466,23 +9470,22 @@
         '<button class="btn" id="cosign">Sign the close-out now</button>' +
         (others.length ? '<label for="coleft">Or who still here will sign it?</label><select id="coleft"><option value="">Nobody named</option>' +
           others.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name) + '</option>').join('') + '</select>' : '') : '') +
-      (floor ? '<b style="font-size:18px;display:block;margin-top:' + (lastOff ? '14px' : '0') + '">Did you take part in today’s close-out?</b><p class="status">MHU wash-down, grinder teardown, floors.</p>' +
+      (ask ? '<b style="font-size:18px;display:block;margin-top:' + (lastOff ? '14px' : '0') + '">Did you take part in today’s close-out?</b><p class="status">MHU wash-down, grinder teardown, floors.</p>' +
         '<label class="choice"><input type="radio" name="coans" value="yes"> <span>Yes</span></label>' +
-        '<label class="choice"><input type="radio" name="coans" value="left"> <span>No, I’m leaving before close-out</span></label>' +
+        (helper ? '<label class="choice"><input type="radio" name="coans" value=""> <span>No</span></label>'
+          : '<label class="choice"><input type="radio" name="coans" value="left"> <span>No, I’m leaving before close-out</span></label>') +
         (!cd.processed ? '<label class="choice"><input type="radio" name="coans" value="notoday"> <span>Close-out isn’t today</span></label>' : '') +
-        '<label class="choice" style="margin-top:12px"><input type="checkbox" id="coclean"> <span><b>My station and tools are clean.</b></span></label>' : '') +
+        (floor ? '<label class="choice" style="margin-top:12px"><input type="checkbox" id="coclean"> <span><b>My station and tools are clean.</b></span></label>' : '') : '') +
       '<div class="err" id="coerr"></div><button class="btn" id="cogo">Clock out</button> <button class="btn ghost" id="cox">Cancel</button>' +
       (floor ? '<button class="plain" id="codirty">My station is not clean: clock out anyway</button>' : '') + '</div></div>');
     const err = m => { const e = document.getElementById('coerr'); if (e) e.textContent = m; };
     const body = clean => { const a = document.querySelector('input[name="coans"]:checked'), l = document.getElementById('coleft');
-      return Object.assign({ action: 'clock', dir: 'out' }, a ? { close: a.value } : {}, clean ? { clean: clean } : {}, l && l.value ? { leftTo: l.value } : {}); };
+      return Object.assign({ action: 'clock', dir: 'out' }, a && a.value ? { close: a.value } : {}, clean ? { clean: clean } : {}, l && l.value ? { leftTo: l.value } : {}); };
     document.getElementById('cox').onclick = () => showHome();
     const sg = document.getElementById('cosign'); if (sg) sg.onclick = () => showCloseOut();
     document.getElementById('cogo').onclick = e => {
-      if (floor) {
-        if (!document.querySelector('input[name="coans"]:checked')) return err('Answer the close-out question first.');
-        if (!document.getElementById('coclean').checked) return err('Tick the box when your station and tools are clean. If they are not, use the line under the buttons.');
-      }
+      if (ask && !document.querySelector('input[name="coans"]:checked')) return err('Answer the close-out question first.');
+      if (floor && !document.getElementById('coclean').checked) return err('Tick the box when your station and tools are clean. If they are not, use the line under the buttons.');
       sendClock(e.target, body(floor ? 'Yes' : ''));
     };
     const dz = document.getElementById('codirty'); if (dz) dz.onclick = e => sendClock(e.target, body('No'));
