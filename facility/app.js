@@ -9502,7 +9502,7 @@
     const packed = forDate ? (miss.deer || 0) : ((h.closeDay || {}).packed || 0);
     const pool = s.poolPerDeer === undefined ? 'They share the close-out fee evenly.'
       : 'The pool is $' + esc(s.poolPerDeer) + ' for every deer packaged ' + (forDate ? 'that day' : 'today') + ' (' + packed + (forDate ? '' : ' so far') + ') plus $' + esc(s.poolBase) +
-        ', split evenly among those ticked who worked a deer ' + (forDate ? 'that day' : 'today') + '.';
+        ', split evenly among everybody ticked.';   // Joe, 5 December: a helper who worked no deer shares it too
     return '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Nobody is ticked for you. Tick who actually helped, yourself too if you did. Listed: ' +
       (said.length ? 'who answered Yes at clock-out' + (here.length ? ', and who is still clocked in' : '') : 'who is still clocked in') + '. ' + pool + '</p>' +
       '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
