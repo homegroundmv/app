@@ -114,7 +114,7 @@ input[type=text],input[type=tel],input[type=email],input[type=date],select,texta
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--orange)}
 textarea{min-height:76px}
 .fl{display:block;font-weight:700;font-size:15px;margin:14px 0 6px}
-/* v16 */
+/* v16 */ /* v17: no ammunition question */
 .linkb{background:none;border:0;padding:0;color:var(--orange);font:inherit;font-weight:700;font-size:14.5px;cursor:pointer;text-decoration:underline}
 #pfill{margin:0 0 6px}.pfbox{border:1.5px solid var(--line);border-radius:10px;padding:4px 12px 10px;margin-top:8px;background:var(--bg)}
 .pfrow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}.pfrow input{flex:1 1 10em;min-width:0}.pfrow .btn2{flex:0 0 auto;white-space:nowrap}
@@ -315,13 +315,6 @@ footer a{color:var(--orange)}
             <label class="ch"><input type="radio" name="tw" value="Shotgun slug"><span>Shotgun slug</span></label>
             <label class="ch"><input type="radio" name="tw" value="Muzzleloader"><span>Muzzleloader</span></label>
             <label class="ch"><input type="radio" name="tw" value="Not known"><span>Not sure</span></label>
-          </div>
-        </div>
-        <div class="q" id="ammoQ" hidden><span class="ql">Lead or non-lead?</span>
-          <div class="choices c3">
-            <label class="ch"><input type="radio" name="am" value="Lead"><span>Lead</span></label>
-            <label class="ch"><input type="radio" name="am" value="Non-lead"><span>Non-lead</span></label>
-            <label class="ch"><input type="radio" name="am" value="Not known"><span>Not sure</span></label>
           </div>
         </div>
         <div class="q"><span class="ql">Field dressed within 4 hours of the shot?</span>
@@ -651,7 +644,6 @@ function syncDeer(){
   var ask = pyAsked(); $("pyQ").hidden = !ask;
   // Not cleared while the season is still on its way from the backend: a reloaded page keeps his answer.
   if (!ask && (SVC.shotgun || t !== "Donated")) { document.querySelectorAll('input[name="py"]').forEach(function(x){ x.checked = false; }); pyWas = ""; }
-  $("ammoQ").hidden = !/slug|Muzzle/.test(pick("tw"));
   $("fdWarn").hidden = pick("fd") !== "No";
 }
 /* v12 (MassWildlife, 24 Nov 2026): a deer donated during the island shotgun season. The hunter may
@@ -829,7 +821,7 @@ function drawReview(){
   rows.push(["plan", "Plan", plan]);
   if (pyAsked()) rows.push(["deer", "Free permit", pick("py") ? "License year " + pick("py") : "License year " + $("pyDef").textContent + " (no choice made)"]);
   rows.push(["deer", "Deer", deerName() + (pick("skull") && !$("skullQ").hidden ? ", skull " + (pick("skull") === "Yes" ? "kept" : "not kept") : "") + " · " +
-    (pick("when") === "1" ? "shot yesterday" : "shot today") + " in " + pick("town") + " · " + pick("tw").toLowerCase() + (pick("am") && !$("ammoQ").hidden ? " (" + pick("am").toLowerCase() + ")" : "") +
+    (pick("when") === "1" ? "shot yesterday" : "shot today") + " in " + pick("town") + " · " + pick("tw").toLowerCase() +
     " · field dressed within 4 h: " + pick("fd").toLowerCase()]);
   rows.push(["you", "You", g("fn") + " " + g("ln") + " · " + g("ph") + (g("em") ? " · " + g("em") : "") +
     (g("lic") ? " · ID " + g("lic") : "") + " · " + ($("cfna").checked ? "no confirmation number" : "confirmation " + g("cf").toUpperCase()) +
@@ -849,7 +841,7 @@ function fields(){
     points: deer === "Antlered buck" ? String(pts) : "", skull: deer === "Antlered buck" && t !== "Cold storage" ? pick("skull") === "Yes" : undefined,
     permitYear: pyAsked() ? pick("py") : undefined,   // v12: "" is no choice, which MassWildlife reads as the later year
     shotDate: shotIso(), townOfHarvest: pick("town"), customerId: g("lic"), confirmation: $("cfna").checked ? "" : g("cf"), noConfirmation: $("cfna").checked,
-    takenWith: pick("tw"), ammunition: $("ammoQ").hidden ? "" : pick("am"),
+    takenWith: pick("tw"),   // v17: the ammunition is no longer asked (MassWildlife, 5 December 2026)
     address: t === "Donated" ? g("ad1") + ", " + g("adt") + ", " + (g("ads") || "MA").toUpperCase() + " " + g("adz") : "",
     dressed4h: pick("fd") === "Yes", comingAt: pick("eta"), notes: g("nt"), website: g("web"), tag: pick("tag") || "door",
     cuts: t === "Private" ? cutsOut() : undefined, porkFat: t === "Private" ? SVC.porkInStock && pick("pork") === "Yes" : undefined };
@@ -929,7 +921,6 @@ $("pfGo").onclick = function(){
     put("ad1", f.street); put("adt", f.town); put("ads", f.state); put("adz", f.zip);
     if (f.type && !pick("type")) setPick("type", f.type);
     if (f.takenWith) setPick("tw", f.takenWith);
-    if (f.ammunition) setPick("am", f.ammunition);
     syncPlan(); syncDeer(); drawPrices(); saveDraft();
     $("pfillBox").hidden = true; $("meNote").hidden = false;
     $("pfMsg").textContent = "";
@@ -942,8 +933,8 @@ $("notMe").onclick = forget;
    Per-viewer conveniences. Storage can be missing or blocked, so the page works without it. */
 var KEY_ME = "hgDropoffMe", KEY_DRAFT = "hgDropoffDraft";
 var ME_IDS = ["fn", "ln", "ph", "em", "lic", "ad1", "adt", "ads", "adz"];
-/* v16: the last deer's type, how it was taken and the ammunition, too. Never the confirmation number. */
-var ME_PICKS = ["type", "tw", "am"];
+/* v16: the last deer's type and how it was taken, too. Never the confirmation number. v17: not the ammunition, which is no longer asked. */
+var ME_PICKS = ["type", "tw"];
 function remember(){
   try {
     if ($("remember").checked) {
