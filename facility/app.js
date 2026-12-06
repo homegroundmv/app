@@ -2864,7 +2864,7 @@
     return '<label class="choice" data-crewrow' + (other ? ' data-crewother style="opacity:.6"' : '') + '><input type="checkbox" data-crew="' + id + '" value="' + esc(x.number) + '" data-crewname="' + esc(first(x.name)) + '"' +
       (ticked || mine ? ' checked' : '') + (mine ? ' disabled' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
       (other ? ' <span class="hint">(on Other time)</span>' : '') +
-      (o.wage && x.wage ? ' <span class="hint">on a weekly wage: listed, not paid the fee</span>' : '') + '</span></label>'; };
+      '</span></label>'; };   // v175 (backend 152): somebody on a weekly wage is paid his close-out share like anybody else
   function crewPick(id, label, had, o) {
     o = o || {};
     const me = st.staff.number, all = (st.home.staff || []).slice();
@@ -7694,7 +7694,7 @@
       (w.intakePay ? row('At the door', usd(w.intakePay), (w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)) +
         (w.turnedAway ? ', including ' + w.turnedAway + ' turned away' : '')) : '') +
       (w.otherPay ? row('Other time', usd(w.otherPay), fmt((w.otherHours || 0) - (w.otherWagedHours || 0)) + ' h at $' + (nz(s.otherHourly, 25))) : '') +
-      (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' on the close-out crew' + (w.closeDays && !w.closePay ? ': listed, not paid (weekly wage)' : '')) : '') +
+      (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' paid on the close-out crew') : '') +   // v175: its own line; the weekly wage no longer leaves anybody unpaid
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'in place of the hourly rate for Other time') : '') +
       row('This week', usd(total), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
@@ -9502,11 +9502,11 @@
     const packed = forDate ? (miss.deer || 0) : ((h.closeDay || {}).packed || 0);
     const pool = s.poolPerDeer === undefined ? 'They share the close-out fee evenly.'
       : 'The pool is $' + esc(s.poolPerDeer) + ' for every deer packaged ' + (forDate ? 'that day' : 'today') + ' (' + packed + (forDate ? '' : ' so far') + ') plus $' + esc(s.poolBase) +
-        ', split evenly among those ticked who worked a deer ' + (forDate ? 'that day' : 'today') + '. Anybody else who helped is paid by the hour, as Other time.';
+        ', split evenly among those ticked who worked a deer ' + (forDate ? 'that day' : 'today') + '.';
     return '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Nobody is ticked for you. Tick who actually helped, yourself too if you did. Listed: ' +
       (said.length ? 'who answered Yes at clock-out' + (here.length ? ', and who is still clocked in' : '') : 'who is still clocked in') + '. ' + pool + '</p>' +
-      '<div class="crew" data-crewbox="ccrew" data-keep data-wage="1" style="margin:10px 0">' +
-      list.map(x => { const row = crewRow('ccrew', x, false, false, { wage: true });
+      '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
+      list.map(x => { const row = crewRow('ccrew', x, false, false, {});
         return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
       (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
