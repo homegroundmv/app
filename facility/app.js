@@ -199,7 +199,7 @@
   /* v119. Used only until the server's settings arrive. These are the backend's own fallbacks (backend 97), which are the
      values the Settings tab is seeded with: the app said 30 deer in the cooler and start by 72 hours where the backend
      said 100 and 96. */
-  const S = () => st.home.settings || { coolerCap: 100, coolerAlert: 80, startBy: 96, maxHold: 120, maxAtOnce: 9, slots: [], pieceRate: 125, minWage: 15, pkgSize: 2, fatDonated: 10, fatPrivate: 10, privatePrice: 300, porkAddOn: 20, porkInStock: true, pantries: [], helpHours: 4, skinRate: 25, skinHourly: 25, otherHourly: 25, intakeFee: 10, maxSkinners: 5, mhu1Cap: 20, loneGrace: 30, preopItems: [], opItems: [], closeItems: [] };
+  const S = () => st.home.settings || { coolerCap: 100, coolerAlert: 80, startBy: 96, maxHold: 120, maxAtOnce: 9, slots: [], pieceRate: 125, minWage: 15, pkgSize: 2, fatDonated: 10, fatPrivate: 10, privatePrice: 300, porkAddOn: 20, porkInStock: true, pantries: [], helpHours: 4, skinRate: 25, skinHourly: 25, otherHourly: 25, intakeFee: 10, maxSkinners: 5, mhu1Cap: 35, mhu2Cap: 35, loneGrace: 30, preopItems: [], opItems: [], closeItems: [] };
   /* A setting where 0 is an answer: a fee, a payment, a grace. `x || 25` reads a 0 from the sheet as "not set" and
      shows 25; this shows the 0, and falls back only when the server sent nothing. */
   const nz = (v, d) => (v == null || v === '' || !isFinite(Number(v)) ? d : v);
@@ -892,12 +892,12 @@
     const head = '<b>Photos and comments on band ' + esc(band(d.Band)) + '</b>' + (said ? '<div class="note ok" id="dnsaid">' + esc(said) + '</div>' : '');
     const foot = '<button class="btn ghost" id="dnclose" style="margin-top:8px">Close</button>';
     const paint = notes => { box.innerHTML = head + '<div id="dnlist" data-keep="1">' + noteList(notes, band(d.Band)) + '</div>' + foot; wireNotes(box);
-      document.getElementById('dnclose').onclick = () => { box.innerHTML = ''; }; };
+      elOr('dnclose').onclick = () => { box.innerHTML = ''; }; };
     if (got) return paint(got);
     box.innerHTML = head + '<p class="status">Loading…</p>';
     try { paint((await call({ action: 'deernotes', band: d.Band })).notes || []); }
     catch (e) { box.innerHTML = head + '<div class="note warn">' + esc(e.offline ? 'These need signal.' : e.message) + '</div>' + foot;
-      document.getElementById('dnclose').onclick = () => { box.innerHTML = ''; }; }
+      elOr('dnclose').onclick = () => { box.innerHTML = ''; }; }
   }
   function addDeerNote(d, box, after) {
     tagCss();
@@ -911,15 +911,15 @@
       '<div id="dnprev"></div><div class="err" id="dnerr"></div>' +
       '<button class="btn" id="dnsave" style="margin-top:10px">Save to this deer</button> <button class="btn ghost" id="dnx">Cancel</button>';
     const err = m => { document.getElementById('dnerr').textContent = m; };
-    document.getElementById('dnx').onclick = () => { box.innerHTML = ''; };
+    elOr('dnx').onclick = () => { box.innerHTML = ''; };
     onCam('dncam', async file => {
       try { photo = await shrinkPhoto(file); err('');
         document.getElementById('dnprev').innerHTML = '<img class="tagpic" data-keep="1" alt="The photo to be saved" src="' + photo + '">' +
           '<button class="plain" id="dnnophoto">Remove this photo</button>';
-        document.getElementById('dnnophoto').onclick = () => { photo = ''; document.getElementById('dnprev').innerHTML = ''; };
+        elOr('dnnophoto').onclick = () => { photo = ''; document.getElementById('dnprev').innerHTML = ''; };
       } catch (x) { err(x.message); }
     });
-    document.getElementById('dnsave').onclick = async e => {
+    elOr('dnsave').onclick = async e => {
       const text = document.getElementById('dntext').value.trim();
       if (!text && !photo) return err('Write a comment, add a photo, or both.');
       e.target.disabled = true; e.target.textContent = 'Saving…'; err('');
@@ -1014,7 +1014,7 @@
       notifyNewAlerts();
     } catch (e) {
       if (e.fatal && /PIN|switched off/.test(e.message)) { signOut(e.message); return; }
-      if (run.loud) toast(e.message);
+      if (run.loud) toast(errSay(e, 'refresh'));   // v177: never the raw error
     }
   }
   /* The hunter roster: name, MassWildlife customer ID, phone and mailing address for everyone the
@@ -1161,6 +1161,7 @@
      Wired once, by delegation, because every one of these forms is drawn with innerHTML. */
   const WHY_PRESETS = {
     clock: ['Forgot to clock out', 'Phone died', 'No signal', 'Clocked out by mistake'],
+    clockin: ['Forgot to clock in'], clockout: ['Forgot to clock out'],   // v177: a time picked on the clock card
     undo: ['Tapped the wrong deer', 'Tapped the wrong button', 'Done too early', 'Wrong weight or count'],
     edit: ['Typo at check-in', 'Hunter gave new details', 'Wrong hunter picked', 'Confirmation number added later'],
     void: ['Checked in twice', 'Test entry', 'Wrong deer entirely', 'Hunter took it back'],
@@ -1178,6 +1179,105 @@
     inp.value = inp.value.trim() === c.textContent ? '' : c.textContent;     // a second tap takes it back out
     paintChips(box);
   });
+
+  /* ---------- v177: a hunter's number, formatted as it is typed ----------
+     Every hunter phone box (check-in, quick check-in, Correct the record, Raise a drop-off) holds
+     digits only and shows (508) 555-1234. A paste works too: "+1", spaces, dots and dashes go.
+     Ten digits, or blank: anything else is "Phone needs 10 digits". Wired once, by delegation
+     and in the capture phase, so each form's own handlers read the formatted value. */
+  const PHONE_SEL = '#ph, #qphone, #e_phone, #dphone', PHONE_BAD = 'Phone needs 10 digits';
+  const phoneDigits = v => { let d = String(v == null ? '' : v).replace(/\D/g, ''); if (d[0] === '1') d = d.slice(1); return d.slice(0, 10); };
+  const phoneFmt = v => { const d = phoneDigits(v); return !d ? '' : d.length < 4 ? '(' + d : d.length < 7 ? '(' + d.slice(0, 3) + ') ' + d.slice(3) : '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6); };
+  const phoneOk = v => { const k = phoneDigits(v).length; return k === 10 || k === 0; };
+  /* A number we hold (the roster, a drop-off), shown in the one format when it is a real one. One
+     that is not 10 digits is shown as it is, never cut down to look like one. */
+  const phoneShow = v => { const raw = String(v == null ? '' : v).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return raw.length === 10 ? phoneFmt(raw) : String(v == null ? '' : v); };
+  function phoneMark(el, leaving) {
+    const bad = !phoneOk(el.value);
+    let note = el.nextElementSibling; if (!(note && note.hasAttribute && note.hasAttribute('data-pherr'))) note = null;
+    if (!bad) { if (note) note.remove(); el.classList.remove('bad'); return; }
+    if (!leaving) return;                                  // said when the box is left, not at every key
+    if (!note) { note = document.createElement('div'); note.className = 'err'; note.setAttribute('data-pherr', ''); el.insertAdjacentElement('afterend', note); }
+    note.textContent = PHONE_BAD + '.'; el.classList.add('bad');
+  }
+  function phoneType(el, e) {
+    const raw = String(el.value), focused = document.activeElement === el;
+    let caret = raw.length; try { if (focused && el.selectionStart != null) caret = el.selectionStart; } catch (x) { /* a box that has no caret */ }
+    const lead = raw.replace(/\D/g, '')[0] === '1' ? 1 : 0;
+    let d = phoneDigits(raw), k = Math.max(0, Math.min(d.length, raw.slice(0, caret).replace(/\D/g, '').length - lead));
+    // Backspace over the bracket, the space or the dash takes the digit before it, or it would come straight back.
+    if (e && e.inputType === 'deleteContentBackward' && d === (el.dataset.phd || '') && k > 0) { d = d.slice(0, k - 1) + d.slice(k); k--; }
+    const out = phoneFmt(d);
+    el.dataset.phd = d;
+    if (out !== raw) el.value = out;
+    if (focused) {
+      let pos = 0, seen = 0;
+      while (pos < out.length && seen < k) { if (/\d/.test(out[pos])) seen++; pos++; }
+      if (k >= d.length) pos = out.length;
+      try { el.setSelectionRange(pos, pos); } catch (x) { /* as above */ }
+    }
+    phoneMark(el, false);
+  }
+  document.addEventListener('input', e => { const el = e.target; if (el && el.matches && el.matches(PHONE_SEL)) phoneType(el, e); }, true);
+  document.addEventListener('focusout', e => { const el = e.target; if (el && el.matches && el.matches(PHONE_SEL)) phoneMark(el, true); });
+  window.__hgPhone = { fmt: phoneFmt, ok: phoneOk, digits: phoneDigits, show: phoneShow };   // for the suites
+
+  /* ---------- v177: the catch-all error report ----------
+     Anything that throws where nobody was expecting it (window.onerror, a promise nobody caught)
+     writes one row to the Log tab: the message, the first lines of the stack, the screen, the app
+     version, who and which device. No more than once a minute for the same message. The person
+     is told one plain line, never the raw error. */
+  const ERR_PLAIN = 'Something went wrong on this screen. It’s been reported.';
+  const errSeen = {};
+  /* An element to bind a handler to, or a throwaway object when it is not on the page: a missing
+     element can never throw "Cannot set properties of null (setting 'onclick')". Declared as
+     functions so they exist before anything else here runs. */
+  function elOr(id) { return document.getElementById(id) || {}; }
+  function qsOr(el, sel) { return (el && el.querySelector && el.querySelector(sel)) || {}; }
+  const isCrash = e => e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError;
+  function reportError(e, where) {
+    try {
+      const msg = String((e && e.message) || e || 'Unknown error').slice(0, 300), now = Date.now();
+      if (/ResizeObserver loop/.test(msg)) return ERR_PLAIN;          // the browser's own, and nothing is wrong
+      if (errSeen[msg] && now - errSeen[msg] < 60000) return ERR_PLAIN;
+      errSeen[msg] = now;
+      try { toast(ERR_PLAIN); } catch (x) { /* no strip to say it in */ }
+      if (st.pin && st.staff)
+        callRaw({ action: 'clienterror', message: msg, stack: String((e && e.stack) || '').split('\n').slice(0, 6).join('\n').slice(0, 900),
+          screen: (current || '?') + (where ? ' (' + where + ')' : ''), version: APP_VERSION, clientId: 'err-' + uid() }).catch(() => { /* no signal: it was still said */ });
+    } catch (x) { /* the reporter must never be the thing that throws */ }
+    return ERR_PLAIN;
+  }
+  /* What to show for something that was caught: the server's or the signal's own words; for a
+     fault in the app itself, the plain line, and it is reported. */
+  const errSay = (e, where) => (isCrash(e) ? reportError(e, where) : (e && e.message) || ERR_PLAIN);
+  window.addEventListener('error', ev => { if (ev && (ev.error || ev.message)) reportError(ev.error || ev.message, 'uncaught'); });
+  window.addEventListener('unhandledrejection', ev => { const r = ev && ev.reason;
+    if (!r || r.offline || r.busy || r.fatal || !(isCrash(r) || (r instanceof Error && r.constructor === Error))) return;   // the server's no and the signal are not faults
+    reportError(r, 'promise'); });
+  window.__hgErr = { report: reportError, say: errSay, plain: ERR_PLAIN };   // for the suites
+
+  /* ---------- v177: a move is never refused for room ----------
+     A place at or over its capacity (Settings: Cooler, MHU-1, MHU-2) asks instead: "MHU-1 shows 35
+     of 35. Confirm there's room on the rail before you hang it here." There's room: move it sends
+     the move with `overOk`, and the backend notes "[over capacity, confirmed by P-0xx]" on the
+     deer. Cancel sends nothing. Every way of moving a deer comes through here. */
+  const placeCap = place => { const s = S(); return Number(place === 'MHU-1' ? s.mhu1Cap : place === 'MHU-2' ? s.mhu2Cap : place === 'Cooler' ? s.coolerCap : 0) || 0; };
+  const roomOver = (place, bnd) => { const cap = placeCap(place); if (!cap) return null;
+    const me = band(bnd || ''), n = deerList().filter(d => placeOf(d) === place && band(d.Band) !== me).length;
+    return n >= cap ? { n: n, cap: cap } : null; };
+  /* yes(true) once somebody has confirmed there is room; yes(false) at once when there was room anyway. */
+  function roomAsk(place, bnd, yes, no) {
+    const o = roomOver(place, bnd);
+    if (!o) return yes(false);
+    const w = openSheet('<h2 id="captitle">' + esc(place) + ' shows ' + esc(o.n) + ' of ' + esc(o.cap) + '.</h2>' +
+      '<p id="captext" style="font-size:18px;margin:0 0 14px">Confirm there’s room on the rail before you hang it here.</p>' +
+      '<button class="btn" id="capyes" style="width:100%;margin:0 0 8px">There’s room: move it</button><button class="btn ghost" id="capno" style="width:100%">Cancel</button>');
+    w.dataset.sheet = 'capask'; w.dataset.place = place;
+    const y = w.querySelector('#capyes'), x = w.querySelector('#capno');
+    if (y) y.onclick = () => { closeSheet(); yes(true); };
+    if (x) x.onclick = () => { closeSheet(); if (no) no(); };
+  }
   document.addEventListener('input', e => {       // typing something else lets go of the chip
     const t = e.target; if (!t || !t.id) return;
     const box = document.querySelector('[data-chips="' + t.id + '"]'); if (box) paintChips(box);
@@ -1662,8 +1762,8 @@
     const line = String(S().textLine || '').trim();
     const shut = () => { menu.hidden = true; bt.setAttribute('aria-expanded', 'false'); };
     bt.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; bt.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true'); };
-    document.getElementById('dropcall').onclick = () => setTimeout(shut, 300);
-    document.getElementById('dropcopy').onclick = async e => {
+    elOr('dropcall').onclick = () => setTimeout(shut, 300);
+    elOr('dropcopy').onclick = async e => {
       e.stopPropagation();
       let ok = false;
       try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(line); ok = true; } } catch (x) {}
@@ -1759,7 +1859,7 @@
         st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } else if (pendingTap) { const t = pendingTap; pendingTap = null; openFromTag(t); } }); flush(); }
       catch (e) { st.pin = ''; save(); showLogin(e.offline ? 'No signal. Sign-in needs a connection.' : e.message); }
     };
-    document.getElementById('go').onclick = go;
+    elOr('go').onclick = go;
     document.getElementById('pin').onkeydown = e => { if (e.key === 'Enter') go(); };
   }
 
@@ -2103,7 +2203,7 @@
          costs (signal and a PIN to get back in, and anything not yet sent) and arms the button;
          the second signs out. Same "sure?" pattern as Forfeit and the W-9. */
       '<button class="btn ghost" id="out" style="width:100%;margin-top:22px">Sign out</button><div id="outnote"></div>', true);
-    { const ob = document.getElementById('out');
+    { const ob = document.getElementById('out') || {};   // v177: guarded
       ob.onclick = () => {
         if (ob.dataset.armed === '1') return signOut();
         ob.dataset.armed = '1'; ob.textContent = 'Tap again to sign out';
@@ -2111,7 +2211,7 @@
         document.getElementById('outnote').innerHTML = '<div class="note warn">Signing back in needs signal and your PIN.' +
           (waiting ? ' <b>' + waiting + (waiting === 1 ? ' entry has' : ' entries have') + ' not sent yet.</b> Wait for "Everything sent" first.' : '') +
           ' <button class="plain" id="outno" style="padding:0">Stay signed in</button></div>';
-        document.getElementById('outno').onclick = () => { ob.dataset.armed = '0'; ob.textContent = 'Sign out'; document.getElementById('outnote').innerHTML = ''; };
+        elOr('outno').onclick = () => { ob.dataset.armed = '0'; ob.textContent = 'Sign out'; document.getElementById('outnote').innerHTML = ''; };
         document.getElementById('outnote').scrollIntoView({ block: 'nearest' });
       }; }
 
@@ -2130,7 +2230,7 @@
     if (nb) nb.onclick = () => { st.numOpen = !st.numOpen; save();
       document.getElementById('numbox').hidden = !st.numOpen;
       document.getElementById('numarrow').textContent = st.numOpen ? '▾' : '▸'; };
-    const mb = document.getElementById('morebtn');
+    const mb = document.getElementById('morebtn') || {};   // v177: guarded
     mb.onclick = () => { st.moreOpen = !st.moreOpen; save();
       document.getElementById('morebox').hidden = !st.moreOpen;
       document.getElementById('morearrow').textContent = st.moreOpen ? '▾' : '▸'; };
@@ -2151,12 +2251,12 @@
        phone for an hour would be recorded an hour late and look like the truth. So if it does not
        get through, the card goes back to what it was and says so in words that cannot be read as
        success, on whatever screen the person has moved to. */
-    const sendClock = async (b, body) => {
+    const sendClock = async (b, body, atMs) => {   // v177: atMs is the time picked, when one was
       if (clockPending) return;
       const out_ = body.dir === 'out';
       st.clockUndo = { clockedIn: st.home.clockedIn || '', expectedOut: st.home.expectedOut || '', clockKind: st.home.clockKind || '' };
       clockPending = body.dir;
-      st.home.clockedIn = out_ ? '' : stamp(); st.home.expectedOut = out_ ? '' : (body.expected || '');
+      st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined); st.home.expectedOut = out_ ? '' : (body.expected || '');
       save(); showHome();
       try {
         const out = await call(body);
@@ -2165,6 +2265,9 @@
         st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
         if (out.onSite) st.home.onSite = out.onSite;
         if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
+        // v177: when this shift ended, for the next picker; and an entered time is said once.
+        if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
+        if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         if (out.warn) { toast(out.warn); homeNote = { text: esc(out.warn), until: Date.now() + 20000 }; }   // v171: 36 hours this week
         save();
         if (current === 'home') {
@@ -2190,23 +2293,26 @@
         '<input id="eo" type="time" value="' + esc(hm2(guess)) + '">' +
         '<p class="status">' + esc(hint) + '</p><div id="eoerr" class="err"></div>' +
         '<button class="btn" id="eook">Save</button> <button class="btn ghost" id="eox">Cancel</button></div>');
-      document.getElementById('eox').onclick = () => showHome();
-      document.getElementById('eook').onclick = () => {
+      elOr('eox').onclick = () => showHome();
+      elOr('eook').onclick = () => {
         const t = document.getElementById('eo').value;
         if (!/^\d{1,2}:\d{2}$/.test(t)) { document.getElementById('eoerr').textContent = 'Give the time you expect to finish.'; return; }
         go(t, document.getElementById('eook'));
       };
     };
-    document.getElementById('clock').onclick = e => {
+    elOr('clock').onclick = e => {
       const b = e.target;
       if (h.clockedIn) {
         /* v171 (Joe, 2 December): anybody who worked a deer today is asked before the clock-out
            goes. v175: the close-out question and the station tick, and the last one off the floor
            on a processing day with no close-out signed. Nothing here can stop a clock-out. */
-        return clockOutAsk(b, h, sendClock, clockErr);
+        // v177: the time first (now, unless it is changed), then the questions, about that time.
+        return clockTimeAsk('out', h, clockErr, (extra, pick) => clockOutAsk(b, h, sendClock, clockErr, extra, pick));
       }
-      // One tap. The finish time is filled in and shown on the card, with "change my finish time" under it.
-      const goIn = () => sendClock(document.getElementById('clock') || b, { action: 'clock', dir: 'in', expected: finishGuess() });
+      /* v177: Clock in opens the time picker, set to now; tapping straight through is now. The finish
+         time is filled in and shown on the card, with "change my finish time" under it. */
+      const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => sendClock(document.getElementById('clock') || b,
+        Object.assign({ action: 'clock', dir: 'in', expected: finishGuess() }, extra), pick ? pick.ms : 0));
       // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
       if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn);
       goIn();
@@ -2246,8 +2352,8 @@
         '<label for="cwhy">Why <span class="hint">goes on the record beside the change</span></label>' + chips('clock', 'cwhy') + '<input id="cwhy" type="text" placeholder="Or type what happened">' +
         '<p class="status">The time the clock recorded is kept alongside this, and the managers are told.</p>' +
         '<div id="coerr" class="err"></div><button class="btn" id="cook">Save the correction</button> <button class="btn ghost" id="cox">Cancel</button></div>');
-      document.getElementById('cox').onclick = () => showHome();
-      document.getElementById('cook').onclick = async () => {
+      elOr('cox').onclick = () => showHome();
+      elOr('cook').onclick = async () => {
         const pick = done[+document.getElementById('cs').value], t = document.getElementById('co').value;
         const why = (document.getElementById('cwhy').value || '').trim();
         const e2 = m => { document.getElementById('coerr').textContent = m; };
@@ -2424,8 +2530,8 @@
       '<input id="uwhy" type="text" autocomplete="off" placeholder="Or type what happened">' +
       '<div class="err" id="uerr"></div>' +
       '<button class="submit" id="uok">Undo it</button> <button class="btn ghost" id="ux">Keep it as it is</button></div>';
-    document.getElementById('ux').onclick = () => { host.innerHTML = ''; };
-    document.getElementById('uok').onclick = async () => {
+    elOr('ux').onclick = () => { host.innerHTML = ''; };
+    elOr('uok').onclick = async () => {
       const why = document.getElementById('uwhy').value.trim();
       if (!why) { document.getElementById('uerr').textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
       const b = document.getElementById('uok'); b.disabled = true; b.textContent = 'Undoing\u2026';
@@ -2518,7 +2624,7 @@
       boxes.forEach(o => o.closest('label').classList.toggle('on', o.checked));
       ok.disabled = !boxes.some(o => o.checked);
     });
-    w.querySelector('#skinaskno').onclick = () => closeSheet();
+    qsOr(w, '#skinaskno').onclick = () => closeSheet();
     ok.onclick = () => { const p = (boxes.find(o => o.checked) || {}).value; if (!p) return;
       try { localStorage.setItem('hg-skin-place', p); } catch (e) {}
       closeSheet(); done(p); };
@@ -2661,7 +2767,7 @@
     const ss = document.getElementById('sumscrshow'); if (ss) ss.onclick = () => showTagImg(d, 'screen', tagOut);
     const sm = document.getElementById('summsg'); if (sm) sm.onclick = () => showDropTexts(b, '', () => showSummary(b));
     const so = document.getElementById('sumopen'); if (so) so.onclick = () => showDeer(b);
-    document.getElementById('sumback').onclick = () => showBoard();
+    elOr('sumback').onclick = () => showBoard();
   }
   const boardOpen = new Set();     // which dropdowns are open, kept through the 45-second redraws
   const boardDeer = new Set();     // which deer rows are expanded to their full card
@@ -2766,8 +2872,8 @@
         (isMgr() ? ', or <button class="plain" data-go2="places" style="padding:0">confirm them all at once</button>' : '') + '.</div>' +
         drop('No place', 'Place not recorded', noPlace, null, null, 'say where each is') : '') +
       drop('Cooler', 'Cooler', cooler, coolerInner) +
-      drop('MHU-2', 'MHU-2', m2, null, s.mhu2Cap || 20) +
-      drop('MHU-1', 'MHU-1', m1, null, s.mhu1Cap || 20) +
+      drop('MHU-2', 'MHU-2', m2, null, placeCap('MHU-2')) +   // v177: from Settings, no number of ours
+      drop('MHU-1', 'MHU-1', m1, null, placeCap('MHU-1')) +
       drop('Ready to grind', 'Ready to grind', readyGrind, readyGrind.length ? readyGrind.map(deerRow).join('') : '<p class="status">Nothing is waiting for the grinder.</p>', null, readyGrind.length ? 'in lugs, oldest first' : 'none') +   // v176
       drop('In lugs', 'In lugs', inLugs, null, null, inLugs.length ? 'broken down, off the rail' : 'none') +
       drop('Ready', 'Ready for pickup or delivery', ready) +
@@ -2784,7 +2890,7 @@
     { const nx = document.getElementById('nextup'); if (nx) nx.onclick = () => showDeer(nx.dataset.next); }
     coldFeesWire();
     { const many = document.getElementById('startmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
-    document.getElementById('reload').onclick = () => refresh();
+    elOr('reload').onclick = () => refresh();
     $app.querySelectorAll('[data-bandkey]').forEach(r => r.onclick = () => {
       bandFilter = bandFilter === r.dataset.bandkey ? '' : r.dataset.bandkey; showBoard();
     });
@@ -2815,8 +2921,8 @@
     bs.addEventListener('keydown', e => { if (e.key !== 'Enter') return; const h = document.getElementById('lughit'); if (h && h.dataset.hit) { e.preventDefault(); showDeer(h.dataset.hit); } });
     // v123: the day buttons put the date in the search box, so it reads and clears like any search.
     const byDay = dt => { bs.value = mdy(dt); bs.oninput(); };
-    document.getElementById('bdaytoday').onclick = () => byDay(new Date());
-    document.getElementById('bday').onchange = e => { const m = String(e.target.value).match(/^(\d{4})-(\d\d)-(\d\d)$/); if (m) byDay(new Date(+m[1], +m[2] - 1, +m[3])); };
+    elOr('bdaytoday').onclick = () => byDay(new Date());
+    elOr('bday').onchange = e => { const m = String(e.target.value).match(/^(\d{4})-(\d\d)-(\d\d)$/); if (m) byDay(new Date(+m[1], +m[2] - 1, +m[3])); };
     // The cooler-duty pointer is the only data-go2 the board draws; wired here because the board
     // does not wire them generally.
     $app.querySelectorAll('[data-go2]').forEach(b => { b.onclick = () => {
@@ -2960,9 +3066,9 @@
       box.innerHTML = '<div class="note bad" data-packbusy style="font-size:17px"><b>Band ' + esc(p.band) + ' is open for packaging on this device.</b> ' +
         'One deer at a time: finish that one first, or close it if it was opened by mistake.</div>' +
         '<button class="btn" id="pgopen">Open ' + esc(p.band) + '</button> <button class="btn ghost" id="pgclose">Close packaging on ' + esc(p.band) + '</button> <button class="btn ghost" id="pgx">Cancel</button>';
-      document.getElementById('pgopen').onclick = () => showDeer(p.band);
-      document.getElementById('pgclose').onclick = () => { delete st.packing; save(); act(kind, d, box, after); };
-      document.getElementById('pgx').onclick = () => { box.innerHTML = ''; };
+      elOr('pgopen').onclick = () => showDeer(p.band);
+      elOr('pgclose').onclick = () => { delete st.packing; save(); act(kind, d, box, after); };
+      elOr('pgx').onclick = () => { box.innerHTML = ''; };
       return false;
     }
     box.innerHTML = '<div class="card" data-packtick style="margin:0"><div class="status">One lug, one deer. Read the tag on the lug before you go on.</div>' +
@@ -2972,7 +3078,7 @@
       '<div class="err" id="pterr"></div>' +
       '<button class="btn" id="ptgo">' + (kind === 'grind' ? 'Start packaging (get package numbers)' : 'Finish packaging') + '</button> <button class="btn ghost" id="pgx">Cancel</button></div>';
     try { box.scrollIntoView({ block: 'center' }); } catch (e) { /* an older browser: it is under the buttons */ }
-    document.getElementById('ptgo').onclick = () => {
+    elOr('ptgo').onclick = () => {
       if (!document.getElementById('pttick').checked) { document.getElementById('pterr').textContent = 'Read the tag on the lug, then tick the box. Nothing goes ahead without it.'; return; }
       st.packing = { band: b, at: Date.now(), how: 'tag ticked' }; save();
       // The card says so at once, with its way out, without waiting for a redraw.
@@ -2980,7 +3086,7 @@
       if (ac) { ac.insertAdjacentHTML('beforebegin', packLine(d)); const pc = cardEl.querySelector('[data-packing] [data-a="packclose"]'); if (pc) pc.onclick = () => act('packclose', d, box, after); }
       act(kind, d, box, after);
     };
-    document.getElementById('pgx').onclick = () => { box.innerHTML = ''; };
+    elOr('pgx').onclick = () => { box.innerHTML = ''; };
     return false;
   }
 
@@ -3003,16 +3109,20 @@
               '<button class="btn" data-ovok="' + i + '" style="margin-top:8px">Approve the clock-in</button>') + '</div>').join('')
           : '<p class="status" style="margin:6px 0 0">Nobody is waiting. At ' + esc(out.cap || 40) + ' hours in the Sunday-to-Saturday week a clock-in is stopped until a manager approves it here, with a reason.</p>') + '</div>' +
         '<div class="card" id="hfshifts"><b>Shifts to check' + (shifts.length ? ' (' + shifts.length + ')' : '') + '</b>' +
-        (shifts.length ? shifts.map((x, i) => '<div class="trow" data-shift="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> · ' + esc(when(x.clockIn)) + ' to ' + esc(t12(hhmm(x.clockOut))) + ' · ' + esc(one(x.hours)) + ' h · ' +
+        (shifts.length ? shifts.map((x, i) => '<div class="trow" data-shift="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> · ' + esc(when(x.clockIn)) + ' to ' + (x.open ? 'still clocked in' : esc(t12(hhmm(x.clockOut)))) + ' · ' + esc(one(x.hours)) + ' h · ' +
           esc(x.kind === 'Other' ? 'Other' + (x.otherReason ? ': ' + x.otherReason : '') : 'Processing') +
           (x.why.indexOf('auto') >= 0 ? '<div class="status" style="color:var(--bad)" data-shwhy>' + (x.left ? 'Left site: seen away from Home Ground with no answer, clocked out at the time first seen away. Needs manager check.'
             : x.claim ? 'Closed automatically. They say they finished at ' + esc(t12(x.claim)) + ', which is later: approve the automatic time, or correct it to theirs.'
             : 'Auto closed — needs manager check.') + ' Left out of overtime until it is checked.</div>' : '') +
+          // v177: a time picked on the clock card more than 10 minutes from the tap.
+          (x.entered ? '<div class="status" style="color:var(--bad)" data-shent>' + esc(x.entered.say) + '. Left out of overtime until it is approved.</div>' : '') +
           (x.away ? '<div class="status" data-shaway>Away check: ' + esc(x.away) + '</div>' : '') +
           (x.why.indexOf('taps') >= 0 ? '<div class="status" style="color:var(--bad)">Other time with ' + esc(x.taps) + ' processing tap' + (x.taps === 1 ? '' : 's') + ' inside it.</div>' : '') +
           (x.note ? '<div class="status">' + esc(x.note) + '</div>' : '') +
-          '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button> <button class="btn ghost" data-shfix="' + i + '">Correct</button></div><div data-shform="' + i + '"></div></div>').join('')
-          : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
+          (x.own ? '<div class="status" data-shown style="margin-top:8px">Another manager has to approve a time you entered yourself.</div>'
+            : '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button>' + (x.open ? '' : ' <button class="btn ghost" data-shfix="' + i + '">Correct</button>') + '</div>') +
+          '<div data-shform="' + i + '"></div></div>').join('')
+          : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, no time was entered by hand, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
       box.querySelectorAll('[data-ovok]').forEach(b => b.onclick = async () => {
         const x = over[+b.dataset.ovok], why = (document.getElementById('ovwhy' + b.dataset.ovok).value || '').trim();
         if (!why) return fail({ message: 'Say why the extra hours are approved. The reason is the record.' });
@@ -3030,8 +3140,8 @@
           reasons.map(r => '<option value="Other|' + esc(r) + '"' + (x.kind === 'Other' && x.otherReason === r ? ' selected' : '') + '>Other: ' + esc(r) + '</option>').join('') + '</select>' +
           '<label for="shwhy">Why <span class="hint">goes on the Hours row and in the Log, with your name</span></label><input id="shwhy" type="text" maxlength="200" autocomplete="off">' +
           '<div class="err" id="sherr"></div><button class="btn" id="shsave">Save the correction</button> <button class="btn ghost" id="shx">Cancel</button></div>';
-        document.getElementById('shx').onclick = () => { host.innerHTML = ''; };
-        document.getElementById('shsave').onclick = async () => {
+        elOr('shx').onclick = () => { host.innerHTML = ''; };
+        elOr('shsave').onclick = async () => {
           const t = document.getElementById('shout'), k = document.getElementById('shkind').value.split('|'), why = (document.getElementById('shwhy').value || '').trim();
           const e2 = m => { document.getElementById('sherr').textContent = m; };
           if (!why) return e2('Say why it is being corrected. The reason is the record.');
@@ -3197,7 +3307,7 @@
     box.querySelectorAll('[data-cat]').forEach(b => { b.onclick = () => { dayCat = b.dataset.cat; drawDay(); }; });
     box.querySelectorAll('[data-dtab]').forEach(b => { b.onclick = () => { dayTab = b.dataset.dtab; drawDay(); }; });
     box.querySelectorAll('[data-dband]').forEach(b => { b.onclick = () => showDeer(b.dataset.dband); });
-    document.getElementById('daycopy').onclick = async () => {
+    elOr('daycopy').onclick = async () => {
       const text = daySummary(o);
       try { await navigator.clipboard.writeText(text); toast('Copied the summary of ' + dayName(o.date) + '.', true); }
       catch (e) {
@@ -3429,10 +3539,10 @@
       '<button class="btn" id="pgpre">Go to ' + esc(g.unit) + '\u2019s pre-op</button> ' +
       (g.stale ? '<button class="btn alt" id="pgmove">Move it</button> ' : '') +
       '<button class="btn ghost" id="pgback">Back</button>';
-    document.getElementById('pgpre').onclick = () => GO.preop();
+    elOr('pgpre').onclick = () => GO.preop();
     const mv = document.getElementById('pgmove');
     if (mv) mv.onclick = () => act('move', d, box, after);
-    document.getElementById('pgback').onclick = () => { box.innerHTML = ''; if (after) after(); };
+    elOr('pgback').onclick = () => { box.innerHTML = ''; if (after) after(); };
   };
 
   /* The day's operational sanitation duty. One person, one record, chosen by the server among
@@ -3448,8 +3558,8 @@
       'mark every line C, N or N/A, and this deer starts straight after.</div>' +
       '<button class="btn" id="odgo">Go to Operational sanitation</button> ' +
       '<button class="btn ghost" id="odback">Back</button>';
-    document.getElementById('odgo').onclick = () => GO.opssop();
-    document.getElementById('odback').onclick = () => { box.innerHTML = ''; if (after) after(); };
+    elOr('odgo').onclick = () => GO.opssop();
+    elOr('odback').onclick = () => { box.innerHTML = ''; if (after) after(); };
   };
 
   let clockNudged = false;
@@ -3473,7 +3583,7 @@
       texted + drafted +
       (d['First pack #'] ? '<div class="note warn">Its package numbers: <b>' + esc(d['First pack #']) + (d['Last pack #'] ? ' to ' + esc(d['Last pack #']) : ' onward') + '</b>.</div>' : '') + '</div>' +
       '<button class="btn" id="dcback" style="width:100%">Back to the board</button>', false, b);
-    document.getElementById('dcback').onclick = () => (after ? after() : showBoard());
+    elOr('dcback').onclick = () => (after ? after() : showBoard());
   }
   /* v163: what a quick check-in still owes, on the deer's card, with the way to finish it. */
   function quickNote(d, live) {
@@ -3502,8 +3612,8 @@
       box.innerHTML = '<div class="note warn" style="font-size:17px"><b>You\'re not clocked in.</b> Clock in now and carry on?</div>' +
         '<div class="err" id="cnerr"></div>' +
         '<button class="btn" id="cnin">Clock in and carry on</button> <button class="btn ghost" id="cnskip">Carry on without</button>';
-      document.getElementById('cnskip').onclick = () => { clockNudged = true; act(kind, d, box, after); clockNudged = false; };
-      document.getElementById('cnin').onclick = async e => {
+      elOr('cnskip').onclick = () => { clockNudged = true; act(kind, d, box, after); clockNudged = false; };
+      elOr('cnin').onclick = async e => {
         e.target.disabled = true;
         try { await clockInNow(); act(kind, d, box, after); }
         catch (x) { e.target.disabled = false; document.getElementById('cnerr').textContent = x.offline ? 'Clocking in needs signal. Carry on without and tell Joe the time.' : x.message; }
@@ -3681,7 +3791,7 @@
         '<div class="grid2"><div><label for="e_firstName">First name</label><input id="e_firstName" type="text" value="' + esc(d['Hunter first name'] || splitName(d['Hunter name']).first) + '" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
         '<div><label for="e_lastName">Last name</label><input id="e_lastName" type="text" value="' + esc(d['Hunter last name'] || splitName(d['Hunter name']).last) + '" autocapitalize="words" autocorrect="off" spellcheck="false"></div></div>' +
         '<div class="grid2"><div><label for="e_customerId">MassWildlife customer ID</label><input id="e_customerId" type="text" inputmode="numeric" value="' + esc(d['Customer ID'] || '') + '"></div>' +
-        '<div><label for="e_phone">Phone</label><input id="e_phone" type="text" inputmode="tel" value="' + esc(d['Hunter phone'] || '') + '"></div></div>' +
+        '<div><label for="e_phone">Phone</label><input id="e_phone" type="tel" inputmode="numeric" autocomplete="off" value="' + esc(d['Hunter phone'] || '') + '"></div></div>' +
         (isTribalDeer(d)
           ? '<label for="e_tribalTag">Tribal band number</label><input id="e_tribalTag" type="text" value="' + esc(d['Tribal tag'] || '') + '" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false">' +
             '<label for="e_townOfHarvest">Town of harvest</label><select id="e_townOfHarvest">' + townOptions(d['Town of harvest'] || '') + '</select>' +
@@ -3982,7 +4092,7 @@
        field wiring below, so a single missing element took the whole binding run down with it and
        left somebody holding a form with no way out. A way out is the one control that must never
        depend on the rest of the screen being right. */
-    document.getElementById('fx').onclick = () => { box.innerHTML = ''; };
+    elOr('fx').onclick = () => { box.innerHTML = ''; };
     // v174: the save button names the crew it is about to save.
     { const cid = ({ start: 'screw', finish: 'fcrew', crewb: 'ecrew', crewp: 'ecrew' })[kind];
       if (cid) { const fb = document.getElementById('fok'); fb.dataset.crewfor = cid; fb.dataset.crewbase = 'Save'; } }
@@ -4083,8 +4193,9 @@
       inp.dispatchEvent(new Event('input'));   // v174: the tag line follows
     });
     let skinTo = '';   // v173: where the skinned carcass was hung, from the prompt
+    let roomSaid = '';   // v177: the place somebody has just confirmed there is room in
     let weighSure = '', weighFirst = '', finSure = {};   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
-    document.getElementById('fok').onclick = () => {
+    elOr('fok').onclick = () => {
       const err = m => { document.getElementById('ferr').textContent = m; };
       if (kind === 'edit') {
         const why = v('er').trim();
@@ -4092,6 +4203,8 @@
         const fields = ['firstName', 'lastName', 'customerId', 'phone', 'email', 'address', 'confirmation', 'deer', 'points', 'takenWith', 'skinFirst', 'skinFirstReason', 'notes'];
         const changes = {};
         fields.forEach(k => { if (document.getElementById('e_' + k)) changes[k] = v('e_' + k).trim(); });
+        // v177: a number that was changed is 10 digits or blank. One left as it was is sent back as it was.
+        if (changes.phone && changes.phone !== String(d['Hunter phone'] || '').trim() && !phoneOk(changes.phone)) return err(PHONE_BAD + '.');
         if (changes.skinFirst === '') changes.skinFirstReason = '';   // v176: no Skin first, no reason
         // Only on the form for a manager, and only while the deer is off Martin's sheet.
         if (document.getElementById('e_type') && !document.getElementById('e_type').disabled) changes.type = v('e_type').trim();
@@ -4138,6 +4251,10 @@
         }
         // Live, like a void: the duplicate check and the Martin flag both need the whole log, and
         // replaying a blind correction from a phone that was offline is how records get worse.
+        // v177: a place corrected to one at or over its capacity asks first, and is never refused.
+        if (changes.location && changes.location !== placeOf(d) && roomOver(changes.location, d.Band) && roomSaid !== changes.location) { const to = changes.location;
+          roomAsk(to, d.Band, () => { roomSaid = to; const b2 = document.getElementById('fok'); if (b2) b2.click(); }); return; }
+        if (changes.location && roomSaid === changes.location) changes.overOk = 'true';
         const btn = document.getElementById('fok');
         btn.disabled = true;
         call({ action: 'editdeer', band: d.Band, changes: changes, reason: why, clientId: 'edit-' + d.Band + '-' + Date.now() })
@@ -4200,8 +4317,12 @@
       if (kind === 'move') {
         const pick = document.querySelector('input[name="mv"]:checked');
         if (!pick) return err('Choose where it went.');
-        // v173: with no place before, this is a place being recorded, not a move: no full-unit refusal.
-        q('move', Object.assign({ band: d.Band, to: pick.value }, placeOf(d) ? {} : { found: true, reason: 'Place set from the card' }), 'Move ' + d.Band + ' to ' + pick.value);
+        /* v177: never refused. A place at or over its capacity asks first; There's room: move it
+           comes back through here with the answer. (v173: with no place before, this is a place
+           being recorded, not a move.) */
+        if (roomOver(pick.value, d.Band) && roomSaid !== pick.value) { const to = pick.value; err('');
+          roomAsk(to, d.Band, () => { roomSaid = to; const b2 = document.getElementById('fok'); if (b2) b2.click(); }); return; }
+        q('move', Object.assign({ band: d.Band, to: pick.value }, roomSaid === pick.value ? { overOk: true } : {}, placeOf(d) ? {} : { found: true, reason: 'Place set from the card' }), 'Move ' + d.Band + ' to ' + pick.value);
         say(placeOf(d) ? (d['Hunter name'] || d.Band) + ' moved to ' + pick.value + '.' : (d['Hunter name'] || d.Band) + ' is recorded in ' + pick.value + '.', true);
       }
       if (kind === 'skin') {
@@ -4223,7 +4344,10 @@
         /* v173: the form is complete, and nothing has been sent. Ask where it was hung; Save there
            comes back through here with the answer, and the skin and the move go together. */
         if (!skinTo) { err(''); askSkinPlace(d, p => { skinTo = p; const b = document.getElementById('fok'); if (b) b.click(); }); return; }
-        q('skin', Object.assign({ band: d.Band, skinner: who, skinnerName: wn, antimicrobial: true, weight: v('kw'), to: skinTo }, lugSend(lugK)), 'Skin ' + d.Band);
+        // v177: the place it was hung in is at or over its capacity: ask, never refuse. Cancel goes back to the place prompt.
+        if (roomOver(skinTo, d.Band) && roomSaid !== skinTo) { const to = skinTo;
+          roomAsk(to, d.Band, () => { roomSaid = to; const b2 = document.getElementById('fok'); if (b2) b2.click(); }, () => { skinTo = ''; }); return; }
+        q('skin', Object.assign({ band: d.Band, skinner: who, skinnerName: wn, antimicrobial: true, weight: v('kw'), to: skinTo }, roomSaid === skinTo ? { overOk: true } : {}, lugSend(lugK)), 'Skin ' + d.Band);
         say(confOrBand(d) + ' skinned · now in ' + skinTo, true);
       }
       if (kind === 'cw') {
@@ -4638,7 +4762,7 @@
         '<label for="thtown">Town of harvest</label><select id="thtown">' + townOptions('') + '</select>' +
         '<p class="status">On MassWildlife’s sheet a tribal deer is entered as TRIBAL, with the town of harvest in place of the surname and the band number as the confirmation. The hunter’s own name stays on our record.</p></div>' +
       '<div id="licbox"><label for="lic">MassWildlife customer ID <span class="hint">5 to 8 digits</span></label><input id="lic" type="text" inputmode="numeric" maxlength="8" pattern="[0-9]*"></div>' +
-      '<div><label for="ph">Hunter phone</label><input id="ph" type="tel"></div>' +
+      '<div><label for="ph">Hunter phone</label><input id="ph" type="tel" inputmode="numeric" autocomplete="off" placeholder="(508) 555-1234"></div>' +
       /* v128 (Joe, 21 November): asked on every check-in, right under the number. It used to show
          only for a private deer or a kept skull, so cold-storage and donated hunters were never
          asked and every collection reminder was logged "no consent on file". */
@@ -4792,7 +4916,7 @@
       syncTxt();
     };
     document.querySelectorAll('input[name=skull]').forEach(r => r.addEventListener('change', syncTxt));
-    document.getElementById('deer').onchange = syncSkull;
+    elOr('deer').onchange = syncSkull;
     /* ---- pre-checked drop-offs (v106) ----
        What a hunter typed on the public form, for intake to check rather than retype. A tap fills
        empty and filled fields alike, because the hunter is standing there to correct it; nothing is
@@ -4936,9 +5060,9 @@
     });
     wireCam('tagcam', 'tagprev', x => { tagShot = x; });
     wireCam('scrcam', 'scrprev', x => { scrShot = x; });
-    document.getElementById('taglost').onchange = syncLost;
+    elOr('taglost').onchange = syncLost;
     { const tr = document.getElementById('tribal'); if (tr) tr.addEventListener('change', syncLost); }
-    document.getElementById('nocam').onchange = () => { document.getElementById('nocambox').hidden = !document.getElementById('nocam').checked; };
+    elOr('nocam').onchange = () => { document.getElementById('nocambox').hidden = !document.getElementById('nocam').checked; };
     ['fn', 'ln', 'lic', 'cf', 'cfna', 'sd', 'deer', 'pts', 'tw', 'htown'].forEach(id => {
       const el = document.getElementById(id); if (!el) return;
       el.addEventListener('input', drawLost); el.addEventListener('change', drawLost);
@@ -5017,7 +5141,7 @@
       // The names only when somebody tapped this hunter, and never as fields of ours to clear.
       if (names) { const f = document.getElementById('fn'), l = document.getElementById('ln'); if (f && h.first) f.value = h.first; if (l && h.last) l.value = h.last; }
       if (!split) put('lic', h.id);
-      put('ph', h.phone); put('hem', h.email);
+      put('ph', phoneShow(h.phone)); put('hem', h.email);   // v177: in the one format
       { const ne = document.getElementById('noemail'), hm = document.getElementById('hem'); if (ne) ne.hidden = !!String(h.email || '').trim() || !!(hm && hm.value.trim()); }   // v176: none of his records has one
       const a = splitAddress(h.address);
       if (a) { put('ad1', a.street); put('adt', a.town); put('ads', a.state); put('adz', a.zip); }
@@ -5081,7 +5205,7 @@
     }
     ['fn', 'ln', 'ph', 'lic'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('input', suggestHunters); });
     document.querySelectorAll('input[name=iap]').forEach(r => r.onchange = showId);
-    document.getElementById('sd').onchange = () => { showId(); syncSkull(); };   // v146: the shot date can put a donated deer inside the shotgun season
+    elOr('sd').onchange = () => { showId(); syncSkull(); };   // v146: the shot date can put a donated deer inside the shotgun season
     skfWire();   // v176
     // Revealed only when asked for, and pre-filled with the shot date so a backfill is one tap and
     // a time rather than a whole date typed in again.
@@ -5114,13 +5238,13 @@
     $app.querySelectorAll('#todaylist details.drop').forEach(x => x.addEventListener('toggle', () => {
       if (x.open) boardOpen.add(x.dataset.drop); else boardOpen.delete(x.dataset.drop);
     }));
-    document.getElementById('earlier').onchange = e => {
+    elOr('earlier').onchange = e => {
       const box = document.getElementById('arrbox'), arr = document.getElementById('arr');
       box.hidden = !e.target.checked;
       if (e.target.checked && !arr.value) arr.value = (v('sd') || isoDate(now)) + 'T12:00';
       showId();   // v148: the band number follows the day the deer arrived
     };
-    document.getElementById('arr').onchange = showId;
+    elOr('arr').onchange = showId;
     showId();   // v148: nothing to wait for now that the number does not come from the date of the shot
     /* The two W-9 tickboxes are alternatives, so the screen says so rather than leaving somebody to
        work out that a man who has filed the form does not also need a link to it. */
@@ -5232,7 +5356,7 @@
     ['fn', 'ln', 'lic'].forEach(id => { const el = document.getElementById(id); if (el) el.onblur = () => {
       if (((document.querySelector('input[name=type]:checked') || {}).value) === 'Cold storage') checkFee(); }; });
     const err = m => { document.getElementById('err').textContent = m; };
-    document.getElementById('save').onclick = () => {
+    elOr('save').onclick = () => {
       const type = (document.querySelector('input[name=type]:checked') || {}).value;
       const iap = iapNow();
       /* v173 (Joe, 3 December): everything that is simply MISSING is found in one pass, marked, named
@@ -5260,6 +5384,7 @@
         need(type === 'Donated' && !tribalM && !licM, el('lic'), 'Customer ID', 'Enter the hunter\u2019s MassWildlife customer ID. Martin needs it for donated deer.');
         need(!ph10 && (on('txtok') || (noCfM && type !== 'Cold storage' && !noMobM)), el('ph'), 'Hunter phone',
           on('txtok') ? 'He said yes to texts: enter his mobile number, or untick the box.' : 'No confirmation number: enter his mobile number. We text him for it; we do not phone hunters. If he has no mobile, tick "No mobile phone".');
+        need(!!val('ph') && !ph10 && !(on('txtok') || (noCfM && type !== 'Cold storage' && !noMobM)), el('ph'), 'Hunter phone', PHONE_BAD + '.');   // v177: 10 digits, or blank
         need(!tribalM && !noCfM && !val('cf'), el('cf'), 'Confirmation number', 'Enter the MassWildlife confirmation number, or check "Hunter unable to obtain number".');
         need(!val('sd'), el('sd'), 'Date of the shot', 'Enter the date of the shot.');
         need(!tribalM && !val('htown'), el('htown'), 'Town', 'Which town was the deer taken in?');
@@ -5300,6 +5425,7 @@
       if (!weightOk(v('iw'))) return err('Check the weight: ' + v('iw') + ' lb is not a deer. Type it again, or leave it blank.');
       const txtYes = !!(document.getElementById('txtok') || {}).checked;
       if (txtYes && String(v('ph')).replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length !== 10) return err('He said yes to texts: enter his mobile number, or untick the box.');
+      if (String(v('ph')).trim() && !phoneOk(v('ph'))) return err(PHONE_BAD + '.');   // v177: 10 digits, or blank
       /* A tribal deer has no MassWildlife customer ID and no confirmation number: ticking the box
          hides and clears both. The two checks below used to demand them anyway, so a tribal deer
          could not be checked in with the box ticked at all (Joe, 11 November). What it must have
@@ -5460,11 +5586,11 @@
       const gi = document.getElementById('genid'); if (gi) gi.textContent = band(d.Band);
       const sv = document.getElementById('save'); if (sv) sv.textContent = 'Finish check-in';
     }
-    document.getElementById('away').onclick = () => {
+    elOr('away').onclick = () => {
       const box = document.getElementById('awaybox');
       box.innerHTML = '<label>Why is it being turned away?</label>' + TURN_AWAY.map(r => '<label class="choice"><input type="radio" name="why" value="' + esc(r) + '"> ' + esc(r) + '</label>').join('') +
         '<p class="status">Tell the hunter why and how to dispose of the deer. Never argue it at the door.</p><button class="btn alt" id="awayok">Log it as turned away</button>';
-      document.getElementById('awayok').onclick = () => {
+      elOr('awayok').onclick = () => {
         const why = (document.querySelector('input[name=why]:checked') || {}).value;
         if (!why) return err('Choose the reason.');
         queue('reject', { firstName: v('fn'), lastName: v('ln'), hunterPhone: v('ph'), confirmation: v('cf'), deer: v('deer'),
@@ -5618,10 +5744,10 @@
       (kind === 'offline' ? '<button class="btn ghost" id="pbleave">Leave it in the queue</button>'
         : '<button class="btn ghost" id="pbagain">Try again</button> <button class="btn ghost" id="pbleave">Close</button>');
     const close = () => { if (el.parentNode) el.parentNode.removeChild(el); };
-    document.getElementById('pbleave').onclick = close;
+    elOr('pbleave').onclick = close;
     const again = document.getElementById('pbagain');
     if (again) again.onclick = () => { close(); sendPrint(job.d, job.pages, job.id); };
-    document.getElementById('pbhere').onclick = () => {
+    elOr('pbhere').onclick = () => {
       close();
       // Taken off the queue first, so the laptop does not print a second band when it comes back.
       call({ action: 'printclear', id: job.id, why: 'printed on the device that asked' }).catch(() => {});
@@ -5639,7 +5765,9 @@
     return '<span class="pill" id="stpill">Print station: on' + (s2.lastAt ? ' · last band ' + esc(when(s2.lastAt)) : '') +
       ' · ' + (s2.queued || 0) + ' waiting</span> ' + (s2.note || s2.failed ? '<span class="status" id="stnote">' + esc(s2.note || s2.failed) + '</span> ' : '');
   }
-  function stationPaint() { try { save(); } catch (e) {} status(); if (current === 'printstation') drawStation(); }
+  /* v177: painting the station can never stop the queue being worked, or become the station's
+     own red note: a fault in it is reported and the next paint tries again. */
+  function stationPaint() { try { save(); } catch (e) {} try { status(); if (current === 'printstation') drawStation(); } catch (e) { reportError(e, 'stationPaint'); } }
   async function stationBeat() {
     const out = await call({ action: 'stationbeat', device: st.device });
     st.station.key = out.key; st.station.queued = out.queued || 0; st.station.note = '';
@@ -5679,7 +5807,7 @@
           await stationPrint(pages);
           printed = true;
         } catch (e) {
-          st.station.failed = 'Band ' + j.band + ' did not print: ' + (e && e.message ? e.message : 'the printer did not take it');
+          st.station.failed = 'Band ' + j.band + ' did not print: ' + (isCrash(e) ? reportError(e, 'station print') : e && e.message ? e.message : 'the printer did not take it');   // v177: never the raw error
           try { await call({ action: 'printfail', id: j.id, note: String((e && e.message) || e).slice(0, 140), device: st.device }); } catch (x) { /* it stays as Printing, for a manager to see */ }
         }
         if (printed) {
@@ -5690,7 +5818,7 @@
         stationPaint();
       }
     } catch (e) {
-      st.station.note = e.offline ? 'No signal: the queue cannot be reached.' : e.message;
+      st.station.note = e.offline ? 'No signal: the queue cannot be reached.' : errSay(e, 'station queue');   // v177
     } finally { stationBusy = false; stationPaint(); }
   }
   /* The check. It asks only whether anything is waiting, which the backend answers from its cache
@@ -5710,7 +5838,7 @@
       }
       st.station.polledAt = Date.now();
       if (pending) await stationDrain(); else stationPaint();
-    } catch (e) { st.station.note = e.offline ? 'No signal: the queue cannot be reached.' : e.message; stationPaint(); }
+    } catch (e) { st.station.note = e.offline ? 'No signal: the queue cannot be reached.' : errSay(e, 'station check'); stationPaint(); }   // v177
   }
   async function stationAwake() {
     try {
@@ -5781,7 +5909,7 @@
     if (tg) tg.onclick = async () => {
       tg.disabled = true;
       try { await stationSwitch(!on); stationPaint(); if (current === 'printstation') drawStation(); }
-      catch (e) { tg.disabled = false; document.getElementById('pserr2').textContent = e.offline ? 'Needs signal.' : e.message; }
+      catch (e) { tg.disabled = false; const p2 = document.getElementById('pserr2'); if (p2) p2.textContent = e.offline ? 'Needs signal.' : errSay(e, 'station switch'); }   // v177
     };
     const now = document.getElementById('psnow'); if (now) now.onclick = async () => { now.disabled = true; try { await stationBeat(); } catch (e) {} await stationDrain(); };
   }
@@ -5807,13 +5935,13 @@
       const act2 = (sel, key, action) => box.querySelectorAll(sel).forEach(b => b.onclick = async () => {
         b.disabled = true;
         try { draw(await call({ action: action, id: b.dataset[key] })); }
-        catch (e) { b.disabled = false; document.getElementById('pqerr').textContent = e.offline ? 'Needs signal.' : e.message; }
+        catch (e) { b.disabled = false; const p3 = document.getElementById('pqerr'); if (p3) p3.textContent = e.offline ? 'Needs signal.' : errSay(e, 'print queue'); }   // v177
       });
       act2('[data-pclear]', 'pclear', 'printclear');
       act2('[data-preprint]', 'preprint', 'printreprint');
     };
     try { draw(await call({ action: 'printqueue' })); }
-    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The print queue needs signal.' : e.message) + '</div>'; }
+    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The print queue needs signal.' : errSay(e, 'print queue')) + '</div>'; }   // v177
   }
 
   async function printBandHere(d, withAntler) {
@@ -6037,8 +6165,8 @@
     if (!d) {
       frame('deer', 'Band ' + esc(b), '<div class="card"><div class="note warn">This band isn\'t in the app\'s list. It may have been released over a week ago, or the list needs refreshing.</div>' +
         '<button class="btn" id="dr">Refresh and try again</button> <button class="btn ghost" id="ds">Scan next</button></div>' + seenHtml(b), false, b);
-      document.getElementById('dr').onclick = async () => { await refresh(); showDeer(b); };
-      document.getElementById('ds').onclick = () => showScan();
+      elOr('dr').onclick = async () => { await refresh(); showDeer(b); };
+      elOr('ds').onclick = () => showScan();
       wireSeen();
       return;
     }
@@ -6060,7 +6188,7 @@
       '<button class="btn" id="ds" style="width:100%;margin:0">Scan next</button></div>', false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
-    document.getElementById('ds').onclick = () => showScan();
+    elOr('ds').onclick = () => showScan();
     startedWire(d, b);   // v175
     nextUpWire();        // v176
     wireSeen();
@@ -6183,10 +6311,10 @@
     { const ty = document.getElementById('stype'), row = document.getElementById('sbrow');
       if (ty && row) ty.onclick = () => typeBox(row.hidden, true); }
     { const sbi = document.getElementById('sb'); if (sbi) sbi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('sg').click(); } }); }
-    document.getElementById('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (!v) return;
+    elOr('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (!v) return;
       pauseScan(); showDeer(v, true); };
     // Take a photo: the phone's own camera, read at full size with the same passes.
-    document.getElementById('sphoto').onchange = async e => {
+    elOr('sphoto').onchange = async e => {
       const f = e.target.files && e.target.files[0]; if (!f) return;
       msg('<p class="status">Reading the photo…</p>');
       try {
@@ -6433,8 +6561,8 @@
       crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(S().packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
       '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Start packaging" style="margin-top:10px">Start packaging</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
     wireCrew(box);
-    document.getElementById('gpx').onclick = () => { box.innerHTML = ''; };
-    document.getElementById('gpok').onclick = () => grind(d, box, after, crewRead('gcrew'));
+    elOr('gpx').onclick = () => { box.innerHTML = ''; };
+    elOr('gpok').onclick = () => grind(d, box, after, crewRead('gcrew'));
   }
   async function grind(d, box, after, crew) {
     const back = () => act('finish', d, box, after);
@@ -6568,8 +6696,8 @@
         (g.canEdit ? '<button class="btn" id="grnew" style="margin-top:8px">New group</button>' : '') + '</div><div id="grf"></div>';
       const open = grp => {
         document.getElementById('grf').innerHTML = form(grp);
-        document.getElementById('grx').onclick = () => { document.getElementById('grf').innerHTML = ''; };
-        document.getElementById('grsave').onclick = async () => {
+        elOr('grx').onclick = () => { document.getElementById('grf').innerHTML = ''; };
+        elOr('grsave').onclick = async () => {
           const name = document.getElementById('grname').value.trim(), er = m => { document.getElementById('grerr').textContent = m; };
           const members = Array.prototype.map.call($app.querySelectorAll('[data-gm]:checked'), c => c.dataset.gm);
           if (!name) return er('Give the group a name.');
@@ -6596,7 +6724,7 @@
       '<label class="choice" style="margin-top:8px"><input type="checkbox" id="needsreply"> <span><b>Needs a reply</b><div class="hint">Anybody who has not tapped Got it after a while gets one reminder, and you get a list of who has not.</div></span></label>' +
       '<div id="err" class="err"></div><button class="submit" id="send">Send</button>' +
       '<p class="center"><button class="plain" id="back">Back to messages</button></p>');
-    document.getElementById('back').onclick = () => showMessages();
+    elOr('back').onclick = () => showMessages();
     /* v137: a message appears in the thread the moment Send is tapped, marked "sending…", and the
        box is empty and ready for the next one. `pending` is what has been tapped and not yet
        answered; it is drawn under whatever the server last sent, so the ten-second poll landing
@@ -6717,7 +6845,7 @@
       REASONS.map((r, i) => '<label class="choice"><input type="radio" name="why" value="' + esc(r) + '"' + (i ? '' : ' checked') + '> ' + esc(r) + '</label>').join('') +
       '<label for="hnote">Anything they should know <span class="hint">Optional</span></label><textarea id="hnote" maxlength="300" placeholder="e.g. Three deer at the red mark, grinder jammed"></textarea>' +
       '<div id="err" class="err"></div><button class="submit" id="send" style="background:var(--bad)">Send for help</button>');
-    document.getElementById('send').onclick = async () => {
+    elOr('send').onclick = async () => {
       const btn = document.getElementById('send');
       btn.disabled = true; btn.textContent = 'Sending…';
       try {
@@ -6784,14 +6912,14 @@
       '<button class="plain" id="dropaskback" style="display:block;margin:8px auto 0">Back to the form</button></div>';
     document.body.appendChild(el);
     const close = () => el.remove();
-    el.querySelector('#dropaskok').onclick = () => {
+    qsOr(el, '#dropaskok').onclick = () => {
       const ids = Array.from(el.querySelectorAll('input[name=dropask]:checked')).map(x => x.value);
       if (!ids.length) { el.querySelector('#dropaskerr').textContent = 'Pick one, or tap None of these.'; return; }
       if (ids.length > k) { el.querySelector('#dropaskerr').textContent = 'Pick at most ' + k + '.'; return; }
       close(); done(ids);
     };
-    el.querySelector('#dropasknone').onclick = () => { close(); done([]); };
-    el.querySelector('#dropaskback').onclick = close;
+    qsOr(el, '#dropasknone').onclick = () => { close(); done([]); };
+    qsOr(el, '#dropaskback').onclick = close;
   }
   function dropCardsHtml() {
     const d = st.home.drops;
@@ -6856,7 +6984,7 @@
     let t;
     try { t = await ask(); }
     catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The conversation needs signal.' : e.message) + '</div>' +
-      '<button class="btn ghost" id="dtback">Back</button>'; document.getElementById('dtback').onclick = back; return; }
+      '<button class="btn ghost" id="dtback">Back</button>'; elOr('dtback').onclick = back; return; }
     /* v151 (backend 135): what the line took each of his texts for, and one tap to say
        otherwise. Managers and intake get a button for each of the other two categories. */
     const moveRow = (t, m) => m.dir !== 'in' || !CAT_WORD[m.cat] ? '' :
@@ -6918,7 +7046,7 @@
             '<button class="btn" id="dtsend" style="width:100%">Send text</button></div>'
           : '<div class="note warn" id="dtwhy">' + esc(t.why || 'A text cannot be sent to this hunter.') + '</div>') +
         '<button class="btn ghost" id="dtback" style="width:100%;margin-top:8px">Back</button>';
-      document.getElementById('dtback').onclick = back;
+      elOr('dtback').onclick = back;
       const ro = document.getElementById('dtremopen'); if (ro) ro.onclick = () => { remOpen = true; remHint = ''; draw(t, ''); };
       const rn = document.getElementById('dtremno'); if (rn) rn.onclick = () => { remOpen = false; draw(t, ''); };
       box.querySelectorAll('[data-rem]').forEach(b => b.onclick = async () => {
@@ -7019,8 +7147,8 @@
       'This goes on the Turned Away record and closes the drop-off. Nothing is texted to the hunter.</p>' +
       '<div class="err" id="taerr"></div>' +
       '<button class="btn alt" id="taok">Log it as turned away</button> <button class="btn ghost" id="taback">Back</button></div>', false, id);
-    document.getElementById('taback').onclick = () => showHome();
-    document.getElementById('taok').onclick = async e => {
+    elOr('taback').onclick = () => showHome();
+    elOr('taok').onclick = async e => {
       const why = document.getElementById('tawhy').value, note = document.getElementById('tanote').value.trim();
       const err = m => { document.getElementById('taerr').textContent = m; };
       if (!why) return err('Choose the reason.');
@@ -7092,19 +7220,20 @@
         : w ? '<div class="note warn">Outside the posted hours. Whoever goes gets the $' + d.calloutFee + ' call-out fee.' +
           ' If the deer can wait, the next window is ' + esc(w.day) + ' ' + t12(w.start) + ' to ' + t12(w.end) + '.</div>' : '') +
       '<label for="dhunter">Hunter\'s name</label><input id="dhunter" maxlength="60" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false">' +
-      '<label for="dphone">Their number <span class="hint">So whoever goes can reach them</span></label><input id="dphone" type="tel" maxlength="24" autocomplete="off">' +
+      '<label for="dphone">Their number <span class="hint">So whoever goes can reach them</span></label><input id="dphone" type="tel" inputmode="numeric" maxlength="24" autocomplete="off" placeholder="(508) 555-1234">' +
       '<label for="dwhen">When are they coming? <span class="hint">Optional</span></label><input id="dwhen" maxlength="40" placeholder="e.g. in 20 minutes, or 5:30" autocomplete="off">' +
       '<label for="ddeer">Deer <span class="hint">Optional</span></label><input id="ddeer" maxlength="40" placeholder="e.g. doe, or 2 deer" autocomplete="off">' +
       '<label for="dsrc">How did they reach us?</label><select id="dsrc">' +
       ['Text', 'Phone call', 'In person', 'Email'].map(x => '<option>' + x + '</option>').join('') + '</select>' +
       '<label for="dnote">Anything else <span class="hint">Optional</span></label><textarea id="dnote" maxlength="300"></textarea>' +
       '<div id="err" class="err"></div><button class="submit" id="draise">Tell the team</button>');
-    document.getElementById('draise').onclick = async () => {
+    elOr('draise').onclick = async () => {
       const b = document.getElementById('draise');
       const f = { hunter: document.getElementById('dhunter').value.trim(), phone: document.getElementById('dphone').value.trim(),
         comingAt: document.getElementById('dwhen').value.trim(), deer: document.getElementById('ddeer').value.trim(),
         source: document.getElementById('dsrc').value, note: document.getElementById('dnote').value.trim() };
       if (!f.hunter && !f.phone) { document.getElementById('err').textContent = 'Give their name or their number, so whoever goes knows who to look for.'; return; }
+      if (f.phone && !phoneOk(f.phone)) { document.getElementById('err').textContent = PHONE_BAD + '.'; return; }   // v177
       b.disabled = true; b.textContent = 'Sending…';
       try { const out = await call({ action: 'raisedrop', fields: f }); st.home.drops = out; save();
         showHome('The team has been told. You\'ll see who takes it.'); refresh(true); }
@@ -7524,7 +7653,7 @@
       if (!ok) err('Square is not set up on this device. Record it by hand instead.');
     };
 
-    document.getElementById('ocgo').onclick = () => {
+    elOr('ocgo').onclick = () => {
       const f = gather();
       if (!f) return;
       if (owes) {
@@ -7660,13 +7789,13 @@
         : x.forfeitDue ? '<p class="status">A manager forfeits a deer.</p>' : '') +
       '<div class="err" id="serr"></div><button class="btn ghost" id="sclose">Close</button></div>';
     const done = () => { const a = document.getElementById('actbox'); if (a) a.innerHTML = ''; coldFeesAt = 0; coldFeesLoad(); };
-    document.getElementById('sclose').onclick = () => { const a = document.getElementById('actbox'); if (a) a.innerHTML = ''; };
+    elOr('sclose').onclick = () => { const a = document.getElementById('actbox'); if (a) a.innerHTML = ''; };
     const go = async (fields, action) => {
       const e = document.getElementById('serr'); e.textContent = '';
       try { await call({ action: action, fields: fields }); done(); }
       catch (err) { const e2 = document.getElementById('serr'); if (e2) e2.textContent = err.offline ? 'Needs signal.' : err.message; }
     };
-    document.getElementById('sc').onclick = () => go({ band: band, how: 'called' }, 'storagecontact');
+    elOr('sc').onclick = () => go({ band: band, how: 'called' }, 'storagecontact');
     const sp = document.getElementById('sp');
     if (sp) sp.onclick = () => {
       const m = document.getElementById('smeth').value;
@@ -7807,7 +7936,7 @@
     { const open = (st.home.issues || []).length, lk = document.createElement('button');
       lk.className = 'plain'; lk.id = 'toissues'; lk.textContent = 'Equipment and facility issues' + (open ? ' (' + open + ' open)' : '');
       lk.onclick = () => showIssues(); $app.querySelector('.card').appendChild(lk); }
-    document.getElementById('save').onclick = () => {
+    elOr('save').onclick = () => {
       const type = sel.value, value = document.getElementById('lv').value.trim(), note = document.getElementById('ln').value.trim();
       if (/deposit/.test(type) && !(Number(value) > 0)) { document.getElementById('err').textContent = 'Enter the amount in dollars.'; return; }
       if (type === 'Bank deposit' && !isMgr()) { document.getElementById('err').textContent = 'Only a manager takes cash from the safe to the bank.'; return; }
@@ -7969,7 +8098,7 @@
         '<div class="card"><h3>Waiting</h3>' + (open.length ? open.map(rowHtml).join('') : '<p class="status">Nothing outstanding.</p>') + '</div>' +
         (done.length ? '<div class="card"><h3>Sorted recently</h3>' + done.map(rowHtml).join('') + '</div>' : '');
       box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { document.getElementById('sitem').value = b.dataset.q; document.getElementById('sitem').focus(); });
-      document.getElementById('sgo').onclick = async () => {
+      elOr('sgo').onclick = async () => {
         const item = (document.getElementById('sitem').value || '').trim();
         if (!item) { document.getElementById('serr').textContent = 'Tap one above, or type what we need.'; return; }
         const btn = document.getElementById('sgo'); btn.disabled = true;
@@ -8019,7 +8148,7 @@
           '<label for="ppnote">Note for hunters <span class="hint">optional, e.g. Back Dec 1</span></label><input id="ppnote" type="text" maxlength="60">' +
           '<button class="btn" id="ppgo" style="width:100%;margin-top:10px;background:var(--bad)">Pause private processing</button>') +
       '<div id="pperr" class="err"></div></div>');
-    document.getElementById('ppgo').onclick = async () => {
+    elOr('ppgo').onclick = async () => {
       const b = document.getElementById('ppgo'); b.disabled = true; b.textContent = paused ? 'Resuming…' : 'Pausing…';
       try {
         const out = await call({ action: 'privateopen', open: paused, note: paused ? '' : (document.getElementById('ppnote') || {}).value || '' });
@@ -8178,7 +8307,7 @@
         '<div><label for="qname">Hunter name</label><input id="qname" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.name) + '"></div>' +
         // v166: "mobile", because it is texted; needed only when a deer has no confirmation number.
         '<div><label for="qphone">Hunter mobile <span class="hint">needed when a deer has no confirmation number</span></label>' +
-          '<input id="qphone" type="tel" inputmode="tel" autocomplete="off" value="' + esc(qd.phone) + '"' + (qd.nomob ? ' disabled' : '') + '></div></div>' +
+          '<input id="qphone" type="tel" inputmode="numeric" autocomplete="off" placeholder="(508) 555-1234" value="' + esc(qd.phone) + '"' + (qd.nomob ? ' disabled' : '') + '></div></div>' +
         // v169: the customer ID (optional), and the lookup by name, mobile or ID.
         '<div class="grid2" style="margin-top:8px"><div><label for="qlic">Customer ID <span class="hint">optional · on the license</span></label>' +
           '<input id="qlic" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="next" value="' + esc(qd.lic) + '"></div></div>' +
@@ -8215,7 +8344,7 @@
     const qFill = () => {
       const h = qd.notHim === String(qd.name || '').trim().toLowerCase() ? null : qFind(qd.name);
       const pin = document.getElementById('qphone');
-      if (h && h.phone && !qd.nomob && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = qd.phAuto = h.phone; qd.found = { name: h.name, lastSeen: h.lastSeen || '', phone: h.phone }; }
+      if (h && h.phone && !qd.nomob && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = qd.phAuto = phoneShow(h.phone); qd.found = { name: h.name, lastSeen: h.lastSeen || '', phone: qd.phone }; }   // v177: in the one format
       else if (h && !qd.found && h.id && !(h.otherIds || []).length && (!qd.lic || qd.lic === qd.licAuto)) qd.found ={ name: h.name, lastSeen: h.lastSeen || '', phone: '' };   // v172: the ID alone
       else if (!h && qd.phAuto && qd.phone === qd.phAuto) { qd.phone = qd.phAuto = ''; qd.found = null; }
       else if (!h) qd.found = null;
@@ -8232,9 +8361,9 @@
       if (qd.lic === qd.licAuto) qd.lic = ''; qd.licAuto = '';   // v172
       qd.found = null; qFill(); }; };
     wireNotHim();
-    box.querySelector('#qname').oninput = e => { qd.name = e.target.value; qFill(); qSugg(); };
-    box.querySelector('#qphone').oninput = e => { qd.phone = e.target.value; e.target.classList.remove('bad'); if (qd.phone !== qd.phAuto) { qd.found = null; const fb = document.getElementById('qfound'); if (fb) fb.innerHTML = ''; } qSugg(); };
-    box.querySelector('#qlic').oninput = e => { qd.lic = e.target.value; if (qd.lic !== qd.licAuto) qd.licAuto = ''; qSugg(); };
+    qsOr(box, '#qname').oninput = e => { qd.name = e.target.value; qFill(); qSugg(); };
+    qsOr(box, '#qphone').oninput = e => { qd.phone = e.target.value; e.target.classList.remove('bad'); if (qd.phone !== qd.phAuto) { qd.found = null; const fb = document.getElementById('qfound'); if (fb) fb.innerHTML = ''; } qSugg(); };
+    qsOr(box, '#qlic').oninput = e => { qd.lic = e.target.value; if (qd.lic !== qd.licAuto) qd.licAuto = ''; qSugg(); };
     /* v169: suggestions as they type; a tap fills the ID, the mobile, and the email and address sent with each deer. */
     const qSugg = () => {
       const sb = document.getElementById('qsugg'); if (!sb) return;
@@ -8246,18 +8375,18 @@
         if (!String(qd.name || '').trim()) qd.name = h.name;
         if (!(h.otherIds || []).length && h.id) qd.lic = h.id;
         // Chosen, not filled by the name match: so the name match (qFill) does not take it back out.
-        if (!qd.nomob && h.phone && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = h.phone; qd.phAuto = ''; }
+        if (!qd.nomob && h.phone && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = phoneShow(h.phone); qd.phAuto = ''; }
         qd.email = h.email || ''; qd.address = h.address || ''; qd.from = h; qd.found = null; qd.noEmail = !String(h.email || '').trim();   // v176
         showQuick();
       });
     };
     const qun = document.getElementById('qunpick');
-    if (qun) qun.onclick = () => { if (qd.from && qd.lic === qd.from.id) qd.lic = ''; if (qd.from && qd.phone === qd.from.phone) qd.phone = ''; qd.email = qd.address = ''; qd.noEmail = false; qd.from = null; showQuick(); };
+    if (qun) qun.onclick = () => { if (qd.from && qd.lic === qd.from.id) qd.lic = ''; if (qd.from && phoneDigits(qd.phone) === phoneDigits(qd.from.phone)) qd.phone = ''; qd.email = qd.address = ''; qd.noEmail = false; qd.from = null; showQuick(); };
     qSugg();
     // v169: Return in a confirmation number box closes the keyboard; nothing moves the cursor.
     box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => { el.setAttribute('enterkeyhint', 'done'); el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }); });
-    box.querySelector('#qtxt').onchange = e => { qd.txt = e.target.checked; };
-    box.querySelector('#qnomob').onchange = e => { qd.nomob = e.target.checked; if (qd.nomob) { qd.txt = false; qd.phone = qd.phAuto = ''; qd.found = null; } showQuick(); };
+    qsOr(box, '#qtxt').onchange = e => { qd.txt = e.target.checked; };
+    qsOr(box, '#qnomob').onchange = e => { qd.nomob = e.target.checked; if (qd.nomob) { qd.txt = false; qd.phone = qd.phAuto = ''; qd.found = null; } showQuick(); };
     loadHunters().then(() => { if (current === 'quick' && qd) qFill(); }).catch(() => {});
     box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => el.oninput = () => { qd.deer[+el.closest('.qdeer').dataset.qi].cf = el.value; });
     box.querySelectorAll('.qdeer input[type=radio]').forEach(el => el.onchange = () => {
@@ -8267,11 +8396,11 @@
       showQuick();
     });
     box.querySelectorAll('[data-qdel]').forEach(b => b.onclick = () => { qd.deer.splice(+b.dataset.qdel, 1); showQuick(); });
-    box.querySelector('#qadd').onclick = () => {
+    qsOr(box, '#qadd').onclick = () => {
       qd.deer.push({ cf: '', type: '', kind: '', skull: '' }); showQuick();
       const last = document.getElementById('qcf' + (qd.deer.length - 1)); if (last) last.focus();
     };
-    box.querySelector('#qfull').onclick = () => showIntake();
+    qsOr(box, '#qfull').onclick = () => showIntake();
     const err = m => { document.getElementById('qerr').textContent = m; return false; };
     // v166: what is missing about the hunter is said beside the hunter's fields too, not only down at the button.
     /* v169 (Joe: "No field should move the cursor on its own"): the mobile box is outlined and the
@@ -8293,14 +8422,14 @@
         if (asksSkull(x) && !x.skull) M.push({ els: [seg('skull')], label: 'Deer ' + (i + 1) + ' skull', note: w + 'ask him whether he wants the skull and antlers back. Once the head goes out with the waste it is gone.' });
       });
       const owes = qd.deer.map((x, i) => (!String(x.cf || '').trim() && x.type !== 'Cold storage') ? i + 1 : 0).filter(Boolean);
-      const pm = !qd.nomob && phone && !q10(phone) ? 'Check the mobile number: it should be 10 digits.'
+      const pm = !qd.nomob && phone && !q10(phone) ? PHONE_BAD + '.'
         : txtOk() === false ? 'He said yes to texts: enter his mobile number, or untick the box.'
         : owes.length && !qd.nomob && !q10(phone) ? 'Deer ' + owes.join(' and ') + (owes.length > 1 ? ' have' : ' has') + ' no confirmation number, so we text him for it: enter his mobile number, or tick "No mobile phone".' : '';
       if (pm) M.push({ el: document.getElementById('qphone'), label: 'Hunter phone', note: pm, phone: true });
       return M.filter(it => it.el || (it.els && it.els[0]));
     };
     if (qd.missOn) { const M0 = quickMissing(); if (M0.length) missShow(M0, false); else qd.missOn = false; }
-    box.querySelector('#qsave').onclick = async e => {
+    qsOr(box, '#qsave').onclick = async e => {
       const btn = e.currentTarget;
       const name = String(qd.name || '').trim(), phone = String(qd.phone || '').trim();
       { const he = document.getElementById('qherr'); if (he) he.textContent = ''; }
@@ -8325,7 +8454,7 @@
       /* v166: the mobile is needed only to chase a missing confirmation number (cold storage is never
          chased), and "No mobile phone" lets that through. One that is typed must be a real one. */
       const owes = qd.deer.map((x, i) => (!String(x.cf || '').trim() && x.type !== 'Cold storage') ? i + 1 : 0).filter(Boolean);
-      if (!qd.nomob && phone && !q10(phone)) return herr('Check the mobile number: it should be 10 digits.');
+      if (!qd.nomob && phone && !q10(phone)) return herr(PHONE_BAD + '.');
       if (txtOk() === false) return herr('He said yes to texts: enter his mobile number, or untick the box.');
       if (owes.length && !qd.nomob && !q10(phone)) return herr('Deer ' + owes.join(' and ') + (owes.length > 1 ? ' have' : ' has') + ' no confirmation number, so we text him for it: enter his mobile number, or tick "No mobile phone".');
       btn.disabled = true;   // one tap: the bands are numbered and queued below, and a second tap would number them again
@@ -8567,8 +8696,8 @@
     w.querySelectorAll('[data-mrover]').forEach(o => o.onchange = () => { const why = o.closest('[data-mr]').querySelector('[data-mrwhy="' + o.dataset.mrover + '"]'); if (why) { why.hidden = !o.checked; if (o.checked) why.focus(); } label(); });
     label();
     const err = m => { w.querySelector('#mrerr').textContent = m; };
-    w.querySelector('#mrno').onclick = () => closeSheet();
-    w.querySelector('#mrgo').onclick = () => {
+    qsOr(w, '#mrno').onclick = () => closeSheet();
+    qsOr(w, '#mrgo').onclick = () => {
       const to = w.querySelector('#mrto').value.trim(), by = w.querySelector('#mrby').value;
       if (!to) return err('Say who is collecting them. The record has to name a person.');
       const jobs = [], left = [];
@@ -8600,7 +8729,7 @@
           left.map(l => '<div class="tlyrow" data-mrres="' + esc(l.band) + '" data-mrstate="left"><span class="tlymark">⚠</span><div><b>' + esc(l.band) + '</b> <span class="missnote">not released: ' + esc(l.why) + '</span></div></div>').join('') +
           '<p class="status">To take one back, open the deer and undo its release, with a reason.</p>' +
           '<div class="actions"><button class="btn" id="mrdone">Done</button></div>';
-        inner.querySelector('#mrdone').onclick = () => { closeSheet(); deskSel = null; showDesk(); };
+        qsOr(inner, '#mrdone').onclick = () => { closeSheet(); deskSel = null; showDesk(); };
       };
       ids.forEach(id => {
         whenLanded(id, () => { if (!state[id]) { state[id] = { held: true }; done(); } })
@@ -8747,10 +8876,10 @@
       '<button class="btn ghost" id="tlyback" style="width:100%">Count another place first</button>', false, 'scan|' + place);
     tallyList();
     const add = () => { const i = document.getElementById('tlyb'), v = i.value.trim(); if (!v) return; tallyTake(v, true); i.value = ''; };
-    document.getElementById('tlyadd').onclick = add;
+    elOr('tlyadd').onclick = add;
     document.getElementById('tlyb').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-    document.getElementById('tlyback').onclick = () => { pauseScan(); tallySend(); showTally(); };
-    document.getElementById('tlydone').onclick = () => tallyPlaceDone(place);
+    elOr('tlyback').onclick = () => { pauseScan(); tallySend(); showTally(); };
+    elOr('tlydone').onclick = () => tallyPlaceDone(place);
     if (tallyTimer) clearInterval(tallyTimer);
     tallyTimer = setInterval(() => { if (current !== 'tally') { clearInterval(tallyTimer); tallyTimer = null; return; } const s0 = tallyMine(); if (s0 && TALLY_PLACES.some(p => (s0.places[p] || []).some(x => !x.sent))) tallySend(); }, 15000);
     const msg = h => { const el = document.getElementById('tlymsg'); if (el) el.innerHTML = h; };
@@ -8859,8 +8988,8 @@
     const fn = document.getElementById('tlyfin'); if (fn) fn.onclick = () => tallyFinish();
     $app.querySelectorAll('[data-tlyundo]').forEach(u => {
       const place = u.closest('[data-tlyp]').dataset.tlyp, bx = u.querySelector('[data-tlyundobox]');
-      u.querySelector('[data-tlyundobtn]').onclick = () => { bx.hidden = false; u.querySelector('[data-tlyundowhy]').focus(); };
-      u.querySelector('[data-tlyundogo]').onclick = async () => {
+      qsOr(u, '[data-tlyundobtn]').onclick = () => { bx.hidden = false; u.querySelector('[data-tlyundowhy]').focus(); };
+      qsOr(u, '[data-tlyundogo]').onclick = async () => {
         const why = u.querySelector('[data-tlyundowhy]').value.trim(), er = u.querySelector('.err');
         if (!why) { er.textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
         try { const out = await call({ action: 'tallyundo', session: view.id, place: place, reason: why }); redraw(out, 'Undone: ' + out.undone.length + ' deer put back where the app had them.'); }
@@ -8889,10 +9018,11 @@
             toast('Release it from its card.'); return showDeer(b); }
         } catch (e) { fail(e); }
       });
-      row.querySelectorAll('[data-tlyto]').forEach(a => a.onclick = async () => {
-        try { await live1('move', { band: b, to: a.dataset.tlyto, found: true, reason: 'Deer tally' }); redraw(await note('Moved to ' + a.dataset.tlyto), 'Band ' + b + ' is recorded in ' + a.dataset.tlyto + '.'); }
+      // v177: a place at or over its capacity asks first; nothing is refused.
+      row.querySelectorAll('[data-tlyto]').forEach(a => a.onclick = () => roomAsk(a.dataset.tlyto, b, async okd => {
+        try { await live1('move', Object.assign({ band: b, to: a.dataset.tlyto, found: true, reason: 'Deer tally' }, okd ? { overOk: true } : {})); redraw(await note('Moved to ' + a.dataset.tlyto), 'Band ' + b + ' is recorded in ' + a.dataset.tlyto + '.'); }
         catch (e) { fail(e); }
-      });
+      }));
     });
     const f = focus && $app.querySelector('[data-tlyp="' + focus + '"]');
     if (f && said) { try { f.scrollIntoView({ block: 'start' }); } catch (e) {} }
@@ -8997,8 +9127,8 @@
       '<button class="stopbtn" id="stopget">' + getWord + '</button><button class="stopx" id="stopcancel">Cancel</button></div>';
     document.body.appendChild(w);
     try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) { /* no vibration here */ }
-    document.getElementById('stopcancel').onclick = () => stopClose();
-    const get = document.getElementById('stopget');
+    elOr('stopcancel').onclick = () => stopClose();
+    const get = document.getElementById('stopget') || {};   // v177: guarded
     get.onclick = async () => {
       get.disabled = true; get.textContent = 'Telling a manager…';
       try {
@@ -9073,8 +9203,8 @@
   function sureAsk(title, text, noWord, yesWord, onYes, onNo) {
     const w = openSheet('<h2 id="suretitle">' + esc(title) + '</h2><p id="suretext" style="font-size:18px;margin:0 0 14px">' + esc(text) + '</p>' +
       '<button class="btn" id="sureno" style="width:100%;margin:0 0 8px">' + esc(noWord) + '</button><button class="btn ghost" id="sureyes" style="width:100%">' + esc(yesWord) + '</button>');
-    w.querySelector('#sureno').onclick = () => { closeSheet(); if (onNo) onNo(); };
-    w.querySelector('#sureyes').onclick = () => { closeSheet(); onYes(); };
+    qsOr(w, '#sureno').onclick = () => { closeSheet(); if (onNo) onNo(); };
+    qsOr(w, '#sureyes').onclick = () => { closeSheet(); onYes(); };
   }
 
   /* ---------- v174: start several deer at once ----------
@@ -9145,7 +9275,7 @@
         '<div class="err" id="smerr"></div><button class="submit" id="smgo" data-crewfor="bcrew" data-crewbase="' + esc(word) + '">' + esc(word) + '</button>'
         : '<p class="status" id="smhint">Tick at least one deer.</p>'), false, 'pick');
     sm.said = '';
-    document.getElementById('smscan').onclick = () => smScan();
+    elOr('smscan').onclick = () => smScan();
     $app.querySelectorAll('[data-smopen]').forEach(x => x.onclick = () => showDeer(x.dataset.smopen));
     $app.querySelectorAll('[data-smpick]').forEach(x => x.onchange = () => { smKeep(); smPick(x.dataset.smpick, x.checked); showStartMany(); });
     $app.querySelectorAll('[data-smok]').forEach(x => x.onchange = () => { sm.rows[x.dataset.smok].ok = x.checked; });
@@ -9153,7 +9283,7 @@
     $app.querySelectorAll('[data-smlug]').forEach(x => x.oninput = () => { const b = x.dataset.smlug, r = sm.rows[b], d = hanging.find(q => band(q.Band) === b), L = smLugList(x.value);
       r.lugs = x.value; r.tag = false; const tk = $app.querySelector('[data-smtag="' + b + '"]'); if (tk) tk.checked = false;
       const ln = $app.querySelector('[data-smtagline="' + b + '"]'); if (ln) { ln.hidden = !L.length; if (L.length) ln.innerHTML = smTagText(d, L); } });
-    if (n) { wireCrew($app); const go = document.getElementById('smgo'); go.onclick = () => smStart(); }
+    if (n) { wireCrew($app); const go = document.getElementById('smgo'); if (go) go.onclick = () => smStart(); }
   }
   // The crew ticked so far, kept before the screen is drawn again.
   function smKeep() { if (sm && document.querySelector('[data-crewbox="bcrew"]')) sm.crew = crewRead('bcrew'); }
@@ -9286,9 +9416,9 @@
       '<div class="card"><b>Ticked: <span id="smscount">' + sm.picked.length + '</span></b></div>' +
       '<button class="submit" id="smsdone">Done scanning</button>', false, 'scan');
     const add = () => { const i = document.getElementById('smsb'), v = i.value.trim(); if (!v) return; smTake(v, true); i.value = ''; };
-    document.getElementById('smsadd').onclick = add;
+    elOr('smsadd').onclick = add;
     document.getElementById('smsb').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-    document.getElementById('smsdone').onclick = () => { pauseScan(); showStartMany(); };
+    elOr('smsdone').onclick = () => { pauseScan(); showStartMany(); };
     const msg = h => { const el = document.getElementById('smsmsg'); if (el) el.innerHTML = h; };
     if (!window.HGScanDecode) { msg('<div class="note warn">The band reader is not on this phone yet. Type each band number below.</div>'); return; }
     window.HGScanDecode.ready().catch(() => {});
@@ -9355,8 +9485,8 @@
           '<button class="btn" data-ylok="' + esc(x.band) + '" style="margin-top:8px">Checked</button> <button class="btn ghost" data-ylopen="' + esc(x.band) + '" style="margin-top:8px">Open the deer</button></div>').join('') : '')(yieldsOwed()));
     $app.querySelectorAll('[data-yl]').forEach(card => {
       const b = card.dataset.yl;
-      card.querySelector('[data-ylopen]').onclick = () => showDeer(b);
-      card.querySelector('[data-ylok]').onclick = () => {
+      qsOr(card, '[data-ylopen]').onclick = () => showDeer(b);
+      qsOr(card, '[data-ylok]').onclick = () => {
         const why = String(card.querySelector('input').value || '').trim();
         if (!why) { card.querySelector('[data-ylerr]').textContent = 'Say what you found. The note is the record.'; return; }
         queue('yieldchecked', { band: b, reason: why }, 'Yield checked ' + b);
@@ -9366,10 +9496,10 @@
     });
     $app.querySelectorAll('[data-pl]').forEach(card => {
       const b = card.dataset.pl;
-      card.querySelectorAll('[data-plset]').forEach(x => x.onclick = () => {
-        queue('move', { band: b, to: x.dataset.plset, found: true, reason: 'Places to confirm' }, 'Place of ' + b + ': ' + x.dataset.plset);
+      card.querySelectorAll('[data-plset]').forEach(x => x.onclick = () => roomAsk(x.dataset.plset, b, okd => {   // v177: asks when the place is full; never refused
+        queue('move', Object.assign({ band: b, to: x.dataset.plset, found: true, reason: 'Places to confirm' }, okd ? { overOk: true } : {}), 'Place of ' + b + ': ' + x.dataset.plset);
         showPlaces('Band ' + b + ' is recorded in ' + x.dataset.plset + '.');
-      });
+      }));
       card.querySelectorAll('[data-ploff]').forEach(x => x.onclick = () => {
         queue('offrail', { band: b, reason: 'Places to confirm' }, 'Off the rail ' + b);
         showPlaces('Band ' + b + ' is off the rail, in lugs.');
@@ -9585,7 +9715,7 @@
     const fail = e => err(e.offline ? 'This needs signal.' : e.message);
     /* A tap that cannot be taken back is tapped twice: the button says what the second tap does. */
     const twice = (b, words, go) => { b.onclick = () => { if (b.dataset.armed) { b.disabled = true; go(); return; } b.dataset.armed = '1'; b.textContent = words; setTimeout(() => { if (b.isConnected && !b.disabled) { delete b.dataset.armed; skullDraw(); } }, 6000); }; };
-    document.getElementById('skstart').onclick = () => { if (!skullMine()) skullNew(); skullScan(); };
+    elOr('skstart').onclick = () => { if (!skullMine()) skullNew(); skullScan(); };
     const tx = document.getElementById('sktexts');
     if (tx) tx.onclick = async () => {
       tx.disabled = true; tx.textContent = 'Sending…';
@@ -9626,10 +9756,10 @@
       '<button class="btn ghost" id="skback" style="width:100%">Back to the skull list</button>', false, 'scan');
     skullList();
     const add = () => { const i = document.getElementById('skb'), v = i.value.trim(); if (!v) return; skullTake(v, true); i.value = ''; };
-    document.getElementById('skadd').onclick = add;
+    elOr('skadd').onclick = add;
     document.getElementById('skb').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-    document.getElementById('skback').onclick = () => { pauseScan(); skullSend(); showSkulls(); };
-    document.getElementById('skdone').onclick = () => skullDone();
+    elOr('skback').onclick = () => { pauseScan(); skullSend(); showSkulls(); };
+    elOr('skdone').onclick = () => skullDone();
     if (skullTimer) clearInterval(skullTimer);
     skullTimer = setInterval(() => { if (current !== 'skulls') { clearInterval(skullTimer); skullTimer = null; return; } const s0 = skullMine(); if (s0 && s0.scans.some(x => !x.sent)) skullSend(); }, 15000);
     const msg = h => { const el = document.getElementById('skmsg'); if (el) el.innerHTML = h; };
@@ -9710,8 +9840,8 @@
       } catch (e) { $app.querySelectorAll('[data-skdo][data-b="' + CSS.escape(bd) + '"]').forEach(x => { x.disabled = false; }); err(e.offline ? 'This needs signal.' : e.message); }
     });
     wire();
-    document.getElementById('sktolist').onclick = () => showSkulls('');
-    document.getElementById('skmore').onclick = () => skullScan();
+    elOr('sktolist').onclick = () => showSkulls('');
+    elOr('skmore').onclick = () => skullScan();
   }
 
   /* --- no second Start ---
@@ -9797,13 +9927,109 @@
         through(!!e.offline || !!e.busy);
       }
     };
-    document.getElementById('finyes').onclick = e => send('yes', '', e.target);
-    document.getElementById('finskip').onclick = e => send('skip', '', e.target);
-    document.getElementById('finno').onclick = () => { document.getElementById('finform').hidden = false; document.getElementById('fint').focus(); };
-    document.getElementById('finsave').onclick = e => {
+    elOr('finyes').onclick = e => send('yes', '', e.target);
+    elOr('finskip').onclick = e => send('skip', '', e.target);
+    elOr('finno').onclick = () => { document.getElementById('finform').hidden = false; document.getElementById('fint').focus(); };
+    elOr('finsave').onclick = e => {
       const v = document.getElementById('fint').value;
       if (!/^\d{1,2}:\d{2}$/.test(v)) { document.getElementById('finerr').textContent = 'Give the time you finished.'; return; }
       send(v < hm2(fa.out || '0:00') ? 'earlier' : 'later', v, e.target);
+    };
+  }
+
+  /* --- v177: Clock in and Clock out at a picked time ---
+     Both open this first, set to now: an iOS-style wheel on a phone, a time field anywhere else.
+     Tapping straight through sends no time, and the clock is the moment the request arrives, as
+     before. A different time is the latest moment with that time of day that is not after now
+     (9:00 PM picked at 8 in the morning is last night). More than 10 minutes from now asks why;
+     the backend keeps the tap time beside it and flags the shift for a manager. The rules are
+     the backend's, checked here first so a slip is put right while the picker is still open. */
+  const ENTER_BACK_H = 12, ENTER_NEAR_MIN = 10, TW_ROW = 44;
+  const phoneSized = () => { try { return !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) <= 600; } catch (e) { return false; } };
+  const pickSay = ms => { const d = new Date(ms), now = new Date(), y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const t = clockPM(d.getHours() + ':' + pad(d.getMinutes()));
+    return isoDate(d) === isoDate(now) ? t : isoDate(d) === isoDate(y) ? 'yesterday, ' + t : (d.getMonth() + 1) + '/' + d.getDate() + ', ' + t; };
+  const agoSay = min => { const hh = Math.floor(min / 60), mm = min % 60; return (hh ? hh + ' h ' : '') + (mm || !hh ? mm + ' min ' : '') + 'ago'; };
+  function wheelHtml(hm) {
+    const p = String(hm).split(':').map(Number), sel = { h: (p[0] % 12 || 12) - 1, m: p[1], ap: p[0] >= 12 ? 1 : 0 };
+    const col = (k, label, items) => '<div class="twcol" data-tw="' + k + '" role="listbox" aria-label="' + label + '" tabindex="0">' +
+      items.map((x, i) => '<div class="twi' + (i === sel[k] ? ' on' : '') + '" role="option" data-i="' + i + '">' + x + '</div>').join('') + '</div>';
+    const hrs = [], mins = [];
+    for (let i = 1; i <= 12; i++) hrs.push(i);
+    for (let i = 0; i < 60; i++) mins.push(pad(i));
+    return '<div class="twheel" id="tpw" data-hm="' + esc(hm2(hm)) + '">' + col('h', 'Hour', hrs) + col('m', 'Minute', mins) + col('ap', 'AM or PM', ['AM', 'PM']) + '</div>';
+  }
+  /* Three columns that snap; whatever sits in the middle row is the time. */
+  function wheelWire(onChange) {
+    const w = document.getElementById('tpw'); if (!w) return null;
+    const cols = {}; w.querySelectorAll('.twcol').forEach(c => { cols[c.dataset.tw] = c; });
+    const idx = c => Math.max(0, Math.min(c.children.length - 1, Math.round(c.scrollTop / TW_ROW)));
+    const read = () => pad(((idx(cols.h) + 1) % 12) + (idx(cols.ap) ? 12 : 0)) + ':' + pad(idx(cols.m));
+    const paint = () => Object.keys(cols).forEach(k => { const i = idx(cols[k]); Array.prototype.forEach.call(cols[k].children, (x, j) => x.classList.toggle('on', j === i)); });
+    const place = hm => { const p = String(hm).split(':').map(Number);
+      cols.h.scrollTop = ((p[0] % 12 || 12) - 1) * TW_ROW; cols.m.scrollTop = p[1] * TW_ROW; cols.ap.scrollTop = (p[0] >= 12 ? 1 : 0) * TW_ROW;
+      w.dataset.hm = hm2(hm); paint(); };
+    let timer = 0, armed = false;
+    Object.keys(cols).forEach(k => {
+      cols[k].addEventListener('scroll', () => { if (!armed) return; clearTimeout(timer);
+        timer = setTimeout(() => { const v = read(); paint(); if (v !== w.dataset.hm) { w.dataset.hm = v; onChange(); } }, 90); });
+      cols[k].addEventListener('click', e => { const it = e.target.closest('.twi'); if (it) cols[k].scrollTo({ top: Number(it.dataset.i) * TW_ROW, behavior: 'smooth' }); });
+      cols[k].addEventListener('keydown', e => { if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return; e.preventDefault(); cols[k].scrollTop = (idx(cols[k]) + (e.key === 'ArrowDown' ? 1 : -1)) * TW_ROW; });
+    });
+    place(w.dataset.hm);
+    setTimeout(() => { armed = true; }, 150);   // the scroll into place is ours, not a pick
+    return { get: () => w.dataset.hm, set: hm => { place(hm); onChange(); } };
+  }
+  function clockTimeAsk(dir, h, say, go) {
+    if (CFG.CLOCK_TIME_PICK === false) return go({}, null);   // the suites written before the picker (tests/serve-ui.py), as LUG_TAG_TICK is
+    const inn = dir === 'in', d0 = new Date(), hm0 = pad(d0.getHours()) + ':' + pad(d0.getMinutes()), wheel = phoneSized();
+    let touched = false, ctl = null;
+    say('<div class="form"><div class="card" id="tpq" data-keep data-tpdir="' + dir + '" style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">' + (inn ? 'Clock in at' : 'Clock out at') + '</b>' +
+      (wheel ? wheelHtml(hm0) : '<input id="tpt" type="time" value="' + hm0 + '" aria-label="' + (inn ? 'Clock-in time' : 'Clock-out time') + '">') +
+      '<p class="status" id="tpsay"></p>' +
+      '<div id="tpwhybox" hidden><label for="tpwhy">Why is the time not now? <span class="hint">goes on your shift; a manager approves it before payday</span></label>' +
+      chips(inn ? 'clockin' : 'clockout', 'tpwhy') + '<input id="tpwhy" type="text" maxlength="200" autocomplete="off" placeholder="or in your own words"></div>' +
+      '<div class="err" id="tperr"></div><button class="btn" id="tpgo">' + (inn ? 'Clock in' : 'Clock out') + '</button> <button class="btn ghost" id="tpx">Cancel</button></div></div>');
+    const g = id => document.getElementById(id), err = m => { const e = g('tperr'); if (e) e.textContent = m; };
+    const val = () => (wheel ? (ctl ? ctl.get() : hm0) : (g('tpt') || {}).value || '');
+    const resolve = () => {
+      if (!touched) return { now: true };
+      const v = val();
+      if (!/^\d{1,2}:\d{2}$/.test(v)) return { bad: 'Pick a time.' };
+      const now = Date.now(), d = new Date(now), p = v.split(':').map(Number);
+      let t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), p[0], p[1], 0).getTime(), wrapped = false;
+      if (t > now + 6e4) { t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, p[0], p[1], 0).getTime(); wrapped = true; }   // later than now today: the same time yesterday
+      const r = { hm: p[0] + ':' + pad(p[1]), ms: Math.min(t, now), wrapped: wrapped, far: Math.abs(now - t) > ENTER_NEAR_MIN * 6e4 };
+      const ci = !inn && h.clockedIn ? parse(h.clockedIn) : null, lo = inn && h.lastOut ? parse(h.lastOut) : null;
+      if (inn && now - r.ms > ENTER_BACK_H * 36e5) r.bad = wrapped ? 'That time is later than now. Pick the time you started, up to now.'
+        : 'A clock-in can go back ' + ENTER_BACK_H + ' hours at most. Pick a later time and tell a manager when you really started.';
+      else if (lo && r.ms < lo.getTime()) r.bad = 'That overlaps your last shift, which ended at ' + pickSay(lo.getTime()) + '. Pick a time after that.';
+      else if (ci && r.ms < ci.getTime()) r.bad = wrapped ? 'That time is later than now. Pick the time you finished, up to now.' : 'That is before your clock-in at ' + pickSay(ci.getTime()) + '.';
+      else if (ci && r.ms - ci.getTime() > ENTER_BACK_H * 36e5) r.bad = 'A clock-out can be at most ' + ENTER_BACK_H + ' hours after your clock-in at ' + pickSay(ci.getTime()) +
+        '. Pick an earlier time, or clock out for now and ask a manager to correct it.';
+      return r;
+    };
+    const show = () => {
+      const r = resolve(), s = g('tpsay'), box = g('tpwhybox');
+      if (!s) return;
+      err(r.bad || '');
+      s.textContent = r.now ? 'Now. Change it only if you ' + (inn ? 'started' : 'finished') + ' at another time.'
+        : r.ms ? (inn ? 'Started ' : 'Finished ') + pickSay(r.ms) + (r.far ? ': ' + agoSay(Math.round((Date.now() - r.ms) / 6e4)) + '.' : '.') : '';
+      box.hidden = !(r.ms && r.far && !r.bad);
+    };
+    const touch = () => { touched = true; show(); };
+    if (wheel) ctl = wheelWire(touch); else { const t = g('tpt'); t.addEventListener('input', touch); t.addEventListener('change', touch); }
+    window.__hgTimePick = { get: val, set: hm => { if (wheel && ctl) ctl.set(hm2(hm)); else { g('tpt').value = hm2(hm); touch(); } }, wheel: wheel };   // for the suites
+    show();
+    try { g('tpq').scrollIntoView({ block: 'nearest' }); } catch (e) { /* the button is under the wheel: bring the card onto a phone's screen */ }
+    elOr('tpx').onclick = () => showHome();
+    elOr('tpgo').onclick = () => {
+      const r = resolve();
+      if (r.bad) return err(r.bad);
+      if (r.now) return go({}, null);
+      let why = '';
+      if (r.far) { g('tpwhybox').hidden = false; why = (g('tpwhy').value || '').trim(); if (!why) return err('Say why the time is not now. The reason is the record.'); }
+      go(Object.assign({ at: r.hm }, r.far ? { atReason: why } : {}), r);
     };
   }
 
@@ -9814,39 +10040,45 @@
      Yes); his "No" records nothing, since he was never due at the close-out. The last one off the
      floor on a processing day with no close-out signed is asked to sign it, or to say who still
      here will. None of it can stop a clock-out. */
-  function clockOutAsk(b, h, sendClock, say) {
-    const me = st.staff.number, floor = !!(h.floorToday || st.floorDay === isoDate(new Date()));
-    const cd = h.closeDay || {}, signed = !!(h.closeoutToday && h.closeoutToday.done);
+  function clockOutAsk(b, h, sendClock, say, extra, pick) {
+    /* v177: the questions are about the time picked. A clock-out picked before midnight asks about
+       that day (home.closeYest), and nobody is "the last one on the floor" of a day that is over. */
+    const me = st.staff.number, at = pick && pick.ms ? pick.ms : 0, past = !!at && isoDate(new Date(at)) !== isoDate(new Date());
+    const yd = past ? (h.closeYest || {}) : null, dayWords = past ? 'the close-out on ' + String(yd.date || 'that day').replace(/\/\d{4}$/, '') : 'today’s close-out';
+    const floor = past ? !!yd.floor : !!(h.floorToday || st.floorDay === isoDate(new Date()));
+    const cd = past ? { processed: !!yd.processed } : (h.closeDay || {}), signed = past ? true : !!(h.closeoutToday && h.closeoutToday.done);
+    const send = (btn, body) => sendClock(btn, Object.assign(body, extra || {}), at);
     const others = (h.onSite || []).filter(x => x.number !== me);
     const lastOff = !!cd.processed && !signed && h.clockKind !== 'Other' && !others.some(x => !x.other);
     const helper = !floor && !!cd.processed, ask = floor || helper;
-    if (!ask && !lastOff) return sendClock(b, { action: 'clock', dir: 'out' });
+    if (!ask && !lastOff) return send(b, { action: 'clock', dir: 'out' });
     // Inside .form with data-keep, so a background refresh of Home does not wipe the questions while they are being read.
     say('<div class="form"><div class="card" id="coq" data-keep style="margin:10px 0 0;text-align:left">' +
+      (at ? '<p class="status" data-coat style="margin-top:0">Clocking out at <b>' + esc(pickSay(at)) + '</b>.</p>' : '') +
       (lastOff ? '<div class="note warn" id="colast" style="margin-top:0"><b>No close-out has been signed today.</b> You are the last one on the floor. Sign it now' +
           (others.length ? ', or say who still here will' : '') + '. You can clock out either way.</div>' +
         '<button class="btn" id="cosign">Sign the close-out now</button>' +
         (others.length ? '<label for="coleft">Or who still here will sign it?</label><select id="coleft"><option value="">Nobody named</option>' +
           others.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name) + '</option>').join('') + '</select>' : '') : '') +
-      (ask ? '<b style="font-size:18px;display:block;margin-top:' + (lastOff ? '14px' : '0') + '">Did you take part in today’s close-out?</b><p class="status">MHU wash-down, grinder teardown, floors.</p>' +
+      (ask ? '<b style="font-size:18px;display:block;margin-top:' + (lastOff ? '14px' : '0') + '">Did you take part in ' + esc(dayWords) + '?</b><p class="status">MHU wash-down, grinder teardown, floors.</p>' +
         '<label class="choice"><input type="radio" name="coans" value="yes"> <span>Yes</span></label>' +
         (helper ? '<label class="choice"><input type="radio" name="coans" value=""> <span>No</span></label>'
           : '<label class="choice"><input type="radio" name="coans" value="left"> <span>No, I’m leaving before close-out</span></label>') +
-        (!cd.processed ? '<label class="choice"><input type="radio" name="coans" value="notoday"> <span>Close-out isn’t today</span></label>' : '') +
+        (!cd.processed && !past ? '<label class="choice"><input type="radio" name="coans" value="notoday"> <span>Close-out isn’t today</span></label>' : '') +
         (floor ? '<label class="choice" style="margin-top:12px"><input type="checkbox" id="coclean"> <span><b>My station and tools are clean.</b></span></label>' : '') : '') +
       '<div class="err" id="coerr"></div><button class="btn" id="cogo">Clock out</button> <button class="btn ghost" id="cox">Cancel</button>' +
       (floor ? '<button class="plain" id="codirty">My station is not clean: clock out anyway</button>' : '') + '</div></div>');
     const err = m => { const e = document.getElementById('coerr'); if (e) e.textContent = m; };
     const body = clean => { const a = document.querySelector('input[name="coans"]:checked'), l = document.getElementById('coleft');
       return Object.assign({ action: 'clock', dir: 'out' }, a && a.value ? { close: a.value } : {}, clean ? { clean: clean } : {}, l && l.value ? { leftTo: l.value } : {}); };
-    document.getElementById('cox').onclick = () => showHome();
+    elOr('cox').onclick = () => showHome();
     const sg = document.getElementById('cosign'); if (sg) sg.onclick = () => showCloseOut();
-    document.getElementById('cogo').onclick = e => {
+    elOr('cogo').onclick = e => {
       if (ask && !document.querySelector('input[name="coans"]:checked')) return err('Answer the close-out question first.');
       if (floor && !document.getElementById('coclean').checked) return err('Tick the box when your station and tools are clean. If they are not, use the line under the buttons.');
-      sendClock(e.target, body(floor ? 'Yes' : ''));
+      send(e.target, body(floor ? 'Yes' : ''));
     };
-    const dz = document.getElementById('codirty'); if (dz) dz.onclick = e => sendClock(e.target, body('No'));
+    const dz = document.getElementById('codirty'); if (dz) dz.onclick = e => send(e.target, body('No'));
   }
 
   /* --- the close-out's crew ---
@@ -9968,7 +10200,7 @@
     el.innerHTML = '<p style="margin:0 0 10px">While you are clocked in, the app checks every five minutes whether this phone is at Home Ground, so a forgotten clock-out can be put right. ' +
       'It keeps only on site or away, the distance and the time, never where you are.</p><button class="btn" id="awaytoldok">OK</button>';
     document.body.appendChild(el);
-    document.getElementById('awaytoldok').onclick = () => { try { localStorage.setItem('hg-away-told', '1'); } catch (e) {} el.remove(); then(); };
+    elOr('awaytoldok').onclick = () => { try { localStorage.setItem('hg-away-told', '1'); } catch (e) {} el.remove(); then(); };
   }
   const awayRead = site => new Promise(res => {
     if (!navigator.geolocation) return res({ off: true });
@@ -10017,9 +10249,9 @@
       '<button class="btn" id="awaysave" style="margin-top:8px">Stay clocked in</button></div><div class="err" id="awayerr"></div>';
     document.body.appendChild(el);
     const err = m => { const e = document.getElementById('awayerr'); if (e) e.textContent = m; };
-    document.getElementById('awayout').onclick = () => awayOut(false);
-    document.getElementById('awaystay').onclick = () => { document.getElementById('awaywhybox').hidden = false; document.getElementById('awaywhy').focus(); };
-    document.getElementById('awaysave').onclick = async e => {
+    elOr('awayout').onclick = () => awayOut(false);
+    elOr('awaystay').onclick = () => { document.getElementById('awaywhybox').hidden = false; document.getElementById('awaywhy').focus(); };
+    elOr('awaysave').onclick = async e => {
       const why = (document.getElementById('awaywhy').value || '').trim();
       if (!why) return err('Say what you are doing. The reason goes on your shift.');
       e.target.disabled = true;
@@ -10203,11 +10435,11 @@
       const nt = fx.querySelector('[data-note]');
       if (nt) nt.oninput = () => { state[it].note = nt.value; };
     });
-    document.getElementById('allgood').onclick = () => {
+    elOr('allgood').onclick = () => {
       items.forEach(it => { if (!state[it].status) { state[it].status = cfg.goodValue; paint(it); } });
     };
     items.forEach(paint);
-    document.getElementById('ssave').onclick = () => {
+    elOr('ssave').onclick = () => {
       const err = m => { document.getElementById('serr').textContent = m; };
       const initials = document.getElementById('sin').value.trim().toUpperCase();
       if (!initials) return err('Put your initials on the record.');
@@ -10364,7 +10596,7 @@
     kindEl.onchange = show;
     ['I', 'II', 'III'].forEach(k => { document.getElementById('p' + k).onchange = show; });
     show();
-    document.getElementById('csave').onclick = () => {
+    elOr('csave').onclick = () => {
       const err = m => { document.getElementById('cerr').textContent = m; };
       const v = id => (document.getElementById(id).value || '').trim();
       const initials = v('ci').toUpperCase(), kind = kindEl.value;
@@ -10416,8 +10648,8 @@
         '<div class="err" id="coerr"></div><button class="btn" id="cosave" style="margin-top:8px">Save the update</button> <button class="btn ghost" id="cox">Cancel</button></div>';
       f.scrollIntoView({ block: 'center' });
       f.querySelectorAll('[data-cos]').forEach(x => x.onclick = () => { st2 = x.dataset.cos; f.querySelectorAll('[data-cos]').forEach(y => { y.classList.toggle('on', y === x); y.classList.toggle('good', y === x); }); });
-      document.getElementById('cox').onclick = () => { f.innerHTML = ''; };
-      document.getElementById('cosave').onclick = async () => {
+      elOr('cox').onclick = () => { f.innerHTML = ''; };
+      elOr('cosave').onclick = async () => {
         const note = document.getElementById('conote').value.trim(), er = m => { document.getElementById('coerr').textContent = m; };
         if (!note) return er('Say what was done since.');
         if (!st2) return er('Say where it stands now.');
@@ -10472,7 +10704,7 @@
       '<label class="choice"><input type="checkbox" id="iqstop"> <span><b>Stop processing until fixed</b><div class="hint">No deer can be started while this is open. A manager can clear it.</div></span></label>' +
       '<div class="err" id="iqerr"></div><button class="submit" id="iqsave">Log the issue</button></div>' +
       '<div id="iqlist"><p class="status">Loading…</p></div>');
-    document.getElementById('iqnew').onclick = e => { e.target.hidden = true; document.getElementById('iqform').hidden = false; };
+    elOr('iqnew').onclick = e => { e.target.hidden = true; document.getElementById('iqform').hidden = false; };
     let risk = '';
     $app.querySelectorAll('#iqr [data-v]').forEach(b => b.onclick = () => { risk = b.dataset.v; $app.querySelectorAll('#iqr [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
     onCam('iqcam', async file => {
@@ -10480,7 +10712,7 @@
       catch (x) { document.getElementById('iqerr').textContent = x.message; }
     });
     const cid = 'iss-' + uid();
-    document.getElementById('iqsave').onclick = async () => {
+    elOr('iqsave').onclick = async () => {
       const v = id => (document.getElementById(id).value || '').trim(), er = m => { document.getElementById('iqerr').textContent = m; };
       if (!v('iqa')) return er('Say what is affected.');
       if (!v('iqi')) return er('Say what it has done to processing.');
@@ -10521,8 +10753,8 @@
         f.innerHTML = '<div data-keep><label>What was done to fix it?</label><textarea id="iqdone" maxlength="1000"></textarea>' +
           '<label>Fixed at</label><input id="iqfat" type="text" value="' + esc(stamp()) + '"><label>Cost or invoice note <span class="hint">optional</span></label><input id="iqfcost" type="text" maxlength="300">' +
           '<div class="err" id="iqferr"></div><button class="btn" id="iqfsave" style="margin-top:8px">It is fixed</button> <button class="btn ghost" id="iqfx">Cancel</button></div>';
-        document.getElementById('iqfx').onclick = () => { f.innerHTML = ''; };
-        document.getElementById('iqfsave').onclick = () => { const done = document.getElementById('iqdone').value.trim(), er = m => { document.getElementById('iqferr').textContent = m; };
+        elOr('iqfx').onclick = () => { f.innerHTML = ''; };
+        elOr('iqfsave').onclick = () => { const done = document.getElementById('iqdone').value.trim(), er = m => { document.getElementById('iqferr').textContent = m; };
           if (!done) return er('Say what was done to fix it.');
           send({ id: b.dataset.iqfix, fix: true, done: done, fixedAt: document.getElementById('iqfat').value.trim(), cost: document.getElementById('iqfcost').value.trim() }, er); };
       });
@@ -10530,8 +10762,8 @@
         const f = box.querySelector('[data-iqf="' + b.dataset.iqcost + '"]');
         f.innerHTML = '<div data-keep><label>Cost or invoice note</label><input id="iqcnote" type="text" maxlength="300"><div class="err" id="iqcerr"></div>' +
           '<button class="btn" id="iqcsave" style="margin-top:8px">Save the note</button> <button class="btn ghost" id="iqcx">Cancel</button></div>';
-        document.getElementById('iqcx').onclick = () => { f.innerHTML = ''; };
-        document.getElementById('iqcsave').onclick = () => { const c = document.getElementById('iqcnote').value.trim(), er = m => { document.getElementById('iqcerr').textContent = m; };
+        elOr('iqcx').onclick = () => { f.innerHTML = ''; };
+        elOr('iqcsave').onclick = () => { const c = document.getElementById('iqcnote').value.trim(), er = m => { document.getElementById('iqcerr').textContent = m; };
           if (!c) return er('Type the cost or the invoice number.');
           send({ id: b.dataset.iqcost, cost: c }, er); };
       });
@@ -10696,8 +10928,8 @@
       const t = document.getElementById('toast');
       if (t) t.style.bottom = '150px';
       const close = () => { bar.remove(); if (t) t.style.bottom = ''; };
-      document.getElementById('swgo').onclick = () => { reloading = true; location.reload(); };
-      document.getElementById('swno').onclick = close;
+      elOr('swgo').onclick = () => { reloading = true; location.reload(); };
+      elOr('swno').onclick = close;
     });
   }
   /* Square may have just reopened us with a payment result. Read it before anything draws, so a
