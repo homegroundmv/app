@@ -349,6 +349,7 @@
     'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
+    'mgmtlog', 'mgmtnow',   // v179
     'tally',                // v173
     'skulls',               // v176
     'refusalstate', 'refusals'];   // v174
@@ -2094,6 +2095,7 @@
         big('stops', 'Refusals', (h.stops || []).length ? (h.stops || []).length + ' waiting for a manager to open' : 'Every time the app said no in the last day, and who was told', (h.stops || []).length ? 'red' : 'view') +
         big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' to check: shifts closed automatically, or close-out answers not confirmed'
           : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours, close-out answers', h.hoursFlags ? 'red' : 'view') +
+        big('mgmtlog', 'Management log', 'What each manager said the management work was, day by day', 'view') +   // v179
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
           s.privateOpen === false ? 'red' : 'view') +
@@ -2137,6 +2139,7 @@
       (note ? '<div class="note ok">' + note + '</div>' : '') +
       '<div id="alerts">' + alertsHtml() + dropCardsHtml() + '</div><div id="push"></div>' +
       stopsHtml() +   // v174: a refusal somebody wants a manager for
+      procCapHtml() +   // v179: a manager on a weekly wage, near or past the week's processing hours
       closeMissHtml() +   // v175: a day with a deer packaged and no close-out signed
       issuesHtml() + tasksHtml() +
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
@@ -2307,15 +2310,20 @@
            goes. v175: the close-out question and the station tick, and the last one off the floor
            on a processing day with no close-out signed. Nothing here can stop a clock-out. */
         // v177: the time first (now, unless it is changed), then the questions, about that time.
-        return clockTimeAsk('out', h, clockErr, (extra, pick) => clockOutAsk(b, h, sendClock, clockErr, extra, pick));
+        /* v179: a manager with management time on this shift's day says what it was, after the time
+           and before the close-out questions. Nobody else is asked, and nothing else changed. */
+        return clockTimeAsk('out', h, clockErr, (extra, pick) => mgmtOutAsk(h, clockErr, duties =>
+          clockOutAsk(b, h, sendClock, clockErr, duties ? Object.assign({}, extra, { duties: duties }) : extra, pick)));
       }
       /* v177: Clock in opens the time picker, set to now; tapping straight through is now. The finish
          time is filled in and shown on the card, with "change my finish time" under it. */
       const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => sendClock(document.getElementById('clock') || b,
         Object.assign({ action: 'clock', dir: 'in', expected: finishGuess() }, extra), pick ? pick.ms : 0));
       // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
-      if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn);
-      goIn();
+      const goAsk = () => { if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn); goIn(); };
+      // v179 (backend 156): a day of management time with nothing written is asked about first. It never stops the clock-in.
+      if (isMgr() && h.mgmtOwed && h.mgmtOwed.date) return mgmtOwedAsk(h.mgmtOwed, clockErr, goAsk);
+      goAsk();
     };
     const still = document.getElementById('still');
     /* Forgetting to clock out is the normal failure, not the rare one, and the honest fix is to
@@ -3596,6 +3604,8 @@
   }
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
+    // v179: at the week's processing hours, a manager on a weekly wage is asked before Start processing or Skin it. Never refused.
+    if ((kind === 'skin' || kind === 'start') && procCapStop(kind === 'skin' ? 'Skin it' : 'Start processing', () => act(kind, d, box, after))) return;
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
     // v174: packaging waits for the lug weights. Any way into the two forms lands on the weights instead.
     if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
@@ -7879,9 +7889,12 @@
       const out = await call({ action: 'team' }), t = out.totals;
       box.innerHTML = '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
         tile(fmt(t.packagedLb), 'lb packaged') + tile(fmt(t.groundVenisonLb), 'lb ground venison') + '</div><div class="status">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div></div>' +
-        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th><th>Week: door</th><th>Week: hours</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
+        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th><th>Week: door</th><th>Week: hours</th><th>Week: management h</th><th>Week: processing h</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
         out.people.map(p => '<tr><td><b>' + esc(p.name) + '</b><br><span class="status">' + esc(p.number) + '</span></td><td>' + p.season.deer + '</td><td>' + (p.season.skinned || 0) + '</td><td>' + (p.season.checkedIn || 0) + '</td><td>' + (p.season.turnedAway || 0) + '</td><td>' + p.season.donated + '</td><td>' + fmt(p.season.packagedLb) +
           '</td><td>' + fmt(p.season.groundVenisonLb) + '</td><td>' + (p.season.avgYield ? p.season.avgYield + '%' : '—') + '</td><td>' + p.week.deer + '</td><td>' + (p.week.skinned || 0) + '</td><td>' + (p.week.intakes || 0) + '</td><td>' + fmt(p.week.hours) +
+          // v179: a manager's week, split: management (Other time) and processing (skinning included)
+          '</td><td data-teammgmt>' + (/manager/i.test(p.role || '') ? hrsTxt(p.week.mgmtHours != null ? p.week.mgmtHours : p.week.otherHours) : '') +
+          '</td><td data-teamproc>' + (/manager/i.test(p.role || '') ? hrsTxt(p.week.floorHours != null ? p.week.floorHours : (Number(p.week.procHours) || 0) + (Number(p.week.skinHours) || 0)) : '') +
           '</td><td data-teamclose>' + (p.week.closePay ? usd(p.week.closePay) : '') +   // v175: the close-out, as its own column
           '</td><td>' + usd(p.week.total === undefined ? p.week.pay : p.week.total) +
           '</td><td>' + (p.week.hours ? '$' + fmt(p.week.perHour) : '—') + '</td><td' + (p.week.topUp ? ' class="warn"' : '') + '>' + (p.week.topUp ? '$' + fmt(p.week.topUp) : '') +
@@ -9289,6 +9302,7 @@
   function smKeep() { if (sm && document.querySelector('[data-crewbox="bcrew"]')) sm.crew = crewRead('bcrew'); }
   const smRowErr = (b, m) => { if (sm.rows[b]) sm.rows[b].err = m; const e = $app.querySelector('[data-smerr="' + b + '"]'); if (e) { e.textContent = m; if (m) { try { e.scrollIntoView({ block: 'center' }); } catch (x) {} } } };
   async function smStart() {
+    if (procCapStop('Start several', () => smStart())) return;   // v179
     const err = m => { const e = document.getElementById('smerr'); if (e) e.textContent = m; };
     const all = deerList(), max = Number(S().lugs) || 24;
     smKeep();
@@ -10043,6 +10057,118 @@
     };
   }
 
+  /* --- v179: the management duties log, and a manager's processing hours ---
+     A manager who had management time says what it was as he clocks out: specific enough that
+     somebody reading it later knows what was done. A day that asked nothing (an automatic
+     clock-out, an older app) is asked about at the next clock-in. Neither can stop the clock. */
+  const DUTIES_MIN = 40, DUTIES_MORE = 'Add more detail: who, what and which';
+  const DUTIES_FILLER = ['admin', 'administration', 'administrative', 'management', 'managing', 'managed', 'manager', 'manage', 'office', 'misc', 'miscellaneous',
+    'stuff', 'things', 'thing', 'work', 'worked', 'working', 'general', 'various', 'duties', 'duty', 'tasks', 'task', 'etc', 'other', 'usual', 'normal', 'same',
+    'lots', 'more', 'some', 'did', 'done', 'doing', 'today', 'day', 'all', 'and', 'the', 'for', 'with', 'from', 'was', 'were', 'that', 'this', 'just', 'very', 'bit', 'of', 'to', 'in', 'on', 'it', 'at', 'as', 'an', 'my', 'me'];
+  /* The backend's rule (dutiesBad_): forty characters, and at least four different words that are not filler. */
+  function dutiesBad(text) {
+    const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (t.length < DUTIES_MIN) return DUTIES_MORE;
+    const seen = {};
+    t.toLowerCase().replace(/[^a-z0-9$#' ]+/g, ' ').split(' ').forEach(w => { if (w.length >= 2 && DUTIES_FILLER.indexOf(w) < 0) seen[w] = 1; });
+    return Object.keys(seen).length < 4 ? DUTIES_MORE : '';
+  }
+  const hrsTxt = h => String(Math.round((Number(h) || 0) * 10) / 10);
+  /* The card. `o` is { day: '' for today or "12/9/2026", hours, go: the button's words, later: true to offer Not now }.
+     done(text) when it is good; later() when it is put off. */
+  function mgmtAsk(o, say, done, later) {
+    const today = !o.day, when = today ? 'today' : 'on ' + String(o.day).replace(/\/\d{4}$/, '');
+    say('<div class="form"><div class="card" id="mgq" data-keep data-mgday="' + esc(o.day || '') + '" style="margin:10px 0 0;text-align:left;color:var(--ink)">' +
+      '<b style="font-size:18px">What management work did you do ' + esc(when) + '?</b>' +
+      '<p class="status" id="mghours" style="margin:6px 0"><b>Management ' + esc(today ? 'today' : when) + ': ' + esc(hrsTxt(o.hours)) + ' h</b></p>' +
+      '<p class="status" id="mghelp">Be specific, so anyone reading it later knows what was done. Name who you spoke to, what you ordered or fixed, which deer or records you handled, and any problem and how you solved it.<br>' +
+      'Example: ‘Called Friesla about the MHU-2 compressor, tech coming Tue 9 AM. Ordered 500 bands and 2 cases of vacuum bags (Uline, $212). Corrected 3 auto-closed shifts. Checked in 6 deer with Patrick. Pre-op and close-out signed.’</p>' +
+      '<textarea id="mgtext" rows="5" maxlength="1500" style="width:100%" aria-label="Management work"></textarea>' +
+      '<div class="err" id="mgerr"></div><button class="btn" id="mggo">' + esc(o.go) + '</button> ' +
+      (o.later ? '<button class="btn ghost" id="mglater">Not now</button>' : '<button class="btn ghost" id="mgx">Cancel</button>') + '</div></div>');
+    const g = id => document.getElementById(id), err = m => { const e = g('mgerr'); if (e) e.textContent = m; };
+    try { g('mgq').scrollIntoView({ block: 'nearest' }); } catch (e) { /* nothing to bring into view */ }
+    elOr('mgx').onclick = () => showHome();
+    elOr('mglater').onclick = () => { if (later) later(); };
+    elOr('mgtext').oninput = () => { if (!dutiesBad((g('mgtext') || {}).value)) err(''); };
+    elOr('mggo').onclick = () => {
+      const t = String((g('mgtext') || {}).value || '').replace(/\s+/g, ' ').trim(), bad = dutiesBad(t);
+      if (bad) return err(bad);
+      done(t, g('mggo'), err);
+    };
+  }
+  /* Clocking out: is there management time on this shift's day with nothing written? Asked of the
+     backend there and then, because Home may be a minute old; what Home said if it cannot be reached. */
+  async function mgmtOutAsk(h, say, go) {
+    if (!isMgr()) return go(null);
+    let m = h.mgmtNow || null;
+    try { const out = await callRaw({ action: 'mgmtnow' }); if (out && out.mgmtNow !== undefined) m = out.mgmtNow; } catch (e) { /* what Home said will do */ }
+    if (!m || !(m.owed > 0)) return go(null);
+    mgmtAsk({ day: '', hours: m.hours, go: 'Clock out' }, say, t => go(t));
+  }
+  /* Clocking in: a day that is owed. Saved at once; "Not now", no signal or anything the backend
+     cannot take a second time all go on to the clock-in. */
+  function mgmtOwedAsk(owed, say, go) {
+    mgmtAsk({ day: owed.date, hours: owed.hours, go: 'Save and clock in', later: true }, say, async (t, btn, err) => {
+      if (btn) btn.disabled = true;
+      try { const out = await call({ action: 'mgmtduties', date: owed.date, duties: t });
+        if (st.home) { st.home.mgmtOwed = (out && out.mgmtOwed) || null; save(); }
+        toast('Saved to the management log for ' + String(owed.date).replace(/\/\d{4}$/, '') + '.', true); go(); }
+      catch (e) { if (e.fatal && /detail/i.test(e.message)) { if (btn) btn.disabled = false; return err(e.message); } go(); }
+    }, () => go());
+  }
+  /* A manager on a weekly wage and the week's processing hours (home.mgrProc). */
+  function procCapHtml() {
+    const c = (st.home || {}).mgrProc;
+    if (!c || !(c.hours >= c.warnAt)) return '';
+    return '<div class="note warn" id="proccap"><b>' + esc(hrsTxt(c.hours)) + ' of ' + esc(c.cap) + ' processing hours this week.</b>' + (c.hours >= c.cap ? ' Management comes first.' : '') + '</div>';
+  }
+  /* At the cap, Start processing and Skin it ask first. true when the question is up (the caller stops);
+     Continue is remembered for the day, tells the backend, and carries on. Never asked of anybody else. */
+  let procSaid = '';   // the day Continue was tapped, kept here too in case the device keeps nothing
+  function procCapStop(what, go) {
+    const c = (st.home || {}).mgrProc, today = isoDate(new Date());
+    let said = procSaid; try { said = said || localStorage.getItem('hg-proc-over') || ''; } catch (e) { /* what is kept here will do */ }
+    if (!c || !(c.hours >= c.cap) || said === today) return false;
+    const tell = (c.tell || []).length ? c.tell.join(' and ') : 'The managers';
+    const w = openSheet('<h2 id="pctitle">You’ve reached your ' + esc(c.cap) + ' processing hours this week.</h2>' +
+      '<p id="pctext" style="font-size:18px;margin:0 0 14px">Management comes first.</p>' +
+      '<button class="btn" id="pcgo" style="width:100%;margin:0 0 8px">Continue (' + esc(tell) + ' will be told)</button><button class="btn ghost" id="pcno" style="width:100%">Cancel</button>');
+    w.dataset.sheet = 'proccap';
+    qsOr(w, '#pcno').onclick = () => closeSheet();
+    qsOr(w, '#pcgo').onclick = () => { closeSheet(); procSaid = today;
+      try { localStorage.setItem('hg-proc-over', today); } catch (e) { /* asked again next time, that is all */ }
+      callRaw({ action: 'procover', at: what, clientId: 'procover-' + uid() }).catch(() => { /* no signal: the work goes on */ });
+      go(); };
+    return true;
+  }
+  /* Managers > Management log: newest first, by person and by week. */
+  async function showMgmtLog() {
+    if (!isMgr()) return showHome();
+    frame('mgmtlog', 'Management log', '<div id="mlbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('mlbox');
+    try {
+      const out = await call({ action: 'mgmtlog' }), log = out.log || [], weeks = [];
+      if (current !== 'mgmtlog' || !box) return;
+      log.forEach(x => { if (x.week && weeks.indexOf(x.week) < 0) weeks.push(x.week); });
+      const wk = w => 'Week of ' + usDate(w).replace(/\/\d{4}$/, '') + (w === out.thisWeek ? ' (this week)' : '');
+      box.innerHTML = '<div class="card"><div class="grid2"><div><label for="mlwho">Who</label><select id="mlwho"><option value="">Every manager</option>' +
+        (out.people || []).map(p => '<option value="' + esc(p.number) + '">' + esc(p.name) + '</option>').join('') + '</select></div>' +
+        '<div><label for="mlweek">Week</label><select id="mlweek"><option value="">Every week</option>' + weeks.map(w => '<option value="' + esc(w) + '">' + esc(wk(w)) + '</option>').join('') + '</select></div></div></div>' +
+        '<div id="mllist"></div>';
+      const draw = () => {
+        const who = (document.getElementById('mlwho') || {}).value || '', week = (document.getElementById('mlweek') || {}).value || '', host = document.getElementById('mllist');
+        if (!host) return;
+        const list = log.filter(x => (!who || x.number === who) && (!week || x.week === week));
+        host.innerHTML = list.length ? list.map(x => '<div class="card" data-mlrow data-mlwho="' + esc(x.number) + '" data-mlweek="' + esc(x.week) + '"><b>' + esc(x.date) + '</b> · ' + esc(x.name) + ' · <b>' + esc(hrsTxt(x.hours)) + ' h</b> of management' +
+          '<p style="margin:6px 0;white-space:pre-wrap">' + esc(x.duties) + '</p><div class="status">Entered ' + esc(when(x.at)) + '</div></div>').join('')
+          : '<div class="card"><span class="status" id="mlnone">' + (log.length ? 'Nothing for that person and week.' : 'Nothing yet. A manager is asked what the management work was when he clocks out after management time.') + '</span></div>';
+      };
+      elOr('mlwho').onchange = draw; elOr('mlweek').onchange = draw;
+      draw();
+    } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The management log needs signal.' : errSay(e, 'management log')) + '</div>'; }
+  }
+
   /* --- clocking out ---
      Anybody who worked a deer today answers the close-out question and ticks the station box.
      Anybody else clocking out on a day a deer was processed is asked the question alone (Joe, 5
@@ -10300,6 +10426,7 @@
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => showCloseOut(),
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
+    mgmtlog: () => showMgmtLog(),   // v179
     sensors: showSensors, temprecord: () => showTempRecord(),
     raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
 
