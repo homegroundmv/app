@@ -1972,7 +1972,7 @@
     // v137: said beside the heading while a clock tap is on its way, and the button waits for the answer.
     const pend = clockPending ? ' <span class="pill wait" id="clockpend">sending…</span>' : '', pendOff = clockPending ? ' disabled' : '';
     const clockStrip = h.clockedIn
-      ? '<div class="card strip"><div class="deer"><div><b>Clocked in' + (isMgr() ? ' · ' + (h.clockKind === 'Other' ? 'other: ' + esc(String(h.clockReason || 'no reason given').toLowerCase()) : 'processing') : '') + '</b>' + pend +
+      ? '<div class="card strip"><div class="deer"><div><b>Clocked in' + (isMgr() ? ' · ' + (h.clockKind === 'Other' ? (h.clockReason === 'Management' ? 'management' : 'other: ' + esc(String(h.clockReason || 'no reason given').toLowerCase())) : 'processing') : '') + '</b>' + pend +
         '<div class="status">Since ' + esc(when(h.clockedIn)) + (h.expectedOut ? ' · finishing by ' + t12(h.expectedOut) : '') +
         (next ? ' · next booking ' + esc(dayName(next.date).split(',')[0]) + ' ' + t12(next.starts) : '') + '</div>' +
         (here.length ? '<div class="status">Also here: ' + esc(here.map(x => x.name).join(', ')) + '</div>' : '') +
@@ -1990,9 +1990,9 @@
            tap puts the time back on Processing by itself. */
         (isMgr() ? '<div class="kindsw"><span class="status">Right now:</span>' +
           '<button type="button" data-kind="Processing"' + pendOff + (h.clockKind !== 'Other' ? ' class="on"' : '') + '>Processing</button>' +
-          '<button type="button" id="otherpick"' + pendOff + (h.clockKind === 'Other' ? ' class="on"' : '') + '>Other' + (h.clockKind === 'Other' && h.clockReason ? ': ' + esc(h.clockReason) : '…') + '</button></div>' +
+          '<button type="button" id="otherpick"' + pendOff + (h.clockKind === 'Other' ? ' class="on"' : '') + '>' + (h.clockKind === 'Other' && h.clockReason === 'Management' ? 'Management' : 'Other' + (h.clockKind === 'Other' && h.clockReason ? ': ' + esc(h.clockReason) : '…')) + '</button></div>' +   // v178
           '<div class="kindsw" id="otherwhy" hidden><span class="status">Other time for:</span>' +
-          (s.otherReasons || ['Opening', 'Intake', 'Records', 'Training', 'Facility repair', 'Close-out']).map(r =>
+          (s.otherReasons || ['Management', 'Opening', 'Intake', 'Records', 'Training', 'Facility repair', 'Close-out']).map(r =>
             '<button type="button" data-kind="Other" data-reason="' + esc(r) + '"' + pendOff + (h.clockKind === 'Other' && h.clockReason === r ? ' class="on"' : '') + '>' + esc(r) + '</button>').join('') +
           '</div>' : '') +
         '<button class="plain" id="still">Still here: change my finish time</button>' +
@@ -9984,9 +9984,16 @@
     if (CFG.CLOCK_TIME_PICK === false) return go({}, null);   // the suites written before the picker (tests/serve-ui.py), as LUG_TAG_TICK is
     const inn = dir === 'in', d0 = new Date(), hm0 = pad(d0.getHours()) + ':' + pad(d0.getMinutes()), wheel = phoneSized();
     let touched = false, ctl = null;
+    /* v178 (Joe, 6 December 2026): a manager says what the time is as he clocks in, Processing or
+       Management. What he chose last time is offered first. */
+    const asks = inn && isMgr();
+    let as = 'Processing'; try { if (asks && localStorage.getItem('hg-clock-as') === 'Management') as = 'Management'; } catch (e) { /* no storage: Processing */ }
+    const asX = o => (asks && as === 'Management' ? Object.assign(o, { as: 'Management' }) : o);
     say('<div class="form"><div class="card" id="tpq" data-keep data-tpdir="' + dir + '" style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">' + (inn ? 'Clock in at' : 'Clock out at') + '</b>' +
       (wheel ? wheelHtml(hm0) : '<input id="tpt" type="time" value="' + hm0 + '" aria-label="' + (inn ? 'Clock-in time' : 'Clock-out time') + '">') +
       '<p class="status" id="tpsay"></p>' +
+      (asks ? '<div class="kindsw" id="tpas" style="margin:8px 0"><span class="status">Clock in as:</span>' +
+        ['Processing', 'Management'].map(k => '<button type="button" data-tpas="' + k + '"' + (as === k ? ' class="on"' : '') + '>' + k + '</button>').join('') + '</div>' : '') +
       '<div id="tpwhybox" hidden><label for="tpwhy">Why is the time not now? <span class="hint">goes on your shift; a manager approves it before payday</span></label>' +
       chips(inn ? 'clockin' : 'clockout', 'tpwhy') + '<input id="tpwhy" type="text" maxlength="200" autocomplete="off" placeholder="or in your own words"></div>' +
       '<div class="err" id="tperr"></div><button class="btn" id="tpgo">' + (inn ? 'Clock in' : 'Clock out') + '</button> <button class="btn ghost" id="tpx">Cancel</button></div></div>');
@@ -10019,6 +10026,9 @@
     };
     const touch = () => { touched = true; show(); };
     if (wheel) ctl = wheelWire(touch); else { const t = g('tpt'); t.addEventListener('input', touch); t.addEventListener('change', touch); }
+    if (asks) Array.prototype.forEach.call(document.querySelectorAll('#tpas [data-tpas]'), x => { x.onclick = () => { as = x.dataset.tpas;
+      try { localStorage.setItem('hg-clock-as', as); } catch (e) { /* not remembered, that is all */ }
+      Array.prototype.forEach.call(document.querySelectorAll('#tpas [data-tpas]'), y => y.classList.toggle('on', y === x)); }; });
     window.__hgTimePick = { get: val, set: hm => { if (wheel && ctl) ctl.set(hm2(hm)); else { g('tpt').value = hm2(hm); touch(); } }, wheel: wheel };   // for the suites
     show();
     try { g('tpq').scrollIntoView({ block: 'nearest' }); } catch (e) { /* the button is under the wheel: bring the card onto a phone's screen */ }
@@ -10026,10 +10036,10 @@
     elOr('tpgo').onclick = () => {
       const r = resolve();
       if (r.bad) return err(r.bad);
-      if (r.now) return go({}, null);
+      if (r.now) return go(asX({}), null);
       let why = '';
       if (r.far) { g('tpwhybox').hidden = false; why = (g('tpwhy').value || '').trim(); if (!why) return err('Say why the time is not now. The reason is the record.'); }
-      go(Object.assign({ at: r.hm }, r.far ? { atReason: why } : {}), r);
+      go(asX(Object.assign({ at: r.hm }, r.far ? { atReason: why } : {})), r);
     };
   }
 
