@@ -353,6 +353,7 @@
     'tally',                // v173
     'skulls',               // v176
     'weightreviews',        // v180
+    'nolug',                // v181
     'refusalstate', 'refusals'];   // v174
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
@@ -1532,6 +1533,7 @@
        person who was stopped; the day's unrecorded work. */
     else if ((m = tag.match(/^stop-(.+)$/)) && isMgr()) showStop(m[1]);
     else if (/^wreview-/.test(tag) && isMgr()) showWeightReviews();   // v180 (backend 157): a yield confirmed at the bench
+    else if (/^nolug-/.test(tag) && isMgr()) showNoLug();   // v181 (backend 158): a deer on the bench with no lug
     else if ((m = tag.match(/^stopok-(.+)$/))) { if (stopNow && stopNow.id === m[1] && document.getElementById('hgstop')) stopAsk(); else return false; }
     else if (/^day-\d{4}-\d\d-\d\d$/.test(tag) && isMgr()) showDay();
     else return false;
@@ -2100,6 +2102,9 @@
         // v180 (backend 157)
         big('weightreviews', 'Weights to review', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' confirmed at the bench with a note. Nothing is waiting on you: say what you found'
           : 'Yields outside the limits that the bench confirmed with a note, and what a manager found', (h.weightReviews || []).length ? 'alt' : 'view') +
+        // v181 (backend 158)
+        big('nolug', 'Deer without a lug', (h.noLug || []).length ? (h.noLug || []).length + ' started on the bench with no lug on the record: find the meat and set its lug'
+          : 'Deer started on the bench with no lug on their record', (h.noLug || []).length ? 'red' : 'view') +
         big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' to check: shifts closed automatically, or close-out answers not confirmed'
           : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours, close-out answers', h.hoursFlags ? 'red' : 'view') +
         big('mgmtlog', 'Management log', 'What each manager said the management work was, day by day', 'view') +   // v179
@@ -2179,7 +2184,7 @@
       big('lugs', 'Lugs', 'Which deer is in each meat lug, and which are empty', 'view') +   // v165
       // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
       (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
-      confTile() + quickTile() + placesTile() + wrTile() +
+      confTile() + quickTile() + placesTile() + wrTile() + noLugTile() +
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
          morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
@@ -2683,6 +2688,15 @@
     const fromBoard = lugHit.q === q && lugHit.board ? (lugHit.board.lugs || []).find(x => x.lug === k) : null;
     const near = lugHolderD(k, '');
     const inBand = fromBoard && !fromBoard.empty ? fromBoard.band : near ? band(near.Band) : '';
+    /* v181 (backend 158): no record lists the lug, but the Lug Log still puts a deer that is not
+       finished in it. That deer is the answer, said as what it is. */
+    if (!inBand && fromBoard && fromBoard.logDeer) {
+      const g = fromBoard.logDeer, d = deerList().find(x => band(x.Band) === g.band) || {};
+      return '<button type="button" class="hit" id="lughit" data-hit="' + esc(g.band) + '" data-lughit="' + k + '" data-luglog><span class="dwho"><b>Lug ' + ('0' + k).slice(-2) + ': ' +
+        esc(d['Hunter name'] || g.hunter || '—') + '</b><span class="status">Band ' + esc(g.band) + ' · ' + esc(d.Band ? stageOf(d) : g.stage || '') +
+        ' · by the Lug Log: put in lug ' + ('0' + k).slice(-2) + (g.by ? ' by ' + esc(g.by) : '') + ' ' + esc(when(g.at)) + (g.noLug ? ', and its record has no lug' : ', and its record lists other lugs') +
+        ' · press Enter or tap to open</span></span></button>';
+    }
     if (inBand) {
       const d = deerList().find(x => band(x.Band) === inBand) || {};
       return '<button type="button" class="hit" id="lughit" data-hit="' + esc(inBand) + '" data-lughit="' + k + '"><span class="dwho"><b>Lug ' + ('0' + k).slice(-2) + ': ' +
@@ -3486,7 +3500,10 @@
         : owe && live && owe.settled
           ? '<div class="note ok">Custom processing paid: <b>$' + owe.paid + '</b>' +
             (d['Payment method'] ? ' · ' + esc(d['Payment method']) : '') + '</div>' : '') +
-      (lugOpenD(d) ? (lugsOfD(d).length ? '<div class="note ok" data-luglist><b>Lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d))) + '</b> — where this deer\'s meat is now</div>' : '')
+      (lugOpenD(d) ? (lugsOfD(d).length ? '<div class="note ok" data-luglist><b>Lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d))) + '</b> — where this deer\'s meat is now</div>'
+          // v181 (backend 158): on the bench and in no lug. Nobody can find it by the lug until a manager sets one.
+          : d.Status === 'Processing' ? '<div class="note bad" data-nolug><b>No lug on its record.</b> Its breakdown has started, so its meat is in a lug: ' +
+            (isMgr() ? 'find it and set it on <button type="button" class="plain" data-nolugopen style="padding:0;text-decoration:underline">Deer without a lug</button>.' : 'tell a manager which lug it is in.') + '</div>' : '')
         : d['Lug'] ? '<div class="note ok"><b>Lug ' + esc(d['Lug']) + '</b> — where this deer\'s trim went</div>' : '') +   // v165
       crewLine(d) + packLine(d) +   // v171
       weighLine + yieldLine +       // v174
@@ -4354,6 +4371,8 @@
       const say = m => { said = m; };
       if (kind === 'lugs') {   // v165
         const L = lugsAsked('llug', err, true); if (!L) return;
+        // v181 (backend 158): a deer being processed is never left with no lug.
+        if (!L.length && d.Status === 'Processing') return err('Band ' + band(d.Band) + ' is being processed, so its meat is in a lug. Pick the lug it is in: a deer that is not finished is never left with no lug.');
         const added = L.filter(k => lugsOfD(d).indexOf(k) < 0);   // v174: a lug put on this deer has its tag written first
         if (added.length && !(document.getElementById('ltag') || {}).checked) return err('Write ' + band(d.Band) + ' / ' + confNo + ' on the tag of lug ' + lugTxt(added) + ', then tick Tag written.');
         q('setlugs', Object.assign({ band: d.Band, lugs: L }, added.length ? { tagWritten: true } : {}), 'Lugs ' + d.Band);
@@ -6257,6 +6276,7 @@
       '<button class="btn" id="ds" style="width:100%;margin:0">Scan next</button></div>', false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
+    c.querySelectorAll('[data-nolugopen]').forEach(x => x.onclick = () => showNoLug());   // v181
     elOr('ds').onclick = () => showScan();
     startedWire(d, b);   // v175
     nextUpWire();        // v176
@@ -6381,6 +6401,9 @@
       if (ty && row) ty.onclick = () => typeBox(row.hidden, true); }
     { const sbi = document.getElementById('sb'); if (sbi) sbi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('sg').click(); } }); }
     elOr('sg').onclick = () => { const v = document.getElementById('sb').value.trim(); if (!v) return;
+      // v181 (backend 158): "lug 1" or "L1" finds the deer in that lug, or the one the Lug Log puts there.
+      { const lm = v.match(LUG_Q); if (lm) { const k = parseInt(lm[1], 10); msg('<p class="status">Looking up lug ' + k + '…</p>');
+        lugFind(k).then(f => { if (f.band) { pauseScan(); showDeer(f.band, true); } else msg('<div class="note warn" data-lugnone>' + esc(f.say) + '</div>'); }); return; } }
       pauseScan(); showDeer(v, true); };
     // Take a photo: the phone's own camera, read at full size with the same passes.
     elOr('sphoto').onchange = async e => {
@@ -8237,8 +8260,83 @@
      hunter texted is waiting for a manager. Red when one is overdue or waiting. */
   /* v165 (backend 144): every lug from 1 to "Meat lugs", in use or empty. Fetched each time, so a
      changed count shows at once. A manager can free one, with a reason. */
-  let lugFree = 0;
+  let lugFree = 0, lugFreeTo = 0, lugSaid = null;   // v181: what the last free said, kept through the redraw that follows it
+  /* v181 (backend 158, Joe, 7 December 2026). A lug only ever holds a deer that is not finished, so
+     freeing one says what happened to the meat. Moved: the lug it is in now, from the lugs that are
+     free and the deer's own (a lug new to the deer has its tag written first). Empty: a note before
+     any breakdown; after it a reason, and the owner is told; never for the deer's only lug. */
+  const lugFreeOnly = x => !!x.broken && (x.all || [x.lug]).length <= 1;
+  function lugFreeForm(x, out) {
+    v173Css(); lugCss();
+    const p2 = k => ('0' + k).slice(-2), own = (x.all || []).filter(k => k !== x.lug);
+    const free = (out.lugs || []).filter(y => y.empty && !y.logDeer).map(y => y.lug).concat(own).sort((a, b) => a - b);
+    return '<div class="card" data-lugform="' + x.lug + '" style="margin:8px 0 0;border:2px solid var(--line)">' +
+      '<b style="font-size:19px">What happened to the meat in lug ' + p2(x.lug) + '?</b>' +
+      '<div class="status">Band ' + esc(x.band) + ' is not finished, so its record follows the meat.</div>' +
+      '<label class="bigtick"><input type="radio" name="lugmeat" value="moved"> <span>Moved to another lug</span></label>' +
+      '<label class="bigtick"><input type="radio" name="lugmeat" value="empty"> <span>Lug was empty / nothing in it</span></label>' +
+      '<div id="lugmoved" hidden><label>Which lug is the meat in now? <span class="hint">only lugs that are free' + (own.length ? ', and this deer’s own' : '') + '</span></label>' +
+        (free.length ? '<div class="lugchips">' + free.map(k => '<button type="button" class="lugchip' + (lugFreeTo === k ? ' on' : '') + '" data-lugto="' + k + '"' + (own.indexOf(k) >= 0 ? ' data-lugown' : '') + '>' + p2(k) + '</button>').join('') + '</div>'
+          : '<div class="note warn">No lug is free. Free the lug the meat went into first, or ask a manager.</div>') +
+        '<div class="note warn" data-lugtagline style="font-size:17px" hidden></div>' +
+        '<label class="choice" data-lugtagrow hidden><input id="lugtag" type="checkbox"> <span><b>Tag written</b></span></label></div>' +
+      '<div id="lugempty" hidden>' + (lugFreeOnly(x)
+        ? '<div class="note bad" data-lugonly>Its breakdown has started and lug ' + p2(x.lug) + ' is its only lug, so its meat is in a lug. Pick the lug it was moved to: a deer that is not finished is never left with no lug.</div>'
+        : '<label for="lugwhy">' + (x.broken ? 'Why was it empty? <span class="hint">required: its breakdown has started, and ' + esc(out.tells || 'the owner is') + ' told</span>'
+          : 'Note <span class="hint">optional: it is still hanging, nothing has been broken down</span>') + '</label><input id="lugwhy" type="text" maxlength="200" autocomplete="off">') + '</div>' +
+      '<div class="err" id="lugerr"></div>' +
+      '<div class="actions"><button class="btn" data-lugdo="' + x.lug + '">Free lug ' + p2(x.lug) + '</button> <button class="btn ghost" data-lugno>Cancel</button></div></div>';
+  }
+  function lugFreeWire(bx, out) {
+    const f = bx.querySelector('[data-lugform]'); if (!f) return;
+    const x = (out.lugs || []).find(y => y.lug === +f.dataset.lugform) || {};
+    const show = () => { const m = (f.querySelector('input[name="lugmeat"]:checked') || {}).value || '';
+      f.querySelectorAll('input[name="lugmeat"]').forEach(r => r.closest('label').classList.toggle('on', r.checked));
+      elOr('lugmoved').hidden = m !== 'moved'; elOr('lugempty').hidden = m !== 'empty';
+      if (m === 'empty' && !lugFreeOnly(x)) { const w = document.getElementById('lugwhy'); if (w) w.focus(); } };
+    f.querySelectorAll('input[name="lugmeat"]').forEach(r => r.onchange = show);
+    f.querySelectorAll('[data-lugto]').forEach(c => c.onclick = () => {
+      lugFreeTo = +c.dataset.lugto;
+      f.querySelectorAll('[data-lugto]').forEach(o => o.classList.toggle('on', o === c));
+      const own = c.hasAttribute('data-lugown'), line = f.querySelector('[data-lugtagline]'), row = f.querySelector('[data-lugtagrow]'), tick = document.getElementById('lugtag');
+      if (tick) tick.checked = false;
+      if (line) { line.hidden = own; line.innerHTML = 'Write <b>' + esc(x.band) + ' / ' + esc(x.conf || 'no confirmation number') + '</b> on lug ' + ('0' + lugFreeTo).slice(-2) + '’s tag now'; }
+      if (row) row.hidden = own;
+      const er = document.getElementById('lugerr'); if (er) er.textContent = '';
+    });
+  }
+  /* What the free sends, or null with the reason said. */
+  function lugFreeAsk(x, out, f, say) {
+    const p2 = k => ('0' + k).slice(-2), meat = f ? (f.querySelector('input[name="lugmeat"]:checked') || {}).value || '' : '';
+    if (!meat) return say('Say what happened to the meat in lug ' + p2(x.lug) + ': it was moved to another lug, or the lug had nothing in it.');
+    if (meat === 'moved') {
+      if (!lugFreeTo) return say('Pick the lug the meat is in now.');
+      const own = (x.all || []).indexOf(lugFreeTo) >= 0;
+      if (!own && !(document.getElementById('lugtag') || {}).checked) return say('Write ' + x.band + ' / ' + (x.conf || 'no confirmation number') + ' on the tag of lug ' + p2(lugFreeTo) + ', then tick Tag written.');
+      return Object.assign({ meat: 'moved', to: lugFreeTo }, own ? {} : { tagWritten: true });
+    }
+    if (lugFreeOnly(x)) return say('Lug ' + p2(x.lug) + ' is the only lug band ' + x.band + ' has, and its breakdown has started. Pick the lug the meat was moved to.');
+    const why = String((document.getElementById('lugwhy') || {}).value || '').trim();
+    if (x.broken && why.length < 3) return say('Say why lug ' + p2(x.lug) + ' had nothing in it. The reason is the record, and ' + (out.tells || 'the owner is') + ' told.');
+    return { meat: 'empty', reason: why };
+  }
+  /* v181: a lug number, from the scanner's typed box. The deer whose record lists it, or the one the
+     Lug Log still puts there; otherwise what the board says about it. */
+  async function lugFind(k) {
+    const p2 = ('0' + k).slice(-2);
+    try {
+      const out = await call({ action: 'lugs' }), x = (out.lugs || []).find(y => y.lug === k);
+      if (!x) return { say: 'There is no lug ' + k + '. The lugs are numbered 1 to ' + out.total + '.' };
+      if (!x.empty) return { band: x.band };
+      if (x.logDeer) return { band: x.logDeer.band, log: true };
+      return { say: 'Lug ' + p2 + ' is empty.' + (x.last ? ' It last held band ' + x.last.band + (x.last.hunter ? ' (' + x.last.hunter + ')' : '') + ', ' + String(x.last.action || '').toLowerCase() + ' ' + when(x.last.at) + '.' : '') };
+    } catch (e) {
+      const h = lugHolderD(k, '');
+      return h ? { band: band(h.Band) } : { say: e.offline ? 'Looking up a lug needs signal.' : e.message };
+    }
+  }
   async function showLugs(said) {
+    if (!said && lugSaid && Date.now() - lugSaid.at < 20000) said = lugSaid.text;   // v181: the refresh after a free redraws the board
     if (!document.getElementById('lugcss')) { const c = document.createElement('style'); c.id = 'lugcss';
       c.textContent = '.lugrow{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}.lugrow .lugno{flex:none;width:52px;font-size:22px;font-weight:800}' +
         '.lugrow.empty .lugno{color:#0007}.lugrow>div{flex:1}.lugrow.long .lugno{color:var(--bad)}';
@@ -8264,25 +8362,37 @@
         deerList().filter(d => d.Status === 'Processing' && !placeOf(d) && lugsOfD(d).length)) +
       '<div class="card">' + (out.lugs || []).map(x => x.empty
         ? '<div class="lugrow empty" data-lugrow="' + x.lug + '" data-lugstate="empty"><span class="lugno">' + ('0' + x.lug).slice(-2) + '</span><div><b>Empty</b>' +
-          (x.last ? '<div class="status">Last held band ' + esc(x.last.band) + (x.last.hunter ? ' (' + esc(x.last.hunter) + ')' : '') + ' · ' + esc(String(x.last.action || '').toLowerCase()) + ' ' + esc(when(x.last.at)) + '</div>' : '') + '</div></div>'
+          (x.last ? '<div class="status">Last held band ' + esc(x.last.band) + (x.last.hunter ? ' (' + esc(x.last.hunter) + ')' : '') + ' · ' + esc(String(x.last.action || '').toLowerCase()) + ' ' + esc(when(x.last.at)) + '</div>' : '') +
+          // v181 (backend 158): the Lug Log still puts a deer that is not finished in this lug.
+          (x.logDeer ? '<div class="note warn" data-luglogrow="' + x.lug + '" style="margin-top:6px"><b>The Lug Log still puts band ' + esc(x.logDeer.band) + (x.logDeer.hunter ? ' (' + esc(x.logDeer.hunter) + ')' : '') +
+            ' in this lug</b>' + (x.logDeer.noLug ? ', and its record has no lug.' : ', though its record lists other lugs.') +
+            ' <button class="plain" data-lugopen="' + esc(x.logDeer.band) + '" style="padding:0;text-decoration:underline">Open it</button></div>' : '') + '</div></div>'
         : '<div class="lugrow' + (x.long ? ' long' : '') + '" data-lugrow="' + x.lug + '" data-lugstate="used"' + (x.long ? ' data-luglong' : '') + '><span class="lugno">' + ('0' + x.lug).slice(-2) + '</span><div>' +
           '<button class="plain" data-lugopen="' + esc(x.band) + '" style="padding:0;text-align:left"><b>' + esc(x.hunter || 'No name') + '</b> · band ' + esc(x.band) + '</button>' +
           '<div class="status">' + esc(x.stage) + (x.processor ? ' · ' + esc(x.processor) : '') + ' · filled ' + esc(ago(Number(x.hours) || 0)) +
             (x.long ? ' <span class="tag red">IN USE ' + Math.floor(x.hours) + ' H</span>' : '') + '</div>' +
-          (out.canFree ? (lugFree === x.lug
-            ? '<label for="lugwhy">Why is lug ' + x.lug + ' being freed?</label><input id="lugwhy" type="text" maxlength="200"><div class="err" id="lugerr"></div>' +
-              '<div class="actions"><button class="btn" data-lugdo="' + x.lug + '">Free lug ' + ('0' + x.lug).slice(-2) + '</button> <button class="btn ghost" data-lugno>Cancel</button></div>'
+          (out.canFree ? (lugFree === x.lug ? lugFreeForm(x, out)   // v181 (backend 158): what happened to the meat
             : '<button class="btn ghost" data-lugfree="' + x.lug + '" style="margin-top:6px">Free this lug</button>') : '') +
           '</div></div>').join('') + '</div>';
     { const many = document.getElementById('lugstartmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
     bx.querySelectorAll('[data-lugopen]').forEach(b => b.onclick = () => showDeer(b.dataset.lugopen));
-    bx.querySelectorAll('[data-lugfree]').forEach(b => b.onclick = () => { lugFree = +b.dataset.lugfree; drawLugs(out); const w = document.getElementById('lugwhy'); if (w) w.focus(); });
-    bx.querySelectorAll('[data-lugno]').forEach(b => b.onclick = () => { lugFree = 0; drawLugs(out); });
+    bx.querySelectorAll('[data-lugfree]').forEach(b => b.onclick = () => { lugFree = +b.dataset.lugfree; lugFreeTo = 0; drawLugs(out);
+      const f = bx.querySelector('[data-lugform]'); if (f) try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* it is on screen */ } });
+    bx.querySelectorAll('[data-lugno]').forEach(b => b.onclick = () => { lugFree = 0; lugFreeTo = 0; drawLugs(out); });
+    lugFreeWire(bx, out);
     bx.querySelectorAll('[data-lugdo]').forEach(b => b.onclick = async () => {
-      const why = String((document.getElementById('lugwhy') || {}).value || '').trim(), k = +b.dataset.lugdo;
-      if (!why) { document.getElementById('lugerr').textContent = 'Say why the lug is being freed. The reason is the record.'; return; }
-      try { const fresh = await call({ action: 'freelug', lug: k, reason: why }); lugFree = 0; drawLugs(fresh, 'Lug ' + ('0' + k).slice(-2) + ' is free.'); refresh(true).catch(() => {}); }
-      catch (e) { const er = document.getElementById('lugerr'); if (er) er.textContent = e.offline ? 'Freeing a lug needs signal.' : e.message; }
+      const k = +b.dataset.lugdo, x = (out.lugs || []).find(y => y.lug === k) || {}, f = bx.querySelector('[data-lugform]'), er = document.getElementById('lugerr');
+      const say = m => { if (er) er.textContent = m; return null; };
+      const ask = lugFreeAsk(x, out, f, say); if (!ask) return;
+      try {
+        const fresh = await call(Object.assign({ action: 'freelug', lug: k }, ask));
+        lugFree = 0; lugFreeTo = 0;
+        lugSaid = { at: Date.now(), text: ask.meat === 'moved' ? 'Lug ' + ('0' + k).slice(-2) + ' is free. Band ' + x.band + ' is in lug ' + ('0' + ask.to).slice(-2) + ' now.'
+          : 'Lug ' + ('0' + k).slice(-2) + ' is free.' + (x.broken && fresh.tells ? ' ' + fresh.tells.replace(/ is$/, ' has been told.').replace(/ are$/, ' have been told.') : '') };
+        drawLugs(fresh, lugSaid.text);
+        refresh(true).catch(() => {});
+      }
+      catch (e) { say(e.offline ? 'Freeing a lug needs signal.' : e.message); }
     });
   }
   /* v163: quick check-ins still owing their details. Managers and intake, the people who finish them. */
@@ -9345,6 +9455,67 @@
           if (current !== 'weightreviews') return;
           wrDraw(box, out.reviews || []); toast('Band ' + x.band + ': reviewed, with your note.', true);
         } catch (e) { ok.disabled = false; er.textContent = e.offline ? 'Needs signal to save the review.' : errSay(e, 'weight review'); }
+      };
+    });
+  }
+
+  /* ---------- v181 (backend 158): deer without a lug ----------
+     Breakdown started, not finished, and no lug on the record: nobody can find the meat by its lug.
+     A manager finds it and sets the lug. */
+  const noLugN = () => (isMgr() ? ((st.home || {}).noLug || []).length : 0);
+  function noLugTile() {
+    const k = noLugN();
+    return k ? big('nolug', 'Deer without a lug (' + k + ')', 'Started on the bench, not finished, and in no lug · find the meat and set its lug', 'red') : '';
+  }
+  async function showNoLug(said) {
+    if (!isMgr()) return showHome();
+    frame('nolug', 'Deer without a lug', (said ? '<div class="note ok" id="nlsaid">' + esc(said) + '</div>' : '') + '<div id="nlbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('nlbox');
+    let out;
+    try { out = await call({ action: 'nolug' }); }
+    catch (e) { if (box && current === 'nolug') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Deer without a lug needs signal.' : errSay(e, 'deer without a lug')) + '</div>'; return; }
+    if (current !== 'nolug' || !box) return;
+    drawNoLug(box, out);
+  }
+  function drawNoLug(box, out) {
+    lugCss();
+    const p2 = k => ('0' + k).slice(-2), list = out.deer || [], pick = {};
+    if (st.home) { st.home.noLug = list.map(x => ({ band: x.band, hunter: x.hunter, started: x.started, by: first(x.by) })); save(); }
+    box.innerHTML = '<p class="status">Each of these was started on the bench, is not finished, and has no lug on its record, so nobody can find its meat by the lug. Find the meat, write the tag, and set its lug.</p>' +
+      (list.length ? list.map(x => {
+        const offer = x.logLugs.concat(out.free || []).filter((k, i, a) => a.indexOf(k) === i).sort((a, b) => a - b);
+        pick[x.band] = x.logLugs.length === 1 ? x.logLugs[0] : 0;
+        return '<div class="card" data-nl="' + esc(x.band) + '"><b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + (x.type ? ' · ' + esc(x.type) : '') + '</span>' +
+          '<div class="status">Started ' + esc(when(x.started)) + (x.by ? ' by ' + esc(x.by) : '') + (x.net > 0 ? ' · ' + esc(x.net) + ' lb net weighed in lugs' : '') + '</div>' +
+          (x.logLugs.length ? '<div class="note warn" data-nllog>The Lug Log still puts it in lug ' + esc(x.logLugs.map(p2).join(', ')) + '. Check that lug first.</div>' : '') +
+          '<div data-nllast style="margin:6px 0"><b>The Lug Log, newest first</b>' + (x.last.length ? x.last.map(l => '<div class="status">Lug ' + p2(l.lug) + ' · ' + esc(l.action) +
+            (l.by ? ' · ' + esc(l.by) : '') + ' · ' + esc(when(l.at)) + (l.reason ? ' · “' + esc(l.reason) + '”' : '') + '</div>').join('') : '<div class="status">Nothing: no lug was ever recorded for it.</div>') + '</div>' +
+          '<label>Which lug is the meat in? <span class="hint">only lugs that are free' + (x.logLugs.length ? ', and the one the Lug Log names' : '') + '</span></label>' +
+          (offer.length ? '<div class="lugchips">' + offer.map(k => '<button type="button" class="lugchip' + (pick[x.band] === k ? ' on' : '') + '" data-nlto="' + k + '">' + p2(k) + '</button>').join('') + '</div>'
+            : '<div class="note warn">No lug is free. Free the lug the meat is in first.</div>') +
+          '<div class="note warn" data-nltagline style="font-size:17px"' + (pick[x.band] ? '' : ' hidden') + '>Write <b>' + esc(x.band) + ' / ' + esc(x.conf || 'no confirmation number') + '</b> on lug <span data-nltaglug>' + (pick[x.band] ? p2(pick[x.band]) : '') + '</span>’s tag now</div>' +
+          '<label class="choice"><input type="checkbox" data-nltag> <span><b>Tag written</b></span></label>' +
+          '<label>Note <span class="hint">optional: where it was found</span><input type="text" maxlength="200" autocomplete="off" data-nlnote></label><div class="err" data-nlerr></div>' +
+          '<button class="btn" data-nlok style="margin-top:8px">Set lug</button> <button class="btn ghost" data-nlopen style="margin-top:8px">Open the deer</button></div>';
+      }).join('') : '<div class="note ok" id="nlnone"><b>Every deer on the bench has a lug.</b> One started with no lug on its record is listed here, and the managers are told once.</div>');
+    box.querySelectorAll('[data-nl]').forEach(card => {
+      const b = card.dataset.nl, x = list.find(y => y.band === b), er = qsOr(card, '[data-nlerr]'), ok = qsOr(card, '[data-nlok]');
+      qsOr(card, '[data-nlopen]').onclick = () => showDeer(b);
+      card.querySelectorAll('[data-nlto]').forEach(c => c.onclick = () => {
+        pick[b] = +c.dataset.nlto;
+        card.querySelectorAll('[data-nlto]').forEach(o => o.classList.toggle('on', o === c));
+        const line = qsOr(card, '[data-nltagline]'); line.hidden = false; qsOr(card, '[data-nltaglug]').textContent = p2(pick[b]);
+        qsOr(card, '[data-nltag]').checked = false; er.textContent = '';
+      });
+      ok.onclick = async () => {
+        if (!pick[b]) { er.textContent = 'Pick the lug the meat is in.'; return; }
+        if (!qsOr(card, '[data-nltag]').checked) { er.textContent = 'Write ' + b + ' / ' + (x.conf || 'no confirmation number') + ' on the tag of lug ' + p2(pick[b]) + ', then tick Tag written.'; return; }
+        ok.disabled = true; er.textContent = '';
+        try {
+          const fresh = await call({ action: 'nolugset', band: b, lug: pick[b], note: String(qsOr(card, '[data-nlnote]').value || '').trim(), tagWritten: true });
+          if (current !== 'nolug') return;
+          drawNoLug(box, fresh); toast('Band ' + b + ' is in lug ' + p2(pick[b]) + ' now.', true); refresh(true).catch(() => {});
+        } catch (e) { ok.disabled = false; er.textContent = e.offline ? 'Needs signal to set the lug.' : errSay(e, 'the lug'); }
       };
     });
   }
@@ -10558,6 +10729,7 @@
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     mgmtlog: () => showMgmtLog(),   // v179
     weightreviews: () => showWeightReviews(),   // v180
+    nolug: () => showNoLug(),   // v181
     sensors: showSensors, temprecord: () => showTempRecord(),
     raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
 
