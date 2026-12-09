@@ -2003,12 +2003,12 @@
             '<button type="button" data-kind="Other" data-reason="' + esc(r) + '"' + pendOff + (h.clockKind === 'Other' && h.clockReason === r ? ' class="on"' : '') + '>' + esc(r) + '</button>').join('') +
           '</div>' : '') +
         '<button class="plain" id="still">Still here: change my finish time</button>' +
-        '<button class="plain" id="fixclock">Correct a clock-out time</button><div id="clock-err" class="err"></div></div>'
+        '<button class="plain" id="fixclock">Correct my times</button><div id="clock-err" class="err"></div></div>'
       : '<div class="card"><div class="deer"><div><b>' + (clockPending === 'out' ? 'Clocked out' : 'Not clocked in') + '</b>' + pend +
         '<div class="status">Clock in when you start work, including cleaning and training time.</div>' +
         (next ? '<div class="status">Next booking: ' + esc(dayName(next.date)) + ', ' + t12(next.starts) + '–' + t12(next.ends) + (next.kind === 'Skinning' ? ' (skinning)' : '') + '</div>' : '') +
         '</div><button class="btn" id="clock"' + pendOff + '>Clock in</button></div>' +
-        '<button class="plain" id="fixclock">Correct a clock-out time</button><div id="clock-err" class="err"></div></div>';
+        '<button class="plain" id="fixclock">Correct my times</button><div id="clock-err" class="err"></div></div>';
 
     const mine = '<button class="seasonline" data-go="numbers"><span>Your season: <b>' + esc(m.deer || 0) + '</b> deer · <b>' +
       esc(m.skinned || 0) + '</b> skinned · <b>' + esc(fmt(m.packagedLb || 0)) + '</b> lb</span><span class="ch">›</span></button>';
@@ -2356,33 +2356,51 @@
     { const op = document.getElementById('otherpick'), ow = document.getElementById('otherwhy');   // v171
       if (op && ow) op.onclick = () => { ow.hidden = !ow.hidden; }; }
     const fixc = document.getElementById('fixclock');
+    /* v182 (backend 159, Joe 8 December 2026): "Correct my times". One of your own shifts from the
+       last 7 days; the right clock-in, the right clock-out or both; and why. An earlier clock-out
+       is applied at once, as it always was. Anything else goes to a manager, and the shift keeps
+       its times until one of them approves it. */
     if (fixc) fixc.onclick = async () => {
       fixc.disabled = true;
       let shifts = [];
-      try { shifts = (await call({ action: 'shiftlog', days: 14 })).shifts || []; }
+      try { shifts = (await call({ action: 'shiftlog', days: 7 })).shifts || []; }
       catch (e) { fixc.disabled = false; return clockErr('<div class="err">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'); }
       fixc.disabled = false;
-      const done = shifts.filter(x => x.clockOut);
-      if (!done.length) return clockErr('<div class="status">No finished shifts in the last two weeks to correct.</div>');
-      clockErr('<div class="card" style="margin:10px 0 0;text-align:left"><label for="cs">Which shift</label><select id="cs">' +
-        done.map((x, i) => '<option value="' + i + '">' + esc(x.clockIn) + ' – ' + esc(hhmm(x.clockOut)) +
-          ' (' + esc(x.hours || '0') + ' h)' + (x.autoClosed ? ' — closed automatically' : '') +
-          (x.corrected ? ' — already corrected' : '') + '</option>').join('') + '</select>' +
-        '<label for="co">What time did you actually leave?</label><input id="co" type="time">' +
-        '<label for="cwhy">Why <span class="hint">goes on the record beside the change</span></label>' + chips('clock', 'cwhy') + '<input id="cwhy" type="text" placeholder="Or type what happened">' +
-        '<p class="status">The time the clock recorded is kept alongside this, and the managers are told.</p>' +
-        '<div id="coerr" class="err"></div><button class="btn" id="cook">Save the correction</button> <button class="btn ghost" id="cox">Cancel</button></div>');
+      if (!shifts.length) return clockErr('<div class="status">No shifts in the last 7 days to correct.</div>');
+      clockErr('<div class="form"><div class="card" id="ctq" data-keep style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">Correct my times</b>' +
+        '<label for="cs">Which shift</label><select id="cs">' +
+        shifts.map((x, i) => '<option value="' + i + '">' + esc(x.clockIn) + ' – ' + (x.clockOut ? esc(hhmm(x.clockOut)) + ' (' + esc(x.hours || '0') + ' h)' : 'still clocked in') +
+          (x.autoClosed ? ' — closed automatically' : '') + (x.corrected || x.correctedIn ? ' — already corrected' : '') +
+          (x.asked ? ' — a correction is waiting for a manager' : '') + '</option>').join('') + '</select>' +
+        '<label for="ci">Clock in <span class="hint">leave it if it is right</span></label><input id="ci" type="time">' +
+        '<div id="cobox"><label for="co">Clock out <span class="hint">leave it if it is right</span></label><input id="co" type="time"></div>' +
+        '<p class="status" id="cosay"></p>' +
+        '<label for="cwhy">Why <span class="hint">goes on the record beside the change</span></label>' + chips('clock', 'cwhy') + '<input id="cwhy" type="text" maxlength="200" placeholder="Or type what happened">' +
+        '<p class="status">An earlier clock-out is applied at once. Anything else goes to a manager to approve. The time the clock recorded is kept alongside this, and the managers are told.</p>' +
+        '<div id="coerr" class="err"></div><button class="btn" id="cook">Save the correction</button> <button class="btn ghost" id="cox">Cancel</button></div></div>');
+      const el = id => document.getElementById(id), hmOf = v => (v ? hm2(hhmm(v)) : '');
+      const fill = () => { const x = shifts[+el('cs').value] || shifts[0];
+        el('ci').value = hmOf(x.clockIn); el('ci').dataset.was = hmOf(x.clockIn);
+        el('co').value = hmOf(x.clockOut); el('co').dataset.was = hmOf(x.clockOut);
+        el('cobox').hidden = !x.clockOut;
+        el('cosay').textContent = x.asked ? 'Waiting for a manager: ' + x.asked.say + '. Saving again replaces what you asked.'
+          : !x.clockOut ? 'This shift is still open: its clock-in can be corrected now, and its clock-out after you clock out.' : ''; };
+      el('cs').onchange = fill; fill();
       elOr('cox').onclick = () => showHome();
       elOr('cook').onclick = async () => {
-        const pick = done[+document.getElementById('cs').value], t = document.getElementById('co').value;
-        const why = (document.getElementById('cwhy').value || '').trim();
-        const e2 = m => { document.getElementById('coerr').textContent = m; };
-        if (!/^\d{1,2}:\d{2}$/.test(t)) return e2('Give the time you actually left.');
+        const pick = shifts[+el('cs').value], tIn = el('ci').value, tOut = el('co').value;
+        const why = (el('cwhy').value || '').trim(), okT = v => /^[0-9]{1,2}:[0-9]{2}$/.test(v);
+        const e2 = m => { el('coerr').textContent = m; };
+        const chIn = tIn !== el('ci').dataset.was, chOut = !!pick.clockOut && tOut !== el('co').dataset.was;
+        if (!chIn && !chOut) return e2('Change the clock-in time, the clock-out time, or both.');
+        if ((chIn && !okT(tIn)) || (chOut && !okT(tOut))) return e2('Give each time you are changing.');
         if (!why) return e2('Say why it is being changed. The reason is the record.');
-        const b2 = document.getElementById('cook'); b2.disabled = true;
+        const b2 = el('cook'); b2.disabled = true;
         try {
-          const out = await call({ action: 'correctclock', clockIn: pick.clockIn, out: t, reason: why });
-          showHome('Clock-out changed to ' + t12(hhmm(out.clockOut)) + ' — ' + out.hours + ' h.');
+          const out = await call(Object.assign({ action: 'correcttimes', clockIn: pick.clockIn, reason: why }, chIn ? { in: tIn } : {}, chOut ? { out: tOut } : {}));
+          if (out.week) { st.home.week = out.week; save(); }
+          showHome(out.waiting ? 'Sent to a manager: ' + esc(out.asked) + '. Your shift keeps its times until one of them approves it.'
+            : 'Clock-out changed to ' + t12(hhmm(out.clockOut)) + ' — ' + out.hours + ' h.');
         } catch (x) { b2.disabled = false; e2(x.offline ? 'Needs signal.' : x.message); }
       };
     };
@@ -3145,10 +3163,14 @@
             : 'Auto closed — needs manager check.') + ' Left out of overtime until it is checked.</div>' : '') +
           // v177: a time picked on the clock card more than 10 minutes from the tap.
           (x.entered ? '<div class="status" style="color:var(--bad)" data-shent>' + esc(x.entered.say) + '. Left out of overtime until it is approved.</div>' : '') +
+          // v182 (backend 159): "Correct my times" sent something only a manager can apply.
+          (x.asked ? '<div class="status" style="color:var(--bad)" data-shask>' + esc(first(x.name)) + ' asks to correct this shift: ' + esc(x.asked.say) + '. Why: ' +
+            esc(String(x.asked.reason || '').replace(/[.]+$/, '')) + '. Asked ' + esc(x.asked.at) + '. The shift keeps its times until this is answered.</div>' : '') +
           (x.away ? '<div class="status" data-shaway>Away check: ' + esc(x.away) + '</div>' : '') +
           (x.why.indexOf('taps') >= 0 ? '<div class="status" style="color:var(--bad)">Other time with ' + esc(x.taps) + ' processing tap' + (x.taps === 1 ? '' : 's') + ' inside it.</div>' : '') +
           (x.note ? '<div class="status">' + esc(x.note) + '</div>' : '') +
-          (x.own ? '<div class="status" data-shown style="margin-top:8px">Another manager has to approve a time you entered yourself.</div>'
+          (x.own ? '<div class="status" data-shown style="margin-top:8px">' + (x.asked ? 'Another manager has to answer a correction you asked for yourself.' : 'Another manager has to approve a time you entered yourself.') + '</div>'
+            : x.asked ? '<div style="margin-top:8px"><button class="btn" data-askok="' + i + '">Approve the change</button> <button class="btn ghost" data-askno="' + i + '">Decline</button></div>'
             : '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button>' + (x.open ? '' : ' <button class="btn ghost" data-shfix="' + i + '">Correct</button>') + '</div>') +
           '<div data-shform="' + i + '"></div></div>').join('')
           : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, no time was entered by hand, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
@@ -3177,6 +3199,24 @@
           const body = { action: 'hourscheck', staff: x.number, clockIn: x.clockIn, reason: why, kind: k[0], otherReason: k[1] || '' };
           if (t.value && t.value !== t.dataset.was) body.out = t.value;
           try { draw(await call(body), 'Corrected: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { e2(e.offline ? 'This needs signal.' : e.message); }
+        };
+      });
+      // v182: the change is applied as asked, or declined with a reason; the person is told either way.
+      box.querySelectorAll('[data-askok]').forEach(b => b.onclick = async () => {
+        const x = shifts[+b.dataset.askok];
+        try { draw(await call({ action: 'hourscheck', staff: x.number, clockIn: x.clockIn, ask: 'approve' }), 'Approved and applied: ' + x.name + ', ' + x.asked.say + '.'); refresh(true); } catch (e) { fail(e); }
+      });
+      box.querySelectorAll('[data-askno]').forEach(b => b.onclick = () => {
+        const i = b.dataset.askno, x = shifts[+i], host = box.querySelector('[data-shform="' + i + '"]');
+        host.innerHTML = '<div class="card" data-keep style="margin:10px 0 0"><label for="askwhy">Why is it declined? <span class="hint">goes in the Log, and to ' + esc(first(x.name)) + '</span></label>' +
+          '<input id="askwhy" type="text" maxlength="200" autocomplete="off"><div class="err" id="askerr"></div>' +
+          '<button class="btn" id="asksave">Decline the change</button> <button class="btn ghost" id="askx">Cancel</button></div>';
+        elOr('askx').onclick = () => { host.innerHTML = ''; };
+        elOr('asksave').onclick = async () => {
+          const why = (document.getElementById('askwhy').value || '').trim(), e2 = m => { document.getElementById('askerr').textContent = m; };
+          if (!why) return e2('Say why it is declined. The reason is the record.');
+          try { draw(await call({ action: 'hourscheck', staff: x.number, clockIn: x.clockIn, ask: 'decline', reason: why }), 'Declined: ' + x.name + ', ' + x.asked.say + '. Nothing changed on the shift.'); refresh(true); }
+          catch (e) { e2(e.offline ? 'This needs signal.' : e.message); }
         };
       });
       hfWire(out, box, draw, fail);   // v175
@@ -5416,7 +5456,7 @@
               'They still get a text on day ' + (s.coldRemindDays || 5) + ' to collect within 48 hours, and the ' +
               'deer still has to come out of the cooler.</div>') +
           (s.coldCharging && late && s.coldPassCallout
-            ? '<div class="note warn"><b>Outside posted hours, so the $' + (nz(s.calloutFee, 40)) +
+            ? '<div class="note warn"><b>Outside posted hours, so the $' + (nz(s.coldCalloutCharge, nz(s.calloutFee, 50))) +   // v182: the hunter's own figure
               ' call-out is added</b> — somebody came in specially for this deer. Check the box below if it was not a special trip.' +
               '<label class="choice"><input type="checkbox" id="nocallout"> <span>Not a call-out — we were here anyway</span></label></div>'
             : '') +
@@ -7027,7 +7067,7 @@
         ' · raised by ' + esc(x.raisedBy) +
         (x.phone && (claimed ? x.mine : true) ? ' · <a href="tel:' + esc(x.phone.replace(/[^\d+]/g, '')) + '">' + esc(x.phone) + '</a>' : '') +
         (x.escalated && !claimed ? ' · <b>nobody has taken this</b>' : '') +
-        (claimed && x.callout ? ' · call-out' : '') + '</div>' +
+        (claimed && x.callout && Number(d.calloutFee) > 0 ? ' · call-out' : '') + '</div>' +   // v182: only while a call-out pays
         '<div class="actions">' +
         (!claimed ? '<button class="btn" data-claim="' + esc(x.id) + '">I\'ll take it</button>' : '') +
         // v126: answer the hunter from the Home Ground line, not from somebody's own phone.
@@ -7052,7 +7092,7 @@
           '<button class="plain" data-dropwhy="">Keep it up</button></div>' +
           '<div class="status">If the hunter is still coming and you can\'t go, tap Keep it up, then "I can\'t make it".</div></div>' +
         '<div class="err droperr" data-droperr="' + esc(x.id) + '"></div>' +
-        (!claimed && !d.onSite ? '<div class="status">Not clocked in, so this would be a call-out: $' + d.calloutFee + ' flat.</div>' : '') +
+        (!claimed && !d.onSite && Number(d.calloutFee) > 0 ? '<div class="status">Not clocked in, so this would be a call-out: $' + d.calloutFee + ' flat.</div>' : '') +
         '</div>';
     }).join('');
   }
@@ -7134,7 +7174,8 @@
         (t.canReply
           ? '<div class="card"><label for="dtbody">' + (deerBack ? 'Your message' : 'Your reply') + ' <span class="hint">goes out as a text from ' + esc(t.line || 'the Home Ground line') + ', signed Home Ground. Your own number is never shown</span></label>' +
             '<textarea id="dtbody" maxlength="' + esc(t.max || 300) + '" rows="3" autocapitalize="sentences"></textarea>' +
-            '<div class="status" id="dtcount">0 of ' + esc(t.max || 300) + '</div><div class="err" id="dterr"></div>' +
+            // v182: characters and texts, live; past 480 characters a warning, never a block.
+            '<div class="status" id="dtcount">' + esc(textCount('', t.max || 300).say) + '</div><div class="note warn" id="dtwarn" hidden></div><div class="err" id="dterr"></div>' +
             '<button class="btn" id="dtsend" style="width:100%">Send text</button></div>'
           : '<div class="note warn" id="dtwhy">' + esc(t.why || 'A text cannot be sent to this hunter.') + '</div>') +
         '<button class="btn ghost" id="dtback" style="width:100%;margin-top:8px">Back</button>';
@@ -7168,7 +7209,9 @@
       };
       const ta = document.getElementById('dtbody'), send = document.getElementById('dtsend');
       if (!ta) return;
-      ta.oninput = () => { document.getElementById('dtcount').textContent = ta.value.length + ' of ' + (t.max || 300); };
+      ta.oninput = () => { const c = textCount(ta.value, t.max || 300), w = document.getElementById('dtwarn');
+        document.getElementById('dtcount').textContent = c.say;
+        if (w) { w.hidden = !(ta.value.length > (t.warnAt || 480)); w.textContent = 'This will send as ' + c.parts + ' texts.'; } };
       const cid = uid();   // one id per reply typed, so a retry of the same send texts him once
       send.onclick = async () => {
         const body = ta.value.trim();
@@ -7309,7 +7352,7 @@
       '<div class="note ok">This notifies everyone on the team. Whoever is free takes it. If nobody does within ' +
       (d.escalateAfter || 10) + ' minutes it goes to whoever is on call' + (d.onCall ? ' (' + esc(first(d.onCall.name)) + ' today)' : ', and if nobody is on call, to the managers') + '.</div>' +
       (d.inWindow ? '<div class="note ok">Inside the posted drop-off hours, so somebody should already be there.</div>'
-        : w ? '<div class="note warn">Outside the posted hours. Whoever goes gets the $' + d.calloutFee + ' call-out fee.' +
+        : w ? '<div class="note warn">Outside the posted hours.' + (Number(d.calloutFee) > 0 ? ' Whoever goes gets the $' + d.calloutFee + ' call-out fee.' : '') +
           ' If the deer can wait, the next window is ' + esc(w.day) + ' ' + t12(w.start) + ' to ' + t12(w.end) + '.</div>' : '') +
       '<label for="dhunter">Hunter\'s name</label><input id="dhunter" maxlength="60" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false">' +
       '<label for="dphone">Their number <span class="hint">So whoever goes can reach them</span></label><input id="dphone" type="tel" inputmode="numeric" maxlength="24" autocomplete="off" placeholder="(508) 555-1234">' +
@@ -7341,21 +7384,21 @@
     const n = d.last30;
     if (!n || !n.drops) return '';
     const pc = a => Math.round((a / n.drops) * 100);
-    const co = pc(n.callouts), es = pc(n.escalated);
+    const co = pc(n.callouts), es = pc(n.escalated), fee = Number(d.calloutFee) > 0;   // v182: no fee is quoted while it is 0
     return '<div class="note ' + (co >= 34 || es >= 25 ? 'warn' : 'ok') + '" style="margin:8px 0">' +
       '<b>Last 30 days: ' + n.drops + ' drop-off' + (n.drops === 1 ? '' : 's') + '.</b>' +
       '<div class="status">' + n.callouts + ' were call-outs (' + co + '%)' +
-      (co >= 34 ? ' \u2014 most deer are arriving when nobody is booked. Shift cover fixes that, not a bigger call-out fee.' : '.') + '</div>' +
+      (co >= 34 ? ' \u2014 most deer are arriving when nobody is booked. Shift cover fixes that' + (fee ? ', not a bigger call-out fee.' : '.') : '.') + '</div>' +
       '<div class="status">' + n.escalated + ' went unclaimed and escalated (' + es + '%)' +
-      (es >= 25 ? ' \u2014 nobody is getting in the truck. That is what the $' + d.calloutFee + ' is meant to buy.' : '.') + '</div></div>';
+      (es >= 25 ? ' \u2014 nobody is getting in the truck.' + (fee ? ' That is what the $' + d.calloutFee + ' is meant to buy.' : '') : '.') + '</div></div>';
   }
 
   /* Whether the posted windows on a day already have somebody booked. A day rostered for standby
      that is also fully covered is being paid for twice. */
-  function coverHtml(x) {
+  function coverHtml(x, paid) {
     if (!x.cover) return '';
     const gap = (x.uncovered || []).map(u => t12(u.start) + '\u2013' + t12(u.end)).join(', ');
-    if (x.cover === 'full') return '<div class="status">Covered by booked shifts' + (x.rostered ? ' \u2014 standby not needed' : '') + '.</div>';
+    if (x.cover === 'full') return '<div class="status">Covered by booked shifts' + (x.rostered && paid ? ' \u2014 standby not needed' : '') + '.</div>';
     if (x.cover === 'part') return '<div class="status">Part-covered \u2014 no shifts booked ' + esc(gap) + '.</div>';
     return '<div class="status">No shifts booked' + (gap ? ' ' + esc(gap) : '') + '.</div>';
   }
@@ -7368,9 +7411,11 @@
     catch (e) { document.getElementById('oc').innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     const box = document.getElementById('oc');
     const gaps = d.gaps === undefined ? d.days.filter(x => !x.number).length : d.gaps;
+    const sb = Number(d.standby) > 0, cf = Number(d.calloutFee) > 0;   // v182 (backend 159): said only while there is a rate
     box.innerHTML =
-      '<div class="card"><b>What on call means</b><div class="status">If a deer needs checking in and nobody else takes it within a few minutes, it is yours. Standby is $' + d.standby +
-      ' for the day whether or not a deer comes, and if you do go out it is the $' + d.calloutFee + ' call-out fee instead of the intake fee.' +
+      '<div class="card"><b>What on call means</b><div class="status">If a deer needs checking in and nobody else takes it within a few minutes, it is yours.' +
+      (sb && cf ? ' Standby is $' + d.standby + ' for the day whether or not a deer comes, and if you do go out it is the $' + d.calloutFee + ' call-out fee instead of the intake fee.'
+        : sb ? ' Standby is $' + d.standby + ' for the day whether or not a deer comes.' : cf ? ' If you do go out it is the $' + d.calloutFee + ' call-out fee instead of the intake fee.' : '') +
       (d.windows.length ? ' Posted drop-off hours are ' + esc(d.windows.map(w => t12(w.start) + '–' + t12(w.end)).join(', ')) + '.' : '') + '</div></div>' +
       (d.backstop
         ? '<div class="note ' + (d.backstop.firedLast30 > 3 ? 'warn' : 'ok') + '"><b>Backstop: ' + esc(d.backstop.name) + '.</b> ' +
@@ -7384,7 +7429,7 @@
       last30Html(d) +
       '<div class="card">' + d.days.map(x =>
         '<div class="trow"><div><b>' + esc(dayName(x.date)) + '</b>' +
-        coverHtml(x) +
+        coverHtml(x, sb) +
         (x.name ? '' : '<div class="status">' + (d.backstop ? esc(first(d.backstop.name)) + ' by default' : 'nobody') + '</div>') + '</div>' +
         (d.manager ? '<select data-oc="' + esc(x.date) + '"><option value="">— nobody —</option>' +
           d.staff.map(p => '<option value="' + esc(p.number) + '"' + (p.number === x.number ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>'
@@ -7554,8 +7599,11 @@
       '<div class="card">' +
       (d.open
         ? '<div class="note ok"><b>Posted hours — open.</b> A deer arriving now is not a call-out.</div>'
-        : '<div class="note warn"><b>Outside posted hours.</b> Anyone coming in for a deer now is a call-out: Home Ground pays ' +
-          money(d.calloutFee) + (d.passCallout && d.charging ? ', and it is added to a cold-storage-only hunter\'s charge.' : '.') +
+        /* v182 (backend 159): what staff are paid (`calloutFee`, 0 now) and what a hunter is charged
+           (`calloutCharge`) are two amounts. A backend before 159 sends only the first. */
+        : '<div class="note warn"><b>Outside posted hours.</b> Anyone coming in for a deer now is a call-out' +
+          (Number(d.calloutFee) > 0 ? ': Home Ground pays ' + money(d.calloutFee) : '') +
+          (d.passCallout && d.charging ? (Number(d.calloutFee) > 0 ? ', and ' : ': ') + (d.calloutCharge == null ? 'it' : money(d.calloutCharge)) + ' is added to a cold-storage-only hunter\'s charge.' : '.') +
           (d.nextWindow ? ' Next open: ' + esc(d.nextWindow.day + ' ' + d.nextWindow.start) + '.' : '') + '</div>') +
       '<div class="tiles">' + tile(d.today.in, 'In today') + tile(d.today.out, 'Out today') +
       tile(d.cooler.inCooler + '/' + d.cooler.cap, 'Cooler') + tile(d.collect.length, 'To collect') + '</div>' +
@@ -7624,7 +7672,7 @@
         ? 'Cold storage ' + money(d.fee) + ' for ' + d.coldDays + ' days, then ' + money(d.weekFee) + ' a week. '
         : '<b>Cold storage is free at the moment</b> \u2014 nothing is charged for hanging a deer until the Tick Free MV agreement is settled. Deer still come out within ' + d.coldDays + ' days. ') +
       'Private processing ' + money(d.privatePrice) + ', paid before the deer is cut. Donating is free' + (d.charging ? ' and waives cold storage' : '') + '. ' +
-      (d.passCallout && d.charging ? 'Outside posted hours adds ' + money(d.calloutFee) + ' per trip.' : '') +
+      (d.passCallout && d.charging ? 'Outside posted hours adds ' + money(d.calloutCharge == null ? d.calloutFee : d.calloutCharge) + ' per trip.' : '') +
       '</div></div>' +
       group('Skulls and antlers') + skullDeskHtml() +   // v176
       '<div id="outbox"></div>';
@@ -7929,8 +7977,12 @@
       row('Processing', usd(w.pay), shares ? 'breakdown shares ' + one(w.breakdownShares) + ' at $' + nz(s.breakdownRate, 75) + ' · packaging shares ' + one(w.packagingShares) + ' at $' + nz(s.packRate, 50) +
         ' · each split evenly across the crew' : deerTxt(w.deer) + ' deer at $' + s.pieceRate) +
       (w.skinPay ? row('Skinning', usd(w.skinPay), (w.skinned || 0) + ' deer at $' + (nz(s.skinRate, 25))) : '') +
-      (w.intakePay ? row('At the door', usd(w.intakePay), (w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)) +
-        (w.turnedAway ? ', including ' + w.turnedAway + ' turned away' : '')) : '') +
+      /* v182 (backend 159): no intake fee, call-out pay or standby from 12/7/2026. Each line shows
+         only while there is money on it, in the backend's words: a week that earned some keeps it. */
+      (w.intakePay ? row('At the door', usd(w.intakePay), (w.intakeSay || ((w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)))) +
+        (w.turnedAway ? ', including ' + w.turnedAway + ' turned away' : ''), 'doorrow') : '') +
+      (w.calloutPay ? row('Call-outs', usd(w.calloutPay), w.calloutSay || '', 'calloutrow') : '') +
+      (w.standbyPay ? row('On call', usd(w.standbyPay), w.standbySay || '', 'standbyrow') : '') +
       (w.otherPay ? row('Other time', usd(w.otherPay), fmt((w.otherHours || 0) - (w.otherWagedHours || 0)) + ' h at $' + (nz(s.otherHourly, 25))) : '') +
       (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' paid on the close-out crew') : '') +   // v175: its own line; the weekly wage no longer leaves anybody unpaid
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'in place of the hourly rate for Other time') : '') +
@@ -7969,11 +8021,13 @@
     const box = document.getElementById('team');
     try {
       const out = await call({ action: 'team' }), t = out.totals;
+      // v182 (backend 159): the week's door column only while the door pays, or somebody's week still has intake pay on it.
+      const door = Number(nz(S().intakeFee, 10)) > 0 || (out.people || []).some(p => p.week && p.week.intakePay);
       box.innerHTML = '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
         tile(fmt(t.packagedLb), 'lb packaged') + tile(fmt(t.groundVenisonLb), 'lb ground venison') + '</div><div class="status">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div></div>' +
-        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th><th>Week: door</th><th>Week: hours</th><th>Week: management h</th><th>Week: processing h</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
+        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th>' + (door ? '<th data-teamdoor>Week: door</th>' : '') + '<th>Week: hours</th><th>Week: management h</th><th>Week: processing h</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
         out.people.map(p => '<tr><td><b>' + esc(p.name) + '</b><br><span class="status">' + esc(p.number) + '</span></td><td>' + p.season.deer + '</td><td>' + (p.season.skinned || 0) + '</td><td>' + (p.season.checkedIn || 0) + '</td><td>' + (p.season.turnedAway || 0) + '</td><td>' + p.season.donated + '</td><td>' + fmt(p.season.packagedLb) +
-          '</td><td>' + fmt(p.season.groundVenisonLb) + '</td><td>' + (p.season.avgYield ? p.season.avgYield + '%' : '—') + '</td><td>' + p.week.deer + '</td><td>' + (p.week.skinned || 0) + '</td><td>' + (p.week.intakes || 0) + '</td><td>' + fmt(p.week.hours) +
+          '</td><td>' + fmt(p.season.groundVenisonLb) + '</td><td>' + (p.season.avgYield ? p.season.avgYield + '%' : '—') + '</td><td>' + p.week.deer + '</td><td>' + (p.week.skinned || 0) + (door ? '</td><td>' + (p.week.intakes || 0) : '') + '</td><td>' + fmt(p.week.hours) +
           // v179: a manager's week, split: management (Other time) and processing (skinning included)
           '</td><td data-teammgmt>' + (/manager/i.test(p.role || '') ? hrsTxt(p.week.mgmtHours != null ? p.week.mgmtHours : p.week.otherHours) : '') +
           '</td><td data-teamproc>' + (/manager/i.test(p.role || '') ? hrsTxt(p.week.floorHours != null ? p.week.floorHours : (Number(p.week.procHours) || 0) + (Number(p.week.skinHours) || 0)) : '') +
@@ -7984,7 +8038,7 @@
           (p.week.overtime ? fmt(p.week.overtime) + (p.week.overtimePay ? '<br><span class="status">$' + fmt(p.week.overtimePay) + '</span>' : '') : '') + '</td>' +
           '<td' + (p.week.uncheckedHours ? ' class="warn"' : '') + '>' + (p.week.uncheckedHours ? one(p.week.uncheckedHours) : '') + '</td>' +
           '<td' + (p.week.otherTapHours ? ' class="warn"' : '') + '>' + (p.week.otherTapHours ? one(p.week.otherTapHours) : '') + '</td></tr>').join('') +
-        '</tbody></table></div><p class="status">Week: pay is processing, skinning, the door and other clocked time. Top-up: what\'s owed to bring it up to minimum wage for hours clocked this week. OT: hours over 40. The full split is on the Processor Totals tab.</p>';
+        '</tbody></table></div><p class="status">Week: pay is processing, skinning' + (door ? ', the door' : '') + ' and other clocked time. Top-up: what\'s owed to bring it up to minimum wage for hours clocked this week. OT: hours over 40. The full split is on the Processor Totals tab.</p>';
     } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; }
   }
 
@@ -10259,6 +10313,26 @@
      (9:00 PM picked at 8 in the morning is last night). More than 10 minutes from now asks why;
      the backend keeps the tap time beside it and flags the shift for a manager. The rules are
      the backend's, checked here first so a slip is put right while the picker is still open. */
+  /* v182 (backend 159, Joe 8 December 2026): a text typed by staff may be 1,000 characters, and the
+     count under the box says how many texts it goes out as, counted the way the backend's
+     smsParts_ counts it: one text holds 160 characters of the plain texting alphabet, or 70 once
+     it has an emoji or any other character outside it; a longer message is split, and each part
+     then carries 153 (or 67). It is counted on the message as it is sent, signed "Home Ground: ". */
+  const GSM7 = '@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà' + String.fromCharCode(10, 13);
+  const GSM7X = '^{}[~]|€' + String.fromCharCode(92);   // these take two places each
+  function smsParts(text) {
+    const t = String(text || '');
+    let units = 0, plain = true;
+    for (const ch of t) { if (GSM7.indexOf(ch) >= 0) units += 1; else if (GSM7X.indexOf(ch) >= 0) units += 2; else { plain = false; break; } }
+    if (!plain) units = t.length;   // 16-bit units, so an emoji is two
+    const one = plain ? 160 : 70, each = plain ? 153 : 67;
+    return { plain: plain, parts: !units ? 0 : units <= one ? 1 : Math.ceil(units / each) };
+  }
+  const textAsSent = body => { const b = String(body || '').trim(); return !b ? '' : /^home ground(?![a-z0-9_])/i.test(b) ? b : 'Home Ground: ' + b; };
+  const textCount = (body, max) => { const p = smsParts(textAsSent(body)), n = v => Number(v).toLocaleString('en-US');
+    return { parts: p.parts, plain: p.plain, say: n(String(body || '').length) + ' of ' + n(max) + ' characters' +
+      (p.parts ? ' · ' + p.parts + (p.parts === 1 ? ' text' : ' texts') + (p.plain ? '' : ' (emoji or special characters: 70 a text)') : '') }; };
+  window.__hgSmsParts = smsParts;   // for the suites
   const ENTER_BACK_H = 12, ENTER_NEAR_MIN = 10, TW_ROW = 44;
   const phoneSized = () => { try { return !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) <= 600; } catch (e) { return false; } };
   const pickSay = ms => { const d = new Date(ms), now = new Date(), y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
@@ -10304,8 +10378,15 @@
     const asks = inn && isMgr();
     let as = 'Processing'; try { if (asks && localStorage.getItem('hg-clock-as') === 'Management') as = 'Management'; } catch (e) { /* no storage: Processing */ }
     const asX = o => (asks && as === 'Management' ? Object.assign(o, { as: 'Management' }) : o);
+    /* v182 (backend 159): a manager on "Clock in at any start" says which day he started, today or
+       yesterday, so any start on either day can be entered. Everybody else keeps the one rule:
+       the latest moment with that time of day that is not after now. */
+    const days = inn && !!h.anyStart;
+    let day = 'today';
     say('<div class="form"><div class="card" id="tpq" data-keep data-tpdir="' + dir + '" style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">' + (inn ? 'Clock in at' : 'Clock out at') + '</b>' +
       (wheel ? wheelHtml(hm0) : '<input id="tpt" type="time" value="' + hm0 + '" aria-label="' + (inn ? 'Clock-in time' : 'Clock-out time') + '">') +
+      (days ? '<div class="kindsw" id="tpday" style="margin:8px 0"><span class="status">Started:</span>' +
+        [['today', 'Today'], ['yesterday', 'Yesterday']].map(k => '<button type="button" data-tpday="' + k[0] + '"' + (k[0] === day ? ' class="on"' : '') + '>' + k[1] + '</button>').join('') + '</div>' : '') +
       '<p class="status" id="tpsay"></p>' +
       (asks ? '<div class="kindsw" id="tpas" style="margin:8px 0"><span class="status">Clock in as:</span>' +
         ['Processing', 'Management'].map(k => '<button type="button" data-tpas="' + k + '"' + (as === k ? ' class="on"' : '') + '>' + k + '</button>').join('') + '</div>' : '') +
@@ -10313,6 +10394,12 @@
       chips(inn ? 'clockin' : 'clockout', 'tpwhy') + '<input id="tpwhy" type="text" maxlength="200" autocomplete="off" placeholder="or in your own words"></div>' +
       '<div class="err" id="tperr"></div><button class="btn" id="tpgo">' + (inn ? 'Clock in' : 'Clock out') + '</button> <button class="btn ghost" id="tpx">Cancel</button></div></div>');
     const g = id => document.getElementById(id), err = m => { const e = g('tperr'); if (e) e.textContent = m; };
+    /* v182 (Joe, 8 December 2026): one button, not two. The card's own Clock in (or Clock out) is
+       hidden while this form is open and comes back when the form goes; Cancel draws Home again. */
+    { const cb = g('clock'), host = g('clock-err');
+      if (cb && host && g('tpq')) { cb.hidden = true;
+        try { const mo = new MutationObserver(() => { if (!document.getElementById('tpq')) { mo.disconnect(); cb.hidden = false; } }); mo.observe(host, { childList: true, subtree: true }); }
+        catch (e) { /* no observer: the next draw of Home brings it back */ } } }
     const val = () => (wheel ? (ctl ? ctl.get() : hm0) : (g('tpt') || {}).value || '');
     const resolve = () => {
       if (!touched) return { now: true };
@@ -10320,12 +10407,16 @@
       if (!/^\d{1,2}:\d{2}$/.test(v)) return { bad: 'Pick a time.' };
       const now = Date.now(), d = new Date(now), p = v.split(':').map(Number);
       let t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), p[0], p[1], 0).getTime(), wrapped = false;
-      if (t > now + 6e4) { t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, p[0], p[1], 0).getTime(); wrapped = true; }   // later than now today: the same time yesterday
-      const r = { hm: p[0] + ':' + pad(p[1]), ms: Math.min(t, now), wrapped: wrapped, far: Math.abs(now - t) > ENTER_NEAR_MIN * 6e4 };
+      if (days) {   // v182: the day is said, so nothing is guessed
+        if (day === 'yesterday') t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, p[0], p[1], 0).getTime();
+        if (t > now + 6e4) return { bad: 'That time is later than now. Tap Yesterday if you started yesterday.' };
+      } else if (t > now + 6e4) { t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, p[0], p[1], 0).getTime(); wrapped = true; }   // later than now today: the same time yesterday
+      const r = { hm: p[0] + ':' + pad(p[1]), ms: Math.min(t, now), wrapped: wrapped, far: Math.abs(now - t) > ENTER_NEAR_MIN * 6e4, day: days ? day : '' };
       const ci = !inn && h.clockedIn ? parse(h.clockedIn) : null, lo = inn && h.lastOut ? parse(h.lastOut) : null;
-      if (inn && now - r.ms > ENTER_BACK_H * 36e5) r.bad = wrapped ? 'That time is later than now. Pick the time you started, up to now.'
-        : 'A clock-in can go back ' + ENTER_BACK_H + ' hours at most. Pick a later time and tell a manager when you really started.';
-      else if (lo && r.ms < lo.getTime()) r.bad = 'That overlaps your last shift, which ended at ' + pickSay(lo.getTime()) + '. Pick a time after that.';
+      /* v182 (backend 159): a clock-in more than 12 hours back is never refused. It is saved as
+         entered, the managers are pushed, and it waits for one of them to approve it. */
+      if (inn && now - r.ms > ENTER_BACK_H * 36e5) r.long = true;
+      if (lo && r.ms < lo.getTime()) r.bad = 'That overlaps your last shift, which ended at ' + pickSay(lo.getTime()) + '. Pick a time after that.';
       else if (ci && r.ms < ci.getTime()) r.bad = wrapped ? 'That time is later than now. Pick the time you finished, up to now.' : 'That is before your clock-in at ' + pickSay(ci.getTime()) + '.';
       else if (ci && r.ms - ci.getTime() > ENTER_BACK_H * 36e5) r.bad = 'A clock-out can be at most ' + ENTER_BACK_H + ' hours after your clock-in at ' + pickSay(ci.getTime()) +
         '. Pick an earlier time, or clock out for now and ask a manager to correct it.';
@@ -10336,7 +10427,8 @@
       if (!s) return;
       err(r.bad || '');
       s.textContent = r.now ? 'Now. Change it only if you ' + (inn ? 'started' : 'finished') + ' at another time.'
-        : r.ms ? (inn ? 'Started ' : 'Finished ') + pickSay(r.ms) + (r.far ? ': ' + agoSay(Math.round((Date.now() - r.ms) / 6e4)) + '.' : '.') : '';
+        : r.ms ? (inn ? 'Started ' : 'Finished ') + pickSay(r.ms) + (r.far ? ': ' + agoSay(Math.round((Date.now() - r.ms) / 6e4)) + '.' : '.') +
+          (r.long ? ' That is more than ' + ENTER_BACK_H + ' hours back: it is saved as you give it, and it waits for a manager to approve it.' : '') : '';
       box.hidden = !(r.ms && r.far && !r.bad);
     };
     const touch = () => { touched = true; show(); };
@@ -10344,6 +10436,8 @@
     if (asks) Array.prototype.forEach.call(document.querySelectorAll('#tpas [data-tpas]'), x => { x.onclick = () => { as = x.dataset.tpas;
       try { localStorage.setItem('hg-clock-as', as); } catch (e) { /* not remembered, that is all */ }
       Array.prototype.forEach.call(document.querySelectorAll('#tpas [data-tpas]'), y => y.classList.toggle('on', y === x)); }; });
+    if (days) Array.prototype.forEach.call(document.querySelectorAll('#tpday [data-tpday]'), x => { x.onclick = () => { day = x.dataset.tpday;
+      Array.prototype.forEach.call(document.querySelectorAll('#tpday [data-tpday]'), y => y.classList.toggle('on', y === x)); touch(); }; });
     window.__hgTimePick = { get: val, set: hm => { if (wheel && ctl) ctl.set(hm2(hm)); else { g('tpt').value = hm2(hm); touch(); } }, wheel: wheel };   // for the suites
     show();
     try { g('tpq').scrollIntoView({ block: 'nearest' }); } catch (e) { /* the button is under the wheel: bring the card onto a phone's screen */ }
@@ -10354,7 +10448,7 @@
       if (r.now) return go(asX({}), null);
       let why = '';
       if (r.far) { g('tpwhybox').hidden = false; why = (g('tpwhy').value || '').trim(); if (!why) return err('Say why the time is not now. The reason is the record.'); }
-      go(asX(Object.assign({ at: r.hm }, r.far ? { atReason: why } : {})), r);
+      go(asX(Object.assign({ at: r.hm }, r.far ? { atReason: why } : {}, r.day ? { atDay: r.day } : {})), r);
     };
   }
 
