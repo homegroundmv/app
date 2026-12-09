@@ -90,6 +90,30 @@
   // v176: a deer that cannot wait skin-on in the cooler, until it is skinned; and its red tag.
   const skinFirstD = d => !!d && d['Skin first'] === 'Yes' && d.Status === 'Hanging' && !d['Skinner'];
   const skinFirstTag = d => skinFirstD(d) ? '<span class="tag red" data-skinfirst>SKIN FIRST' + (d['Skin first reason'] ? ': ' + esc(d['Skin first reason']) : '') + '</span>' : '';
+  /* v183 (backend 160, Joe 12/9/2026): a deer's pork fat is a percentage of its NET VENISON, not of
+     the finished blend. The same rule as the backend's porkPct_: none for a private deer without
+     the add-on, while "Pork fat in stock" is No, or for a deer marked no pork. */
+  const porkPctD = d => {
+    const s = S(), t = String((d && d.Type) || ''), added = String((d && d['Pork fat added']) || '').trim(), pc = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
+    if (t !== 'Donated' && t !== 'Private') return { pct: 0, why: 'it is not processed here' };
+    if (s.porkInStock === false) return { pct: 0, why: 'pork fat is out of stock' };
+    if (t === 'Donated') {
+      if (/^no/i.test(added)) return { pct: 0, why: 'this deer is marked no pork' };
+      return pc(nz(s.fatDonated, 10)) ? { pct: pc(nz(s.fatDonated, 10)), why: '' } : { pct: 0, why: 'donated ground has no pork fat in Settings' };
+    }
+    if (added !== 'Yes') return { pct: 0, why: /out of stock/i.test(added) ? 'the pork fat add-on was taken off: out of stock' : 'the hunter did not take the pork fat add-on' };
+    return pc(nz(s.fatPrivate, 10)) ? { pct: pc(nz(s.fatPrivate, 10)), why: '' } : { pct: 0, why: 'private ground has no pork fat in Settings' };
+  };
+  // A private deer with cuts kept whole: the fat goes in the ground only, worked out once the cuts are out.
+  const INTACT_RE = /\b(Backstraps|Tenderloins|Hindquarters|Shoulders): (?!Ground\b)/;
+  const intactD = d => !!d && d.Type === 'Private' && INTACT_RE.test(String(d['Cuts'] || ''));
+  // Pounds of pork fat for the venison going to the grinder (the net venison when not given), to 0.1 lb.
+  const porkLbFor = (d, groundLb) => { const p = porkPctD(d), base = groundLb === undefined ? netVenD(d) : Number(groundLb) || 0; return p.pct > 0 && base > 0 ? r1(base * p.pct / 100) : 0; };
+  const capFirst = t => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
+  // "M. Nickowal": the hunter as the crew writes him on the dry-erase board.
+  const boardName = d => { let f = String((d && d['Hunter first name']) || '').trim(), l = String((d && d['Hunter last name']) || '').trim();
+    if (!f && !l) { const p = String((d && d['Hunter name']) || '').trim().split(/\s+/).filter(Boolean); f = p.length > 1 ? p[0] : ''; l = p.length ? p[p.length - 1] : ''; }
+    return (f ? f.charAt(0).toUpperCase() + '. ' : '') + (l || 'No hunter name'); };
   const isTribalDeer = d => /^y/i.test(String((d && d['Tribal deer']) || '')) || !!String((d && d['Tribal tag']) || '').trim();
   /* Martin, 10 November: on a tribal row his Last Name field holds the town of harvest. The six
      Island towns, because that is what every deer through this door has been taken in; the backend
@@ -1523,6 +1547,7 @@
       else if (ht.unanswered === 1 && ht.band) showDropTexts(ht.band, '', () => showHome());
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
+    else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground
     else if (/^drop-/.test(tag)) showHome();
     /* v171 (backend 148): an undo, void, discard or correction alert opens that deer's card; one
        with no deer (a 40-hour override) opens the Day view; the hours alerts open the flagged shifts. */
@@ -1783,6 +1808,7 @@
     if (m && !m.hidden && !(e.target.closest && e.target.closest('#dropline'))) { m.hidden = true; const b = document.getElementById('droplinebtn'); if (b) b.setAttribute('aria-expanded', 'false'); } });
   function frame(name, title, body, noBack, ident) {
     stopThread();
+    setTimeout(boardResume, 0);   // v183: a board card not yet tapped
     const key = name + (ident == null ? '' : '|' + ident);
     const sameScreen = key === frameKey;
     if (name === 'home') navTrail = [];
@@ -2081,7 +2107,7 @@
       '<div id="numbox"' + (st.numOpen ? '' : ' hidden') + '>' +
       big('status', 'Facility status', 'Temperatures, who\'s here, the oldest deer', 'view') +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
-      big('numbers', 'My numbers', 'Deer, pounds, hours and pay this week', 'view') + '</div>';
+      big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ', Team numbers' : '') + ' and In process', 'view') + '</div>';
 
     const isIntake = /intake/i.test((st.staff && st.staff.role) || '');
     /* v155 (Joe, 28 November): one Managers section, closed until it is tapped, and for
@@ -2112,7 +2138,7 @@
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
           s.privateOpen === false ? 'red' : 'view') +
         logTile + bandTile +
-        big('team', 'Team numbers', 'Every processor, this week and the season', 'view') +
+        // v183: Team numbers is a tab of Numbers now.
         big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') + '</div>'
       : (isIntake || stationOn() ? group('Office') + (isIntake ? logTile : '') + (stationOn() ? bandTile : '') : '');
 
@@ -2182,6 +2208,7 @@
       /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
       big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
       big('lugs', 'Lugs', 'Which deer is in each meat lug, and which are empty', 'view') +   // v165
+      inProcessTile() +   // v183
       // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
       (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
       confTile() + quickTile() + placesTile() + wrTile() + noLugTile() +
@@ -3010,8 +3037,8 @@
      already saved on the deer. `o.free` is the close-out, where nobody is fixed; `o.wage` marks
      the people on a weekly wage, who are listed and not paid the fee. */
   const FLOOR_ACTIONS = ['start', 'finish', 'skinbegin', 'skin', 'setlugs', 'lugweights'];
-  /* v176: nothing on a lug can be scanned, so the scan is gone. A tick that the tag on the lug
-     says this band takes its place. It can be switched off by config, for the browser suites
+  /* v176: nothing on a lug can be scanned, so the scan is gone. v183: nothing is written on a lug
+     either: a tick that the dry-erase board puts this band in that lug takes its place. It can be switched off by config, for the browser suites
      written before it (tests/serve-ui.py sets LUG_TAG_TICK: false). The live config.js does not
      name it, so it is on. */
   const TAG_TICK = CFG.LUG_TAG_TICK !== false;
@@ -3102,7 +3129,7 @@
     return p;
   }
   const packLine = d => { const p = st.packing;
-    return (p && p.band === band(d.Band) && d.Status === 'Processing') ? '<div class="note ok" data-packing><b>Open for packaging on this device.</b> Lug tag checked' +
+    return (p && p.band === band(d.Band) && d.Status === 'Processing') ? '<div class="note ok" data-packing><b>Open for packaging on this device.</b> Checked against the dry-erase board' +
       '. <button class="plain" data-a="packclose" style="padding:0">Close packaging</button></div>' : ''; };
   function packGate(kind, d, box, after) {
     if (!TAG_TICK) return true;
@@ -3118,16 +3145,16 @@
       elOr('pgx').onclick = () => { box.innerHTML = ''; };
       return false;
     }
-    box.innerHTML = '<div class="card" data-packtick style="margin:0"><div class="status">One lug, one deer. Read the tag on the lug before you go on.</div>' +
+    box.innerHTML = '<div class="card" data-packtick style="margin:0"><div class="status">One lug, one deer. Check the dry-erase board before you go on.</div>' +
       '<div id="ptband" style="font-size:38px;font-weight:800;letter-spacing:1px;line-height:1.1;margin:6px 0 0">' + esc(b) + '</div>' +
       '<div id="pthunter" style="font-size:26px;font-weight:700;margin:2px 0 10px">' + esc(d['Hunter name'] || 'No hunter name') + '</div>' +
-      '<label class="choice" style="font-size:18px"><input type="checkbox" id="pttick"> <span><b>The tag on this lug says band ' + esc(b) + '.</b></span></label>' +
+      '<label class="choice" style="font-size:18px"><input type="checkbox" id="pttick"> <span><b>The board says band ' + esc(b) + ' is in lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d)) || '?') + '.</b></span></label>' +
       '<div class="err" id="pterr"></div>' +
       '<button class="btn" id="ptgo">' + (kind === 'grind' ? 'Start packaging (get package numbers)' : 'Finish packaging') + '</button> <button class="btn ghost" id="pgx">Cancel</button></div>';
     try { box.scrollIntoView({ block: 'center' }); } catch (e) { /* an older browser: it is under the buttons */ }
     elOr('ptgo').onclick = () => {
-      if (!document.getElementById('pttick').checked) { document.getElementById('pterr').textContent = 'Read the tag on the lug, then tick the box. Nothing goes ahead without it.'; return; }
-      st.packing = { band: b, at: Date.now(), how: 'tag ticked' }; save();
+      if (!document.getElementById('pttick').checked) { document.getElementById('pterr').textContent = 'Check the dry-erase board, then tick the box. Nothing goes ahead without it.'; return; }
+      st.packing = { band: b, at: Date.now(), how: 'board checked' }; save();
       // The card says so at once, with its way out, without waiting for a redraw.
       const cardEl = box.closest ? box.closest('[data-band]') : null, ac = cardEl && !cardEl.querySelector('[data-packing]') ? cardEl.querySelector('.actions') : null;
       if (ac) { ac.insertAdjacentHTML('beforebegin', packLine(d)); const pc = cardEl.querySelector('[data-packing] [data-a="packclose"]'); if (pc) pc.onclick = () => act('packclose', d, box, after); }
@@ -3486,7 +3513,7 @@
       if (!Object.keys(w).length) return '';
       const cw = num(d['Carcass weight (lb)']), net = netVenD(d);
       return (readyGrindD(d) ? '<div class="note ok" data-readygrind style="font-size:17px"><b>In lugs: ready to grind.</b>' +
-          (d['Breakdown finished'] ? ' Breakdown finished ' + esc(when(d['Breakdown finished'])) + (d['Breakdown finished by'] ? ' by ' + esc(String(d['Breakdown finished by']).replace(/^\S+\s+/, '')) : '') + '.' : '') + '</div>' : '') +
+          (d['Breakdown finished'] ? ' Breakdown finished ' + esc(when(d['Breakdown finished'])) + (d['Breakdown finished by'] ? ' by ' + esc(String(d['Breakdown finished by']).replace(/^\S+\s+/, '')) : '') + '.' : '') + '</div>' + (nextUpFor === band(d.Band) ? '' : porkCardHtml(d)) : '') +
         '<div class="status" data-weighed>Lugs weighed: ' + esc(cell) + ' · net venison <b>' + esc(d['Net venison (lb)']) + ' lb</b>' + (cw > 0 ? ' · ' + r1(net / cw * 100) + '% of the carcass' : notWeighedD(d) ? ' · carcass not weighed, so there is no yield to check' : '') +
         (d['Lugs weighed by'] ? ' · ' + esc(String(d['Lugs weighed by']).replace(/^\S+\s+/, '')) : '') + '</div>'; })();
     const yieldLine = (() => { const p = d['Processing finished'] ? packYield(d) : null;
@@ -3676,7 +3703,7 @@
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
     // v174: packaging waits for the lug weights. Any way into the two forms lands on the weights instead.
     if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
-    // v171: one lug, one deer. v176: the tag on the lug is ticked before package numbers or the finish form open.
+    // v171: one lug, one deer. v183: the dry-erase board is checked and ticked before package numbers or the finish form open.
     if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
     // v175: Start on a deer that is already being processed (a card drawn before it was) shows who has it.
     if (kind === 'start' && d) { const live = deerList().filter(x => band(x.Band) === band(d.Band)).pop(); if (live && live.Status === 'Processing') return showDeer(d.Band, false, 'already'); }
@@ -3726,7 +3753,8 @@
     if (kind === 'grind') return grindAsk(d, box, after);   // v171: with the packaging crew
     if (kind === 'undo') return askUndo(d, box, after);
     const s = S();
-    const fatPct = d.Type === 'Donated' ? s.fatDonated : (d['Pork fat added'] === 'Yes' ? s.fatPrivate : 0), fatOn = fatPct > 0, fat = fatPct / 100;
+    const porkP = porkPctD(d), fatPct = porkP.pct, fatOn = fatPct > 0, fat = fatPct / 100;   // v183 (backend 160): the deer's own pork fat, of the net venison
+    const porkStockOut = d.Type === 'Private' && d['Pork fat added'] === 'Yes' && s.porkInStock === false;   // v183: paid for, and none in stock
     // Donated deer have their package numbers reserved before grinding, so the last label written
     // is known and the count follows from it. Everything else is still counted.
     const firstPack = parseInt(d['First pack #'], 10) || 0;
@@ -3834,14 +3862,8 @@
         '<div class="lugchips" data-lugfor="' + id + '">' + chips + '</div>' +
         '<input id="' + id + '" type="text" inputmode="text" autocomplete="off" value="' + esc(lugTxt(mine)) + '" placeholder="e.g. 7 or 7, 12 (1 to ' + max + ')">';
     };
-    /* v174: the lug's tag is written when the lug is chosen. "Write <band> / <confirmation #> on
-       lug <n>'s tag now", and "Tag written" has to be ticked before anything saves. A change of
-       lug unticks it. */
-    const confNo = String(d['MassWildlife confirmation'] || d['Tribal tag'] || '').trim() || 'no confirmation number';
-    const tagText = L => 'Write <b>' + esc(band(d.Band)) + ' / ' + esc(confNo) + '</b> on ' +
-      (L.length > 1 ? 'the tags of lugs ' + esc(lugTxt(L).replace(/, ([^,]*)$/, ' and $1')) : 'lug ' + esc(lugTxt(L)) + '’s tag') + ' now';
-    const tagAsk = (lugId, tickId) => '<div class="note warn" data-tagline="' + lugId + '" style="font-size:17px" hidden></div>' +
-      '<label class="choice" data-tagrow="' + lugId + '" hidden><input id="' + tickId + '" type="checkbox"> <span><b>Tag written</b></span></label>';
+    /* v183 (Joe, 12/9/2026): nothing is written on a lug. The deer goes on the dry-erase board
+       instead, from a full-screen card after the start or the lug change (boardShow). */
     const crewNow = v => String(v || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
     const lugsAsked = (id, err, allowNone) => {
       const max = Number(s.lugs) || 24, raw = v(id).trim(), out = [];
@@ -3950,7 +3972,7 @@
          (Joe, 7 November). A warning nobody should heed teaches people to dismiss the ones that
          matter, so it is gone rather than softened. */
       // v165: the Lugs button on the card. Also how a deer handed to another processor gets its lugs right.
-      lugs: () => '<p class="status">Which lugs is ' + esc(d['Hunter name'] || band(d.Band)) + '\u2019s meat in? Leave none chosen to take every lug off this deer.</p>' + lugPick('llug', 'Lugs') + tagAsk('llug', 'ltag'),
+      lugs: () => '<p class="status">Which lugs is ' + esc(d['Hunter name'] || band(d.Band)) + '\u2019s meat in? Leave none chosen to take every lug off this deer.</p>' + lugPick('llug', 'Lugs') + (d.Status === 'Processing' ? '<p class="status" data-lugboard>A lug added here goes on the dry-erase board next.</p>' : ''),
       /* v174 (backend 151): every lug weighed full at the end of breakdown. The app takes the
          empty lug off and shows the net and the yield before anything is saved. */
       weigh: () => { const L = lugsOfD(d), w = lugWeightsD(d);
@@ -4083,7 +4105,7 @@
            filled in from here, for the deer whose trim ended up somewhere else. Required in the
            app and not by the server, for the same reason as at Finished. */
         lugPick('slug', 'Lugs') +   // v165: several, one deer to a lug
-        tagAsk('slug', 'stag') +    // v174
+        // v183: the deer goes on the dry-erase board once the start is saved (boardShow).
         crewPick('screw', 'Breakdown crew <span class="hint">everyone breaking this deer down; they share the $' + esc(nz(s.breakdownRate, 75)) + ' breakdown rate evenly</span>', d['Breakdown crew'], { stage: 'breakdown' }),
       // Donated deer get their numbers before grinding, so by the time this form opens the first
       // number is known and the last one is on the bench in front of them.
@@ -4129,14 +4151,16 @@
            number is how a record gets stranded and then thrown away. */
         /* v174 (backend 151): where the lugs were weighed, the pork fat that went in is weighed
            too. It is the record, and the package count is checked against the two together. */
-        (fatOn && netVenD(d) > 0 ? '<div id="fporkbox"><label for="fpork">Pork fat added (lb) <span class="hint">weighed. At ' + esc(fatPct) + '% this deer’s ' + esc(one(netVenD(d))) + ' lb of venison wants about ' + esc(one(netVenD(d) * fat / (1 - fat))) + ' lb</span></label>' +
-          '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1"></div>' : '') +
+        (fatOn && netVenD(d) > 0 ? '<div id="fporkbox"><div class="note warn" id="fporkadd" style="font-size:20px;font-weight:800">' + (intactD(d) ? '' : porkAddText(d, netVenD(d))) + '</div>' +
+          '<label for="fpork">Pork fat added (lb) <span class="hint">filled in with ' + esc(fatPct) + '% of the venison going to the grinder. Change it to what actually went in</span></label>' +
+          '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1" data-porkauto="1" value="' + (intactD(d) ? '' : esc(one(porkLbFor(d)))) + '"></div>' : '') +
         '<label for="flug">Lug number <span class="hint">the number on the lug this deer’s trim went into</span></label>' +
         '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 24) +
         '" value="' + esc(String(d['Lug'] || '').replace(/^0+/, '')) + '" placeholder="1 to ' + esc(s.lugs || 24) + '">' +
         '<div class="calc" id="calc"></div>' +
         (d.Type === 'Donated' && !d['First pack #'] ? '<div class="note bad">Tap <b>Start packaging (get package numbers)</b> before grinding, so the labels run in order.</div>' : '') +
-        '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>.' : 'ok">All-venison grind: <b>no pork fat</b>.') + '</div>' +
+        '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>: a percentage of the venison, not of the finished blend.' : 'ok" data-nopork>All-venison grind: <b>no pork fat for this deer</b> (' + esc(porkP.why) + ').') + '</div>' +
+        (porkStockOut ? '<div class="note warn" data-porkout>Pork fat is out of stock: this hunter paid for it, so the $' + esc(nz(s.porkAddOn, 20)) + ' add-on comes off his price when this is saved.</div>' : '') +
         (fatOn && d.Type !== 'Donated' ? '<label class="choice"><input id="f7" type="checkbox"> Out of pork fat: grind all venison and take the $' + esc(nz(s.porkAddOn, 20)) + ' off the hunter\'s price</label>' : '') +
         // The one hazard in this process that reaches a food pantry as an undeclared allergen. It is
         // asked here, at the bench, by the person who applied the stickers — not assumed afterwards.
@@ -4198,28 +4222,13 @@
       };
       pair('f1nw', 'nwbox', 'nwback', 'f1'); pair('kwna', 'kwnabox', 'kwback', 'kw');
       box.querySelectorAll('input[name="nwr"]').forEach(r => { r.onchange = () => { const o = document.getElementById('nwother'); if (!o) return; o.hidden = r.value !== 'Other'; if (!o.hidden) o.focus(); }; }); }
-    // v174: the tag line follows the lugs in the box. On the Lugs form it is about the lugs being added.
-    box.querySelectorAll('[data-tagline]').forEach(line => {
-      const inp = document.getElementById(line.dataset.tagline), row = box.querySelector('[data-tagrow="' + line.dataset.tagline + '"]'), tick = row ? row.querySelector('input') : null;
-      let was = null;
-      const paint = () => {
-        let L = String(inp.value || '').split(/[^0-9]+/).filter(Boolean).map(Number).filter(k => k >= 1);
-        if (kind === 'lugs') L = L.filter(k => lugsOfD(d).indexOf(k) < 0);
-        const sig = L.join(',');
-        line.hidden = !L.length; if (row) row.hidden = !L.length;
-        if (L.length) line.innerHTML = tagText(L);
-        if (was !== null && sig !== was && tick) tick.checked = false;
-        was = sig;
-      };
-      inp.addEventListener('input', paint); paint();
-    });
     // v174: the weights as they are typed: each lug's net, the total, and what that is of the carcass.
     if (kind === 'weigh') {
       const wc = () => { const el = document.getElementById('wcalc'); if (!el) return;
         const e = emptyLug(), cw = num(d['Carcass weight (lb)']); let net = 0, any = false;
         const parts = lugsOfD(d).map(k => { const g = num(v('wl' + k)); if (!(g > 0)) return ''; any = true; const nt = Math.max(0, r1(g - e)); net += nt; return ('0' + k).slice(-2) + ': ' + one(nt) + ' lb net'; }).filter(String);
         net = r1(net);
-        el.innerHTML = any ? parts.join(' · ') + '<br>Net venison: <b>' + one(net) + ' lb</b>' + (cw > 0 ? ' · <b>' + r1(net / cw * 100) + '%</b> of the ' + esc(d['Carcass weight (lb)']) + ' lb carcass' : ' · no carcass weight to compare it with') : ''; };
+        el.innerHTML = any ? parts.join(' · ') + '<br>Net venison: <b>' + one(net) + ' lb</b>' + (cw > 0 ? ' · <b>' + r1(net / cw * 100) + '%</b> of the ' + esc(d['Carcass weight (lb)']) + ' lb carcass' : ' · no carcass weight to compare it with') + (net > 0 ? porkLive(d, net) : '') : ''; };
       box.querySelectorAll('[data-wlug]').forEach(i => i.addEventListener('input', wc)); wc();
     }
     const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
@@ -4251,7 +4260,8 @@
       // With the last number entered, the count is the span including both ends.
       const pk = byLast ? (entered >= firstPack ? entered - firstPack + 1 : 0) : entered;
       const il = num(v('f3')), groundLb = pk * s.pkgSize;
-      const ven = r1(groundLb * (1 - fr)), pork = r1(groundLb * fr), total = r1(groundLb + il), carcass = num(d['Carcass weight (lb)']);
+      // v183: the pork fat weighed in the box when there is one, as the backend records it; else the old split.
+      const fpw = drop ? 0 : num((document.getElementById('fpork') || {}).value), pork = fpw > 0 ? r1(Math.min(fpw, groundLb)) : r1(groundLb * fr), ven = r1(groundLb - pork), total = r1(groundLb + il), carcass = num(d['Carcass weight (lb)']);
       // v174: with no pork fat going in there is none to weigh; and the yield the limits are set on is said as it is typed.
       { const fp = document.getElementById('fpork'); if (fp) { fp.disabled = drop; const fb = document.getElementById('fporkbox'); if (fb) fb.hidden = drop; } }
       const ylim = s.yieldStop || [15, 55], yp = carcass && total > 0 ? r1(total / carcass * 100) : null;
@@ -4267,6 +4277,19 @@
       ['f1', 'f2', 'f3'].forEach(id => on(id, 'oninput', calc));
       on('f7', 'onchange', calc);
       // v174: a figure confirmed after "Are you sure?" is confirmed for that figure only.
+      /* v183: the pork fat box follows the intact cuts until somebody types in it. With intact cuts
+         the amount is on what goes to the grinder, and shows once the cuts are weighed. */
+      { const fp = document.getElementById('fpork'), f3 = document.getElementById('f3'), add = document.getElementById('fporkadd');
+        if (fp) {
+          fp.addEventListener('input', () => { fp.dataset.porkauto = ''; });
+          const re = () => { const il = num((f3 || {}).value), gr = Math.max(0, r1(netVenD(d) - il));
+            if (intactD(d) && !(il > 0)) { if (add) add.innerHTML = 'Weigh the intact cuts first. The pork fat goes in the ground only: ' + esc(fatPct) + '% of what goes to the grinder.'; if (fp.dataset.porkauto) fp.value = ''; return; }
+            if (fp.dataset.porkauto) fp.value = one(porkLbFor(d, gr));
+            if (add) add.innerHTML = porkAddText(d, gr); calc(); };
+          if (f3) f3.addEventListener('input', re);
+          fp.addEventListener('input', calc);
+          re(); calc();
+        } }
       ['f1', 'f2', 'f3', 'fpork'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('input', () => { finSure = {}; }); });
       /* Draw the number from inside the form and re-open it, so the processor never has to go
          looking for the button on another screen. */
@@ -4404,7 +4427,7 @@
       /* v149: every action below is queued through q(), which darkens this button and blocks a
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
-      const sent = []; let H = null, said = '', bdJust = false;   // v176: bdJust, the lug weights that finish a breakdown
+      const sent = []; let H = null, said = '', bdJust = false, boardFor = null;   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
         const id = queue.apply(null, arguments); sent.push(id); return id; };
@@ -4413,9 +4436,10 @@
         const L = lugsAsked('llug', err, true); if (!L) return;
         // v181 (backend 158): a deer being processed is never left with no lug.
         if (!L.length && d.Status === 'Processing') return err('Band ' + band(d.Band) + ' is being processed, so its meat is in a lug. Pick the lug it is in: a deer that is not finished is never left with no lug.');
-        const added = L.filter(k => lugsOfD(d).indexOf(k) < 0);   // v174: a lug put on this deer has its tag written first
-        if (added.length && !(document.getElementById('ltag') || {}).checked) return err('Write ' + band(d.Band) + ' / ' + confNo + ' on the tag of lug ' + lugTxt(added) + ', then tick Tag written.');
-        q('setlugs', Object.assign({ band: d.Band, lugs: L }, added.length ? { tagWritten: true } : {}), 'Lugs ' + d.Band);
+        const added = L.filter(k => lugsOfD(d).indexOf(k) < 0);   // v174; v183: a lug put on a deer being processed goes on the dry-erase board
+        q('setlugs', { band: d.Band, lugs: L }, 'Lugs ' + d.Band);
+        // v183: meat in a new lug on a deer being processed goes on the dry-erase board.
+        if (added.length && d.Status === 'Processing') boardFor = [boardEntry(d, L, null, 'lugs')];
         say(L.length ? 'Band ' + d.Band + ' is in lug' + (L.length > 1 ? 's ' : ' ') + lugTxt(L) + '.' : 'Band ' + d.Band + ' has no lugs now.', true);
       }
       if (kind === 'move') {
@@ -4546,7 +4570,7 @@
           if (wv < 15 || wv > 250) return err(v('f1') + ' lb is outside the range a deer carcass falls in (15–250 lb). Check the scale.');
         }
         const lugS = lugsAsked('slug', err); if (!lugS) return;   // v165
-        if (!(document.getElementById('stag') || {}).checked) return err('Write ' + band(d.Band) + ' / ' + confNo + ' on the lug tag, then tick Tag written.');   // v174
+        boardFor = [boardEntry(d, lugS, crewRead('screw'), 'start')];   // v183: the dry-erase board card, once it is saved or queued
         const p = st.staff.number;   // v171: whoever tapped Start
         const pn = ((st.home.staff || []).find(x => x.number === p) || st.staff).name;
         const skWho = d['Skinner'] ? '' : (v('fsk') || p);
@@ -4566,7 +4590,7 @@
         }
         q('start', { band: d.Band, processor: p, processorName: pn, weight: naW ? '' : v('f1'), notWeighed: naW, notWeighedReason: nwWhy, confirmationChecked: true, skinned: true, antimicrobial: true, ack: ahead.length > 0, lug: lugS[0], lugs: lugS,
           crew: crewRead('screw'),   // v171: saved to Breakdown crew
-          tagWritten: true, weigh: true,   // v174: the lug tag was written; this deer's lugs are weighed before it is packaged
+          weigh: true,   // v174: this deer's lugs are weighed before it is packaged (v183: no lug tag; the dry-erase board card follows)
           // v124: only when the deer was skinned here and now. One already skinned keeps its skinner.
           skinner: skWho, skinnerName: skName,
           unpaidReason: (owe && !owe.settled) ? v('fup').trim() : '' }, 'Start ' + d.Band);
@@ -4623,7 +4647,7 @@
         }
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), tagOk: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked }, 'Finish ' + d.Band);
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -4640,9 +4664,10 @@
         q('release', Object.assign({ band: d.Band, to, pounds: v('f2') }, (document.getElementById('skullwent') || {}).checked ? { skullWent: true } : {}, pay), 'Release ' + d.Band);
       }
       // v175: a start that lands goes straight to that deer's processing view, Finish showing, whatever screen it was tapped on.
-      const go = kind === 'start' ? () => showDeer(d.Band, false, 'started')
+      const go0 = kind === 'start' ? () => showDeer(d.Band, false, 'started')
         : bdJust ? () => { showDeer(d.Band, false, 'nextup'); setTimeout(() => { if (document.getElementById('nextupcard')) window.scrollTo(0, 0); }, 80); }   // v176: "Nice work. Next up:", at the top, in view
         : (after || showBoard);
+      const go = boardFor ? () => { go0(); boardShow(boardFor); } : go0;   // v183: the board card goes up over the screen it lands on
       if (!H) return go();
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
@@ -6689,7 +6714,7 @@
   /* v171: Start packaging (it was "Get package numbers") asks who is grinding and packaging, then draws the number. */
   function grindAsk(d, box, after) {
     if (!box) return grind(d, box, after);
-    box.innerHTML = '<div class="card" style="margin:0"><b>Start packaging (get package numbers)</b>' +
+    box.innerHTML = '<div class="card" style="margin:0"><b>Start packaging (get package numbers)</b>' + porkCardHtml(d) +
       crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(S().packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
       '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Start packaging" style="margin-top:10px">Start packaging</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
     wireCrew(box);
@@ -6702,7 +6727,7 @@
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call(Object.assign({ action: 'grind', band: d.Band, tagOk: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew } : {}));
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew } : {}));
       st.floorDay = isoDate(new Date());
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
@@ -7129,7 +7154,7 @@
       '<div class="dtmsg" data-dir="' + m.dir + '" style="margin:8px 0;display:flex;justify-content:' + (m.dir === 'out' ? 'flex-end' : 'flex-start') + '">' +
       '<div style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:' + (m.dir === 'out' ? 'var(--paper)' : '#fff') + '">' +
       '<div style="white-space:pre-wrap;word-break:break-word">' + esc(m.body) + '</div>' +
-      '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : 'Sent by ' + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) + '</div>' + moveRow(t, m) + '</div></div>').join('')
+      '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : (m.quick ? 'Quick reply sent by ' : 'Sent by ') + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) + '</div>' + moveRow(t, m) + '</div></div>').join('')
       : '<p class="status">No texts with this hunter in the last ' + (t.days ? esc(t.days) + ' days' : 'three days') + '.</p>');
     const sig = t => (t.texts || []).length + '|' + (((t.texts || []).slice(-1)[0] || {}).at || '') + '|' + (((t.texts || []).slice(-1)[0] || {}).body || '') +
       '|' + (t.texts || []).map(m => m.cat || '').join(',');   // v151: a text moved on another phone redraws the list
@@ -7143,6 +7168,7 @@
         '<button type="button" class="plain" id="dtremno">Not now</button></div></div>'
       : '<button class="btn ghost" id="dtremopen" style="width:100%;margin:0 0 8px">Remember this number as…</button>';
     let shown = '', marked = false;
+    const quickId = { dropoff: uid(), pickup: uid() };   // v183: one id a tap, so a retry of a lost answer texts him once
     /* Is "Message received" worth offering: the people who answer hunters, a number to mark, and
        his text still waiting. By number the server says so; from a drop-off or a deer it is his
        being the last word while the banner is up. */
@@ -7171,6 +7197,12 @@
         (received(t) ? '<button class="btn alt" id="dtnone" style="width:100%;margin:0 0 8px">Mark handled<small style="display:block;font-weight:400">Conversation over. Nothing is sent to the hunter</small></button>' : '') +
         (t.canTake ? '<button class="btn alt" id="dttake" style="width:100%;margin:0 0 8px">Take over<small style="display:block;font-weight:400">Their texts come to you from now on. ' +
           esc(t.owner || 'The owner') + ' is told</small></button>' : '') +
+        /* v183 (backend 160): the two quick replies, only in reply to a hunter who has texted us. */
+        (t.canReply && t.quick && t.quick.ok ? '<div class="card" id="dtquick"><b>Quick replies</b><div class="status">One tap sends it from ' + esc(t.line || 'the Home Ground line') + '.</div>' +
+            '<button class="btn alt" data-quick="dropoff" style="width:100%;margin:8px 0 0">Drop-off: text 30 min ahead<small style="display:block;font-weight:400">' + esc(t.quick.dropoff) + '</small></button>' +
+            '<button class="btn alt" data-quick="pickup" style="width:100%;margin:8px 0 0">Pickup: text 30 min ahead<small style="display:block;font-weight:400">' + esc(t.quick.pickup) + '</small></button>' +
+            '<div class="err" id="dtqerr"></div></div>'
+          : t.quick && t.quick.why && t.canReply ? '<div class="status" id="dtquickwhy" style="margin:0 0 8px">Quick replies: ' + esc(t.quick.why) + '</div>' : '') +
         (t.canReply
           ? '<div class="card"><label for="dtbody">' + (deerBack ? 'Your message' : 'Your reply') + ' <span class="hint">goes out as a text from ' + esc(t.line || 'the Home Ground line') + ', signed Home Ground. Your own number is never shown</span></label>' +
             '<textarea id="dtbody" maxlength="' + esc(t.max || 300) + '" rows="3" autocapitalize="sentences"></textarea>' +
@@ -7207,6 +7239,11 @@
         try { draw(await call(Object.assign({ action: 'huntertake' }, ref())), 'This conversation is yours now. ' + was + ' has been told.'); refresh(true); }
         catch (e) { take.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
       };
+      box.querySelectorAll('[data-quick]').forEach(b => b.onclick = async () => {
+        const kind = b.dataset.quick, er = document.getElementById('dtqerr');
+        try { draw(await call(Object.assign({ action: 'quickreply', kind: kind, clientId: 'qr-' + quickId[kind] }, ref())), 'Sent: the ' + (kind === 'pickup' ? 'pickup' : 'drop-off') + ' quick reply.'); quickId[kind] = uid(); refresh(true); }
+        catch (e) { if (er) er.textContent = e.offline ? 'No signal: the text has NOT gone. Try again when you have signal.' : e.message; }
+      });
       const ta = document.getElementById('dtbody'), send = document.getElementById('dtsend');
       if (!ta) return;
       ta.oninput = () => { const c = textCount(ta.value, t.max || 300), w = document.getElementById('dtwarn');
@@ -8000,8 +8037,148 @@
         (w.overtimePay ? ', ' + usd(w.overtimePay) + ' owed on top at a ' + usd(w.regularRate) + ' regular rate' : '') + '.</b>' : '') +
       (w.owed && w.owed !== w.total ? ' Due this week including top-up and overtime: <b>' + usd(w.owed) + '</b>.' : '') + '</div></div>';
   }
+  /* ---------- v183: Numbers is one entry point: My numbers, Team numbers (managers), In process ---------- */
+  function numTabs(cur) {
+    const tabs = [['numbers', 'My numbers']].concat(isMgr() ? [['team', 'Team numbers']] : []).concat([['inprocess', 'In process']]);
+    return '<div id="numtabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">' + tabs.map(t => '<button type="button" class="btn' + (t[0] === cur ? '' : ' ghost') + '" data-numtab="' + t[0] + '"' +
+      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:42px">' + t[1] + '</button>').join('') + '</div>';
+  }
+  function numTabsWire() { $app.querySelectorAll('[data-numtab]').forEach(b => b.onclick = () => { if (b.getAttribute('aria-current')) return; (GO[b.dataset.numtab] || showHome)(); }); }
+
+  /* ---------- v183 (backend 160): In process ----------
+     Every deer between the start of breakdown and its package numbers, worked out from the deer
+     the phone holds. Amber after 12 hours in one stage, red after 24 (settings.inProcess). */
+  const ipHours = () => { const l = S().inProcess || [12, 24]; return [Number(l[0]) || 12, Number(l[1]) || 24]; };
+  const ipPack = d => !!String(d['First pack #'] || '').trim();
+  function inProcessLists() {
+    const now = Date.now(), all = deerList();
+    const at = (d, stage) => { const t = stage === 'held' ? parse(d['Skinned at'] || d['Skinning started'] || d['Intake']) : stage === 'ready' ? bdAt(d) : parse(d['Processing started']); return t ? +t : 0; };
+    const row = (d, stage) => { const t = at(d, stage); return { d: d, stage: stage, at: t, hrs: t ? Math.max(0, (now - t) / 36e5) : 0 }; };
+    const old = (a, b) => (a.at || 9e15) - (b.at || 9e15);
+    return {
+      bd: all.filter(d => d.Status === 'Processing' && !readyGrindD(d) && !ipPack(d)).map(d => row(d, 'bd')).sort(old),
+      ready: all.filter(d => readyGrindD(d)).map(d => row(d, 'ready')).sort(old),
+      held: all.filter(d => d.Status === 'Hanging' && d.Type !== 'Cold storage' && lugsOfD(d).length).map(d => row(d, 'held')).sort(old),
+      packing: all.filter(d => d.Status === 'Processing' && ipPack(d)).map(d => row(d, 'pack')).sort(old) };
+  }
+  const ipAge = h => h < 1 ? Math.round(h * 60) + ' min' : Math.floor(h) + ' h ' + ('0' + Math.floor((h % 1) * 60)).slice(-2) + ' min';
+  const porkShort = d => { const p = porkPctD(d); return !(p.pct > 0) ? 'no pork fat' : intactD(d) ? 'pork fat at Finish packaging (intact cuts)' : 'add <b>' + esc(one(porkLbFor(d))) + ' lb pork fat</b>'; };
+  function ipRow(x) {
+    const d = x.d, lim = ipHours(), timed = x.stage !== 'pack' && x.at > 0, lvl = timed && x.hrs >= lim[1] ? 'red' : timed && x.hrs >= lim[0] ? 'amber' : 'ok';
+    const crew = crewNames(d['Breakdown crew'] || d['Processor number'] || ''), L = lugsOfD(d);
+    return '<button type="button" class="iprow ' + lvl + '" data-ip="' + esc(band(d.Band)) + '" data-ipstage="' + x.stage + '" data-iplevel="' + lvl + '">' +
+      '<span class="ipage">' + (x.stage === 'pack' ? 'packaging' : x.at ? ipAge(x.hrs) : '—') + '</span> ' +
+      '<b>' + esc(band(d.Band)) + '</b> · ' + esc(boardName(d)) + '<br><span class="status">' + esc(d.Type || '') + (d['Deer'] ? ' · ' + esc(d['Deer']) : '') +
+      ' · lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L) || 'none') + (crew ? ' · ' + esc(crew) : '') + '</span>' +
+      (x.stage === 'ready' ? '<div data-ippork>' + esc(one(netVenD(d))) + ' lb net venison · ' + porkShort(d) + '</div>' : '') + '</button>';
+  }
+  function ipCss() {
+    if (document.getElementById('ipcss')) return;
+    const c = document.createElement('style'); c.id = 'ipcss';
+    c.textContent = '.iprow{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:#fff;border:1px solid var(--line);border-left:6px solid var(--green);border-radius:10px;padding:10px 12px;margin:8px 0 0;cursor:pointer}' +
+      '.iprow.amber{background:#FFF4D6;border-left-color:#B8860B}.iprow.red{background:#FDE7E5;border-left-color:#B3261E}' +
+      '.iprow .ipage{float:right;font-weight:800;margin-left:8px}.iprow.red .ipage{color:#B3261E}.iprow.amber .ipage{color:#7A5A00}';
+    document.head.appendChild(c);
+  }
+  function showInProcess() {
+    if (isViewer()) return showHome();
+    ipCss();
+    const L = inProcessLists(), lim = ipHours();
+    const sec = (id, title, sub, list, empty) => '<div class="card" id="' + id + '"><b style="font-size:18px">' + title + ' (' + list.length + ')</b><div class="status">' + sub + '</div>' +
+      (list.length ? list.map(ipRow).join('') : '<p class="status">' + empty + '</p>') + '</div>';
+    frame('inprocess', 'In process', numTabs('inprocess') +
+      '<p class="status">Amber after ' + lim[0] + ' hours in the same stage, red after ' + lim[1] + '. Tap a deer to open it.</p>' +
+      sec('ipbd', 'Breaking down', 'Processing started, lugs not weighed yet', L.bd, 'Nothing is being broken down.') +
+      sec('ipready', 'Ready to grind', 'Lugs weighed, no package numbers yet · oldest first', L.ready, 'Nothing is waiting for the grinder.') +
+      sec('ipheld', 'Skinned, lug held', 'A lug is assigned but breakdown hasn’t started', L.held, 'No hanging deer is holding a lug.') +
+      (L.packing.length ? sec('ippack', 'Packaging', 'Package numbers drawn, not finished yet', L.packing, '') : ''));
+    numTabsWire();
+    $app.querySelectorAll('[data-ip]').forEach(b => b.onclick = () => showDeer(b.dataset.ip));
+  }
+  function inProcessTile() {
+    if (isViewer()) return '';
+    const L = inProcessLists(), timed = L.bd.concat(L.ready, L.held), lim = ipHours(), n = timed.length + L.packing.length;
+    const red = timed.filter(x => x.at && x.hrs >= lim[1]).length, amb = timed.filter(x => x.at && x.hrs >= lim[0] && x.hrs < lim[1]).length;
+    return big('inprocess', 'In process (' + n + ')', L.bd.length + ' breaking down · ' + L.ready.length + ' ready to grind · ' + L.held.length + ' skinned, lug held' +
+      (red ? ' · ' + red + ' over ' + lim[1] + ' h' : amb ? ' · ' + amb + ' over ' + lim[0] + ' h' : ''), red ? 'red' : amb ? 'alt' : 'view');
+  }
+
+  /* ---------- v183 (backend 160): the pork fat, said big ---------- */
+  const porkWhere = d => { const L = lugsOfD(d); return L.length > 1 ? 'lugs ' + lugTxt(L).replace(/, ([^,]*)$/, ' and $1') : L.length ? 'lug ' + lugTxt(L) : 'the grind'; };
+  function porkCardHtml(d) {
+    if (!d || isViewer()) return '';
+    const p = porkPctD(d), net = netVenD(d);
+    if (!(p.pct > 0)) return '<div class="note ok" data-pork="none" style="font-size:22px;font-weight:800;margin:0 0 10px">No pork fat for this deer<div class="status" style="font-weight:400">' + esc(capFirst(p.why)) + '.</div></div>';
+    if (intactD(d)) return '<div class="note warn" data-pork="intact" style="font-size:20px;font-weight:800;margin:0 0 10px">Pork fat goes in the ground only<div class="status" style="font-weight:400">This hunter wants intact cuts. ' +
+      esc(p.pct) + '% of what goes to the grinder: the amount shows at Finish packaging, once the intact cuts are out.</div></div>';
+    if (!(net > 0)) return '';
+    const L = lugsOfD(d), w = lugWeightsD(d), e = emptyLug();
+    const split = L.length > 1 ? '<div class="status" data-porksplit style="font-weight:400">' + L.map(k => (w[k] > 0 ? one(r1(Math.max(0, w[k] - e) * p.pct / 100)) : '?') + ' lb to lug ' + ('0' + k).slice(-2)).join(' · ') + '</div>' : '';
+    return '<div class="note warn" data-pork="add" data-porklb="' + esc(one(porkLbFor(d))) + '" style="margin:0 0 10px;border:3px solid #B8860B">' +
+      '<div style="font-size:30px;font-weight:900;line-height:1.15">Add ' + esc(one(porkLbFor(d))) + ' lb pork fat to ' + esc(porkWhere(d)) + '</div>' + split +
+      '<div class="status">' + esc(p.pct) + '% of ' + esc(one(net)) + ' lb net venison: a percentage of the venison, not of the finished blend.</div></div>';
+  }
+  // The finish form's line: what goes in, on what goes to the grinder.
+  const porkAddText = (d, groundLb) => { const p = porkPctD(d);
+    return 'Add <b>' + esc(one(porkLbFor(d, groundLb))) + ' lb pork fat</b> to the ground: ' + esc(p.pct) + '% of ' + esc(one(groundLb)) + ' lb ' + (intactD(d) ? 'going to the grinder, the intact cuts out.' : 'net venison.'); };
+  // The weigh form, as the lugs are typed.
+  const porkLive = (d, net) => { const p = porkPctD(d);
+    if (!(p.pct > 0)) return '<br><span data-wpork>No pork fat for this deer (' + esc(p.why) + ').</span>';
+    if (intactD(d)) return '<br><span data-wpork>Pork fat: worked out at Finish packaging, once the intact cuts are out.</span>';
+    return '<br><span data-wpork>Pork fat to add: <b>' + esc(one(r1(net * p.pct / 100))) + ' lb</b> (' + esc(p.pct) + '% of the net venison)</span>'; };
+
+  /* ---------- v183 (backend 160, Joe 12/9/2026): the dry-erase board ----------
+     Nothing on a lug can be written on, so each deer goes on the board under the day. A full-screen
+     card says exactly what to write, and stays until "Written on the board" is tapped; that tap is
+     on the Log (boardwritten). It is kept on the device, so a reload puts it back up. */
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const boardDay = () => { const n = new Date(); return DOW[n.getDay()] + ' ' + (n.getMonth() + 1) + '/' + n.getDate(); };
+  function boardEntry(d, lugs, crew, why) {
+    const L = (Array.isArray(lugs) ? lugs : lugsOfD(d)).map(Number).filter(k => k >= 1).filter((k, i, a) => a.indexOf(k) === i).sort((a, b) => a - b);
+    const names = Array.isArray(crew) ? crew.map(x => first(staffName(x))).filter(Boolean).join(', ') : crewNames(crew || d['Breakdown crew'] || d['Processor number'] || '');
+    return { band: band(d.Band), hunter: boardName(d), lugs: L, crew: names, why: why || 'start', day: boardDay() };
+  }
+  function boardCss() {
+    if (document.getElementById('boardcss')) return;
+    const c = document.createElement('style'); c.id = 'boardcss';
+    c.textContent = '.hgboard{position:fixed;inset:0;z-index:940;background:rgba(0,12,40,.65);overflow:auto}' +
+      '.hgboardin{background:#0B3D91;color:#fff;width:100%;padding:26px 18px 22px;box-shadow:0 10px 40px rgba(0,0,0,.5)}' +
+      '.hgboardin .bdh{font-size:40px;font-weight:900;line-height:1.05;letter-spacing:.02em}' +
+      '.hgboardin .bdday{font-size:26px;font-weight:800;margin:12px 0 2px}' +
+      '.hgboardin .bdone{background:#fff;color:#111;border-radius:12px;padding:14px 16px;margin:12px 0 0;font-weight:800;line-height:1.2}' +
+      '.hgboardin .bdband{font-size:34px;letter-spacing:1px}.hgboardin .bdname{font-size:30px}.hgboardin .bdlug{font-size:34px}.hgboardin .bdcrew{font-size:22px}' +
+      '.hgboardin .bdbtn{display:block;width:100%;margin:18px 0 0;padding:20px;font:inherit;font-size:22px;font-weight:800;border:0;border-radius:14px;background:#fff;color:#0B3D91;cursor:pointer}';
+    document.head.appendChild(c);
+  }
+  function boardShow(entries) {
+    // CFG.BOARD_CARD === false only in tests/serve-ui.py, for the suites written before the card; the live config.js does not name it.
+    if (!st.pin || !st.staff || isViewer() || CFG.BOARD_CARD === false) return;
+    const due = (st.boardDue || []).filter(e => !(entries || []).some(n => n.band === e.band)).concat(entries || []);
+    if (!due.length) return;
+    st.boardDue = due; save();
+    boardCss();
+    const old = document.getElementById('hgboard'); if (old) old.remove();
+    const w = document.createElement('div'); w.className = 'hgboard'; w.id = 'hgboard';
+    w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Write this on the board');
+    const days = due.map(e => e.day).filter((x, i, a) => a.indexOf(x) === i);
+    w.innerHTML = '<div class="hgboardin"><div class="bdh">WRITE THIS ON THE BOARD</div>' +
+      '<div class="bdday" id="bdday">Today: ' + esc(days.join(', ')) + '</div>' +
+      due.map(e => '<div class="bdone" data-bd="' + esc(e.band) + '"><div class="bdband">Band ' + esc(e.band) + '</div><div class="bdname">' + esc(e.hunter) + '</div>' +
+        '<div class="bdlug">Lug' + (e.lugs.length > 1 ? 's ' : ' ') + esc(lugTxt(e.lugs) || '?') + '</div>' + (e.crew ? '<div class="bdcrew">Processing: ' + esc(e.crew) + '</div>' : '') + '</div>').join('') +
+      '<button class="bdbtn" id="bdok">Written on the board</button></div>';
+    document.body.appendChild(w);
+    elOr('bdok').onclick = () => {
+      (st.boardDue || []).forEach(e => queue('boardwritten', { band: e.band, lugs: e.lugs, crew: e.crew, why: e.why, day: e.day, hunter: e.hunter }, 'Board ' + e.band));
+      delete st.boardDue; save();
+      w.remove();
+      toast('On the board.', true);
+    };
+  }
+  // A card not yet tapped comes back up on the next screen drawn (a reload, a sign-in).
+  function boardResume() { if (st.boardDue && st.boardDue.length && !document.getElementById('hgboard')) boardShow([]); }
+
   async function showNumbers() {
-    frame('numbers', 'My numbers', '<div id="nums"><p class="status">Loading…</p></div>');
+    frame('numbers', 'My numbers', numTabs('numbers') + '<div id="nums"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
     const box = document.getElementById('nums');
     let out;
     try { out = await call({ action: 'stats' }); } catch (e) { out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; } }
@@ -8017,7 +8194,7 @@
       (m.avgMinutes ? ' Average ' + m.avgMinutes + ' minutes a deer.' : '') + '</div></div>';
   }
   async function showTeam() {
-    frame('team', 'Team numbers', '<div id="team"><p class="status">Loading…</p></div>');
+    frame('team', 'Team numbers', numTabs('team') + '<div id="team"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
     const box = document.getElementById('team');
     try {
       const out = await call({ action: 'team' }), t = out.totals;
@@ -8317,7 +8494,7 @@
   let lugFree = 0, lugFreeTo = 0, lugSaid = null;   // v181: what the last free said, kept through the redraw that follows it
   /* v181 (backend 158, Joe, 7 December 2026). A lug only ever holds a deer that is not finished, so
      freeing one says what happened to the meat. Moved: the lug it is in now, from the lugs that are
-     free and the deer's own (a lug new to the deer has its tag written first). Empty: a note before
+     free and the deer's own (v183: the deer then goes on the dry-erase board). Empty: a note before
      any breakdown; after it a reason, and the owner is told; never for the deer's only lug. */
   const lugFreeOnly = x => !!x.broken && (x.all || [x.lug]).length <= 1;
   function lugFreeForm(x, out) {
@@ -8332,8 +8509,7 @@
       '<div id="lugmoved" hidden><label>Which lug is the meat in now? <span class="hint">only lugs that are free' + (own.length ? ', and this deer’s own' : '') + '</span></label>' +
         (free.length ? '<div class="lugchips">' + free.map(k => '<button type="button" class="lugchip' + (lugFreeTo === k ? ' on' : '') + '" data-lugto="' + k + '"' + (own.indexOf(k) >= 0 ? ' data-lugown' : '') + '>' + p2(k) + '</button>').join('') + '</div>'
           : '<div class="note warn">No lug is free. Free the lug the meat went into first, or ask a manager.</div>') +
-        '<div class="note warn" data-lugtagline style="font-size:17px" hidden></div>' +
-        '<label class="choice" data-lugtagrow hidden><input id="lugtag" type="checkbox"> <span><b>Tag written</b></span></label></div>' +
+        '<p class="status">The new lug goes on the dry-erase board once it is saved.</p></div>' +
       '<div id="lugempty" hidden>' + (lugFreeOnly(x)
         ? '<div class="note bad" data-lugonly>Its breakdown has started and lug ' + p2(x.lug) + ' is its only lug, so its meat is in a lug. Pick the lug it was moved to: a deer that is not finished is never left with no lug.</div>'
         : '<label for="lugwhy">' + (x.broken ? 'Why was it empty? <span class="hint">required: its breakdown has started, and ' + esc(out.tells || 'the owner is') + ' told</span>'
@@ -8352,10 +8528,6 @@
     f.querySelectorAll('[data-lugto]').forEach(c => c.onclick = () => {
       lugFreeTo = +c.dataset.lugto;
       f.querySelectorAll('[data-lugto]').forEach(o => o.classList.toggle('on', o === c));
-      const own = c.hasAttribute('data-lugown'), line = f.querySelector('[data-lugtagline]'), row = f.querySelector('[data-lugtagrow]'), tick = document.getElementById('lugtag');
-      if (tick) tick.checked = false;
-      if (line) { line.hidden = own; line.innerHTML = 'Write <b>' + esc(x.band) + ' / ' + esc(x.conf || 'no confirmation number') + '</b> on lug ' + ('0' + lugFreeTo).slice(-2) + '’s tag now'; }
-      if (row) row.hidden = own;
       const er = document.getElementById('lugerr'); if (er) er.textContent = '';
     });
   }
@@ -8366,8 +8538,7 @@
     if (meat === 'moved') {
       if (!lugFreeTo) return say('Pick the lug the meat is in now.');
       const own = (x.all || []).indexOf(lugFreeTo) >= 0;
-      if (!own && !(document.getElementById('lugtag') || {}).checked) return say('Write ' + x.band + ' / ' + (x.conf || 'no confirmation number') + ' on the tag of lug ' + p2(lugFreeTo) + ', then tick Tag written.');
-      return Object.assign({ meat: 'moved', to: lugFreeTo }, own ? {} : { tagWritten: true });
+      return { meat: 'moved', to: lugFreeTo };
     }
     if (lugFreeOnly(x)) return say('Lug ' + p2(x.lug) + ' is the only lug band ' + x.band + ' has, and its breakdown has started. Pick the lug the meat was moved to.');
     const why = String((document.getElementById('lugwhy') || {}).value || '').trim();
@@ -8444,6 +8615,10 @@
         lugSaid = { at: Date.now(), text: ask.meat === 'moved' ? 'Lug ' + ('0' + k).slice(-2) + ' is free. Band ' + x.band + ' is in lug ' + ('0' + ask.to).slice(-2) + ' now.'
           : 'Lug ' + ('0' + k).slice(-2) + ' is free.' + (x.broken && fresh.tells ? ' ' + fresh.tells.replace(/ is$/, ' has been told.').replace(/ are$/, ' have been told.') : '') };
         drawLugs(fresh, lugSaid.text);
+        // v183: the meat is in another lug, so the deer goes on the dry-erase board with it.
+        if (ask.meat === 'moved') { const dm = deerList().filter(y => band(y.Band) === band(x.band)).pop() || { Band: x.band, 'Hunter name': x.hunter || '' };
+          const now = (x.all || [x.lug]).filter(y => y !== k).concat([ask.to]).filter((y, i, a) => a.indexOf(y) === i);
+          boardShow([boardEntry(dm, now, null, 'moved')]); }
         refresh(true).catch(() => {});
       }
       catch (e) { say(e.offline ? 'Freeing a lug needs signal.' : e.message); }
@@ -9547,8 +9722,7 @@
           '<label>Which lug is the meat in? <span class="hint">only lugs that are free' + (x.logLugs.length ? ', and the one the Lug Log names' : '') + '</span></label>' +
           (offer.length ? '<div class="lugchips">' + offer.map(k => '<button type="button" class="lugchip' + (pick[x.band] === k ? ' on' : '') + '" data-nlto="' + k + '">' + p2(k) + '</button>').join('') + '</div>'
             : '<div class="note warn">No lug is free. Free the lug the meat is in first.</div>') +
-          '<div class="note warn" data-nltagline style="font-size:17px"' + (pick[x.band] ? '' : ' hidden') + '>Write <b>' + esc(x.band) + ' / ' + esc(x.conf || 'no confirmation number') + '</b> on lug <span data-nltaglug>' + (pick[x.band] ? p2(pick[x.band]) : '') + '</span>’s tag now</div>' +
-          '<label class="choice"><input type="checkbox" data-nltag> <span><b>Tag written</b></span></label>' +
+          '<p class="status">The lug goes on the dry-erase board once it is set.</p>' +
           '<label>Note <span class="hint">optional: where it was found</span><input type="text" maxlength="200" autocomplete="off" data-nlnote></label><div class="err" data-nlerr></div>' +
           '<button class="btn" data-nlok style="margin-top:8px">Set lug</button> <button class="btn ghost" data-nlopen style="margin-top:8px">Open the deer</button></div>';
       }).join('') : '<div class="note ok" id="nlnone"><b>Every deer on the bench has a lug.</b> One started with no lug on its record is listed here, and the managers are told once.</div>');
@@ -9558,17 +9732,17 @@
       card.querySelectorAll('[data-nlto]').forEach(c => c.onclick = () => {
         pick[b] = +c.dataset.nlto;
         card.querySelectorAll('[data-nlto]').forEach(o => o.classList.toggle('on', o === c));
-        const line = qsOr(card, '[data-nltagline]'); line.hidden = false; qsOr(card, '[data-nltaglug]').textContent = p2(pick[b]);
-        qsOr(card, '[data-nltag]').checked = false; er.textContent = '';
+        er.textContent = '';
       });
       ok.onclick = async () => {
         if (!pick[b]) { er.textContent = 'Pick the lug the meat is in.'; return; }
-        if (!qsOr(card, '[data-nltag]').checked) { er.textContent = 'Write ' + b + ' / ' + (x.conf || 'no confirmation number') + ' on the tag of lug ' + p2(pick[b]) + ', then tick Tag written.'; return; }
         ok.disabled = true; er.textContent = '';
         try {
-          const fresh = await call({ action: 'nolugset', band: b, lug: pick[b], note: String(qsOr(card, '[data-nlnote]').value || '').trim(), tagWritten: true });
+          const fresh = await call({ action: 'nolugset', band: b, lug: pick[b], note: String(qsOr(card, '[data-nlnote]').value || '').trim() });
           if (current !== 'nolug') return;
           drawNoLug(box, fresh); toast('Band ' + b + ' is in lug ' + p2(pick[b]) + ' now.', true); refresh(true).catch(() => {});
+          { const dn = deerList().filter(y => band(y.Band) === b).pop() || { Band: b, 'Hunter name': x.hunter || '' };   // v183: on the board
+            if (!dn.Status || dn.Status === 'Processing') boardShow([boardEntry(dn, [pick[b]], null, 'set')]); }
         } catch (e) { ok.disabled = false; er.textContent = e.offline ? 'Needs signal to set the lug.' : errSay(e, 'the lug'); }
       };
     });
@@ -9606,10 +9780,8 @@
     sm.picked = sm.picked.filter(x => x !== b);
     if (!on) return;
     sm.picked.push(b);
-    if (!sm.rows[b]) { const mine = lugsOfD(d), k = mine.length ? 0 : smNextLug(b); sm.rows[b] = { ok: false, tag: false, lugs: mine.length ? lugTxt(mine) : (k ? two(k) : '') }; }
+    if (!sm.rows[b]) { const mine = lugsOfD(d), k = mine.length ? 0 : smNextLug(b); sm.rows[b] = { ok: false, lugs: mine.length ? lugTxt(mine) : (k ? two(k) : '') }; }
   }
-  const smTagText = (d, L) => 'Write <b>' + esc(band(d.Band)) + ' / ' + esc(smConf(d)) + '</b> on ' +
-    (L.length > 1 ? 'the tags of lugs ' + esc(lugTxt(L).replace(/, ([^,]*)$/, ' and $1')) : 'lug ' + esc(lugTxt(L)) + '’s tag') + ' now';
   function showStartMany(said) {
     if (isViewer()) return showHome();
     lugCss(); v173Css(); pauseScan();
@@ -9636,8 +9808,6 @@
             '<label class="choice"><input type="checkbox" data-smok="' + esc(b) + '"' + (r.ok ? ' checked' : '') + '> <span>The confirmation number on the deer’s tag matches: <b>' + esc(smConf(d)) + '</b></span></label>' +
             '<label for="smlug-' + esc(b) + '">Lug <span class="hint">one deer to a lug; the next empty one is offered</span></label>' +
             '<input id="smlug-' + esc(b) + '" data-smlug="' + esc(b) + '" type="text" inputmode="numeric" autocomplete="off" value="' + esc(r.lugs) + '">' +
-            '<div class="note warn" data-smtagline="' + esc(b) + '" style="font-size:17px"' + (L.length ? '' : ' hidden') + '>' + (L.length ? smTagText(d, L) : '') + '</div>' +
-            '<label class="choice"><input type="checkbox" data-smtag="' + esc(b) + '"' + (r.tag ? ' checked' : '') + '> <span><b>Tag written</b></span></label>' +
             '<div class="err" data-smerr="' + esc(b) + '">' + esc(r.err || '') + '</div></div>'; }).join('') + '</div>' +
         '<div class="err" id="smerr"></div><button class="submit" id="smgo" data-crewfor="bcrew" data-crewbase="' + esc(word) + '">' + esc(word) + '</button>'
         : '<p class="status" id="smhint">Tick at least one deer.</p>'), false, 'pick');
@@ -9646,10 +9816,7 @@
     $app.querySelectorAll('[data-smopen]').forEach(x => x.onclick = () => showDeer(x.dataset.smopen));
     $app.querySelectorAll('[data-smpick]').forEach(x => x.onchange = () => { smKeep(); smPick(x.dataset.smpick, x.checked); showStartMany(); });
     $app.querySelectorAll('[data-smok]').forEach(x => x.onchange = () => { sm.rows[x.dataset.smok].ok = x.checked; });
-    $app.querySelectorAll('[data-smtag]').forEach(x => x.onchange = () => { sm.rows[x.dataset.smtag].tag = x.checked; });
-    $app.querySelectorAll('[data-smlug]').forEach(x => x.oninput = () => { const b = x.dataset.smlug, r = sm.rows[b], d = hanging.find(q => band(q.Band) === b), L = smLugList(x.value);
-      r.lugs = x.value; r.tag = false; const tk = $app.querySelector('[data-smtag="' + b + '"]'); if (tk) tk.checked = false;
-      const ln = $app.querySelector('[data-smtagline="' + b + '"]'); if (ln) { ln.hidden = !L.length; if (L.length) ln.innerHTML = smTagText(d, L); } });
+    $app.querySelectorAll('[data-smlug]').forEach(x => x.oninput = () => { sm.rows[x.dataset.smlug].lugs = x.value; });
     if (n) { wireCrew($app); const go = document.getElementById('smgo'); if (go) go.onclick = () => smStart(); }
   }
   // The crew ticked so far, kept before the screen is drawn again.
@@ -9679,7 +9846,6 @@
         if (used[k]) return bad('Lug ' + two(k) + ' is given to band ' + used[k] + ' in this batch. One deer to a lug.');
       }
       L.forEach(k => { used[k] = b; });
-      if (!r.tag) return bad('Write ' + b + ' / ' + smConf(d) + ' on the lug tag, then tick Tag written.');
       jobs.push({ d: d, band: b, lugs: L.sort((x, y) => x - y) });
     }
     /* Priority, asked once for the batch: deer that are ahead of any of these and are not in it. */
@@ -9694,7 +9860,7 @@
     sm.crewSent = crew.slice();
     sm.results = jobs.map(j => ({ band: j.band, hunter: j.d['Hunter name'] || '', conf: smConf(j.d), lugs: j.lugs, state: 'wait', why: '', stop: null, id: uid(), at: at,
       fields: { band: j.d.Band, processor: me, processorName: st.staff.name, weight: String(j.d['Carcass weight (lb)']), confirmationChecked: true, skinned: true, antimicrobial: true,
-        ack: ahead.length > 0, lug: j.lugs[0], lugs: j.lugs, crew: crew, skinner: '', skinnerName: '', unpaidReason: '', tagWritten: true, weigh: true, batch: jobs.length, batchId: batchId } }));
+        ack: ahead.length > 0, lug: j.lugs[0], lugs: j.lugs, crew: crew, skinner: '', skinnerName: '', unpaidReason: '', weigh: true, batch: jobs.length, batchId: batchId } }));
     await smSend(sm.results);
   }
   /* One request a deer, one after another. A refusal's red card waits and is offered beside its deer. */
@@ -9703,7 +9869,7 @@
     try {
       for (const it of items) {
         it.state = 'sending'; if (current === 'startmany') smResults();
-        try { await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; startedLocal(it.fields, it.at); }
+        try { await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; it.board = true; startedLocal(it.fields, it.at); }
         catch (e) {
           // v175 (backend 152): already being processed. Theirs: it is started. Somebody else's: said so, with no stop.
           if (e.already) { alreadyLocal(e.already); it.state = e.already.mine ? 'ok' : 'refused'; it.why = alreadyText(e.already); it.stop = null; it.id = uid(); }
@@ -9714,6 +9880,10 @@
     } finally { stopQuiet = false; stopHeld = []; }
     st.floorDay = isoDate(new Date()); save();
     refresh(true).catch(() => {});
+    // v183: every deer just started goes on the dry-erase board, on one card.
+    { const nb = items.filter(x => x.board && !x.boarded);
+      if (nb.length) { nb.forEach(x => { x.boarded = true; });
+        boardShow(nb.map(x => boardEntry(deerList().filter(y => band(y.Band) === x.band).pop() || { Band: x.band, 'Hunter name': x.hunter }, x.lugs, x.fields.crew, 'start'))); } }
     // v175: one deer, started, and nothing else to read: straight to its processing view.
     const all = (sm && sm.results) || [];
     if (current === 'startmany' && all.length === 1 && all[0].state === 'ok') { const b1 = all[0].band; sm = null; return showDeer(b1, false, 'started'); }
@@ -9906,7 +10076,7 @@
   function nextUpHtml(d, show) {
     if (!show || !d || isViewer()) return '';
     const up = nextDeerUp(band(d.Band));
-    return '<div class="card" id="nextupcard" style="border-left:5px solid var(--green)"><b style="font-size:20px">Nice work. Next up:</b>' +
+    return '<div class="card" id="nextupcard" style="border-left:5px solid var(--green)">' + porkCardHtml(d) + '<b style="font-size:20px">Nice work. Next up:</b>' +
       (up ? '<div style="font-size:18px;margin:6px 0 2px" data-nuband="' + esc(band(up.Band)) + '"><b>' + esc(up['Hunter name'] || up.Band) + '</b> · band ' + esc(band(up.Band)) + ' ' + skinFirstTag(up) + '</div>' +
           '<p class="status" style="margin:0 0 8px">' + (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung</p>' +
           '<button class="btn" id="nuopen" data-next="' + esc(up.Band) + '">Open it</button> '
@@ -10824,6 +10994,7 @@
     mgmtlog: () => showMgmtLog(),   // v179
     weightreviews: () => showWeightReviews(),   // v180
     nolug: () => showNoLug(),   // v181
+    inprocess: () => showInProcess(),   // v183
     sensors: showSensors, temprecord: () => showTempRecord(),
     raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
 
