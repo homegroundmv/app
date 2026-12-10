@@ -202,6 +202,13 @@
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } }
   let st = load();          // { number, pin, staff, device, home, outbox:[], synced }
   st.outbox = st.outbox || [];
+  /* v184 (Joe, 12/9/2026: "the outbox never drops anything"). The outbox is also kept under its
+     own key, written the moment something is queued, so a phone whose storage is too full to
+     write everything else still keeps what has not been sent. Merged at start: anything in either
+     copy is sent, and the server's client IDs stop one going in twice. */
+  const OBKEY = KEY + '-outbox';
+  try { const ob = JSON.parse(localStorage.getItem(OBKEY) || '[]');
+    if (Array.isArray(ob)) ob.forEach(it => { if (it && it.clientId && !st.outbox.some(x => x.clientId === it.clientId)) st.outbox.push(it); }); } catch (e) { /* nothing kept apart */ }
   st.device = st.device || uid();
   st.home = st.home || {};
   /* v137: the clock card changes the moment it is tapped, before the server has answered (see sendClock). If the app
@@ -216,14 +223,26 @@
      soon as the code that asked for it finishes, before the browser does anything else, so
      nothing that was saved before can now be lost: the outbox included. */
   let savePending = false;
-  function saveNow() { savePending = false; try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* keep in memory */ } }
+  let storageFull = false;   // v184: the outbox could not be written to the phone
+  function saveOutbox() { try { localStorage.setItem(OBKEY, JSON.stringify(st.outbox)); return true; } catch (e) { return false; } }
+  function saveNow() { savePending = false;
+    let ob = saveOutbox();
+    try { localStorage.setItem(KEY, JSON.stringify(st)); }
+    catch (e) {
+      // Full: drop what can be fetched again, and write it all again. The outbox is never dropped.
+      st.screens = {}; st.hunters = { at: 0, list: [] }; st.deskCache = null;
+      try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e2) { /* keep in memory */ }
+      if (!ob) ob = saveOutbox();
+    }
+    if (storageFull !== !ob) { storageFull = !ob; setTimeout(() => { try { status(); } catch (e) { /* not drawn yet */ } }, 0); }
+  }
   function save() { if (savePending) return; savePending = true; Promise.resolve().then(saveNow); }
   window.addEventListener('pagehide', () => { if (savePending) saveNow(); });
   save();
   /* v119. Used only until the server's settings arrive. These are the backend's own fallbacks (backend 97), which are the
      values the Settings tab is seeded with: the app said 30 deer in the cooler and start by 72 hours where the backend
      said 100 and 96. */
-  const S = () => st.home.settings || { coolerCap: 100, coolerAlert: 80, startBy: 96, maxHold: 120, maxAtOnce: 9, slots: [], pieceRate: 125, minWage: 15, pkgSize: 2, fatDonated: 10, fatPrivate: 10, privatePrice: 300, porkAddOn: 20, porkInStock: true, pantries: [], helpHours: 4, skinRate: 25, skinHourly: 25, otherHourly: 25, intakeFee: 10, maxSkinners: 5, mhu1Cap: 35, mhu2Cap: 35, loneGrace: 30, preopItems: [], opItems: [], closeItems: [] };
+  const S = () => st.home.settings || { coolerCap: 100, coolerAlert: 80, startBy: 96, maxHold: 120, maxAtOnce: 9, slots: [], pieceRate: 125, minWage: 15, pkgSize: 2, fatDonated: 10, fatPrivate: 10, privatePrice: 300, clockRemind: 15, porkAddOn: 20, porkInStock: true, pantries: [], helpHours: 4, skinRate: 25, skinHourly: 25, intakeFee: 10, maxSkinners: 5, mhu1Cap: 35, mhu2Cap: 35, loneGrace: 30, preopItems: [], opItems: [], closeItems: [] };
   /* A setting where 0 is an answer: a fee, a payment, a grace. `x || 25` reads a 0 from the sheet as "not set" and
      shows 25; this shows the 0, and falls back only when the server sent nothing. */
   const nz = (v, d) => (v == null || v === '' || !isFinite(Number(v)) ? d : v);
@@ -378,7 +397,8 @@
     'skulls',               // v176
     'weightreviews',        // v180
     'nolug',                // v181
-    'refusalstate', 'refusals'];   // v174
+    'refusalstate', 'refusals',   // v174
+    'doorlist'];   // v184
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -507,6 +527,7 @@
          goes up here, so it does for every caller: a form, a button, the outbox sending later. */
       if (out.ask) e.ask = out.ask;
       if (out.already) e.already = out.already;   // v175 (backend 152): a deer already being processed: who has it
+      if (out.late) e.late = out.late;   // v184 (backend 161): refused when it arrived, long after the tap
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
       throw e; }
     st.busy = null;
@@ -538,6 +559,46 @@
     return out;
   }
 
+  /* ---------- v184 (backend 161, Joe 12/9/2026): NOT SAVED ----------
+     A deer's lugs are not saved until the server says so. The card covers the screen and says
+     exactly which lug and band, so nobody puts meat in a lug the record does not have. */
+  const NOTSAVED_MS = CFG.NOTSAVED_MS != null ? Number(CFG.NOTSAVED_MS) : 10000;
+  const LUG_BOARD_LINE = 'Lugs in use in the app match the dry-erase board';
+  let nsIds = [];
+  function nsCss() {
+    if (document.getElementById('nscss')) return;
+    const c = document.createElement('style'); c.id = 'nscss';
+    c.textContent = '.hgns{position:fixed;inset:0;z-index:960;background:rgba(60,0,0,.7);overflow:auto}' +
+      '.hgnsin{background:#B3261E;color:#fff;width:100%;padding:28px 18px 22px;box-shadow:0 10px 40px rgba(0,0,0,.5)}' +
+      '.hgnsin .nsh{font-size:34px;font-weight:900;line-height:1.1}.hgnsin .nst{font-size:22px;font-weight:700;margin:14px 0 0;line-height:1.25}' +
+      '.hgnsin .nss{font-size:16px;margin:10px 0 0;min-height:1em}' +
+      '.hgnsin .nsbtn{display:block;width:100%;margin:16px 0 0;padding:18px;font:inherit;font-size:21px;font-weight:800;border:0;border-radius:14px;background:#fff;color:#B3261E;cursor:pointer}' +
+      '.hgnsin .nsbtn.ghost{background:transparent;color:#fff;border:2px solid #fff}';
+    document.head.appendChild(c);
+  }
+  function nsShow(o) {
+    nsCss(); nsClose(); nsIds = (o.ids || []).slice();
+    const w = document.createElement('div'); w.className = 'hgns'; w.id = 'notsaved';
+    w.setAttribute('role', 'alertdialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', o.head);
+    w.innerHTML = '<div class="hgnsin"><div class="nsh" id="nshead">' + esc(o.head) + '</div><div class="nst" id="nstext">' + esc(o.text) + '</div><div class="nss" id="nssay"></div>' +
+      (o.retry ? '<button class="nsbtn" id="nsretry">Try again</button>' : '') +
+      '<button class="nsbtn ghost" id="nsbg">' + esc(o.bgLabel || 'Keep trying in the background') + '</button></div>';
+    document.body.appendChild(w);
+    if (o.retry) elOr('nsretry').onclick = () => { const s = document.getElementById('nssay'); if (s) s.textContent = 'Trying again…'; o.retry(); };
+    elOr('nsbg').onclick = () => { nsClose(); if (o.bg) o.bg(); };
+  }
+  function nsClose(id) { if (id && nsIds.indexOf(id) < 0) return; const w = document.getElementById('notsaved'); if (w) w.remove(); nsIds = []; }
+  const nsLugs = L => (L || []).length ? 'lug' + (L.length > 1 ? 's ' : ' ') + lugTxt(L) : '';
+  const nsWhat = (L, b) => (nsLugs(L) ? nsLugs(L) + ' / ' : '') + 'band ' + band(b);
+  const nsDont = L => (L || []).length ? 'Don’t put meat in ' + (L.length > 1 ? 'these lugs' : 'this lug') + ' until it saves.' : 'Don’t go on with this deer until it saves.';
+  // Confirmed after the form had moved on (Keep trying in the background, a reload, the app reopened).
+  function landedLate(it) { nsClose(it.clientId); toast(it.saidOk, true); if (it.board && it.board.length) boardShow(it.board); }
+  function refusedLate(it, e) {
+    nsShow({ ids: [it.clientId], head: 'NOT SAVED: ' + (it.label || it.action),
+      text: (e.late ? 'Tapped at ' + t12(hhmm(e.late.tapped)) + ', refused when it reached the server: ' : 'Refused: ') + e.message +
+        ' The managers have been told. It is at the top of the screen to put right.', bgLabel: 'OK' });
+  }
+
   /* ---------- outbox: deer actions and log entries wait here until sent ---------- */
   function queue(action, fields, label, extra) {
     const id = uid();
@@ -547,7 +608,7 @@
        send is still in flight at that point, so a saved front desk shown as it stood would repaint
        the deer that was just handed over as still waiting. wrote() makes that next screen fetch. */
     wrote();
-    save(); flush();
+    save(); saveOutbox(); flush();   // v184: written to the phone now, not at the end of this run of code
     return id;   // v149: so a form can wait for it to land
   }
   // Blank is allowed (not every deer is weighed at the door); otherwise 0 to 500 lb, as the backend rules.
@@ -606,6 +667,7 @@
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0;
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
+          else if (it.saidOk) landedLate(it);   // v184: confirmed after the form had moved on
         } catch (e) {
           if (e.fatal) {
             // v175 (backend 152): a second Start on a deer already being processed is nothing to put right. It leaves the queue.
@@ -617,6 +679,7 @@
                the top of the screen, which is off the top of a phone the moment the board is
                scrolled, so a check-in could sit refused with nobody the wiser. */
             toast((it.label || it.action) + ' was not accepted: ' + e.message + ' It is at the top of the screen to put right.');
+            if (it.saidOk || e.late) refusedLate(it, e);   // v184: the red card, never only a line at the top
           } else { if (e.busy) busyAgain(); if (waiters[it.clientId] && waiters[it.clientId].onHeld) waiters[it.clientId].onHeld(); broke = true; break; }
         }
         save();
@@ -1548,6 +1611,10 @@
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
     else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground
+    // v184 (backend 161): the clock-out reminder; a manager's question about a shift; clocked out at the close-out.
+    else if (/^clockdue-/.test(tag)) { stillAskAt = Date.now(); showHome(); }
+    else if (/^(hoursask|closeoutout)-/.test(tag)) showHome();
+    else if (/^(late|lugboard)-/.test(tag) && isMgr()) showDay();
     else if (/^drop-/.test(tag)) showHome();
     /* v171 (backend 148): an undo, void, discard or correction alert opens that deer's card; one
        with no deer (a 40-hour override) opens the Day view; the hours alerts open the flagged shifts. */
@@ -1582,16 +1649,17 @@
        sat unsent on a phone all morning with nobody able to say which one. Tapping it opens the
        list (Joe, 8 November). */
     const queue = waiting.length
-      ? '<button class="plain" id="qbtn"><span class="pill wait">' + waiting.length + ' waiting to send</span>' +
-        ' <span class="status">' + (st.queueOpen ? 'hide' : 'what’s waiting?') + '</span></button> ' +
+      /* v184 (Joe, 12/9/2026): red, "2 not sent", and each one with its own Try again. */
+      ? '<button class="plain" id="qbtn"><span class="pill" data-notsent style="background:var(--bad);color:#fff">' + waiting.length + ' not sent</span>' +
+        ' <span class="status">waiting to send · ' + (st.queueOpen ? 'hide' : 'what’s waiting?') + '</span></button> ' +
         (navigator.onLine ? '' : '<span class="status">No signal. They\'ll send on their own.</span>') +
         (navigator.onLine && st.busy && Date.now() - st.busy.at < 120000 ? '<span class="status" id="busynote">The server is busy. They\'ll send on their own.</span>' : '') +
         '<div id="qbox"' + (st.queueOpen ? '' : ' hidden') + ' style="margin-top:6px">' +
-        waiting.map(i => '<div class="trow"><div><b>' + esc(i.label || i.action) + '</b><br>' +
-          '<span class="status">' + esc(sinceWords(i.created)) +
+        waiting.map(i => '<div class="trow" data-qitem="' + esc(i.clientId) + '"><div><b>' + esc(i.label || i.action) + '</b><br>' +
+          '<span class="status">' + (i.at ? 'tapped at ' + esc(t12(hhmm(i.at))) + ' · ' : '') + esc(sinceWords(i.created)) +
           (i.by && i.by !== st.number
             ? ' · entered by ' + esc(i.by) + ', so it waits until they sign in on this device'
-            : '') + '</span></div></div>').join('') +
+            : '') + '</span></div>' + (i.by && i.by !== st.number ? '' : '<button class="btn ghost" data-qretry="' + esc(i.clientId) + '" style="width:auto;flex:none">Try again</button>') + '</div>').join('') +
         '<p class="status">Nothing here is lost. Each one sends itself as soon as there is signal, ' +
         'and the deer it belongs to already shows on the board marked <b>not sent yet</b>.</p>' +
         '<button class="btn ghost" id="qnow">Try sending now</button></div>'
@@ -1611,6 +1679,7 @@
         (ht.unanswered > 1 ? ' and ' + (ht.unanswered - 1) + ' more' : '') + ' · tap to read and reply</span></button>' : '';
     setTimeout(() => { const u = document.getElementById('updnow'); if (u) u.onclick = () => { u.disabled = true; u.innerHTML = '<span class="status">Updating…</span>'; refresh(false).then(() => status(), () => status()); }; }, 0);
     el.innerHTML = htBan + stationPill() + queue +
+      (storageFull ? '<div class="note bad" id="storagefull"><b>This phone’s storage is full.</b> What has not sent may be lost if the app is closed. Keep the app open until everything sends, and tell Joe.</div>' : '') +
       /* v116. Stays until somebody says the band on the carcass has been replaced: a toast is gone
          in seconds, and this is two deer about to be mixed up. */
       (st.reband || []).filter(r => !r.done && (!r.by || r.by === st.number)).map(r =>
@@ -1684,6 +1753,7 @@
       it.error = '';          // back in the queue; flush() skips anything still carrying an error
       noToast(); save(); flush();
     });
+    el.querySelectorAll('[data-qretry]').forEach(b => b.onclick = () => { b.disabled = true; b.textContent = 'Sending…'; busyN = 0; flush(); });   // v184
     const qb = document.getElementById('qbtn');
     if (qb) qb.onclick = () => { st.queueOpen = !st.queueOpen; save(); status(); };
     const qn = document.getElementById('qnow');
@@ -2011,8 +2081,10 @@
         (here.length ? '<div class="status">Also here: ' + esc(here.map(x => x.name).join(', ')) + '</div>' : '') +
         '</div><button class="btn alt" id="clock"' + pendOff + '>Clock out</button></div>' +
         (alone ? '<div class="note warn"><b>You are the only one clocked in.</b> Keep your phone on you.</div>' : '') +
-        (h.expectedOut ? '<div class="status">You get a nudge ' + esc(nz(s.loneGrace, 30)) + ' minutes after ' + t12(h.expectedOut) +
-          ' if you have not clocked out, and the managers hear at ' + esc(nz(s.mgrGrace, 60)) + ' minutes.</div>' : '') +
+        /* v184 (backend 161): the reminder, then every hour; and a phone that cannot be reminded. */
+        (h.expectedOut ? '<div class="status" data-remind>If you have not clocked out, the app reminds you ' + esc(s.clockRemind == null ? 15 : s.clockRemind) + ' minutes after ' + t12(h.expectedOut) +
+          ' and every hour after that, and the managers hear at ' + esc(nz(s.mgrGrace, 60)) + ' minutes.</div>' : '') +
+        (h.pushOn === false ? '<div class="note warn" data-pushoff>Notifications are off for you, so the app can’t remind you to clock out. Turn them on.</div>' : '') +
         /* What you are doing right now, and a tap to change it — managers only (Joe, 7 November).
            A processor's pay is the deer: $125 a deer processed and $25 a deer skinned, read off
            the board, so a processor just clocks in and out. A manager's day is two jobs paid two
@@ -2176,13 +2248,14 @@
     frame('home', '',
       (note ? '<div class="note ok">' + note + '</div>' : '') +
       '<div id="alerts">' + alertsHtml() + dropCardsHtml() + '</div><div id="push"></div>' +
+      siteBannerHtml() + noPushHtml(h) +   // v184 (backend 161)
       stopsHtml() +   // v174: a refusal somebody wants a manager for
       procCapHtml() +   // v179: a manager on a weekly wage, near or past the week's processing hours
       closeMissHtml() +   // v175: a day with a deer packaged and no close-out signed
       issuesHtml() + tasksHtml() +
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
         '. Donated deer and cold storage are open as usual.</div>' : '') +
-      (lead ? leadCard(lead) : '') + clockStrip +
+      (lead ? leadCard(lead) : '') + hoursCardsHtml(h) + clockStrip +   // v184
       /* One slim red button, on the first screen (Joe, 12 November). Need help went into the
          "Need help, supplies, messages" group on 8 November and stays first in it; but that made
          it a scroll and two taps at the one moment nobody has time for either. This is a single
@@ -2208,6 +2281,7 @@
       /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
       big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
       big('lugs', 'Lugs', 'Which deer is in each meat lug, and which are empty', 'view') +   // v165
+      lugsInUseTile() + doorTile() +   // v184
       inProcessTile() +   // v183
       // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
       (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
@@ -2249,9 +2323,9 @@
       ob.onclick = () => {
         if (ob.dataset.armed === '1') return signOut();
         ob.dataset.armed = '1'; ob.textContent = 'Tap again to sign out';
-        const waiting = st.outbox.filter(x => !x.error).length;
+        const waiting = st.outbox.length;   // v184: refused ones too: nothing in it is cleared by signing out
         document.getElementById('outnote').innerHTML = '<div class="note warn">Signing back in needs signal and your PIN.' +
-          (waiting ? ' <b>' + waiting + (waiting === 1 ? ' entry has' : ' entries have') + ' not sent yet.</b> Wait for "Everything sent" first.' : '') +
+          (waiting ? ' <b>' + waiting + (waiting === 1 ? ' entry has' : ' entries have') + ' not sent yet.</b> Wait for "Everything sent" first. Signing out keeps ' + (waiting === 1 ? 'it' : 'them') + ' on this phone, to send when you sign in here again.' : '') +
           ' <button class="plain" id="outno" style="padding:0">Stay signed in</button></div>';
         elOr('outno').onclick = () => { ob.dataset.armed = '0'; ob.textContent = 'Sign out'; document.getElementById('outnote').innerHTML = ''; };
         document.getElementById('outnote').scrollIntoView({ block: 'nearest' });
@@ -2285,6 +2359,7 @@
     $app.querySelectorAll('[data-closemiss]').forEach(b => b.onclick = () => showCloseOut(b.dataset.closemiss === isoDate(new Date()) ? '' : b.dataset.closemiss));   // v175
 
     const clockErr = msg => { const e = document.getElementById('clock-err'); if (e) e.innerHTML = msg; };
+    hoursCardsWire(h, clockErr);   // v184
     /* v137 (Joe, 23 November: "pushing a button gives us an immediate result"). The card changes
        on the tap and the request goes behind it, marked "sending…" until the server answers.
 
@@ -2310,6 +2385,9 @@
         // v177: when this shift ended, for the next picker; and an entered time is said once.
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
+        // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
+        if (!out_ && st.home.pushOn === false && !out.warn) {
+          const pm = 'Turn on notifications so the app can remind you to clock out.'; toast(pm); homeNote = { text: esc(pm), until: Date.now() + 20000 }; }
         if (out.warn) { toast(out.warn); homeNote = { text: esc(out.warn), until: Date.now() + 20000 }; }   // v171: 36 hours this week
         save();
         if (current === 'home') {
@@ -3198,7 +3276,9 @@
           (x.note ? '<div class="status">' + esc(x.note) + '</div>' : '') +
           (x.own ? '<div class="status" data-shown style="margin-top:8px">' + (x.asked ? 'Another manager has to answer a correction you asked for yourself.' : 'Another manager has to approve a time you entered yourself.') + '</div>'
             : x.asked ? '<div style="margin-top:8px"><button class="btn" data-askok="' + i + '">Approve the change</button> <button class="btn ghost" data-askno="' + i + '">Decline</button></div>'
-            : '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button>' + (x.open ? '' : ' <button class="btn ghost" data-shfix="' + i + '">Correct</button>') + '</div>') +
+            : '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button>' + (x.open ? '' : ' <button class="btn ghost" data-shfix="' + i + '">Correct</button>' +
+              ' <button class="btn ghost" data-shask="' + i + '">Ask ' + esc(first(x.name)) + '</button>') + '</div>') +   // v184 (backend 161)
+          (x.personAsked ? '<div class="status" data-shasked>Asked ' + esc(first(x.name)) + ' ' + esc(x.personAsked) + '. ' + (x.personSaid ? 'Answer: ' + esc(x.personSaid) : 'No answer yet.') + '</div>' : '') +
           '<div data-shform="' + i + '"></div></div>').join('')
           : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, no time was entered by hand, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
       box.querySelectorAll('[data-ovok]').forEach(b => b.onclick = async () => {
@@ -3209,6 +3289,10 @@
       box.querySelectorAll('[data-shok]').forEach(b => b.onclick = async () => {
         const x = shifts[+b.dataset.shok];
         try { draw(await call({ action: 'hourscheck', staff: x.number, clockIn: x.clockIn, approve: true }), 'Approved as it stands: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { fail(e); }
+      });
+      box.querySelectorAll('[data-shask]').forEach(b => b.onclick = async () => {   // v184
+        const x = shifts[+b.dataset.shask];
+        try { draw(await call({ action: 'hoursask', staff: x.number, clockIn: x.clockIn }), 'Asked ' + first(x.name) + '. The answer comes back to you, and the shift stays here until you approve or correct it.'); } catch (e) { fail(e); }
       });
       box.querySelectorAll('[data-shfix]').forEach(b => b.onclick = () => {
         const i = b.dataset.shfix, x = shifts[+i], host = box.querySelector('[data-shform="' + i + '"]');
@@ -4427,7 +4511,7 @@
       /* v149: every action below is queued through q(), which darkens this button and blocks a
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
-      const sent = []; let H = null, said = '', bdJust = false, boardFor = null;   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
+      const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null;   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
         const id = queue.apply(null, arguments); sent.push(id); return id; };
@@ -4437,7 +4521,7 @@
         // v181 (backend 158): a deer being processed is never left with no lug.
         if (!L.length && d.Status === 'Processing') return err('Band ' + band(d.Band) + ' is being processed, so its meat is in a lug. Pick the lug it is in: a deer that is not finished is never left with no lug.');
         const added = L.filter(k => lugsOfD(d).indexOf(k) < 0);   // v174; v183: a lug put on a deer being processed goes on the dry-erase board
-        q('setlugs', { band: d.Band, lugs: L }, 'Lugs ' + d.Band);
+        q('setlugs', { band: d.Band, lugs: L }, 'Lugs ' + d.Band); trL = L;
         // v183: meat in a new lug on a deer being processed goes on the dry-erase board.
         if (added.length && d.Status === 'Processing') boardFor = [boardEntry(d, L, null, 'lugs')];
         say(L.length ? 'Band ' + d.Band + ' is in lug' + (L.length > 1 ? 's ' : ' ') + lugTxt(L) + '.' : 'Band ' + d.Band + ' has no lugs now.', true);
@@ -4672,17 +4756,40 @@
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
       const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); go(); };
+      /* v184 (backend 161, Joe 12/9/2026): Start processing, the Lugs form, the lug weights and
+         Finish packaging count as saved only when the server says so. The last thing queued carries
+         its green message and its board card, so a save confirmed later still says so. */
+      const TRACE = CFG.NOT_SAVED_CARD !== false && !!{ start: 1, lugs: 1, weigh: 1, finish: 1 }[kind] && sent.length > 0;
+      const trLugs = kind === 'start' ? ((boardFor && boardFor[0] && boardFor[0].lugs) || lugsOfD(d)) : kind === 'lugs' ? (trL || []) : lugsOfD(d);
+      const holds = L => L.length > 1 ? 'lugs ' + lugTxt(L) + ' hold' : 'lug ' + lugTxt(L) + ' holds';
+      const okMsg = !TRACE ? '' : kind === 'finish' ? 'Saved: band ' + band(d.Band) + ' finished' + (trLugs.length ? '; ' + nsLugs(trLugs) + (trLugs.length > 1 ? ' are' : ' is') + ' free' : '') + '.'
+        : !trLugs.length ? 'Saved: band ' + band(d.Band) + ' has no lug.'
+        : 'Saved: ' + holds(trLugs) + ' band ' + band(d.Band) + (kind === 'weigh' ? ', weighed' : '') + '.';
+      if (TRACE) { const it = st.outbox.find(x => x.clientId === sent[sent.length - 1]); if (it) { it.saidOk = okMsg; if (boardFor) it.board = boardFor; save(); saveOutbox(); } }
+      const nsUp = () => {
+        if (moved || !TRACE || document.getElementById('notsaved')) return;
+        nsShow({ ids: sent.slice(), head: 'NOT SAVED — ' + nsWhat(trLugs, d.Band), text: nsDont(trLugs),
+          retry: () => { busyN = 0; flush(); },
+          // Off the form, and nothing says it was started or saved: that comes when it lands.
+          bg: () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); (after || showBoard)(); toast('Not saved yet. It keeps trying, and says so when it saves.'); } });
+      };
+      const nsT = TRACE ? setTimeout(nsUp, NOTSAVED_MS) : null;
       /* No answer: offline, busy, or 20 seconds gone. The action stays queued and is sent again on
          its own, so say so and carry on, as the app always has without signal. */
-      const held = () => { if (moved || H.held) return; H.held = true; H.say('No signal? It will retry.');
+      const held = () => { if (moved || H.held) return; H.held = true;
+        if (TRACE) { H.say('Not saved yet…'); return nsUp(); }   // v184: no "it will send" and on to the next screen
+        H.say('No signal? It will retry.');
         setTimeout(() => { if (!moved) { toast(msg + ' It will send when there is signal.', true); moveOn(); } }, 1500); };
       H.onStall = held;
       Promise.all(sent.map(id => whenLanded(id, held))).then(() => {
+        if (nsT) clearTimeout(nsT);
         if (moved) return;
-        H.tick(); toast(msg, true);
+        nsClose();
+        H.tick(); toast(TRACE ? okMsg : msg, true);
         setTimeout(moveOn, TICK_MS);
       }, e => {
-        if (moved) return; moved = true;
+        if (nsT) clearTimeout(nsT);
+        if (moved) return; moved = true; nsClose();
         // Refused: nothing was saved. Take it out of the queue and put the button back, with the reason beside it.
         st.outbox = st.outbox.filter(x => sent.indexOf(x.clientId) < 0); save(); status();
         sent.forEach(id => { delete waiters[id]; });
@@ -8020,20 +8127,20 @@
         (w.turnedAway ? ', including ' + w.turnedAway + ' turned away' : ''), 'doorrow') : '') +
       (w.calloutPay ? row('Call-outs', usd(w.calloutPay), w.calloutSay || '', 'calloutrow') : '') +
       (w.standbyPay ? row('On call', usd(w.standbyPay), w.standbySay || '', 'standbyrow') : '') +
-      (w.otherPay ? row('Other time', usd(w.otherPay), fmt((w.otherHours || 0) - (w.otherWagedHours || 0)) + ' h at $' + (nz(s.otherHourly, 25))) : '') +
       (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' paid on the close-out crew') : '') +   // v175: its own line; the weekly wage no longer leaves anybody unpaid
-      (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'in place of the hourly rate for Other time') : '') +
+      (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'paid by the week') : '') +
       (!w.pay && w.deer > 0 ? '<div class="status" data-nopiece style="margin:2px 0 6px">No piece or skinning pay is earned on this number (Settings “No piece pay for”).</div>' : '') +   // v176
       (w.adjustPay ? (w.adjustments && w.adjustments.length ? w.adjustments : [{ amount: w.adjustPay, reason: '' }]).map(a => row('Adjustment', usd(a.amount), (a.reason || 'Pay adjustments') + (a.date ? ' · ' + a.date : ''))).join('') : '') +
       row('This week', usd(total + (w.adjustPay || 0)), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
+      (w.uncheckedShifts ? row('Hours not final', w.uncheckedShifts + (w.uncheckedShifts === 1 ? ' shift' : ' shifts'), 'a manager checks ' + (w.uncheckedShifts === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v184
       (w.otherTapHours ? row('Other hours with processing taps', one(w.otherTapHours), 'a manager has to check these', 'warnrow') : '') +
       '<div class="status" style="margin-top:8px">All clocked time counts, including cleaning, waiting and training.' +
-      (w.topUp ? ' Home Ground tops you up to minimum wage: ' + usd(w.topUp) + ' so far this week.' : '') +
+      (w.topUp ? ' <b data-topup>Minimum-wage top-up (required by law): ' + usd(w.topUp) + '</b> so far this week, so every hour clocked is paid at least minimum wage.' : '') +
       /* Overtime used to say only how many hours you had gone over, which told nobody what was
          owed. With a weekly wage and a piece rate in the same week the rate is the weighted
          average of everything earned, not the hourly — so it is worth showing. */
-      (w.overtime ? ' <b>Overtime: ' + fmt(w.overtime) + ' hours over 40' +
+      (w.overtime ? ' <b data-ot>Overtime (required by law): ' + fmt(w.overtime) + ' hours over 40' +
         (w.overtimePay ? ', ' + usd(w.overtimePay) + ' owed on top at a ' + usd(w.regularRate) + ' regular rate' : '') + '.</b>' : '') +
       (w.owed && w.owed !== w.total ? ' Due this week including top-up and overtime: <b>' + usd(w.owed) + '</b>.' : '') + '</div></div>';
   }
@@ -8177,6 +8284,193 @@
   // A card not yet tapped comes back up on the next screen drawn (a reload, a sign-in).
   function boardResume() { if (st.boardDue && st.boardDue.length && !document.getElementById('hgboard')) boardShow([]); }
 
+  /* ---------- v184 (backend 161, Joe 12/9/2026): Lugs in use, the door station, the hours cards ---------- */
+  let stillAskAt = 0;   // the reminder was tapped: Home asks "Still working?"
+  function lugsInUse() {
+    return deerList().filter(d => (d.Status === 'Hanging' || d.Status === 'Processing') && d.Type !== 'Cold storage' && lugsOfD(d).length)
+      .map(d => ({ d: d, lugs: lugsOfD(d), stage: d.Status === 'Hanging' ? (d['Skinner'] ? 'Skinned, lug held' : 'Being skinned') : ipPack(d) ? 'Packaging' : readyGrindD(d) ? 'Ready to grind' : 'Breaking down' }))
+      .sort((a, b) => Math.min.apply(null, a.lugs) - Math.min.apply(null, b.lugs));
+  }
+  function lugsInUseTile() {
+    if (isViewer()) return '';
+    const n = lugsInUse().length;
+    return big('lugsinuse', 'Lugs in use (' + n + ')', 'Lug, band, hunter and stage · check this against the board', 'view');
+  }
+  function showLugsInUse() {
+    if (isViewer()) return showHome();
+    const L = lugsInUse();
+    frame('lugsinuse', 'Lugs in use', '<div class="note warn" data-lugcheck style="font-size:18px"><b>Check this against the board.</b> Anything different: tell a manager now.</div>' +
+      '<div class="card scroll"><table id="liutable"><thead><tr><th>Lug</th><th>Band</th><th>Hunter</th><th>Stage</th></tr></thead><tbody>' +
+      (L.length ? L.map(x => '<tr data-liu="' + esc(band(x.d.Band)) + '" style="cursor:pointer"><td><b>' + esc(lugTxt(x.lugs)) + '</b></td><td>' + esc(band(x.d.Band)) + '</td><td>' + esc(boardName(x.d)) + '</td><td>' + esc(x.stage) + '</td></tr>').join('')
+        : '<tr><td colspan="4">No lug is in use.</td></tr>') + '</tbody></table></div>');
+    $app.querySelectorAll('[data-liu]').forEach(r => r.onclick = () => showDeer(r.dataset.liu));
+  }
+  function closeBoardHtml() {
+    const L = lugsInUse();
+    return '<div class="part" id="cboardbox"><h3>' + esc(LUG_BOARD_LINE) + '</h3><p class="why">The app has ' +
+      (L.length ? L.length + (L.length === 1 ? ' deer' : ' deer') + ' in lugs: ' + esc(L.map(x => nsLugs(x.lugs) + ' = ' + band(x.d.Band)).join(' · ')) : 'no lug in use') + '. Check it against the dry-erase board.</p>' +
+      '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good">Yes, they match</button><button type="button" data-lb="No" class="bad">No</button></div>' +
+      '<input type="text" id="lbnote" placeholder="What doesn’t match?" maxlength="200" hidden></div>';
+  }
+  function closeLeaveHtml() {
+    const h = st.home || {}, me = st.staff.number, on = (h.onSite || []).slice();
+    if (h.clockedIn && !on.some(x => x.number === me)) on.unshift({ number: me, name: st.staff.name });
+    if (!on.length) return '';
+    return '<div class="part" id="cleavebox"><h3>Still clocked in: who is leaving now?</h3><p class="why">Everybody leaving now is clocked out at the time you sign, and told. Anybody staying stays clocked in.</p>' +
+      on.map(x => '<div class="line" data-lvrow="' + esc(x.number) + '"><div class="nm">' + esc(x.name) + (x.number === me ? ' (you)' : '') + '</div><div class="seg">' +
+        '<button type="button" data-lv="' + esc(x.number) + '" data-v="go" class="bad">Leaving now</button><button type="button" data-lv="' + esc(x.number) + '" data-v="stay" class="good">Staying</button></div></div>').join('') + '</div>';
+  }
+  function closeExtraWire() {
+    $app.querySelectorAll('[data-lb]').forEach(b => b.onclick = () => {
+      $app.querySelectorAll('[data-lb]').forEach(x => x.classList.toggle('on', x === b));
+      const n = document.getElementById('lbnote'); if (n) { n.hidden = b.dataset.lb !== 'No'; if (!n.hidden) n.focus(); }
+    });
+    $app.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => {
+      $app.querySelectorAll('[data-lv="' + CSS.escape(b.dataset.lv) + '"]').forEach(x => x.classList.toggle('on', x === b));
+    });
+  }
+  function closeExtraRead() {
+    const lb = $app.querySelector('[data-lb].on'), note = ((document.getElementById('lbnote') || {}).value || '').trim();
+    if (!lb) return { err: 'Say whether the lugs in use in the app match the dry-erase board.' };
+    if (lb.dataset.lb === 'No' && !note) return { err: 'Say what doesn’t match the dry-erase board.' };
+    const rows = Array.prototype.slice.call($app.querySelectorAll('[data-lvrow]'));
+    const open = rows.filter(r => !r.querySelector('[data-lv].on'));
+    if (open.length) return { err: 'Say for everybody still clocked in whether they are leaving now: ' + open.map(r => r.querySelector('.nm').textContent).join(', ') + '.' };
+    const leaving = rows.filter(r => r.querySelector('[data-lv].on').dataset.v === 'go').map(r => r.dataset.lvrow);
+    return { f: Object.assign({ board: { status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' } }, rows.length ? { leaving: leaving } : {}) };
+  }
+  // Clocked out on this phone straight away; the server does it when the close-out lands.
+  function closeLeftLocal(list) {
+    const h = st.home || {};
+    if (list.indexOf(st.staff.number) >= 0) { h.clockedIn = ''; h.expectedOut = ''; }
+    h.onSite = (h.onSite || []).filter(x => list.indexOf(x.number) < 0); save();
+  }
+  function doorTile() { return big('door', 'Who’s clocked in', 'The door station: anybody clocks out here with their own PIN', 'view'); }
+  let doorT = null;
+  async function showDoor(said) {
+    if (redrawing && current === 'door') return;
+    frame('door', 'Who’s clocked in', '<p class="status">Door station. Tap Clock out by your name, then enter your own PIN.</p>' +
+      (said ? '<div class="note ok" id="doorsaid">' + esc(said) + '</div>' : '') + '<div id="doorbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('doorbox');
+    let out;
+    try { out = await call({ action: 'doorlist' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : e.message) + '</div>'; return; }
+    if (current !== 'door') return;
+    doorDraw(out.door || [], box);
+    clearInterval(doorT);
+    doorT = setInterval(() => {
+      if (current !== 'door') return clearInterval(doorT);
+      if (document.getElementById('doorpin')) return;   // never under somebody typing their PIN
+      call({ action: 'doorlist' }).then(o => { const bx = document.getElementById('doorbox'); if (current === 'door' && bx && !document.getElementById('doorpin')) doorDraw(o.door || [], bx); }).catch(() => {});
+    }, 30000);
+  }
+  function doorDraw(list, box) {
+    box.innerHTML = list.length ? list.map(x => '<div class="card" data-doorrow="' + esc(x.number) + '"><div style="font-size:24px;font-weight:800">' + esc(x.name) + '</div>' +
+      '<div class="status">In since ' + esc(t12(hhmm(x.since))) + (x.expected ? ' · finishing by ' + esc(t12(x.expected)) : '') + '</div>' +
+      '<button class="btn alt" data-doorout="' + esc(x.number) + '" style="width:100%;font-size:22px;padding:18px;margin-top:10px">Clock out</button><div data-doorpad="' + esc(x.number) + '"></div></div>').join('')
+      : '<div class="card"><p class="status" style="margin:0">Nobody is clocked in.</p></div>';
+    box.querySelectorAll('[data-doorout]').forEach(b => b.onclick = () => {
+      box.querySelectorAll('[data-doorpad]').forEach(p => { p.innerHTML = ''; });
+      const num = b.dataset.doorout, x = list.find(y => y.number === num) || { name: num }, host = box.querySelector('[data-doorpad="' + CSS.escape(num) + '"]');
+      host.innerHTML = '<label for="doorpin" style="margin-top:10px">' + esc(first(x.name)) + ', enter your PIN</label>' +
+        '<input id="doorpin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" style="font-size:28px;letter-spacing:6px">' +
+        '<div class="err" id="doorerr"></div><button class="btn" id="doorgo" style="width:100%;font-size:20px;padding:16px;margin-top:6px">Clock ' + esc(first(x.name)) + ' out</button>' +
+        '<button class="btn ghost" id="doorx" style="width:100%;margin-top:6px">Cancel</button>';
+      const pin = document.getElementById('doorpin'); try { pin.focus(); } catch (e) { /* no keyboard */ }
+      elOr('doorx').onclick = () => { host.innerHTML = ''; };
+      const go = async () => {
+        const e2 = m => { const z = document.getElementById('doorerr'); if (z) z.textContent = m; };
+        const p = pin.value.trim();
+        if (!p) return e2('Enter your PIN.');
+        try {
+          const r = await call({ action: 'doorout', staff: num, doorPin: p });
+          if (num === st.number && st.home) { st.home.clockedIn = ''; st.home.expectedOut = ''; save(); }
+          pin.value = ''; host.innerHTML = '';
+          showDoor(r.said); refresh(true).catch(() => {});
+        } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal.' : e.message); }
+      };
+      elOr('doorgo').onclick = go;
+      pin.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } };
+    });
+  }
+  function siteBannerHtml() {
+    if (!isMgr() || S().site) return '';
+    return '<button type="button" class="note bad" id="sitebanner" style="display:block;width:100%;text-align:left;font:inherit;cursor:pointer"><b>Away check is off.</b> Tap here at the facility to set Home Ground’s location.' +
+      '<span class="status" id="sitebanmsg" style="display:block"></span></button>';
+  }
+  function siteHere(msg, done, btn) {
+    if (!navigator.geolocation) return msg('This phone or browser has no location.');
+    if (btn) btn.disabled = true; msg('Finding this phone…');
+    navigator.geolocation.getCurrentPosition(async pos => {
+      const acc = Math.round(pos.coords.accuracy * 3.28084);
+      if (!window.confirm('Set Home Ground to where this phone is now? It is accurate to about ' + acc + ' ft. Do this standing at the facility.')) { if (btn) btn.disabled = false; return msg(''); }
+      try {
+        const r = await call({ action: 'setsite', lat: pos.coords.latitude, lng: pos.coords.longitude });
+        if (st.home && st.home.settings) { st.home.settings.site = r.site; save(); }
+        msg('Home Ground is set. The check starts with the next reading.');
+        if (done) done();
+      } catch (e) { msg(e.offline ? 'This needs signal.' : e.message); }
+      if (btn) btn.disabled = false;
+    }, () => { if (btn) btn.disabled = false; msg('Location is off or was refused for this app. Turn it on and try again.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  }
+  function noPushHtml(h) {
+    const l = isMgr() ? (h.noPush || []) : [];
+    if (!l.length) return '';
+    return '<div class="note warn" id="nopush"><b>No notifications on ' + l.length + (l.length === 1 ? ' person’s phone' : ' people’s phones') + ':</b> ' + esc(l.map(x => x.name).join(', ')) +
+      '. They get no clock-out reminder and no alerts. Ask each of them to open the app and turn notifications on.</div>';
+  }
+  function hoursCardsHtml(h) {
+    if (isViewer()) return '';
+    const q = h.clockQs, fa = h.finishAsk;
+    return (h.clockedIn && stillAskAt && Date.now() - stillAskAt < 3 * 36e5
+      ? '<div class="note bad" id="stillq" style="font-size:18px"><b>Still working?</b> You said you would finish by ' + esc(t12(h.expectedOut || '')) + '.' +
+        '<div style="margin-top:8px"><button class="btn alt" id="stillout">Clock out</button> <button class="btn" id="stillhere">I’m still here (+1 hour)</button></div><div class="err" id="stillerr"></div></div>' : '') +
+      (q && q.clockIn ? '<div class="card" id="cqcard"><b>You were clocked out at ' + esc(t12(q.out)) + ' on ' + esc(q.date) + '</b>' +
+        '<div class="status">' + esc(q.via || 'Not from this app') + '. Two questions about that shift:</div>' +
+        '<label style="margin-top:8px">Did you take part in that day’s close-out?</label><div class="seg" style="margin:4px 0">' +
+        '<button type="button" data-cq="yes">Yes</button><button type="button" data-cq="left">No, I left before close-out</button><button type="button" data-cq="notoday">Close-out wasn’t that day</button></div>' +
+        '<label style="margin-top:8px">Was your station and gear clean?</label><div class="seg" style="margin:4px 0">' +
+        '<button type="button" data-cqc="yes">Yes</button><button type="button" data-cqc="no">No</button></div>' +
+        '<div class="err" id="cqerr"></div><button class="btn" id="cqsave">Save</button> <button class="btn ghost" id="cqskip">Skip</button></div>' : '') +
+      (fa && fa.asked ? '<div class="note warn" id="askcard"><b>A manager is checking your hours.</b> ' + esc(fa.by || 'A manager') + ' asks about your shift of ' + esc(fa.date || '') +
+        ', which ended at ' + esc(t12(fa.out || '')) + '. <button class="btn" id="askans" style="margin-top:6px">Answer</button></div>' : '');
+  }
+  function hoursCardsWire(h, clockErr) {
+    const so = document.getElementById('stillout');
+    if (so) so.onclick = () => { stillAskAt = 0; const c = document.getElementById('clock'); if (c) c.click(); };
+    const sh = document.getElementById('stillhere');
+    if (sh) sh.onclick = async () => {
+      const now = new Date(), m = /^(\d{1,2}):(\d{2})$/.exec(h.expectedOut || '');
+      let due = 0;
+      if (m) { const t = new Date(now); t.setHours(+m[1], +m[2], 0, 0); due = +t; if (due - now > 12 * 36e5) due -= 864e5; }
+      const nx = new Date(Math.max(+now, due) + 36e5), hm = nx.getHours() + ':' + ('0' + nx.getMinutes()).slice(-2);
+      sh.disabled = true;
+      try {
+        const r = await call({ action: 'extend', expected: hm });
+        stillAskAt = 0; st.home.expectedOut = r.expectedOut || hm; save();
+        showHome('Got it. Your finish time is ' + esc(t12(st.home.expectedOut)) + ' now.');
+      } catch (e) { sh.disabled = false; const z = document.getElementById('stillerr'); if (z) z.textContent = e.offline ? 'This needs signal.' : e.message; }
+    };
+    const pick = {};
+    $app.querySelectorAll('[data-cq]').forEach(b => b.onclick = () => { pick.close = b.dataset.cq; $app.querySelectorAll('[data-cq]').forEach(x => x.classList.toggle('on', x === b)); });
+    $app.querySelectorAll('[data-cqc]').forEach(b => b.onclick = () => { pick.clean = b.dataset.cqc; $app.querySelectorAll('[data-cqc]').forEach(x => x.classList.toggle('on', x === b)); });
+    const send = async (body, btn) => {
+      btn.disabled = true;
+      try { const r = await call(Object.assign({ action: 'clockqs', clockIn: h.clockQs.clockIn }, body)); st.home.clockQs = r.clockQs || null; save(); showHome(body.skip ? '' : 'Thanks. Saved.'); }
+      catch (e) { btn.disabled = false; const z = document.getElementById('cqerr'); if (z) z.textContent = e.offline ? 'This needs signal.' : e.message; }
+    };
+    const cs = document.getElementById('cqsave');
+    if (cs) cs.onclick = () => {
+      if (!pick.close || !pick.clean) { const z = document.getElementById('cqerr'); if (z) z.textContent = 'Answer both, or tap Skip.'; return; }
+      send({ close: pick.close, clean: pick.clean }, cs);
+    };
+    const ck = document.getElementById('cqskip');
+    if (ck) ck.onclick = () => send({ skip: true }, ck);
+    const aa = document.getElementById('askans');
+    if (aa) aa.onclick = () => finishAsk(h.finishAsk, clockErr, () => { refresh(true).catch(() => {}); showHome(); });
+    const sb = document.getElementById('sitebanner');
+    if (sb) sb.onclick = () => siteHere(m => { const z = document.getElementById('sitebanmsg'); if (z) z.textContent = m; }, () => setTimeout(() => showHome('Home Ground is set. The away check is on.'), 1200), sb);
+  }
+
   async function showNumbers() {
     frame('numbers', 'My numbers', numTabs('numbers') + '<div id="nums"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
     const box = document.getElementById('nums');
@@ -8202,7 +8496,7 @@
       const door = Number(nz(S().intakeFee, 10)) > 0 || (out.people || []).some(p => p.week && p.week.intakePay);
       box.innerHTML = '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
         tile(fmt(t.packagedLb), 'lb packaged') + tile(fmt(t.groundVenisonLb), 'lb ground venison') + '</div><div class="status">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div></div>' +
-        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th>' + (door ? '<th data-teamdoor>Week: door</th>' : '') + '<th>Week: hours</th><th>Week: management h</th><th>Week: processing h</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Top-up</th><th>OT</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
+        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th>' + (door ? '<th data-teamdoor>Week: door</th>' : '') + '<th>Week: hours</th><th>Week: management h</th><th>Week: processing h</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Minimum-wage top-up (required by law)</th><th>Overtime (required by law)</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
         out.people.map(p => '<tr><td><b>' + esc(p.name) + '</b><br><span class="status">' + esc(p.number) + '</span></td><td>' + p.season.deer + '</td><td>' + (p.season.skinned || 0) + '</td><td>' + (p.season.checkedIn || 0) + '</td><td>' + (p.season.turnedAway || 0) + '</td><td>' + p.season.donated + '</td><td>' + fmt(p.season.packagedLb) +
           '</td><td>' + fmt(p.season.groundVenisonLb) + '</td><td>' + (p.season.avgYield ? p.season.avgYield + '%' : '—') + '</td><td>' + p.week.deer + '</td><td>' + (p.week.skinned || 0) + (door ? '</td><td>' + (p.week.intakes || 0) : '') + '</td><td>' + fmt(p.week.hours) +
           // v179: a manager's week, split: management (Other time) and processing (skinning included)
@@ -8215,7 +8509,7 @@
           (p.week.overtime ? fmt(p.week.overtime) + (p.week.overtimePay ? '<br><span class="status">$' + fmt(p.week.overtimePay) + '</span>' : '') : '') + '</td>' +
           '<td' + (p.week.uncheckedHours ? ' class="warn"' : '') + '>' + (p.week.uncheckedHours ? one(p.week.uncheckedHours) : '') + '</td>' +
           '<td' + (p.week.otherTapHours ? ' class="warn"' : '') + '>' + (p.week.otherTapHours ? one(p.week.otherTapHours) : '') + '</td></tr>').join('') +
-        '</tbody></table></div><p class="status">Week: pay is processing, skinning' + (door ? ', the door' : '') + ' and other clocked time. Top-up: what\'s owed to bring it up to minimum wage for hours clocked this week. OT: hours over 40. The full split is on the Processor Totals tab.</p>';
+        '</tbody></table></div><p class="status">Week: pay is processing, skinning' + (door ? ', the door' : '') + ' and the close-out. Nobody is paid by the hour. Minimum-wage top-up (required by law): what\'s owed to bring the week up to minimum wage for every hour clocked. Overtime (required by law): hours over 40. The full split is on the Processor Totals tab.</p>';
     } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; }
   }
 
@@ -8609,8 +8903,13 @@
       const k = +b.dataset.lugdo, x = (out.lugs || []).find(y => y.lug === k) || {}, f = bx.querySelector('[data-lugform]'), er = document.getElementById('lugerr');
       const say = m => { if (er) er.textContent = m; return null; };
       const ask = lugFreeAsk(x, out, f, say); if (!ask) return;
+      // v184: a lug move is not saved until the server says so.
+      const mvL = ask.meat === 'moved' && CFG.NOT_SAVED_CARD !== false ? [Number(ask.to)] : null;
+      const mvHead = mvL ? 'NOT SAVED — ' + nsWhat(mvL, x.band) : '';
+      const mvT = mvL ? setTimeout(() => nsShow({ head: mvHead, text: 'Not confirmed yet. ' + nsDont(mvL) + ' Still trying.', bgLabel: 'Close' }), NOTSAVED_MS) : null;
       try {
         const fresh = await call(Object.assign({ action: 'freelug', lug: k }, ask));
+        if (mvT) { clearTimeout(mvT); nsClose(); toast('Saved: lug ' + lugTxt(mvL) + ' holds band ' + band(x.band) + '.', true); }
         lugFree = 0; lugFreeTo = 0;
         lugSaid = { at: Date.now(), text: ask.meat === 'moved' ? 'Lug ' + ('0' + k).slice(-2) + ' is free. Band ' + x.band + ' is in lug ' + ('0' + ask.to).slice(-2) + ' now.'
           : 'Lug ' + ('0' + k).slice(-2) + ' is free.' + (x.broken && fresh.tells ? ' ' + fresh.tells.replace(/ is$/, ' has been told.').replace(/ are$/, ' have been told.') : '') };
@@ -8621,7 +8920,11 @@
           boardShow([boardEntry(dm, now, null, 'moved')]); }
         refresh(true).catch(() => {});
       }
-      catch (e) { say(e.offline ? 'Freeing a lug needs signal.' : e.message); }
+      catch (e) {
+        if (mvT) { clearTimeout(mvT); nsClose(); }
+        if (mvL && (e.offline || e.busy)) nsShow({ head: mvHead, text: 'Couldn’t reach the server, so lug ' + lugTxt(mvL) + ' does not hold band ' + band(x.band) + ' yet. ' + nsDont(mvL),
+          retry: () => { nsClose(); b.click(); }, bgLabel: 'Close' });
+        say(e.offline ? 'Freeing a lug needs signal.' : e.message); }
     });
   }
   /* v163: quick check-ins still owing their details. Managers and intake, the people who finish them. */
@@ -10447,12 +10750,13 @@
   function finishAsk(fa, say, go) {
     const t = clockPM(fa.out);
     const through = keep => { if (!keep && st.home) { delete st.home.finishAsk; save(); } go(); };
-    say('<div class="form"><div class="card" id="finq" data-keep style="margin:10px 0 0;text-align:left"><b style="font-size:18px">Your last shift was closed automatically at ' + esc(t) + '.</b>' +
+    say('<div class="form"><div class="card" id="finq" data-keep style="margin:10px 0 0;text-align:left"><b style="font-size:18px">' +
+      (fa.asked ? esc(fa.by || 'A manager') + ' is checking your shift of ' + esc(fa.date || '') + ', which ended at ' + esc(t) + '.' : 'Your last shift was closed automatically at ' + esc(t) + '.') + '</b>' +   // v184
       '<p class="status">' + (fa.left ? 'This phone was seen away from Home Ground and nobody answered. ' : '') + 'Shift of ' + esc(fa.date || '') + '. Is that when you finished?</p>' +
       '<button class="btn" id="finyes">Yes</button> <button class="btn alt" id="finno">No, another time</button> <button class="btn ghost" id="finskip">Skip</button>' +
       '<div id="finform" hidden><label for="fint">When did you finish?</label><input id="fint" type="time" value="' + esc(hm2(fa.out || '0:00')) + '">' +
       '<p class="status">Earlier is saved straight away. Later needs a manager’s approval, and the shift stays at ' + esc(t) + ' until one gives it.</p>' +
-      '<button class="btn" id="finsave">Save and clock in</button></div><div class="err" id="finerr"></div></div></div>');
+      '<button class="btn" id="finsave">' + (fa.asked ? 'Save' : 'Save and clock in') + '</button></div><div class="err" id="finerr"></div></div></div>');
     const send = async (answer, out, btn) => {
       if (btn) btn.disabled = true;
       try {
@@ -10995,6 +11299,7 @@
     weightreviews: () => showWeightReviews(),   // v180
     nolug: () => showNoLug(),   // v181
     inprocess: () => showInProcess(),   // v183
+    lugsinuse: () => showLugsInUse(), door: () => showDoor(),   // v184
     sensors: showSensors, temprecord: () => showTempRecord(),
     raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
 
@@ -11111,9 +11416,11 @@
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
       (cfg.crew ? closeCrewHtml(cfg.forDate) : '') +
+      (cfg.crew && CFG.CLOSE_BOARD !== false ? closeBoardHtml() + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161)
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
+    if (cfg.crew && CFG.CLOSE_BOARD !== false) closeExtraWire();   // v184
     const box = $app;
     const tally = () => {
       const done = items.filter(it => state[it].status).length;
@@ -11158,7 +11465,10 @@
       const extra = cfg.extraCheck ? cfg.extraCheck(items, state, label) : '';
       if (extra) return err(extra);
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
-      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}), cfg.title);
+      let ext = {};
+      if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
+      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, ext), cfg.title);
+      if (ext.leaving && ext.leaving.length) closeLeftLocal(ext.leaving);
       // v175: signed, so that day is no longer flagged on Home.
       if (cfg.crew && st.home) { const day = cfg.forDate || isoDate(new Date()); st.home.closeMissing = (st.home.closeMissing || []).filter(x => x.iso !== day); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.

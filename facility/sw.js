@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v183';
+const VERSION = 'hg-facility-v184';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
@@ -69,12 +69,30 @@ self.addEventListener('push', e => {
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     .then(list => { list.forEach(w => { try { w.postMessage({ hgPush: 1, tag: d.tag || '' }); } catch (err) { /* a closing window */ } }); })
     .catch(() => {}));
-  e.waitUntil(self.registration.showNotification(d.title || n.title || 'Home Ground Facility', {
+  /* v184 (backend 161): the clock-out reminder carries two buttons and a token good for that one
+     shift, so Clock out and I'm still here work without opening the app. iPhones show no buttons:
+     tapping the notification opens the app, which asks. */
+  const due = d.act === 'clockdue' && d.tok;
+  e.waitUntil(self.registration.showNotification(d.title || n.title || 'Home Ground Facility', Object.assign({
     body: d.body || n.body || '', icon: ICON, badge: ICON, tag: d.tag || undefined, renotify: !!d.tag,
-    requireInteraction: /^(URGENT|Help needed|Cooler full)/.test(d.title || ''), data: { url: d.url || self.registration.scope } }));
+    requireInteraction: /^(URGENT|Help needed|Cooler full)/.test(d.title || '') || !!due, data: { url: d.url || self.registration.scope, tok: due ? d.tok : '' } },
+    due ? { actions: [{ action: 'out', title: 'Clock out' }, { action: 'here', title: 'I’m still here (+1 hour)' }] } : {})));
 });
+// v184: the backend's address, read from config.js (the one place it is written), and the reminder's answer.
+const backendUrl = () => fetch('config.js', { cache: 'no-store' }).then(r => r.text()).then(t => {
+  const m = /BACKEND_URL\s*:\s*['"]([^'"]+)['"]/.exec(t); if (!m) throw new Error('no backend address'); return m[1]; });
+function pushClock(tok, act) {
+  const say = (title, body) => self.registration.showNotification(title, { body: body, icon: ICON, badge: ICON, tag: 'clockdone' });
+  return backendUrl()
+    .then(u => fetch(u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'pushclock', tok: tok, act: act }), redirect: 'follow' }))
+    .then(r => r.json())
+    .then(o => o.ok ? say(o.done === 'here' ? 'Still working' : 'Clocked out', o.say || 'Done.') : say('Not done', o.error || 'Open the app to clock out.'))
+    .catch(() => say('Not done', 'Could not reach the server. Open the app to clock out.'));
+}
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  const tok = e.notification.data && e.notification.data.tok;
+  if (tok && (e.action === 'out' || e.action === 'here')) { e.waitUntil(pushClock(tok, e.action)); return; }   // v184
   const url = (e.notification.data && e.notification.data.url) || self.registration.scope;
   /* v155: the app is told which notification was tapped, by its tag alone, and opens what it is
      about. Opened cold, the tag rides in the address; a hunter's number is taken off it first. */
