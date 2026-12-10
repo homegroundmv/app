@@ -11138,8 +11138,10 @@
         ' deer packaged <button class="btn ghost" data-hfsign="' + esc(x.iso) + '">Sign it</button></div>').join('') + '</div>' : '') +
       '<div class="card" id="hfsite"><b>Away from Home Ground check</b><p class="status" style="margin:6px 0 8px" id="hfsitesay">' +
         (site ? 'Home Ground is set. Anybody clocked in and more than ' + esc(feetTxt(site.radiusFt)) + ' ft from it is asked whether to clock out.' : 'Not set, so nothing is checked. Stand at the facility and set it.') +
-        ' Only on site or away, the distance and the time are kept: never where somebody is.</p>' +
-        '<button class="btn ghost" id="setsite">Use my current location as Home Ground</button><div class="status" id="setsitemsg"></div></div>';
+        ' Only a phone or tablet with real location is checked, and only a reading within 50 miles and surer than the radius counts. Away readings are logged with the device and the reading.</p>' +
+        '<button class="btn ghost" id="setsite">Use my current location as Home Ground</button><div class="status" id="setsitemsg"></div>' +
+        '<p class="status" id="awayhere" style="margin:10px 0 6px">' + esc(awayNotHere() || 'This device runs the away check while somebody is clocked in on it.') + '</p>' +
+        (st.station && st.station.on ? '' : '<button class="btn ghost" id="noaway">' + (st.noAway ? 'Take off the station mark: check this device again' : 'This device is a station: never check it') + '</button>') + '</div>';   // v185
   }
   function hfWire(out, box, draw, fail) {
     const disp = out.disputes || [];
@@ -11154,6 +11156,13 @@
     box.querySelectorAll('[data-dpadd]').forEach(b => b.onclick = () => settle(+b.dataset.dpadd, true));
     box.querySelectorAll('[data-dpoff]').forEach(b => b.onclick = () => settle(+b.dataset.dpoff, false));
     box.querySelectorAll('[data-hfsign]').forEach(b => b.onclick = () => showCloseOut(b.dataset.hfsign));
+    const na = document.getElementById('noaway');   // v185
+    if (na) na.onclick = async () => {
+      const on = !st.noAway;
+      try { await call({ action: 'awaynote', state: on ? 'station' : 'station off', dev: awayDevKind() }); } catch (e) { return fail(e); }
+      st.noAway = on; if (on) awayReset(); save();
+      draw(await call({ action: 'hoursflags' }), on ? 'This device is marked a station. The away check never runs on it.' : 'The station mark is off. The away check runs on this device again.');
+    };
     const ss = document.getElementById('setsite');
     if (ss) ss.onclick = () => {
       const msg = m => { const e = document.getElementById('setsitemsg'); if (e) e.textContent = m; };
@@ -11193,7 +11202,17 @@
   const feetBetween = (la1, lo1, la2, lo2) => { const R = 20902231, r = Math.PI / 180, dLa = (la2 - la1) * r, dLo = (lo2 - lo1) * r;
     const a = Math.sin(dLa / 2) * Math.sin(dLa / 2) + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dLo / 2) * Math.sin(dLo / 2);
     return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)); };
-  const awayTold = () => { try { return localStorage.getItem('hg-away-told') === '1'; } catch (e) { return true; } };
+  const awayTold = () => { try { return localStorage.getItem('hg-away-told') === '2'; } catch (e) { return true; } };   // v185: the note changed, so everybody sees it again
+  /* v185 (Joe, 12/9/2026): only a phone or tablet with real location runs the check. A desktop
+     has no GPS and Chrome guesses its place from the internet address: through the facility PC's
+     VPN that put Joe 11,575 miles away. */
+  const AWAY_MAX_FT = 50 * 5280;
+  const awayDevKind = () => { const u = navigator.userAgent || '';
+    return /iPhone|iPod/i.test(u) ? 'iPhone' : /iPad/i.test(u) || (/Macintosh/i.test(u) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/i.test(u) ? 'Android' : 'Computer'; };
+  const awayNotHere = () => !!(st.station && st.station.on) ? 'This device is the print station, so the away check never runs on it.'
+    : st.noAway ? 'This device is marked a station, so the away check never runs on it.'
+    : awayDevKind() === 'Computer' && !CFG.AWAY_ANY_DEVICE ? 'This is a computer, with no GPS, so the away check never runs on it.' : '';
+  const awayRaw = r => ({ lat: r.lat, lng: r.lng, acc: Math.round(r.acc), dev: awayDevKind() });
   function awayClose() { const q = document.getElementById('awayq'); if (q) q.remove(); if (AWAY.timer) { clearTimeout(AWAY.timer); AWAY.timer = null; } }
   function awayReset() { awayClose(); if (st.away) { delete st.away; save(); } }
   const awaySheet = id => { const el = document.createElement('div'); el.id = id;
@@ -11203,20 +11222,22 @@
     if (document.getElementById('awaytold')) return;
     const el = awaySheet('awaytold');
     el.innerHTML = '<p style="margin:0 0 10px">While you are clocked in, the app checks every five minutes whether this phone is at Home Ground, so a forgotten clock-out can be put right. ' +
-      'It keeps only on site or away, the distance and the time, never where you are.</p><button class="btn" id="awaytoldok">OK</button>';
+      'On site, it keeps only that you are on site. When this phone reads as away, the managers’ log gets the distance, the phone’s location reading and how sure it was, so a wrong reading can be seen for what it is.</p><button class="btn" id="awaytoldok">OK</button>';   // v185
     document.body.appendChild(el);
-    elOr('awaytoldok').onclick = () => { try { localStorage.setItem('hg-away-told', '1'); } catch (e) {} el.remove(); then(); };
+    elOr('awaytoldok').onclick = () => { try { localStorage.setItem('hg-away-told', '2'); } catch (e) {} el.remove(); then(); };   // v185
   }
   const awayRead = site => new Promise(res => {
     if (!navigator.geolocation) return res({ off: true });
     navigator.geolocation.getCurrentPosition(
-      pos => res({ dist: feetBetween(pos.coords.latitude, pos.coords.longitude, Number(site.lat), Number(site.lng)), acc: Number(pos.coords.accuracy) * 3.28084 }),
+      pos => res({ dist: feetBetween(pos.coords.latitude, pos.coords.longitude, Number(site.lat), Number(site.lng)), acc: Number(pos.coords.accuracy) * 3.28084,
+        lat: Math.round(pos.coords.latitude * 1e5) / 1e5, lng: Math.round(pos.coords.longitude * 1e5) / 1e5 }),   // v185: the reading, for an away event's Log row
       err => res(err && err.code === 1 ? { off: true } : { fail: true }), { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });   // never a remembered position: where the phone is now
   });
   async function awayCheck(why) {
     const site = awaySite();
     if (!st.home || !st.home.clockedIn) { if (st.away || document.getElementById('awayq')) awayReset(); return; }
     if (!site || !st.pin || !st.staff || isViewer() || document.hidden || AWAY.busy || AWAY.out || clockPending) return;
+    if (awayNotHere()) { if (st.away || document.getElementById('awayq')) awayReset(); return; }   // v185
     const now = Date.now();
     if (!st.away || st.away.shift !== st.home.clockedIn) st.away = { shift: st.home.clockedIn };
     const a = st.away;
@@ -11229,14 +11250,22 @@
     if (st.away !== a || !st.home.clockedIn) return;            // clocked out while the phone was thinking
     a.last = now;
     if (r.off) { if (!a.off) { a.off = true; call({ action: 'awaynote', state: 'off' }).catch(() => { a.off = false; }); } save(); return; }
-    if (r.fail || !(r.acc < Number(site.radiusFt))) { save(); return; }     // a reading only counts when it is surer than the radius is wide
+    if (r.fail) { save(); return; }
+    /* v185: a reading counts only when it is surer than the radius is wide and inside 50 miles.
+       Anything else is never asked about and never a clock-out; one outside the radius is logged
+       once a shift, with the reading, so a wrong one can be seen. */
+    if (!(r.acc < Number(site.radiusFt)) || !(r.dist <= AWAY_MAX_FT)) {
+      if (r.dist > Number(site.radiusFt) && !a.ignored) { a.ignored = true; call(Object.assign({ action: 'awaynote', state: 'ignored', dist: Math.round(r.dist) }, awayRaw(r))).catch(() => { a.ignored = false; }); }
+      save(); return;
+    }
     if (r.dist <= Number(site.radiusFt)) {
-      if (a.asked) call({ action: 'awaynote', state: 'back' }).catch(() => {});
+      if (a.asked) call(Object.assign({ action: 'awaynote', state: 'back', dist: Math.round(r.dist) }, awayRaw(r))).catch(() => {});
       a.first = null; a.asked = 0; awayClose(); save(); return;
     }
-    if (!a.first) { a.first = { at: now, dist: Math.round(r.dist) }; save(); return; }
+    if (!a.first) { a.first = Object.assign({ at: now, dist: Math.round(r.dist) }, awayRaw(r)); save(); return; }
     if (now - a.first.at < Number(nz(S().awayGapMin, 5)) * 60000) { save(); return; }
-    if (!a.asked) { a.asked = now; save(); call({ action: 'awaynote', state: 'away', dist: Math.round(r.dist) }).catch(() => {}); return awayAsk(); }
+    a.lastRead = Object.assign({ dist: Math.round(r.dist) }, awayRaw(r));
+    if (!a.asked) { a.asked = now; save(); call(Object.assign({ action: 'awaynote', state: 'away', dist: Math.round(r.dist) }, awayRaw(r))).catch(() => {}); return awayAsk(); }
     if (now - a.asked >= Number(nz(S().awayAutoMin, 15)) * 60000) return awayOut(true);
     save(); awayAsk();
   }
@@ -11261,7 +11290,7 @@
       if (!why) return err('Say what you are doing. The reason goes on your shift.');
       e.target.disabled = true;
       try {
-        const r = await call({ action: 'awaynote', state: 'stay', dist: a.dist || a.first.dist, reason: why });
+        const r = await call(Object.assign({ action: 'awaynote', state: 'stay', dist: a.dist || a.first.dist, reason: why }, a.lastRead || a.first));   // v185: the reading
         a.quietUntil = Date.now() + Number(r.quietHours || nz(S().awayStayHours, 2)) * 36e5; a.first = null; a.asked = 0; save();
         awayClose(); toast('Noted. You stay clocked in, and the app will not ask again for two hours.', true);
       } catch (x) { e.target.disabled = false; err(x.offline ? 'This needs signal. Try again in a moment.' : x.message); }
@@ -11271,7 +11300,7 @@
     const a = st.away; if (!a || !a.first || AWAY.out) return;
     AWAY.out = true;
     try {
-      const out = await call({ action: 'clock', dir: 'out', away: { at: a.first.at, dist: a.first.dist, auto: !!auto } });
+      const out = await call({ action: 'clock', dir: 'out', away: Object.assign({}, a.first, { at: a.first.at, dist: a.first.dist, auto: !!auto }) });   // v185: the reading and the device
       const t = clockPM(hhmm(stamp(new Date(a.first.at))));
       st.home.clockedIn = out.clockedIn; st.home.week = out.week; st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
       if (out.onSite) st.home.onSite = out.onSite;
@@ -11287,6 +11316,7 @@
   setInterval(() => awayCheck(), 5 * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) awayCheck(); });
   setTimeout(() => awayCheck(), 5000);
+  window.__hgAwayFeet = feetBetween;   // v185: for tests/awaytrust.js
   window.__hgAway = { check: w => awayCheck(w), state: () => st.away || null };   // so a suite can take a reading without waiting five minutes
 
   const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showStop(); },   // v174
