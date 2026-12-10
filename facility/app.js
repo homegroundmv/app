@@ -461,6 +461,7 @@
   async function call(body) {
     const write = !!(body && body.action) && READS.indexOf(body.action) < 0;
     if (!write) return callRaw(body);
+    if (body.action !== 'awaynote' && !(body.action === 'clock' && body.away)) noteAct();   // v188: anything saved is being here
     if (!body.clientId) body = Object.assign({}, body, { clientId: uid() });
     const el = lastTap.el, fresh = Date.now() - lastTap.at < 600;
     lastTap = { el: null, at: 0 };                    // one tap, one button: a follow-up request does not take it again
@@ -638,6 +639,7 @@
   function queue(action, fields, label, extra) {
     const id = uid();
     st.outbox.push(Object.assign({ clientId: id, action, fields, at: stamp(), label, created: Date.now(), by: st.number }, extra || {}));
+    noteAct();   // v188
     /* Put out of date the moment the action is queued, not when it finishes sending. Screens are
        redrawn immediately after a tap — openCheckout calls showDesk() on the next line — and the
        send is still in flight at that point, so a saved front desk shown as it stood would repaint
@@ -8477,12 +8479,18 @@
     if (!navigator.geolocation) return msg('This phone or browser has no location.');
     if (btn) btn.disabled = true; msg('Finding this phone…');
     navigator.geolocation.getCurrentPosition(async pos => {
-      const acc = Math.round(pos.coords.accuracy * 3.28084);
-      if (!window.confirm('Set Home Ground to where this phone is now? It is accurate to about ' + acc + ' ft. Do this standing at the facility.')) { if (btn) btn.disabled = false; return msg(''); }
+      /* v188: only a reading surer than 100 ft, from a phone or tablet; said before it is saved. */
+      const acc = Math.round(pos.coords.accuracy * 3.28084), lim = Number(nz(S().siteAccFt, 100)), dev = awayDevKind();
+      const no = m => { if (btn) btn.disabled = false; msg(m); };
+      if (dev === 'Computer' && !CFG.AWAY_ANY_DEVICE) return no('This is a computer: its location is guessed from the network or internet address. Set Home Ground from a phone standing at the facility.');
+      if (!(acc <= lim)) return no('This reading is accurate to about ' + feetTxt(acc) + ' ft. Home Ground needs ' + lim + ' ft or better: step outside, wait a moment and try again.');
+      const old = awaySite(), mv = old ? Math.round(feetBetween(Number(old.lat), Number(old.lng), pos.coords.latitude, pos.coords.longitude)) : null;
+      msg('This reading is accurate to about ' + feetTxt(acc) + ' ft.' + (old ? ' It is ' + feetTxt(mv) + ' ft from the point set now.' : ''));
+      if (!window.confirm('Set Home Ground to where this phone is now? It is accurate to about ' + feetTxt(acc) + ' ft' + (old ? ', and ' + feetTxt(mv) + ' ft from the point set now' : '') + '. Do this standing at the facility.')) return no('');
       try {
-        const r = await call({ action: 'setsite', lat: pos.coords.latitude, lng: pos.coords.longitude });
+        const r = await call({ action: 'setsite', lat: pos.coords.latitude, lng: pos.coords.longitude, acc: acc, dev: dev });
         if (st.home && st.home.settings) { st.home.settings.site = r.site; save(); }
-        msg('Home Ground is set. The check starts with the next reading.');
+        msg('Home Ground is set (accurate to about ' + feetTxt(acc) + ' ft' + (r.moved != null ? ', moved ' + feetTxt(r.moved) + ' ft' : '') + '). The check starts with the next reading.');
         if (done) done();
       } catch (e) { msg(e.offline ? 'This needs signal.' : e.message); }
       if (btn) btn.disabled = false;
@@ -10250,7 +10258,7 @@
     try {
       for (const it of items) {
         it.state = 'sending'; if (current === 'startmany') smResults();
-        try { await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; it.board = true; startedLocal(it.fields, it.at); }
+        try { noteAct(); await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; it.board = true; startedLocal(it.fields, it.at); }
         catch (e) {
           // v175 (backend 152): already being processed. Theirs: it is started. Somebody else's: said so, with no stop.
           if (e.already) { alreadyLocal(e.already); it.state = e.already.mine ? 'ok' : 'refused'; it.why = alreadyText(e.already); it.stop = null; it.id = uid(); }
@@ -11427,8 +11435,8 @@
       (miss.length ? '<div class="card" id="hfmiss"><b>No close-out signed</b>' + miss.map(x => '<div class="trow" style="display:block">' + esc(x.date) + ' · ' + esc(x.deer) +
         ' deer packaged <button class="btn ghost" data-hfsign="' + esc(x.iso) + '">Sign it</button></div>').join('') + '</div>' : '') +
       '<div class="card" id="hfsite"><b>Away from Home Ground check</b><p class="status" style="margin:6px 0 8px" id="hfsitesay">' +
-        (site ? 'Home Ground is set. Anybody clocked in and more than ' + esc(feetTxt(site.radiusFt)) + ' ft from it is asked whether to clock out.' : 'Not set, so nothing is checked. Stand at the facility and set it.') +
-        ' Only a phone or tablet with real location is checked, and only a reading within 50 miles and surer than the radius counts. Away readings are logged with the device and the reading.</p>' +
+        (site ? 'Home Ground is set. Anybody clocked in and more than ' + esc(feetTxt(site.radiusFt)) + ' ft from it is asked "Still working?": never those on "Away check exempt", never while a form is open, and never with something done in the app in the last 15 minutes.' : 'Not set, so nothing is checked. Stand at the facility and set it.') +
+        ' Only a phone or tablet with real location is checked, and only a reading within 50 miles and surer than 300 ft counts; anything else is skipped and logged. Away readings are logged with the device and the reading.</p>' +
         '<button class="btn ghost" id="setsite">Use my current location as Home Ground</button><div class="status" id="setsitemsg"></div>' +
         '<p class="status" id="awayhere" style="margin:10px 0 6px">' + esc(awayNotHere() || 'This device runs the away check while somebody is clocked in on it.') + '</p>' +
         (st.station && st.station.on ? '' : '<button class="btn ghost" id="noaway">' + (st.noAway ? 'Take off the station mark: check this device again' : 'This device is a station: never check it') + '</button>') + '</div>';   // v185
@@ -11454,21 +11462,7 @@
       draw(await call({ action: 'hoursflags' }), on ? 'This device is marked a station. The away check never runs on it.' : 'The station mark is off. The away check runs on this device again.');
     };
     const ss = document.getElementById('setsite');
-    if (ss) ss.onclick = () => {
-      const msg = m => { const e = document.getElementById('setsitemsg'); if (e) e.textContent = m; };
-      if (!navigator.geolocation) return msg('This phone or browser has no location.');
-      ss.disabled = true; msg('Finding this phone…');
-      navigator.geolocation.getCurrentPosition(async pos => {
-        const acc = Math.round(pos.coords.accuracy * 3.28084);
-        if (!window.confirm('Set Home Ground to where this phone is now? It is accurate to about ' + acc + ' ft. Do this standing at the facility.')) { ss.disabled = false; return msg(''); }
-        try {
-          const r = await call({ action: 'setsite', lat: pos.coords.latitude, lng: pos.coords.longitude });
-          if (st.home && st.home.settings) { st.home.settings.site = r.site; save(); }
-          msg('Home Ground is set. The check starts with the next reading.');
-        } catch (e) { msg(e.offline ? 'This needs signal.' : e.message); }
-        ss.disabled = false;
-      }, () => { ss.disabled = false; msg('Location is off or was refused for this app. Turn it on and try again.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
-    };
+    if (ss) ss.onclick = () => siteHere(m => { const e = document.getElementById('setsitemsg'); if (e) e.textContent = m; }, null, ss);   // v188: one set of checks
   }
 
   /* --- Correct the record: what moves with the type, said before it is saved --- */
@@ -11503,7 +11497,8 @@
     : st.noAway ? 'This device is marked a station, so the away check never runs on it.'
     : awayDevKind() === 'Computer' && !CFG.AWAY_ANY_DEVICE ? 'This is a computer, with no GPS, so the away check never runs on it.' : '';
   const awayRaw = r => ({ lat: r.lat, lng: r.lng, acc: Math.round(r.acc), dev: awayDevKind() });
-  function awayClose() { const q = document.getElementById('awayq'); if (q) q.remove(); if (AWAY.timer) { clearTimeout(AWAY.timer); AWAY.timer = null; } }
+  function awayClose() { const q = document.getElementById('awayq'); if (q) q.remove(); if (AWAY.timer) { clearTimeout(AWAY.timer); AWAY.timer = null; }
+    if (AWAY.sheetWatch) { clearInterval(AWAY.sheetWatch); AWAY.sheetWatch = null; } }
   function awayReset() { awayClose(); if (st.away) { delete st.away; save(); } }
   const awaySheet = id => { const el = document.createElement('div'); el.id = id;
     el.setAttribute('style', 'position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--paper,#F9F6EE);box-shadow:0 -2px 14px #0006;padding:14px 16px calc(14px + env(safe-area-inset-bottom));max-height:80vh;overflow:auto');
@@ -11523,6 +11518,30 @@
         lat: Math.round(pos.coords.latitude * 1e5) / 1e5, lng: Math.round(pos.coords.longitude * 1e5) / 1e5 }),   // v185: the reading, for an away event's Log row
       err => res(err && err.code === 1 ? { off: true } : { fail: true }), { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });   // never a remembered position: where the phone is now
   });
+  /* v188 (Joe, 12/10/2026): the away check never gets in the way of work. */
+  function noteAct() { if (st) st.lastAct = Date.now(); }
+  const AWAY_FORM_SCREENS = ['intake', 'quick', 'corrective', 'daily', 'issues', 'raisedrop', 'dropaway', 'startmany', 'tally', 'skulls',
+    'preop', 'opssop', 'closeout', 'temprecord', 'supplies', 'help'];
+  /** A form or sheet is open, or something has been entered: the away check waits. */
+  function awayFormBusy() {
+    if (AWAY_FORM_SCREENS.indexOf(current) >= 0) return true;
+    if (document.getElementById('hgsheet') || document.getElementById('hgstop') || document.getElementById('hgyd')) return true;
+    if (formInUse()) return true;
+    if (userEditing() && !(touchedEl && touchedEl.closest && touchedEl.closest('#awayq, #awaytold'))) return true;
+    const els = document.querySelectorAll('#app .form input, #app .form select, #app .form textarea');
+    for (let i = 0; i < els.length; i++) if (els[i].type !== 'hidden' && els[i].offsetParent !== null) return true;
+    return false;
+  }
+  function awayDeferWatch() {
+    if (AWAY.defer) return;
+    AWAY.defer = setInterval(() => {
+      const a = st.away;
+      if (!a || !a.deferred) { clearInterval(AWAY.defer); AWAY.defer = null; return; }
+      if (!awayFormBusy() && !document.hidden) { clearInterval(AWAY.defer); AWAY.defer = null; awayCheck('force'); }
+    }, Number(CFG.AWAY_DEFER_MS) || 10000);
+  }
+  const awayIsExempt = () => (S().awayExempt || []).indexOf(String(st.number || (st.staff && st.staff.number) || '').toUpperCase()) >= 0;
+  const awayMin = (k, d) => Number(nz(S()[k], d));
   async function awayCheck(why) {
     const site = awaySite();
     if (!st.home || !st.home.clockedIn) { if (st.away || document.getElementById('awayq')) awayReset(); return; }
@@ -11531,6 +11550,9 @@
     const now = Date.now();
     if (!st.away || st.away.shift !== st.home.clockedIn) st.away = { shift: st.home.clockedIn };
     const a = st.away;
+    /* v188: never over a form. Queued, and looked at again once it is saved or closed. */
+    if (awayFormBusy()) { if (!a.deferred) { a.deferred = now; save(); } if (document.getElementById('awayq')) awayClose(); awayDeferWatch(); return; }
+    if (a.deferred) { delete a.deferred; why = 'force'; }
     if (a.quietUntil && now < a.quietUntil) return;
     if (a.last && now - a.last < 60000 && why !== 'force') return;
     if (!awayTold()) return awayTell(() => awayCheck('force'));
@@ -11540,67 +11562,87 @@
     if (st.away !== a || !st.home.clockedIn) return;            // clocked out while the phone was thinking
     a.last = now;
     if (r.off) { if (!a.off) { a.off = true; call({ action: 'awaynote', state: 'off' }).catch(() => { a.off = false; }); } save(); return; }
-    if (r.fail) { save(); return; }
-    /* v185: a reading counts only when it is surer than the radius is wide and inside 50 miles.
-       Anything else is never asked about and never a clock-out; one outside the radius is logged
-       once a shift, with the reading, so a wrong one can be seen. */
-    if (!(r.acc < Number(site.radiusFt)) || !(r.dist <= AWAY_MAX_FT)) {
-      if (r.dist > Number(site.radiusFt) && !a.ignored) { a.ignored = true; call(Object.assign({ action: 'awaynote', state: 'ignored', dist: Math.round(r.dist) }, awayRaw(r))).catch(() => { a.ignored = false; }); }
+    const radius = Number(site.radiusFt), accFt = awayMin('awayAccFt', 300);
+    /* v188: a poor reading is skipped and logged: no GPS reading, one more than 50 miles off (a
+       network or internet-address location), or one less sure than 300 ft (or than the radius). */
+    const poor = r.fail ? 'none' : !(r.dist <= AWAY_MAX_FT) ? 'ip' : !(r.acc <= accFt && r.acc < radius) ? 'acc' : '';
+    if (poor) {
+      if (!a.skipAt || now - a.skipAt >= 30 * 60000 || a.skipWhy !== poor) {
+        a.skipAt = now; a.skipWhy = poor;
+        call(Object.assign({ action: 'awaynote', state: 'skipped', why: poor }, r.fail ? { dev: awayDevKind() } : Object.assign({ dist: Math.round(r.dist) }, awayRaw(r)))).catch(() => {});
+      }
       save(); return;
     }
-    if (r.dist <= Number(site.radiusFt)) {
+    /* v188: somebody exempt is never asked; a reading outside the radius goes on the Log only. */
+    if (awayIsExempt()) {
+      a.first = null; a.asked = 0; awayClose();
+      if (r.dist > radius && (!a.recAt || now - a.recAt >= 30 * 60000)) { a.recAt = now; call(Object.assign({ action: 'awaynote', state: 'exempt', dist: Math.round(r.dist) }, awayRaw(r))).catch(() => {}); }
+      save(); return;
+    }
+    if (r.dist <= radius) {
       if (a.asked) call(Object.assign({ action: 'awaynote', state: 'back', dist: Math.round(r.dist) }, awayRaw(r))).catch(() => {});
       a.first = null; a.asked = 0; awayClose(); save(); return;
     }
+    /* v188: something done in the app in the last 15 minutes is being here, whatever the reading. */
+    const act = Number(st.lastAct) || 0;
+    if (act && now - act < awayMin('awayActMin', 15) * 60000) { if (a.first || a.asked) { a.first = null; a.asked = 0; awayClose(); } save(); return; }
     if (!a.first) { a.first = Object.assign({ at: now, dist: Math.round(r.dist) }, awayRaw(r)); save(); return; }
-    if (now - a.first.at < Number(nz(S().awayGapMin, 5)) * 60000) { save(); return; }
+    if (now - a.first.at < awayMin('awayGapMin', 5) * 60000) { save(); return; }
     a.lastRead = Object.assign({ dist: Math.round(r.dist) }, awayRaw(r));
     if (!a.asked) { a.asked = now; save(); call(Object.assign({ action: 'awaynote', state: 'away', dist: Math.round(r.dist) }, awayRaw(r))).catch(() => {}); return awayAsk(); }
-    if (now - a.asked >= Number(nz(S().awayAutoMin, 15)) * 60000) return awayOut(true);
+    if (now - a.asked >= awayMin('awayAutoMin', 15) * 60000 && !(act && now - act < awayMin('awayHoldMin', 30) * 60000)) return awayOut(true);
     save(); awayAsk();
   }
   function awayAsk() {
     const a = st.away; if (!a || !a.first) return;
-    const auto = Number(nz(S().awayAutoMin, 15)) * 60000;
+    const auto = awayMin('awayAutoMin', 15) * 60000;
     if (!AWAY.timer) AWAY.timer = setTimeout(() => { AWAY.timer = null; awayCheck('force'); }, Math.max(5000, a.asked + auto - Date.now() + 2000));
     if (document.getElementById('awayq')) return;
     const t = clockPM(hhmm(stamp(new Date(a.first.at)))), el = awaySheet('awayq');
-    el.innerHTML = '<b style="font-size:19px">You’re away from Home Ground. Clock out at ' + esc(t) + '?</b>' +
-      '<p class="status" style="margin:4px 0 10px">This phone was first seen about ' + esc(feetTxt(a.first.dist)) + ' ft away at ' + esc(t) + '. With no answer for ' + esc(nz(S().awayAutoMin, 15)) +
-      ' minutes you are clocked out at that time.</p>' +
-      '<button class="btn" id="awayout">Clock out</button> <button class="btn ghost" id="awaystay">I’m still working</button>' +
-      '<div id="awaywhybox" hidden><label for="awaywhy">What are you doing? <span class="hint">goes on your shift</span></label><input id="awaywhy" type="text" maxlength="200" autocomplete="off">' +
-      '<button class="btn" id="awaysave" style="margin-top:8px">Stay clocked in</button></div><div class="err" id="awayerr"></div>';
+    el.innerHTML = '<b style="font-size:20px">Still working?</b>' +
+      '<p class="status" style="margin:4px 0 10px">This phone reads about ' + esc(feetTxt(a.first.dist)) + ' ft from Home Ground (first at ' + esc(t) + ').</p>' +
+      '<button class="btn" id="awayyes">Yes, still working</button> <button class="btn ghost" id="awayout">No, clock me out at ' + esc(t) + '</button>' +
+      '<div style="margin-top:10px"><label for="awaywhy">Anything to add? <span class="hint">optional</span></label><input id="awaywhy" type="text" maxlength="200" autocomplete="off"></div>' +
+      '<p class="status" style="margin:8px 0 0">With no answer and nothing done in the app for ' + esc(awayMin('awayHoldMin', 30)) + ' minutes, a manager is told and the shift is closed 30 minutes after the last thing you did.</p>' +
+      '<div class="err" id="awayerr"></div>';
     document.body.appendChild(el);
+    /* v188: opened over by a form (a deer arriving), the question steps aside until it is saved. */
+    AWAY.sheetWatch = setInterval(() => { if (!document.getElementById('awayq')) { clearInterval(AWAY.sheetWatch); AWAY.sheetWatch = null; return; }
+      if (awayFormBusy() && st.away) { st.away.deferred = Date.now(); save(); awayClose(); awayDeferWatch(); } }, 3000);
     const err = m => { const e = document.getElementById('awayerr'); if (e) e.textContent = m; };
     elOr('awayout').onclick = () => awayOut(false);
-    elOr('awaystay').onclick = () => { document.getElementById('awaywhybox').hidden = false; document.getElementById('awaywhy').focus(); };
-    elOr('awaysave').onclick = async e => {
+    elOr('awayyes').onclick = async e => {
       const why = (document.getElementById('awaywhy').value || '').trim();
-      if (!why) return err('Say what you are doing. The reason goes on your shift.');
       e.target.disabled = true;
+      const quiet = () => { a.quietUntil = Date.now() + awayMin('awayStayHours', 2) * 36e5; a.first = null; a.asked = 0; save(); awayClose(); };
       try {
-        const r = await call(Object.assign({ action: 'awaynote', state: 'stay', dist: a.dist || a.first.dist, reason: why }, a.lastRead || a.first));   // v185: the reading
-        a.quietUntil = Date.now() + Number(r.quietHours || nz(S().awayStayHours, 2)) * 36e5; a.first = null; a.asked = 0; save();
-        awayClose(); toast('Noted. You stay clocked in, and the app will not ask again for two hours.', true);
-      } catch (x) { e.target.disabled = false; err(x.offline ? 'This needs signal. Try again in a moment.' : x.message); }
+        await call(Object.assign({ action: 'awaynote', state: 'stay', dist: a.dist || a.first.dist, reason: why }, a.lastRead || a.first));
+        quiet(); toast('Noted. You stay clocked in, and the app will not ask again for two hours.', true);
+      } catch (x) {
+        if (x.offline) { quiet(); toast('Noted on this phone. You stay clocked in.', true); return; }   // the Yes counts without signal
+        e.target.disabled = false; err(x.message);
+      }
     };
   }
   async function awayOut(auto) {
     const a = st.away; if (!a || !a.first || AWAY.out) return;
     AWAY.out = true;
     try {
-      const out = await call({ action: 'clock', dir: 'out', away: Object.assign({}, a.first, { at: a.first.at, dist: a.first.dist, auto: !!auto }) });   // v185: the reading and the device
+      const out = await call({ action: 'clock', dir: 'out', lastTap: Number(st.lastAct) || 0, away: Object.assign({}, a.first, { at: a.first.at, dist: a.first.dist, auto: !!auto }) });   // v188: lastTap
       const t = clockPM(hhmm(stamp(new Date(a.first.at))));
       st.home.clockedIn = out.clockedIn; st.home.week = out.week; st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
       if (out.onSite) st.home.onSite = out.onSite;
       st.home.floorToday = false; delete st.floorDay;
       awayReset();
-      const msg = auto ? 'You were clocked out at ' + t + ', when this phone was first seen away from Home Ground: nobody answered for ' + nz(S().awayAutoMin, 15) + ' minutes. A manager will check the shift.'
+      const msg = auto ? 'You were clocked out: this phone read as away from Home Ground, nobody answered, and nothing was done in the app for ' + awayMin('awayHoldMin', 30) + ' minutes. A manager will check the shift.'
         : 'Clocked out at ' + t + ', the time this phone was first seen away from Home Ground.';
       toast(msg, !auto); homeNote = { text: esc(msg), until: Date.now() + 60000 };
       if (current === 'home') showHome();
-    } catch (e) { const x = document.getElementById('awayerr'); if (x) x.textContent = e.offline ? 'Clocking out needs signal. It will be tried again.' : e.message; }
+    } catch (e) {
+      /* v188: held by the backend (something done in the app, or exempt): not clocked out, asked again later. */
+      if (auto && !e.offline) { if (/exempt/i.test(e.message || '')) awayReset(); else { a.asked = Date.now(); save(); } AWAY.out = false; return; }
+      const x = document.getElementById('awayerr'); if (x) x.textContent = e.offline ? 'Clocking out needs signal. It will be tried again.' : e.message;
+    }
     finally { AWAY.out = false; }
   }
   setInterval(() => awayCheck(), 5 * 60000);
