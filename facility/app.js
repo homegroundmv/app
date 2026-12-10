@@ -217,6 +217,17 @@
   // Check-ins the server recorded under a different band (v116, see rebanded()). Kept a week.
   st.reband = (st.reband || []).filter(r => Date.now() - (r.landed || 0) < 7 * 864e5);
   st.hunters = st.hunters || { at: 0, list: [] };
+  /* v187 (backend 164, Joe 12/10/2026). Two windows of the app on one device each hold the outbox
+     in memory: a close-out refused in one at 8:55 am was sent again from the other at 11:22 am. What
+     one marks refused, or clears, the other learns from the copy on the phone. */
+  function storedItem(id) { try { const ob = JSON.parse(localStorage.getItem(OBKEY) || '[]'); return Array.isArray(ob) ? (ob.find(x => x && x.clientId === id) || null) : null; } catch (e) { return null; } }
+  window.addEventListener('storage', e => {
+    if (!e || e.key !== OBKEY) return;
+    let ob = []; try { ob = JSON.parse(e.newValue || '[]') || []; } catch (x) { return; }
+    let changed = false;
+    st.outbox.forEach(it => { const o = ob.find(x => x && x.clientId === it.clientId); if (o && o.error && !it.error && !it.retry) { it.error = o.error; changed = true; } });
+    if (changed) { try { status(); } catch (x) { /* not drawn yet */ } }
+  });
   /* v150. Several save() calls in one run of code are written once. One deer action called this
      five or six times in a row, each a full copy of everything the app holds (Home, the roster,
      the saved screens, the outbox) turned to text and written to the phone. The write happens as
@@ -398,7 +409,8 @@
     'weightreviews',        // v180
     'nolug',                // v181
     'refusalstate', 'refusals',   // v174
-    'doorlist'];   // v184
+    'doorlist',   // v184
+    'myday', 'payquestions'];   // v186
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -528,6 +540,8 @@
       if (out.ask) e.ask = out.ask;
       if (out.already) e.already = out.already;   // v175 (backend 152): a deer already being processed: who has it
       if (out.late) e.late = out.late;   // v184 (backend 161): refused when it arrived, long after the tap
+      if (out.superseded) e.superseded = out.superseded;   // v187 (backend 164): done since by something else
+      if (out.again) e.again = true;   // v187: refused before, and not run again unasked
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
       throw e; }
     st.busy = null;
@@ -593,6 +607,27 @@
   const nsDont = L => (L || []).length ? 'Don’t put meat in ' + (L.length > 1 ? 'these lugs' : 'this lug') + ' until it saves.' : 'Don’t go on with this deer until it saves.';
   // Confirmed after the form had moved on (Keep trying in the background, a reload, the app reopened).
   function landedLate(it) { nsClose(it.clientId); toast(it.saidOk, true); if (it.board && it.board.length) boardShow(it.board); }
+  /* v187 (backend 164, Joe 12/10/2026): a refused item that something later did is superseded:
+     cleared, and said so in green at the top until somebody taps OK. */
+  function superNote(it, say) {
+    nsClose(it.clientId);
+    const x = { id: it.clientId, label: it.label || it.action, tapped: it.at ? t12(hhmm(it.at)) : '', say: String(say || 'Superseded'), at: Date.now() };
+    st.supers = (st.supers || []).filter(y => y.id !== x.id && Date.now() - (y.at || 0) < 12 * 36e5).concat(x);
+    toast(x.label + ': ' + x.say + '. Nothing to put right.', true);
+    save(); try { status(); } catch (e) { /* not drawn yet */ }
+  }
+  let refChkAt = 0;
+  async function checkRefused(force) {
+    const bad = st.outbox.filter(x => x.error && (!x.by || x.by === st.number));
+    if (!bad.length || !st.pin || (!force && Date.now() - refChkAt < 60000)) return;
+    refChkAt = Date.now();
+    try {
+      const out = await callRaw({ action: 'refusedcheck', items: bad.map(x => ({ clientId: x.clientId, action: x.action, fields: x.fields, at: x.at, by: x.by })) });
+      const map = (out && out.superseded) || {};
+      Object.keys(map).forEach(id => { const it = st.outbox.find(x => x.clientId === id); if (!it) return; st.outbox = st.outbox.filter(x => x.clientId !== id); superNote(it, map[id]); });
+    } catch (e) { /* asked again after the next send */ }
+  }
+  window.__hgRefused = () => checkRefused(true);   // for a test
   function refusedLate(it, e) {
     nsShow({ ids: [it.clientId], head: 'NOT SAVED: ' + (it.label || it.action),
       text: (e.late ? 'Tapped at ' + t12(hhmm(e.late.tapped)) + ', refused when it reached the server: ' : 'Refused: ') + e.message +
@@ -658,9 +693,10 @@
         tried[it.clientId] = 1;
         if (it.error) continue;
         if (it.by && it.by !== st.number) continue;   // someone else's entry (or demo vs real): it waits for them to sign in here again
+        { const kept = storedItem(it.clientId); if (kept && kept.error && !it.retry) { it.error = kept.error; continue; } }   // v187: refused in another window
         try {
           const mv = it.action === 'intake' ? null : rebandFor((it.fields || {}).band, it.created);
-          const out = await call({ action: it.action, fields: mv ? Object.assign({}, it.fields, { band: mv.to }) : it.fields, at: it.at, clientId: it.clientId });
+          const out = await call(Object.assign({ action: it.action, fields: mv ? Object.assign({}, it.fields, { band: mv.to }) : it.fields, at: it.at, clientId: it.clientId }, it.retry ? { retry: true } : {}));   // v187: retry only when the person asked
           if (it.action === 'intake' && out && out.band && band(out.band) !== band((it.fields || {}).band)) rebanded(it, band(out.band));
           if (it.action === 'start') startedLocal(it.fields || {}, it.at);   // v175: it stays Processing on this phone until Home says so too
           if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);   // v176: and in lugs, ready to grind
@@ -672,7 +708,11 @@
           if (e.fatal) {
             // v175 (backend 152): a second Start on a deer already being processed is nothing to put right. It leaves the queue.
             if (e.already && !waiters[it.clientId]) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); alreadyLocal(e.already); toast(alreadyText(e.already), true); save(); continue; }
-            it.error = e.message;
+            // v187 (backend 164): something later did what this asked. Out of the outbox, the red card down, a green line instead.
+            if (e.superseded) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); superNote(it, e.superseded);
+              if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.rej(e); } save(); continue; }
+            it.error = e.message; delete it.retry;
+            if (e.again && !waiters[it.clientId]) { save(); continue; }   // v187: refused before; marked again, quietly
             // v149: a form is waiting on this one and shows the refusal itself, where the finger is.
             if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; save(); w.rej(e); continue; }
             /* v117: said where it will be seen. The refusal used to appear only in the strip at
@@ -689,7 +729,7 @@
          whole Home request had come back, and its button said "Saving" for all of it. */
       if (!st.outbox.some(x => !x.error && (!x.by || x.by === st.number))) drawAfter = true;
     } finally {
-      flushing = false; status(); setTimeout(flushPhotos, 0);
+      flushing = false; status(); setTimeout(flushPhotos, 0); setTimeout(checkRefused, 0);   // v187
       if (drawAfter) refresh(true);
       // v149: something queued while this pass was running was not in it. Send it now, not at the next poll.
       if (!broke && st.outbox.some(x => !x.error && !tried[x.clientId] && (!x.by || x.by === st.number))) setTimeout(flush, 0);
@@ -1610,6 +1650,7 @@
       else if (ht.unanswered === 1 && ht.band) showDropTexts(ht.band, '', () => showHome());
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
+    else if (/^payq-/.test(tag)) { if (isMgr()) showPayQs(); else showNumbers(); }   // v186 (backend 163): a pay question
     else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground
     // v184 (backend 161): the clock-out reminder; a manager's question about a shift; clocked out at the close-out.
     else if (/^clockdue-/.test(tag)) { stillAskAt = Date.now(); showHome(); }
@@ -1708,7 +1749,11 @@
             '<button class="btn" data-fixw="' + esc(i.clientId) + '" style="margin-top:6px">Save the weight and send it again</button> '
           : '') +
         '<button class="btn' + (i.action === 'intake' && /intake weight/i.test(i.error) ? ' ghost' : '') + '" data-retry="' + esc(i.clientId) + '" style="margin-top:6px">Send it again</button> ' +
-        '<button class="plain" data-drop="' + esc(i.clientId) + '">Discard it</button></div>').join('') +
+        '<button class="btn ghost" data-isdone="' + esc(i.clientId) + '" style="margin-top:6px">This is already done</button> ' +   // v187
+        '<button class="plain" data-drop="' + esc(i.clientId) + '">Discard it</button><div class="err" data-isdoneerr="' + esc(i.clientId) + '"></div></div>').join('') +
+      // v187 (backend 164): cleared because something later did it.
+      (st.supers || []).filter(x => Date.now() - (x.at || 0) < 12 * 36e5).map(x => '<div class="note ok" data-super="' + esc(x.id) + '"><b>' + esc(x.label) + '</b>' +
+        (x.tapped ? ' (tapped ' + esc(x.tapped) + ')' : '') + ': ' + esc(x.say) + '. Nothing to put right. <button class="plain" data-supok="' + esc(x.id) + '">OK</button></div>').join('') +
       /* Shown only after something was actually slow, and only for a few minutes. It is for
          telling somebody what happened, not decoration. */
       /* Say it out loud when the screen is deliberately holding still, so a frozen board is never
@@ -1743,7 +1788,7 @@
       if (!weightOk(w)) { document.getElementById('fwe_' + it.clientId).textContent = 'Enter a weight up to 500 lb, or clear it.'; return; }
       b.disabled = true; b.textContent = 'Sending…';
       it.fields = Object.assign({}, it.fields, { intakeWeight: w });
-      it.error = '';
+      it.error = ''; it.retry = true;   // v187: put right, so sent again on purpose
       noToast(); save(); flush();
     });
     el.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => {
@@ -1751,8 +1796,21 @@
       if (!it) return;
       b.disabled = true; b.textContent = 'Sending…';
       it.error = '';          // back in the queue; flush() skips anything still carrying an error
+      it.retry = true;        // v187: the person asked, so the server runs it again
       noToast(); save(); flush();
     });
+    // v187 (backend 164): "This is already done": cleared only if the record shows it.
+    el.querySelectorAll('[data-isdone]').forEach(b => b.onclick = async () => {
+      const it = st.outbox.find(x => x.clientId === b.dataset.isdone);
+      if (!it) return;
+      const er = el.querySelector('[data-isdoneerr="' + CSS.escape(it.clientId) + '"]');
+      b.disabled = true; b.textContent = 'Checking the record…';
+      try {
+        const out = await call({ action: 'refuseddone', item: { clientId: it.clientId, action: it.action, fields: it.fields, at: it.at, by: it.by } });
+        st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); superNote(it, (out && out.superseded) || 'Already done');
+      } catch (e) { b.disabled = false; b.textContent = 'This is already done'; if (er) er.textContent = e.message; }
+    });
+    el.querySelectorAll('[data-supok]').forEach(b => b.onclick = () => { st.supers = (st.supers || []).filter(x => x.id !== b.dataset.supok); save(); status(); });
     el.querySelectorAll('[data-qretry]').forEach(b => b.onclick = () => { b.disabled = true; b.textContent = 'Sending…'; busyN = 0; flush(); });   // v184
     const qb = document.getElementById('qbtn');
     if (qb) qb.onclick = () => { st.queueOpen = !st.queueOpen; save(); status(); };
@@ -2197,6 +2255,9 @@
         big('day', 'Day', 'What happened on a day: who did what, every deer, the logs, and what needs your eye', 'view') +
         // v174 (backend 151)
         big('stops', 'Refusals', (h.stops || []).length ? (h.stops || []).length + ' waiting for a manager to open' : 'Every time the app said no in the last day, and who was told', (h.stops || []).length ? 'red' : 'view') +
+        // v186 (backend 163)
+        big('payqs', 'Pay questions', h.payQs ? h.payQs + ' waiting: approve or reject. Pay is not final until they are settled'
+          : 'Crew and pay questions from Your day, and what was decided', h.payQs ? 'red' : 'view') +
         // v180 (backend 157)
         big('weightreviews', 'Weights to review', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' confirmed at the bench with a note. Nothing is waiting on you: say what you found'
           : 'Yields outside the limits that the bench confirmed with a note, and what a manager found', (h.weightReviews || []).length ? 'alt' : 'view') +
@@ -2250,6 +2311,7 @@
       '<div id="alerts">' + alertsHtml() + dropCardsHtml() + '</div><div id="push"></div>' +
       siteBannerHtml() + noPushHtml(h) +   // v184 (backend 161)
       stopsHtml() +   // v174: a refusal somebody wants a manager for
+      payqBanHtml() +   // v186: pay questions open, so pay is not final
       procCapHtml() +   // v179: a manager on a weekly wage, near or past the week's processing hours
       closeMissHtml() +   // v175: a day with a deer packaged and no close-out signed
       issuesHtml() + tasksHtml() +
@@ -2384,6 +2446,7 @@
         if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
         // v177: when this shift ended, for the next picker; and an entered time is said once.
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
+        if (out_) setTimeout(() => yourDayCard(), 0);   // v186: "Your day", straight after the clock-out lands
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
@@ -3137,9 +3200,14 @@
   const otherNums = () => ((st.home || {}).onSite || []).filter(x => x.other).map(x => x.number);
   const crewRow = (id, x, ticked, mine, o) => { const other = !mine && otherNums().indexOf(x.number) >= 0;
     return '<label class="choice" data-crewrow' + (other ? ' data-crewother style="opacity:.6"' : '') + '><input type="checkbox" data-crew="' + id + '" value="' + esc(x.number) + '" data-crewname="' + esc(first(x.name)) + '"' +
-      (ticked || mine ? ' checked' : '') + (mine ? ' disabled' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
+      (ticked ? ' checked' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
       (other ? ' <span class="hint">(on Other time)</span>' : '') +
       '</span></label>'; };   // v175 (backend 152): somebody on a weekly wage is paid his close-out share like anybody else
+  /* v186 (backend 163; Joe, 12/10/2026: "only the person tapping is ticked by default"). The person
+     tapping is ticked by default and is an ordinary tickbox: unticked, they are not on the crew
+     (somebody recording a deer another person worked). Start, Start several, Get package numbers
+     and Finished send crewFree, so the server saves exactly who was ticked. */
+  const crewSay = list => crewNames((list || []).join(', '));
   function crewPick(id, label, had, o) {
     o = o || {};
     const me = st.staff.number, all = (st.home.staff || []).slice();
@@ -4511,7 +4579,7 @@
       /* v149: every action below is queued through q(), which darkens this button and blocks a
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
-      const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null;   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
+      const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null;   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
         const id = queue.apply(null, arguments); sent.push(id); return id; };
@@ -4654,6 +4722,8 @@
           if (wv < 15 || wv > 250) return err(v('f1') + ' lb is outside the range a deer carcass falls in (15–250 lb). Check the scale.');
         }
         const lugS = lugsAsked('slug', err); if (!lugS) return;   // v165
+        if (!crewRead('screw').length) return err('Tick who is on the breakdown crew. Nobody is ticked.');   // v186
+        trCrew = crewRead('screw');
         boardFor = [boardEntry(d, lugS, crewRead('screw'), 'start')];   // v183: the dry-erase board card, once it is saved or queued
         const p = st.staff.number;   // v171: whoever tapped Start
         const pn = ((st.home.staff || []).find(x => x.number === p) || st.staff).name;
@@ -4673,7 +4743,7 @@
           return err('Start ' + ahead[0].Band + ' instead, or confirm the override.');
         }
         q('start', { band: d.Band, processor: p, processorName: pn, weight: naW ? '' : v('f1'), notWeighed: naW, notWeighedReason: nwWhy, confirmationChecked: true, skinned: true, antimicrobial: true, ack: ahead.length > 0, lug: lugS[0], lugs: lugS,
-          crew: crewRead('screw'),   // v171: saved to Breakdown crew
+          crew: crewRead('screw'), crewFree: true,   // v171: saved to Breakdown crew; v186: exactly who was ticked
           weigh: true,   // v174: this deer's lugs are weighed before it is packaged (v183: no lug tag; the dry-erase board card follows)
           // v124: only when the deer was skinned here and now. One already skinned keeps its skinner.
           skinner: skWho, skinnerName: skName,
@@ -4729,9 +4799,11 @@
             c.total + ' lb packaged from a ' + cwF + ' lb carcass is ' + ypF + '%. ' + (ypF > limF[1] ? 'Were two lugs combined?' : 'Is a lug missing?') + ' Count the packages again.', 'Count again', 'Save with this note',
             note => { finNote = { sig: sigF, note: note }; const b = document.getElementById('fok'); if (b) b.click(); });
         }
+        if (!crewRead('fcrew').length) return err('Tick who is on the packaging crew. Nobody is ticked.');   // v186
+        trCrew = crewRead('fcrew');
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -4762,9 +4834,11 @@
       const TRACE = CFG.NOT_SAVED_CARD !== false && !!{ start: 1, lugs: 1, weigh: 1, finish: 1 }[kind] && sent.length > 0;
       const trLugs = kind === 'start' ? ((boardFor && boardFor[0] && boardFor[0].lugs) || lugsOfD(d)) : kind === 'lugs' ? (trL || []) : lugsOfD(d);
       const holds = L => L.length > 1 ? 'lugs ' + lugTxt(L) + ' hold' : 'lug ' + lugTxt(L) + ' holds';
-      const okMsg = !TRACE ? '' : kind === 'finish' ? 'Saved: band ' + band(d.Band) + ' finished' + (trLugs.length ? '; ' + nsLugs(trLugs) + (trLugs.length > 1 ? ' are' : ' is') + ' free' : '') + '.'
+      const okMsg0 = !TRACE ? '' : kind === 'finish' ? 'Saved: band ' + band(d.Band) + ' finished' + (trLugs.length ? '; ' + nsLugs(trLugs) + (trLugs.length > 1 ? ' are' : ' is') + ' free' : '') + '.'
         : !trLugs.length ? 'Saved: band ' + band(d.Band) + ' has no lug.'
         : 'Saved: ' + holds(trLugs) + ' band ' + band(d.Band) + (kind === 'weigh' ? ', weighed' : '') + '.';
+      // v186: the crew it was saved with, said back: "Saved: lug 16 holds band 1124202603 · Crew: Lucia".
+      const okMsg = okMsg0 && trCrew && trCrew.length && (kind === 'start' || kind === 'finish') ? okMsg0.replace(/\.$/, '') + ' · Crew: ' + crewSay(trCrew) : okMsg0;
       if (TRACE) { const it = st.outbox.find(x => x.clientId === sent[sent.length - 1]); if (it) { it.saidOk = okMsg; if (boardFor) it.board = boardFor; save(); saveOutbox(); } }
       const nsUp = () => {
         if (moved || !TRACE || document.getElementById('notsaved')) return;
@@ -6826,7 +6900,8 @@
       '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Start packaging" style="margin-top:10px">Start packaging</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
     wireCrew(box);
     elOr('gpx').onclick = () => { box.innerHTML = ''; };
-    elOr('gpok').onclick = () => grind(d, box, after, crewRead('gcrew'));
+    elOr('gpok').onclick = () => { if (!crewRead('gcrew').length) { const b = elOr('gpok'); b.insertAdjacentHTML('beforebegin', '<div class="err" data-gperr>Tick who is on the packaging crew. Nobody is ticked.</div>'); return; }   // v186
+      grind(d, box, after, crewRead('gcrew')); };
   }
   async function grind(d, box, after, crew) {
     const back = () => act('finish', d, box, after);
@@ -6834,13 +6909,13 @@
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call(Object.assign({ action: 'grind', band: d.Band, board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew } : {}));
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
       st.floorDay = isoDate(new Date());
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
       st.home.packs = { next: st.home.packs && st.home.packs.next, grinder: { band: band(out.band), first: out.first } };
       save(); (after || showBoard)();
-      toast('Label packages from ' + out.first + ', in order.', true);
+      toast('Label packages from ' + out.first + ', in order.' + (crew && crew.length ? ' · Crew: ' + crewSay(crew) : ''), true);   // v186
     } catch (e) {
       // The backend names the blocking deer in its message; pull the band back out of it so the
       // way to that deer can be one tap rather than a hunt through the board.
@@ -8134,6 +8209,7 @@
       row('This week', usd(total + (w.adjustPay || 0)), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
       (w.uncheckedShifts ? row('Hours not final', w.uncheckedShifts + (w.uncheckedShifts === 1 ? ' shift' : ' shifts'), 'a manager checks ' + (w.uncheckedShifts === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v184
+      (w.payOpen ? row('Pay not final', w.payOpen + (w.payOpen === 1 ? ' pay question' : ' pay questions') + ' open', 'a manager settles ' + (w.payOpen === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v186
       (w.otherTapHours ? row('Other hours with processing taps', one(w.otherTapHours), 'a manager has to check these', 'warnrow') : '') +
       '<div class="status" style="margin-top:8px">All clocked time counts, including cleaning, waiting and training.' +
       (w.topUp ? ' <b data-topup>Minimum-wage top-up (required by law): ' + usd(w.topUp) + '</b> so far this week, so every hour clocked is paid at least minimum wage.' : '') +
@@ -8477,7 +8553,7 @@
     let out;
     try { out = await call({ action: 'stats' }); } catch (e) { out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; } }
     const m = out.mine, s = S();
-    box.innerHTML = weekHtml(out.week) +
+    box.innerHTML = ydNumHtml() + weekHtml(out.week) +   // v186: Your day, any day this week
       '<div class="card"><b>Season so far</b><div class="tiles">' +
       tile(m.deer, 'Deer processed') + tile(m.skinned === undefined ? '—' : m.skinned, 'Deer skinned') +
       tile(m.checkedIn === undefined ? '—' : m.checkedIn, 'Checked in') + tile(m.turnedAway || 0, 'Turned away') +
@@ -8486,6 +8562,7 @@
       tile(m.groundPackages, s.pkgSize + ' lb packages') + tile(fmt(m.porkFatLb), 'lb pork fat') + tile(fmt(m.intactLb), 'lb intact cuts') + tile(m.avgYield ? m.avgYield + '%' : '—', 'Avg venison yield') +
       '</div><div class="status">Ground venison is calculated: packages × ' + esc(s.pkgSize) + ' lb, less the pork fat (' + esc(s.fatDonated) + '%).' +
       (m.avgMinutes ? ' Average ' + m.avgMinutes + ' minutes a deer.' : '') + '</div></div>';
+    ydNumWire();   // v186
   }
   async function showTeam() {
     frame('team', 'Team numbers', numTabs('team') + '<div id="team"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
@@ -10131,6 +10208,7 @@
     const all = deerList(), max = Number(S().lugs) || 24;
     smKeep();
     const crew = sm.crew || [st.staff.number];
+    if (!crew.length) return err('Tick who is on the breakdown crew. Nobody is ticked.');   // v186
     const list = sm.picked.map(b => all.filter(d => band(d.Band) === b).pop()).filter(Boolean).sort((a, b) => sortKey(a) - sortKey(b));
     if (!list.length) return err('Tick the deer to start.');
     const used = {}, jobs = [];
@@ -10163,7 +10241,7 @@
     sm.crewSent = crew.slice();
     sm.results = jobs.map(j => ({ band: j.band, hunter: j.d['Hunter name'] || '', conf: smConf(j.d), lugs: j.lugs, state: 'wait', why: '', stop: null, id: uid(), at: at,
       fields: { band: j.d.Band, processor: me, processorName: st.staff.name, weight: String(j.d['Carcass weight (lb)']), confirmationChecked: true, skinned: true, antimicrobial: true,
-        ack: ahead.length > 0, lug: j.lugs[0], lugs: j.lugs, crew: crew, skinner: '', skinnerName: '', unpaidReason: '', weigh: true, batch: jobs.length, batchId: batchId } }));
+        ack: ahead.length > 0, lug: j.lugs[0], lugs: j.lugs, crew: crew, crewFree: true, skinner: '', skinnerName: '', unpaidReason: '', weigh: true, batch: jobs.length, batchId: batchId } }));
     await smSend(sm.results);
   }
   /* One request a deer, one after another. A refusal's red card waits and is offered beside its deer. */
@@ -11038,6 +11116,201 @@
     } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The management log needs signal.' : errSay(e, 'management log')) + '</div>'; }
   }
 
+  /* ---------- v186 (backend 163; Joe, 12/10/2026): "Your day", and "If any of this is wrong" ----------
+     Every line of a person's day: band, hunter, the rate, the split and who with. Shown full screen
+     right after a clock-out from this phone, and at the top of My numbers for any day this week.
+     "I didn't work this deer" takes them off it at once (only their own pay goes down) or, when
+     nobody would be left or it is skinning, asks a manager; anything that changes other people's
+     pay is a question for a manager. A note is never required. */
+  function ydCss() {
+    if (document.getElementById('ydcss')) return;
+    const c = document.createElement('style'); c.id = 'ydcss';
+    c.textContent = '.hgyd{position:fixed;inset:0;z-index:930;background:rgba(0,12,40,.65);overflow:auto}' +
+      '.hgydin{background:#fff;color:#111;max-width:680px;margin:0 auto;min-height:100%;padding:22px 16px 30px;box-sizing:border-box}' +
+      '.ydh{font-size:30px;font-weight:900;letter-spacing:.02em;color:#0B3D91;line-height:1.1}.ydsub{font-size:18px;font-weight:700;margin:10px 0 6px}' +
+      '.ydl{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding:9px 0;border-bottom:1px dotted #aaa}.ydw{flex:1 1 220px;font-weight:700}' +
+      '.ydhow{margin-left:auto;text-align:right}.ydtot{font-weight:900;font-size:18px;border-bottom:0}.ydnote{margin:8px 0 0;color:#333}' +
+      '.ydq{flex-basis:100%;font-size:14px;color:#8a5a00}.ydpanel{flex-basis:100%;background:#f4f6fb;border-radius:10px;padding:10px 12px;margin:6px 0}' +
+      '.hgyd .ydbtn{display:block;width:100%;margin:16px 0 0;padding:18px;font:inherit;font-size:20px;font-weight:800;border:0;border-radius:14px;background:#0B3D91;color:#fff;cursor:pointer}';
+    document.head.appendChild(c);
+  }
+  const ydMoney = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
+  const ydStageWord = { skin: 'skinning', breakdown: 'breakdown', packaging: 'packaging', closeout: 'close-out' };
+  const ydAsked = (dy, l) => (dy.questions || []).filter(q => q.stage === l.stage && (l.stage === 'closeout' || q.band === l.band)).pop();
+  const ydAskedSay = q => !q ? '' : q.status === 'Open' ? 'Pay question sent: a manager decides, and you will be told.'
+    : q.status === 'Applied at once' ? 'You said you didn’t work this; it was taken off.'
+    : q.status === 'Approved' ? 'Pay question approved.' : 'Pay question not approved' + (q.note ? ': ' + q.note : '') + '.';
+  function ydBody(dy, edit) {
+    const span = [dy.today ? dy.dayWords : '', dy.from ? dy.from + ' – ' + (dy.to || '?') : '', one(dy.hours) + ' h'].filter(Boolean).join(', ');
+    const row = (i, w, how, l) => { const q = l ? ydAsked(dy, l) : null;
+      return '<div class="ydl" data-ydline="' + i + '"><span class="ydw">' + esc(w) + '</span><span class="ydhow">' + esc(how) + '</span>' +
+        (q ? '<span class="ydq" data-ydq>' + esc(ydAskedSay(q)) + '</span>' : '') +
+        (edit && l && !(q && q.status === 'Open') && !l.pending && l.stage !== 'old' ? '<button type="button" class="btn ghost" data-ydfix="' + i + '" style="flex-basis:100%;margin:4px 0 0">This is wrong</button>' : '') + '</div>'; };
+    const L = dy.lines || [];
+    return '<div class="ydsub" data-ydhead>' + esc((dy.today ? 'Today you' : 'On ' + dy.dayWords + ' you') + ' (' + (dy.hours || dy.from ? span : 'no time clocked') + '):') + '</div>' +
+      (L.length ? '' : '<p class="status" data-ydnone>No deer on the record for you this day.</p>') +
+      L.map((l, i) => row(i, l.what, l.how, l)).join('') +
+      (dy.close ? row('c', 'Close-out', dy.close.how, dy.close) : '') +
+      (dy.wage ? '<div class="ydl" data-ydwage><span class="ydw">Weekly management wage</span><span class="ydhow">not shown daily</span></div>' : '') +
+      (dy.noPiece ? '<div class="ydl" data-ydnopiece><span class="ydw">No piece pay</span><span class="ydhow">on this number</span></div>' : '') +
+      '<div class="ydl ydtot" data-ydtotal><span class="ydw">' + (dy.today ? 'Total so far today' : 'Total for the day') + '</span><span class="ydhow">' + ydMoney(dy.total) + '</span></div>' +
+      (dy.minNote ? '<p class="ydnote" data-ydmin>Minimum-wage top-up for the week is worked out on payday.</p>' : '') +
+      (dy.payOpen ? '<p class="ydnote" data-ydpayopen><b>Pay not final:</b> ' + dy.payOpen + ' pay question' + (dy.payOpen === 1 ? '' : 's') + ' open this week.</p>' : '') +
+      (edit ? '<button type="button" class="btn ghost" data-ydmissing style="margin-top:12px">I worked a deer that’s missing</button><div data-ydmissbox></div>'
+        : '<button type="button" class="plain" data-ydedit style="margin-top:12px">If any of this is wrong, press here to edit</button>');
+  }
+  function ydPeople(pre, tick) {
+    const me = st.staff.number, list = ((st.home || {}).staff || []).slice();
+    if (!list.some(x => x.number === me)) list.unshift({ number: me, name: st.staff.name });
+    return list.map(x => '<label class="choice"><input type="checkbox" data-ydp="' + pre + '" value="' + esc(x.number) + '"' + ((tick || []).indexOf(x.number) >= 0 ? ' checked' : '') + '> <span>' +
+      esc(x.name) + (x.number === me ? ' <span class="hint">you</span>' : '') + '</span></label>').join('');
+  }
+  const ydPicked = (root, pre) => Array.from(root.querySelectorAll('input[data-ydp="' + pre + '"]')).filter(x => x.checked).map(x => x.value);
+  /* Draws a day into `root` and wires it. `reload` fetches the day again and draws it. */
+  function ydDraw(root, dy, edit, reload, said) {
+    root.innerHTML = (said ? '<div class="note ok" data-ydsaid>' + esc(said) + '</div>' : '') + ydBody(dy, edit);
+    const ed = root.querySelector('[data-ydedit]'); if (ed) ed.onclick = () => ydDraw(root, dy, true, reload);
+    root.querySelectorAll('[data-ydfix]').forEach(b => b.onclick = () => {
+      root.querySelectorAll('.ydpanel').forEach(p => p.remove());
+      const k = b.dataset.ydfix, l = k === 'c' ? dy.close : (dy.lines || [])[Number(k)], alone = l.stage === 'skin' || (l.n || 1) <= 1;
+      const notme = l.stage === 'skin' ? 'I didn’t skin this deer' : l.stage === 'closeout' ? 'I wasn’t on the close-out' : 'I didn’t work this deer';
+      const p = document.createElement('div'); p.className = 'ydpanel'; p.setAttribute('data-keep', '');
+      p.innerHTML = '<b>What’s wrong with this line?</b>' +
+        '<label class="choice"><input type="radio" name="ydk" value="notme"> <span>' + esc(notme) + '</span></label>' +
+        '<label class="choice"><input type="radio" name="ydk" value="add"> <span>Someone else should be on this</span></label>' +
+        '<div data-ydwho hidden><label>' + (alone ? 'Who did it? <span class="hint">if you know; a manager decides</span>' : 'Who should be on it?') + '</label>' + ydPeople('fix', []) + '</div>' +
+        '<label for="ydnote">Note <span class="hint">optional</span></label><input id="ydnote" type="text" maxlength="300" autocomplete="off">' +
+        '<div class="err" data-yderr></div><button type="button" class="btn" data-ydsend>Send</button> <button type="button" class="btn ghost" data-ydx>Cancel</button>';
+      b.parentNode.appendChild(p); b.hidden = true;
+      const who = p.querySelector('[data-ydwho]'), err = m => { p.querySelector('[data-yderr]').textContent = m; };
+      p.querySelectorAll('input[name="ydk"]').forEach(r => r.onchange = () => { who.hidden = !(r.value === 'add' || alone); });
+      (p.querySelector('[data-ydx]') || {}).onclick = () => { p.remove(); b.hidden = false; };
+      (p.querySelector('[data-ydsend]') || {}).onclick = async e => {
+        const pick = p.querySelector('input[name="ydk"]:checked');
+        if (!pick) return err('Choose what is wrong.');
+        const people = ydPicked(p, 'fix'), note = (document.getElementById('ydnote') || {}).value || '';
+        if (pick.value === 'add' && !people.length) return err('Tick who should be on it.');
+        const body = Object.assign({ stage: l.stage, date: dy.date, note: note.trim(), people: people }, l.band ? { band: l.band } : {});
+        try {
+          const out = await call(Object.assign({ action: pick.value === 'notme' ? 'paynotme' : 'payask', kind: 'add' }, body));
+          const msg = out.applied ? 'Done: you’re off ' + (l.band ? 'band ' + l.band + '’s ' + ydStageWord[l.stage] : 'the close-out') + '. ' + (out.crew || []).join(' and ') + (out.crew && out.crew.length > 1 ? ' were' : ' was') + ' told their share went up.'
+            : 'Sent to a manager. You will be told when it is decided.';
+          reload(msg);
+        } catch (x) { err(x.offline ? 'This needs signal. Nothing was sent.' : x.message); }
+      };
+    });
+    const mi = root.querySelector('[data-ydmissing]');
+    if (mi) mi.onclick = () => {
+      const bx = root.querySelector('[data-ydmissbox]'), me = st.staff.number;
+      const isoOf = v => { const m = String(v || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? m[3] + '-' + m[1].padStart(2, '0') + '-' + m[2].padStart(2, '0') : ''; };
+      const day = dy.date, near = ((st.home || {}).deer || []).filter(d => [d['Skinned at'], d['Processing started'], d['Processing finished']].some(v => isoOf(v) === day));
+      bx.innerHTML = '<div class="ydpanel" data-keep><b>A deer you worked that isn’t on your day</b>' +
+        '<label for="ydmband">Which deer?</label>' + (near.length ? '<select id="ydmsel"><option value="">Pick a deer…</option>' + near.map(d => '<option value="' + esc(band(d.Band)) + '">' + esc(band(d.Band) + ' · ' + bandName(d)) + '</option>').join('') + '</select>' : '') +
+        '<input id="ydmband" type="text" inputmode="numeric" placeholder="or type the band" autocomplete="off">' +
+        '<label>What did you do?</label>' + ['skin', 'breakdown', 'packaging'].map(k => '<label class="choice"><input type="radio" name="ydms" value="' + k + '"> <span>' + { skin: 'Skinned it', breakdown: 'Broke it down', packaging: 'Packaged it' }[k] + '</span></label>').join('') +
+        '<label>Who worked it?</label>' + ydPeople('miss', [me]) +
+        '<label for="ydmnote">Note <span class="hint">optional</span></label><input id="ydmnote" type="text" maxlength="300" autocomplete="off">' +
+        '<div class="err" data-ydmerr></div><button type="button" class="btn" data-ydmsend>Send to a manager</button></div>';
+      mi.hidden = true;
+      const sel = document.getElementById('ydmsel'); if (sel) sel.onchange = () => { document.getElementById('ydmband').value = sel.value; };
+      const err = m => { bx.querySelector('[data-ydmerr]').textContent = m; };
+      (bx.querySelector('[data-ydmsend]') || {}).onclick = async () => {
+        const b = String(document.getElementById('ydmband').value || '').replace(/\D/g, ''), stg = bx.querySelector('input[name="ydms"]:checked'), people = ydPicked(bx, 'miss');
+        if (b.length !== 10) return err('Pick the deer, or type its 10-digit band.');
+        if (!stg) return err('Say what you did on it.');
+        if (!people.length) return err('Tick who worked it.');
+        try {
+          await call({ action: 'payask', kind: 'missing', band: b, stage: stg.value, date: dy.date, people: people, note: document.getElementById('ydmnote').value.trim() });
+          reload('Sent to a manager. You will be told when it is decided.');
+        } catch (x) { err(x.offline ? 'This needs signal. Nothing was sent.' : x.message); }
+      };
+    };
+  }
+  async function ydLoad(root, date, said) {
+    root.innerHTML = '<p class="status">Working out your day…</p>';
+    try {
+      const out = await call(Object.assign({ action: 'myday' }, date ? { date: date } : {}));
+      ydDraw(root, out.day, false, msg => ydLoad(root, date, msg), said);
+    } catch (x) { root.innerHTML = '<div class="note bad" data-yderr>' + esc(x.offline ? 'Your day needs signal. It is in My numbers any time this week.' : x.message) + '</div>'; }
+  }
+  /* The card at clock-out. CFG.YOUR_DAY === false only in the browser suites written before it. */
+  function yourDayCard() {
+    if (CFG.YOUR_DAY === false || !st.pin || !st.staff || isViewer() || document.getElementById('hgyd')) return;
+    ydCss();
+    const w = document.createElement('div'); w.className = 'hgyd'; w.id = 'hgyd';
+    w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Your day');
+    w.innerHTML = '<div class="hgydin"><div class="ydh" id="ydhead">YOU’RE CLOCKED OUT</div><div id="ydbody"></div><button class="ydbtn" id="yddone">Done</button></div>';
+    document.body.appendChild(w);
+    elOr('yddone').onclick = () => w.remove();
+    ydLoad(document.getElementById('ydbody'), '');
+  }
+  /* My numbers: the same view, any day this week. */
+  function ydDays() {
+    const now = new Date(), out = [], d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    for (; d <= now; d.setDate(d.getDate() + 1)) out.push({ iso: isoDate(d), say: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() });
+    return out;
+  }
+  function ydNumHtml() {
+    const days = ydDays(), today = days[days.length - 1].iso;
+    return '<div class="card" id="ydnum"><b>Your day</b><div id="yddays" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">' +
+      days.map(x => '<button type="button" class="btn' + (x.iso === today ? '' : ' ghost') + '" data-ydday="' + x.iso + '"' + (x.iso === today ? ' aria-current="true"' : '') + '>' + esc(x.say) + '</button>').join('') +
+      '</div><div id="ydnumbody"></div></div>';
+  }
+  function ydNumWire() {
+    ydCss();
+    const box = document.getElementById('ydnumbody'); if (!box) return;
+    document.querySelectorAll('[data-ydday]').forEach(b => b.onclick = () => {
+      document.querySelectorAll('[data-ydday]').forEach(x => { x.classList.add('ghost'); x.removeAttribute('aria-current'); });
+      b.classList.remove('ghost'); b.setAttribute('aria-current', 'true'); ydLoad(box, b.dataset.ydday);
+    });
+    ydLoad(box, ydDays().slice(-1)[0].iso);
+  }
+
+  /* ---------- v186: Pay questions, for managers ---------- */
+  const payqBanHtml = () => { const k = isMgr() ? Number((st.home || {}).payQs) || 0 : 0;
+    return k ? '<button class="htban" id="payqban"><b>Pay not final</b><span>' + k + ' pay question' + (k === 1 ? '' : 's') + ' waiting for a manager · tap to open</span></button>' : ''; };
+  document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('#payqban'); if (b) showPayQs(); });
+  async function showPayQs(said) {
+    if (!isMgr()) return showHome();
+    frame('payqs', 'Pay questions', (said ? '<div class="note ok" id="pqsaid">' + esc(said) + '</div>' : '') + '<div id="pqbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('pqbox');
+    let out;
+    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    if (st.home) { st.home.payQs = (out.open || []).length; save(); }
+    const me = st.staff.number, staff = ((st.home || {}).staff || []).slice();
+    const what = q => (q.stage === 'closeout' ? 'The close-out of ' + q.day : (ydStageWord[q.stage] || q.stage).replace(/^./, c => c.toUpperCase()) + ' of band ' + q.band + (q.hunter ? ' · ' + q.hunter : ''));
+    const openHtml = q => '<div class="card" data-pq="' + esc(q.id) + '"><b>' + esc(q.by) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
+      '<div style="margin:6px 0"><b>' + esc(what(q)) + '</b></div>' +
+      '<div class="status">On it now: ' + esc((q.crewNowNames || []).join(', ') || 'nobody') + '</div>' +
+      ((q.removeNames || []).length ? '<div class="status">Take off: ' + esc(q.removeNames.join(', ')) + '</div>' : '') +
+      ((q.addNames || []).length ? '<div class="status">Add: ' + esc(q.addNames.join(', ')) + '</div>' : '') +
+      '<div class="status">Would be: <b>' + esc((q.wantNames || []).join(', ') || 'nobody named yet') + '</b>' + (q.share ? ' (' + esc(q.share) + ')' : '') + '</div>' +
+      (q.note ? '<div style="margin:6px 0">“' + esc(q.note) + '”</div>' : '') +
+      (q.byNum === me ? '<p class="status" data-pqown>You asked this one: another manager answers it.</p>'
+        : '<details style="margin:6px 0"><summary>Change who is on it before approving</summary>' + staff.map(x => '<label class="choice"><input type="checkbox" data-pqp="' + esc(q.id) + '" value="' + esc(x.number) + '"' +
+            ((q.want || []).indexOf(x.number) >= 0 ? ' checked' : '') + '> <span>' + esc(x.name) + '</span></label>').join('') + '</details>' +
+          '<label for="pqn-' + esc(q.id) + '">Note <span class="hint">needed to reject; goes to whoever asked</span></label><input id="pqn-' + esc(q.id) + '" type="text" maxlength="300" autocomplete="off">' +
+          '<div class="err" data-pqerr="' + esc(q.id) + '"></div><button class="btn" data-pqok="' + esc(q.id) + '">Approve</button> <button class="btn ghost" data-pqno="' + esc(q.id) + '">Reject</button>') + '</div>';
+    const doneHtml = q => '<div class="card" data-pqdone="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' · ' + esc(q.by) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
+      '<div>' + esc(what(q)) + '</div><div class="status">Was: ' + esc((q.crewWas || []).join(', ') || '—') + (q.status !== 'Rejected' ? ' · Now: ' + esc((q.crewAfter || []).join(', ') || '—') : '') + '</div>' +
+      '<div class="status">' + esc(String(q.decidedBy || '').replace(/^\S+\s/, '')) + (q.decidedAt ? ' · ' + esc(q.decidedAt) : '') + (q.decision ? ' · ' + esc(q.decision) : '') + '</div></div>';
+    box.innerHTML = ((out.open || []).length ? '<div class="note warn" id="pqfinal"><b>Pay not final</b> until these are settled.</div>' + out.open.map(openHtml).join('') : '<p class="status" id="pqnone">No pay questions waiting.</p>') +
+      ((out.done || []).length ? '<h3 style="margin-top:18px">Answered in the last 14 days</h3>' + out.done.map(doneHtml).join('') : '');
+    const send = async (id, approve) => {
+      const q = out.open.find(x => x.id === id), e = box.querySelector('[data-pqerr="' + CSS.escape(id) + '"]'), note = (document.getElementById('pqn-' + id) || {}).value || '';
+      const crew = Array.from(box.querySelectorAll('input[data-pqp="' + CSS.escape(id) + '"]')).filter(x => x.checked).map(x => x.value);
+      if (!approve && !note.trim()) { if (e) e.textContent = 'Say why it is not approved. The note goes to whoever asked.'; return; }
+      if (approve && !crew.length) { if (e) e.textContent = 'Tick who did it before approving.'; return; }
+      const changed = crew.slice().sort().join(',') !== (q.want || []).slice().sort().join(',');
+      try {
+        const r = await call(Object.assign({ action: 'payanswer', id: id, approve: approve, note: note.trim() }, approve && changed ? { crew: crew } : {}));
+        showPayQs(r.status === 'Approved' ? 'Approved: ' + what(q) + ' is now ' + (r.crew || []).join(', ') + '. Everyone affected was told.' : 'Not approved. ' + q.by + ' was told why.');
+      } catch (x) { if (e) e.textContent = x.offline ? 'This needs signal.' : x.message; }
+    };
+    box.querySelectorAll('[data-pqok]').forEach(b => b.onclick = () => send(b.dataset.pqok, true));
+    box.querySelectorAll('[data-pqno]').forEach(b => b.onclick = () => send(b.dataset.pqno, false));
+  }
+
   /* --- clocking out ---
      Anybody who worked a deer today answers the close-out question and ticks the station box.
      Anybody else clocking out on a day a deer was processed is asked the question alone (Joe, 5
@@ -11109,6 +11382,23 @@
       (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
   }
+  /* v187 (backend 164): the close-out's day. Before 6:00 am, the day before. */
+  const CLOSE_DAY_HOUR = 6;
+  function closeDefaultIso() { const d = new Date(); if (d.getHours() < CLOSE_DAY_HOUR) d.setDate(d.getDate() - 1); return isoDate(d); }
+  const shortDay = iso => { const p = String(iso).split('-').map(Number), dt = new Date(p[0], p[1] - 1, p[2]); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dt.getDay()] + ' ' + p[1] + '/' + p[2]; };
+  function closeDayHtml(day, def, done) {
+    const now = new Date(), today = isoDate(now), opts = [];
+    for (let i = 0; i <= 7; i++) opts.push(isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
+    if (opts.indexOf(day) < 0) opts.push(day);
+    return '<div class="card" id="codaybox"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">' +
+      '<b id="codayname" style="font-size:20px">Closing out ' + esc(shortDay(day)) + '</b>' +
+      '<label style="margin:0;font-weight:400">Change the day <select id="codaysel" aria-label="The day this close-out is for" style="width:auto;display:inline-block">' +
+      opts.map(o => '<option value="' + o + '"' + (o === day ? ' selected' : '') + '>' + esc(shortDay(o) + (o === today ? ' (today)' : o === def ? ' (last night)' : '')) + '</option>').join('') + '</select></label></div>' +
+      (day === def && def !== today ? '<p class="status" data-coafter style="margin:6px 0 0">It is before 6:00 am, so this is the close-out for ' + esc(shortDay(day)) + '. Change the day if it is for today.</p>' : '') +
+      (done ? '<div class="note warn" id="coalready" style="margin-top:8px"><b>' + esc(shortDay(day).replace(/^\S+ /, '') + ' was closed out at ' + t12(hhmm(done.at)) + ' by ' + (String(done.by || '').split(' ')[0] || 'somebody') + '.') + '</b> ' +
+        'Sign again to replace it? The first one stays on the record; only the latest counts for the close-out pay.</div>' : '') + '</div>';
+  }
+  function closeDayWire() { const sel = document.getElementById('codaysel'); if (sel) sel.onchange = () => showCloseOut(sel.value); }
   /* Home: every day with a deer packaged and no close-out signed, until somebody signs it. */
   function closeMissHtml() {
     const m = (st.home || {}).closeMissing || [];
@@ -11327,6 +11617,7 @@
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     mgmtlog: () => showMgmtLog(),   // v179
     weightreviews: () => showWeightReviews(),   // v180
+    payqs: () => showPayQs(),   // v186
     nolug: () => showNoLug(),   // v181
     inprocess: () => showInProcess(),   // v183
     lugsinuse: () => showLugsInUse(), door: () => showDoor(),   // v184
@@ -11436,8 +11727,8 @@
       '<div class="line" data-it="' + esc(it) + '"><div class="nm">' + esc(label(it)) + '</div>' +
       '<div class="seg">' + cfg.choices.map(ch => '<button type="button" data-set="' + ch[0] + '" class="' + ch[2] + '">' + esc(ch[1]) + '</button>').join('') + '</div></div>' +
       '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>';
-    frame(cfg.name, '',
-      '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(cfg.forDate ? usDate(cfg.forDate) : stamp().split(' ')[0]) + '" readonly></div>' +
+    frame(cfg.name, '', (cfg.top || '') +   // v187: the close-out's day
+      '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(cfg.closeDay ? usDate(cfg.closeDay) : cfg.forDate ? usDate(cfg.forDate) : stamp().split(' ')[0]) + '" readonly></div>' +
       '<div><label for="stm">Time</label><input id="stm" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
       '<label for="sin">Your initials</label><input id="sin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '" autocorrect="off" autocomplete="off" spellcheck="false">' +
       '<p class="status">' + cfg.intro + '</p></div>' +
@@ -11450,6 +11741,7 @@
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
+    if (cfg.wire) cfg.wire();   // v187
     if (cfg.crew && CFG.CLOSE_BOARD !== false) closeExtraWire();   // v184
     const box = $app;
     const tally = () => {
@@ -11497,10 +11789,12 @@
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
       let ext = {};
       if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
-      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, ext), cfg.title);
+      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
       if (ext.leaving && ext.leaving.length) closeLeftLocal(ext.leaving);
       // v175: signed, so that day is no longer flagged on Home.
-      if (cfg.crew && st.home) { const day = cfg.forDate || isoDate(new Date()); st.home.closeMissing = (st.home.closeMissing || []).filter(x => x.iso !== day); save(); }
+      if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()); st.home.closeMissing = (st.home.closeMissing || []).filter(x => x.iso !== day);
+        // v187: and closed out, so opening the form again for that day says so
+        st.home.closeSigned = (st.home.closeSigned || []).filter(x => x.iso !== day).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number }); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.
       cfg.done(bad.map(label), held.map(label));
     };
@@ -11549,7 +11843,12 @@
      prevent, so "no" on its own is not a record of anything. */
   function showCloseOut(forDate) {
     forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
-    lineRecord({
+    /* v187 (backend 164, Joe 12/10/2026): before 6:00 am it is the night before's close-out. The day
+       is said at the top and can be changed; a day already closed out is replaced, and says so. A
+       day before the default one is a late close-out, as from Home's "No close-out signed". */
+    const def = closeDefaultIso(), day = forDate || def, done = ((st.home || {}).closeSigned || []).find(x => x.iso === day);
+    forDate = day < def ? day : '';
+    lineRecord({ closeDay: day, top: closeDayHtml(day, def, done), wire: closeDayWire,
       name: 'closeout', title: forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out', formTitle: 'End-of-Shift Close-Out Record' + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
@@ -11557,7 +11856,7 @@
       heldTest: () => true,
       intro: 'Last thing before you lock up. Walk it, do it, then mark it. Anything marked No needs a reason, and the managers are told straight away.',
       allLabel: 'Mark every line Done', allWhy: 'change any line you did not get to.',
-      saveLabel: 'Sign and close out',
+      saveLabel: done ? 'Sign again and replace it' : 'Sign and close out',   // v187
       fixHtml: () => '<b>Not done</b><p class="status" style="margin:2px 0 0">Say why. Waste or a drain left overnight needs a corrective action record too.</p>' +
         '<input type="text" data-note placeholder="Why not?" maxlength="200">',
       extraCheck: (items, state, label) => {
