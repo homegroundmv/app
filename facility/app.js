@@ -410,7 +410,8 @@
     'nolug',                // v181
     'refusalstate', 'refusals',   // v174
     'doorlist',   // v184
-    'myday', 'payquestions'];   // v186
+    'myday', 'payquestions',   // v186
+    'paybreak'];               // v190
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -2260,6 +2261,8 @@
         // v186 (backend 163)
         big('payqs', 'Pay questions', h.payQs ? h.payQs + ' waiting: approve or reject. Pay is not final until they are settled'
           : 'Crew and pay questions from Your day, and what was decided', h.payQs ? 'red' : 'view') +
+        // v190 (backend 167)
+        big('paybreak', 'Piece Pay Breakdown', 'How somebody was paid: the rates, every deer and share, hours, top-up and overtime, and a text for them', 'view') +
         // v180 (backend 157)
         big('weightreviews', 'Weights to review', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' confirmed at the bench with a note. Nothing is waiting on you: say what you found'
           : 'Yields outside the limits that the bench confirmed with a note, and what a manager found', (h.weightReviews || []).length ? 'alt' : 'view') +
@@ -11321,6 +11324,104 @@
   const payqBanHtml = () => { const k = isMgr() ? Number((st.home || {}).payQs) || 0 : 0;
     return k ? '<button class="htban" id="payqban"><b>Pay not final</b><span>' + k + ' pay question' + (k === 1 ? '' : 's') + ' waiting for a manager · tap to open</span></button>' : ''; };
   document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('#payqban'); if (b) showPayQs(); });
+  /* ---------- v190 (backend 167): Piece Pay Breakdown, managers only ----------
+     Every figure comes from the backend, which reads the Settings tab and runs the same pay code
+     as My numbers and Pay History. Nothing is worked out here. */
+  const pbMoney = v => { const n = Math.round((Number(v) || 0) * 100) / 100; return '$' + (n % 1 ? n.toFixed(2) : String(n)); };
+  const pbAnd = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  let pbPick = { who: '', mode: 'week', date: '' };
+  function pbCardHtml(c) {
+    const li = (k, h) => '<li data-pbrate="' + k + '" style="margin:4px 0">' + h + '</li>';
+    const door = !(Number(c.intakeFee) || Number(c.calloutFee) || Number(c.standby));
+    const np = c.noPiece || [], mg = c.managers || [], wg = c.waged || [];
+    const mgr = [np.map(x => esc(x.first) + ' (' + esc(x.number) + ') earns no piece pay or skinning premium; ' + esc(x.first) + '’s share of a crew is paid to nobody else.').join(' '),
+      door && mg.length ? esc(pbAnd(mg.map(x => x.first))) + ' earn no intake or call-out pay.' : '',
+      wg.map(x => esc(x.first) + '’s weekly management wage is separate.').join(' ')].filter(String).join(' ');
+    const ex = c.example || {};
+    return '<div class="card" id="pbrates"><b>How piece pay works</b> <span class="status">· every figure here is read from the Settings tab</span>' +
+      '<ul style="padding-left:18px;margin:8px 0">' +
+      li('breakdown', '<b>Breakdown</b> (deboning into lugs): ' + pbMoney(c.breakdown) + ' a deer, split evenly among the breakdown crew.') +
+      li('pack', '<b>Grind and package</b>: ' + pbMoney(c.pack) + ' a deer, split evenly among the packaging crew.') +
+      li('skin', '<b>Skinning</b>: ' + pbMoney(c.skin) + ' a deer, to the skinner of record.') +
+      li('pool', '<b>Close-out pool</b>: ' + pbMoney(c.perDeer) + ' for each deer packaged that day + ' + pbMoney(c.base) +
+        ', split evenly among everyone on that day’s signed close-out crew (one total per day, not per person).') +
+      li('min', '<b>Minimum-wage guarantee</b>: if a week’s pay is under ' + pbMoney(c.minWage) + ' × hours worked, a top-up makes up the difference on payday.') +
+      li('ot', '<b>Overtime</b>: hours over ' + esc(c.otHours || 40) + ' earn an extra half of the week’s regular rate.') +
+      li('none', door ? 'No hourly pay, and no intake, call-out or standby pay.'
+        : 'No hourly pay. At the door: intake ' + pbMoney(c.intakeFee) + ' a deer, call-out ' + pbMoney(c.calloutFee) + ', standby ' + pbMoney(c.standby) + ' a day.') +
+      (mgr ? li('mgr', '<b>Managers</b>: ' + mgr) : '') + '</ul>' +
+      '<details id="pbhist"><summary>Rate history</summary><ul style="padding-left:18px;margin:6px 0">' +
+      '<li data-pbhist="old">Before ' + esc(c.crewFrom) + ': ' + pbMoney(c.oldPiece) + ' a deer to the processor of record.</li>' +
+      (c.mid ? '<li data-pbhist="mid">' + esc(c.crewFrom) + '–' + esc(c.lastBeforePool) + ': ' + pbMoney(c.oldBreakdown) + ' breakdown / ' + pbMoney(c.oldPack) + ' grind and package' +
+        (Number(c.closeFee) > 0 ? ', and a ' + pbMoney(c.closeFee) + ' close-out fee a day, split among the crew' : '') + '.</li>' : '') +
+      '<li data-pbhist="now">From ' + esc(c.poolFrom) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ' and the close-out pool.</li></ul>' +
+      '<p class="status">Rates go by the date processing started.</p></details>' +
+      '<p id="pbexample" style="margin:8px 0 0"><b>Example:</b> a deer broken down by ' + esc(ex.b) + ' people and packaged by ' + esc(ex.k) + ': ' +
+      pbMoney(ex.bShare) + ' each for breakdown, ' + pbMoney(ex.kShare) + ' to the packager.</p></div>';
+  }
+  function pbLookHtml(L) {
+    const est = L.estimate ? ' <span class="warn" data-pbest>estimate until payday</span>' : '';
+    const line = l => '<div class="trow" data-pbline="' + esc(l.kind) + '"' + (l.band ? ' data-pbband="' + esc(l.band) + '"' : '') + '><div>' + esc(l.text) +
+      (l.how || (l.day && l.kind === 'deer') ? '<div class="status">' + esc([l.how, l.kind === 'deer' ? l.day : ''].filter(String).join(' · ')) + '</div>' : '') +
+      (l.flag ? '<div class="note bad" data-pbflag style="margin:4px 0 0;padding:4px 8px">' + esc(l.flag) + '</div>' : '') +
+      '</div><div class="tval">' + usd(l.paid) + '</div></div>';
+    const sec = (key, title, list) => (list || []).length ? '<div data-pbsec="' + key + '" style="margin-top:8px"><b>' + title + '</b>' + list.map(line).join('') + '</div>' : '';
+    const body = sec('deer', 'Deer', L.deer) + sec('skin', 'Skinning', L.skin) + sec('close', 'Close-out pool', L.close) + sec('other', 'Other pay', L.other) + sec('adjust', 'Pay adjustments', L.adjust);
+    const shifts = (L.shifts || []).map(x => '<div class="trow" data-pbshift><div>' + esc(x.day + ' · ' + x.from + ' – ' + x.to + ' · ' + x.kind) +
+      (x.flag ? '<div class="note bad" data-pbflag style="margin:4px 0 0;padding:4px 8px">' + esc(x.flag) + '</div>' : '') + '</div><div class="tval" style="white-space:nowrap">' + esc(x.hours) + ' h</div></div>').join('');
+    const day = L.mode === 'day';
+    const ot = L.overtime ? esc(L.overtime) + ' h over 40 at a ' + usd(L.regularRate) + ' regular rate: ' + usd(L.overtimePay) : 'none';
+    return '<div class="card" id="pbres"><b>' + esc(L.name) + '</b> <span class="status">' + esc(L.number) + ' · ' + esc(L.label) + '</span>' + est +
+      (body || '<p class="status" data-pbempty>No piece pay, skinning or close-out in this period.</p>') + '</div>' +
+      '<div class="card" id="pbhours"><b>Hours worked: ' + esc(L.hours) + '</b>' + (day && L.from ? ' <span class="status">' + esc(L.from + ' – ' + L.to) + '</span>' : '') + shifts +
+      '<div style="margin-top:8px"><b>' + (day ? 'For the ' + esc(L.weekLabel) : 'The week') + '</b>' + est + '</div>' +
+      '<div class="trow" data-pbtopup><div>Minimum-wage top-up' + (day ? '' : '<div class="status">' + pbMoney(L.minWage) + ' × ' + esc(L.hours) + ' h = ' + usd(L.floor) + '; pay before the top-up ' + usd(L.earned) + '</div>') +
+      '</div><div class="tval">' + usd(L.topUp) + '</div></div>' +
+      '<div class="trow" data-pbot><div>Overtime<div class="status">' + ot + '</div></div><div class="tval">' + usd(L.overtimePay) + '</div></div></div>' +
+      '<div class="card"><div class="trow" id="pbtotal"><div><b>' + (day ? 'Day total' : 'Total for the week') + '</b><div class="status">' +
+      (day ? 'as on Your day in their My numbers' : 'the same as their My numbers' + (L.estimate ? '' : ' and Pay History')) + '</div></div><div class="tval">' + usd(L.total) + '</div></div>' +
+      (!day && L.owed !== L.total ? '<div class="trow" id="pbowed"><div>Due including top-up and overtime</div><div class="tval">' + usd(L.owed) + '</div></div>' : '') +
+      (L.payOpen ? '<div class="status warn" data-pbflag>Pay not final: ' + esc(L.payOpen) + ' pay question' + (L.payOpen === 1 ? '' : 's') + ' open.</div>' : '') +
+      '<button class="btn" id="pbcopy" style="margin-top:10px">Copy for text</button><div class="status" id="pbcopied"></div></div>';
+  }
+  async function showPayBreak() {
+    if (!isMgr()) return showHome();
+    frame('paybreak', 'Piece Pay Breakdown', '<div id="pbcardbox"><p class="status">Loading…</p></div>' +
+      '<div class="card" id="pbpick" hidden><b>Look somebody up</b>' +
+      '<label for="pbwho">Staff member</label><select id="pbwho"></select>' +
+      '<label for="pbmode">Period</label><select id="pbmode"><option value="week">Sun–Sat week</option><option value="day">One day</option></select>' +
+      '<label for="pbdate">Day <span class="hint">for a week, any day in it</span></label><input id="pbdate" type="date"></div><div id="pbout"></div>');
+    let out;
+    try { out = await call({ action: 'paybreak' }); }
+    catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    if (current !== 'paybreak') return;
+    document.getElementById('pbcardbox').innerHTML = pbCardHtml(out.card || {});
+    const who = document.getElementById('pbwho'), mode = document.getElementById('pbmode'), date = document.getElementById('pbdate'), res = document.getElementById('pbout');
+    document.getElementById('pbpick').hidden = false;
+    who.innerHTML = '<option value="">Pick a staff member</option>' + (out.people || []).map(p => '<option value="' + esc(p.number) + '">' + esc(p.name) + ' (' + esc(p.number) + ')</option>').join('');
+    const today = isoDate(easternToday());
+    date.max = today; date.value = pbPick.date || today; mode.value = pbPick.mode || 'week'; who.value = pbPick.who || '';
+    let ask = 0;
+    const run = async () => {
+      pbPick = { who: who.value, mode: mode.value, date: date.value };
+      if (!who.value) { res.innerHTML = ''; return; }
+      const mine = ++ask;
+      res.innerHTML = '<p class="status">Working it out…</p>';
+      let r;
+      try { r = await call({ action: 'paybreak', staff: who.value, mode: mode.value, date: date.value || today }); }
+      catch (e) { if (mine === ask) res.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+      if (mine !== ask || current !== 'paybreak') return;
+      const L = r.look;
+      res.innerHTML = pbLookHtml(L);
+      elOr('pbcopy').onclick = async () => {
+        const ok = await copyText(L.text), say = document.getElementById('pbcopied');
+        if (ok) say.textContent = 'Copied. Paste it into a text to ' + (L.name || '').split(' ')[0] + '.';
+        else say.innerHTML = 'Couldn’t copy on this device. Select it and copy:<textarea id="pbtext" readonly style="width:100%;min-height:160px">' + esc(L.text) + '</textarea>';
+      };
+    };
+    who.onchange = run; mode.onchange = run; date.onchange = run;
+    if (who.value) run();
+  }
   async function showPayQs(said) {
     if (!isMgr()) return showHome();
     frame('payqs', 'Pay questions', (said ? '<div class="note ok" id="pqsaid">' + esc(said) + '</div>' : '') + '<div id="pqbox"><p class="status">Loading…</p></div>');
@@ -11703,6 +11804,7 @@
     mgmtlog: () => showMgmtLog(),   // v179
     weightreviews: () => showWeightReviews(),   // v180
     payqs: () => showPayQs(),   // v186
+    paybreak: () => showPayBreak(),   // v190
     nolug: () => showNoLug(),   // v181
     inprocess: () => showInProcess(),   // v183
     lugsinuse: () => showLugsInUse(), door: () => showDoor(),   // v184
