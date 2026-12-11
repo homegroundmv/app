@@ -2853,7 +2853,32 @@
   /* v123 (Joe, 20 Nov): a search that is a date, 11/20/2026, is "who came in that day". */
   const dayOf = q => { const m = String(q || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? Number(m[1]) + '/' + Number(m[2]) + '/' + m[3] : ''; };
   const mdy = dt => (dt.getMonth() + 1) + '/' + dt.getDate() + '/' + dt.getFullYear();
+  /* v189 (Joe, 10 Dec): "left 12/10/2026" is every deer that left that day, released or
+     discarded, never a voided record. The same rule as the backend's leftStamp_. */
+  const leftDayOf = q => { const m = String(q || '').trim().match(/^left\s+(\d{1,2})\/(\d{1,2})\/(\d{4})$/i); return m ? Number(m[1]) + '/' + Number(m[2]) + '/' + m[3] : ''; };
+  const leftStamp = d => d.Status === 'Voided' ? '' : d.Status === 'Released' ? String(d['Released'] || '').trim()
+    : d.Status === 'Discarded' ? String(d['Discarded'] || '').trim() : '';
+  const leftOn = d => leftStamp(d).split(' ')[0];
+  const stampMs = t => { const m = String(t || '').match(/(\d+)\/(\d+)\/(\d{4})(?:\s+(\d+):(\d+))?/); return m ? new Date(+m[3], +m[1] - 1, +m[2], +(m[4] || 0), +(m[5] || 0)).getTime() : 0; };
+  const time12 = t => { const m = String(t || '').match(/\s(\d{1,2}):(\d{2})/); if (!m) return ''; const h = +m[1]; return ((h + 11) % 12 + 1) + ':' + m[2] + (h < 12 ? ' AM' : ' PM'); };
+  // Today in Eastern time, as a Date at local midnight of that day (for mdy).
+  const easternToday = () => { const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric' })
+    .formatToParts(new Date()).forEach(x => { p[x.type] = x.value; }); return new Date(+p.year, +p.month - 1, +p.day); };
+  const leftWho = s => String(s || '').replace(/^[A-Z]-\d+\s+/, '');
+  function leftRow(d) {
+    const disc = d.Status === 'Discarded', t = leftStamp(d), lb = String(d['Pounds out'] || '').trim();
+    return '<button type="button" class="hit" data-hit="' + esc(d.Band) + '" data-left="' + (disc ? 'discarded' : 'released') + '"' + (d.far ? ' data-far="1"' : '') + '>' +
+      '<span class="dwho"><b>' + esc(time12(t) || t) + ' · ' + esc(d['Hunter name'] || '—') + '</b>' +
+      '<span class="status">Band ' + esc(d.Band) + ' · ' + esc(d.Type || '') + '</span>' +
+      (disc ? '<span class="status" data-leftdisc><b>Discarded</b>' + (d['Discard reason'] ? ': ' + esc(d['Discard reason']) : '') +
+          (d['Discarded by'] ? ' · by ' + esc(leftWho(d['Discarded by'])) : '') + '</span>'
+        : '<span class="status">Released to ' + esc(d['Released to'] || '—') + (lb ? ' · <span data-leftlb>' + esc(lb) + ' lb out</span>' : '') +
+          (d['Released by'] ? ' · by ' + esc(leftWho(d['Released by'])) : '') + '</span>') +
+      '</span></button>';
+  }
   function searchDeer(q) {
+    { const lday = leftDayOf(q);   // v189
+      if (lday) return deerList().filter(d => leftOn(d) === lday).sort((a, b) => stampMs(leftStamp(b)) - stampMs(leftStamp(a))); }
     const day = dayOf(q);
     if (day) return deerList().filter(d => String(d.Intake || '').trim().split(' ')[0] === day)
       .sort((a, b) => String(a.Band).localeCompare(String(b.Band)));
@@ -2902,6 +2927,15 @@
     if (String(q || '').replace(/\s+/g, '').length < 2) return '';
     const near = searchDeer(q), seen = new Set(near.map(d => band(d.Band)));
     const far = farHits.q === q ? farHits.deer.filter(d => !seen.has(band(d.Band))).map(d => Object.assign({ far: true }, d)) : [];
+    { const lday = leftDayOf(q);   // v189: Left today / on a day
+      if (lday) {
+        const left = near.concat(far.filter(d => leftOn(d) === lday)).sort((a, b) => stampMs(leftStamp(b)) - stampMs(leftStamp(a)));
+        const wait = farHits.busy && farHits.q === q ? '<p class="status">Looking through the rest of the season…</p>' : '';
+        if (!left.length) return wait || '<p class="status" id="bleftcount">No deer left on ' + esc(lday) + '.</p>';
+        const nd = left.filter(d => d.Status === 'Discarded').length;
+        return '<p class="status" id="bleftcount"><b>' + left.length + ' deer</b> left on ' + esc(lday) + (nd ? ' (' + nd + ' discarded)' : '') + '.</p>' +
+          left.map(leftRow).join('') + wait;
+      } }
     const hits = near.concat(far), day = dayOf(q), cap = day ? 200 : 20;
     const busy = farHits.busy && farHits.q === q ? '<p class="status">Looking through the rest of the season…</p>' : '';
     if (!hits.length) return busy || '<p class="status">' + (day ? 'No deer came in on ' + esc(day) + '.' : 'No deer matches “' + esc(q) + '”.') + '</p>';
@@ -3082,6 +3116,11 @@
       '<button type="button" class="btn ghost" id="bdaytoday" style="margin:0">Came in today</button>' +
       '<label for="bday" class="status" style="margin:0">or on</label>' +
       '<input id="bday" type="date" style="flex:1;min-width:140px;margin:0" aria-label="Deer that came in on another day"></div>' +
+      // v189: the same row for deer that left (released or discarded).
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px">' +
+      '<button type="button" class="btn ghost" id="blefttoday" style="margin:0">Left today</button>' +
+      '<label for="bleft" class="status" style="margin:0">or on</label>' +
+      '<input id="bleft" type="date" style="flex:1;min-width:140px;margin:0" aria-label="Deer that left on another day"></div>' +
       '<div id="bhits">' + searchHtml(boardQuery) + '</div></div>' +
       (bandFilter ? '<div class="note ok">Showing ' + esc(bandFilter) + ' bands only. <button class="plain" id="clearband" style="padding:0">Show them all</button></div>' : '') +
       (noPlace.length ? '<div class="note bad" id="noplace"><b>' + noPlace.length + (noPlace.length === 1 ? ' skinned deer has' : ' skinned deer have') + ' no place recorded.</b> ' +
@@ -3140,6 +3179,10 @@
     const byDay = dt => { bs.value = mdy(dt); bs.oninput(); };
     elOr('bdaytoday').onclick = () => byDay(new Date());
     elOr('bday').onchange = e => { const m = String(e.target.value).match(/^(\d{4})-(\d\d)-(\d\d)$/); if (m) byDay(new Date(+m[1], +m[2] - 1, +m[3])); };
+    // v189: Left today, or on a picked day, the same way.
+    const byLeft = dt => { bs.value = 'left ' + mdy(dt); bs.oninput(); };
+    elOr('blefttoday').onclick = () => byLeft(easternToday());
+    elOr('bleft').onchange = e => { const m = String(e.target.value).match(/^(\d{4})-(\d\d)-(\d\d)$/); if (m) byLeft(new Date(+m[1], +m[2] - 1, +m[3])); };
     // The cooler-duty pointer is the only data-go2 the board draws; wired here because the board
     // does not wire them generally.
     $app.querySelectorAll('[data-go2]').forEach(b => { b.onclick = () => {
