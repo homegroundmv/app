@@ -2484,7 +2484,7 @@
       const out_ = body.dir === 'out';
       st.clockUndo = { clockedIn: st.home.clockedIn || '', expectedOut: st.home.expectedOut || '', clockKind: st.home.clockKind || '' };
       clockPending = body.dir;
-      // v191: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
+      // v192: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
       if (out_) { try { ydcUnlock(); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
       st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined); st.home.expectedOut = out_ ? '' : (body.expected || '');
       save(); showHome();
@@ -2497,7 +2497,7 @@
         if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
         // v177: when this shift ended, for the next picker; and an entered time is said once.
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
-        if (out_) setTimeout(() => yourDayLanded(out), 0);   // v191: the card has its numbers (v186: "Your day")
+        if (out_) setTimeout(() => yourDayLanded(out), 0);   // v192: the card has its numbers (v186: "Your day")
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
@@ -2512,7 +2512,7 @@
         }
       } catch (x) {
         clockPending = '';
-        if (out_) yourDayFailed();   // v191
+        if (out_) yourDayFailed();   // v192
         if (st.clockUndo) { Object.assign(st.home, st.clockUndo); delete st.clockUndo; }
         save();
         const why = x.offline ? 'Clocking in or out needs signal. Tell Joe the time if you can\'t get signal.' : x.message;
@@ -8541,7 +8541,7 @@
   function closeLeftLocal(list, cid) {
     const h = st.home || {};
     if (list.indexOf(st.staff.number) >= 0) { const was = h.clockedIn; h.clockedIn = ''; h.expectedOut = '';
-      // v191: the clock-out card, "Saving…" until the queued close-out has sent
+      // v192: the clock-out card, "Saving…" until the queued close-out has sent
       if (was) setTimeout(() => { try { yourDayCard({ since: was, pending: true, outbox: cid }); } catch (e) { /* never in the way */ } }, 0); }
     h.onSite = (h.onSite || []).filter(x => list.indexOf(x.number) < 0); save();
   }
@@ -8581,13 +8581,13 @@
         const e2 = m => { const z = document.getElementById('doorerr'); if (z) z.textContent = m; };
         const p = pin.value.trim();
         if (!p) return e2('Enter your PIN.');
-        ydcUnlock();   // v191: inside the tap, in case the Settings row lets the door station play
+        ydcUnlock();   // v192: inside the tap, in case the Settings row lets the door station play
         try {
           const r = await call({ action: 'doorout', staff: num, doorPin: p });
           if (num === st.number && st.home) { st.home.clockedIn = ''; st.home.expectedOut = ''; save(); }
           pin.value = ''; host.innerHTML = '';
           showDoor(r.said); refresh(true).catch(() => {});
-          try { yourDayDoor(x, r); } catch (e) { /* v191: never in the way */ }
+          try { yourDayDoor(x, r); } catch (e) { /* v192: never in the way */ }
         } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal.' : e.message); }
       };
       elOr('doorgo').onclick = go;
@@ -11362,12 +11362,12 @@
     root.innerHTML = '<p class="status">Working out your day…</p>';
     try {
       const out = await call(Object.assign({ action: 'myday' }, date ? { date: date } : {}));
-      ydcKeep(st.number, out.day);   // v191: what the clock-out card can draw from before the server answers
+      ydcKeep(st.number, out.day);   // v192: what the clock-out card can draw from before the server answers
       ydDraw(root, out.day, false, msg => ydLoad(root, date, msg), said);
     } catch (x) { root.innerHTML = '<div class="note bad" data-yderr>' + esc(x.offline ? 'Your day needs signal. It is in My numbers any time this week.' : x.message) + '</div>'; }
   }
   /* CFG.YOUR_DAY === false only in the browser suites written before the card. */
-  /* ---------- v191 (Joe, 12/11/2026): the clock-out card, with a gold-pooping deer that explodes into cash ----------
+  /* ---------- v192 (Joe, 12/11/2026): the clock-out card, with a gold-pooping deer that explodes into cash ----------
      Full screen at clock-out. An original cartoon deer (drawn here, in SVG) poops gold coins while
      the day's numbers gather (5 seconds at least, 10 at most), swells, bursts into a storm of
      cartoon $100 notes with a boom, comes back dazed, and the card slides up over the falling
@@ -11913,7 +11913,7 @@
       b.classList.remove('ghost'); b.setAttribute('aria-current', 'true'); ydLoad(box, b.dataset.ydday);
     });
     ydLoad(box, ydDays().slice(-1)[0].iso);
-    // v191: the full-screen card for the day picked
+    // v192: the full-screen card for the day picked
     const cb = document.querySelector('[data-ydcard]');
     if (cb) cb.onclick = () => { const on = document.querySelector('[data-ydday][aria-current]'); ydcUnlock(); ydcClose(); yourDayCard({ date: on ? on.dataset.ydday : isoDate(new Date()) }); };
   }
