@@ -11296,32 +11296,43 @@
     } catch (x) { root.innerHTML = '<div class="note bad" data-yderr>' + esc(x.offline ? 'Your day needs signal. It is in My numbers any time this week.' : x.message) + '</div>'; }
   }
   /* CFG.YOUR_DAY === false only in the browser suites written before the card. */
-  /* ---------- v191 (Joe, 12/11/2026): the clock-out card, with fireworks and sound ----------
-     Full screen at clock-out: every task, who with, what each paid, and the total, then a short
-     celebration on the total. It never holds up the clock-out: it goes up on the tap, from what
-     this phone already has, says "Saving… numbers may update" until the server has answered, and
-     changes a number quietly if the answer differs.
+  /* ---------- v191 (Joe, 12/11/2026): the clock-out card, with a gold-pooping deer that explodes into cash ----------
+     Full screen at clock-out. An original cartoon deer (drawn here, in SVG) poops gold coins while
+     the day's numbers gather (5 seconds at least, 10 at most), swells, bursts into a storm of
+     cartoon $100 notes with a boom, comes back dazed, and the card slides up over the falling
+     notes: every task, who with, what each paid, and the total, counting up.
 
-     Nothing here works pay out. Every amount, the total, the close-out share and the estimate
-     come from the backend's `myday` (the pay code My numbers uses), or from its last answer kept
-     on this phone. Only the team summary is counted here, and it is a count of deer, not money.
-     Crewmates are first names only, never with an amount. Nothing on the card writes a record;
-     "If any of this is wrong" opens the v186 pay question flow.
+     It never holds up the clock-out: it goes up on the tap, from what this phone already has, and
+     says "Saving… numbers may update" until the server has answered. A later number is put in
+     quietly. Skip (always in the corner), or a tap anywhere after the first second, goes straight
+     to the card.
 
-     Sound is made in the browser with Web Audio: no file is fetched, nothing recorded is played. */
-  const YDC_COLORS = ['#8FA77F', '#DD7D14', '#363C17', '#E8B931', '#5E7A4E', '#B4532A'];
+     Nothing here works pay out. Every amount, the total, the close-out share and its estimate come
+     from the backend's `myday` (the pay code My numbers uses), or its last answer kept on this
+     phone. Only the team summary is counted here, and it counts deer, not money. Crewmates are
+     first names only, never with an amount. Nothing on the card writes a record; "If any of this
+     is wrong" opens the v186 pay question flow.
+
+     The notes are green cartoons with "$100" and an antler mark: no portrait, seal, serial number
+     or real bill layout. Every sound is made in the browser with Web Audio through a compressor, so
+     the boom is the loudest thing the app makes and still cannot clip. No file is fetched. */
   const YDC_STAGE = { skin: 'Skinned', breakdown: 'Breakdown', packaging: 'Grind and package' };
-  const YDC_DOOR_MS = CFG.YD_DOOR_MS != null ? Number(CFG.YD_DOOR_MS) : 20000;
-  const ydcLog = window.__hgYd = { sounds: 0, bursts: 0, opened: 0 };   // for the suites
+  const YDC_DOOR_MS = CFG.YD_DOOR_MS != null ? Number(CFG.YD_DOOR_MS) : 20000;   // after the reveal
+  const YDC_GATHER_MIN = 5000, YDC_GATHER_MAX = 10000, YDC_LEAD = 600;
+  const ydcLog = window.__hgYd = { sounds: 0, bursts: 0, opened: 0, shows: 0, phase: '', revealAt: 0, skipped: 0 };   // for the suites
   let ydc = null;   // the card that is up, if one is
   function ydcCss() {
     ydCss();
     if (document.getElementById('ydccss')) return;
     const c = document.createElement('style'); c.id = 'ydccss';
-    c.textContent = '.hgyd .ydc{position:relative;background:var(--paper);color:var(--ink)}' +
+    c.textContent = '.hgyd.ydon{background:#0d0f07;overflow:hidden}' +
+      '.hgyd .ydc{position:relative;z-index:935;background:var(--paper);color:var(--ink);transition:transform .55s cubic-bezier(.2,.8,.2,1)}' +
+      '.hgyd.ydon .ydc{transform:translateY(110vh)}.hgyd.ydon .ydc.up{transform:none}' +
       '.ydc .ydh{color:var(--green-dark);font-size:30px;padding-right:56px}.ydc .ydmeta{color:var(--muted);font-size:16px;margin:6px 0 10px}' +
-      '.ydc .ydsnd{position:absolute;top:16px;right:14px;width:48px;height:48px;border:2px solid var(--green);border-radius:50%;background:var(--card);color:var(--green-dark);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}' +
-      '.ydc .ydsnd svg{width:26px;height:26px}.ydc .ydsaving{margin:6px 0 10px}' +
+      '.hgyd .ydsnd,.hgyd .ydskip{position:fixed;top:calc(12px + env(safe-area-inset-top));z-index:940;height:48px;border-radius:24px;cursor:pointer;font:inherit;font-weight:800}' +
+      '.hgyd .ydsnd{right:12px;width:48px;border:2px solid var(--green);background:var(--card);color:var(--green-dark);display:flex;align-items:center;justify-content:center;padding:0}' +
+      '.hgyd .ydsnd svg{width:26px;height:26px}.hgyd .ydskip{left:12px;padding:0 20px;border:2px solid #F2C14E;background:rgba(0,0,0,.55);color:#F7E7B0;font-size:18px}' +
+      '.ydc .ydsaving{margin:6px 0 10px}' +
       '.ydc .yddeer{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 12px;margin:8px 0}' +
       '.ydc .ydt{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:8px 0;border-bottom:1px dotted var(--line)}.ydc .ydt:last-child{border-bottom:0}' +
       '.ydc .ydtw{flex:1 1 230px}.ydc .ydtp{margin-left:auto;font-weight:800;white-space:nowrap}.ydc .ydmg{font-weight:600;color:var(--muted);white-space:normal;text-align:right}' +
@@ -11330,15 +11341,26 @@
       '.ydc .ydbig small{display:block;font-size:16px;color:var(--muted);font-weight:600}' +
       '.ydc .ydamt{display:inline-block;font-size:56px;font-weight:900;color:var(--green-dark);line-height:1.1;font-variant-numeric:tabular-nums}' +
       '.ydc .ydstar{color:var(--brown);font-size:34px;vertical-align:middle;margin-left:6px}' +
-      '.ydc .ydpb{display:inline-block;margin-top:8px;padding:6px 14px;border-radius:999px;background:var(--brown);color:var(--on-brown);font-weight:900}' +
+      '.ydc .ydpb{display:inline-block;margin-top:8px;padding:8px 18px;border-radius:999px;background:linear-gradient(#F7D774,#D9A21B);color:#3A2600;font-weight:900;box-shadow:0 2px 0 #9A7010}' +
       '.ydc .ydthanks{text-align:center;font-size:24px;font-weight:800;color:var(--green-dark);margin:26px 0 6px}' +
       '.ydc .ydfoot{color:var(--muted);font-size:15px;margin:10px 0 0}.hgyd .ydc .ydbtn{background:var(--green-dark)}' +
-      '.ydfx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:931}';
+      '.ydc .ydstill{width:170px;margin:0 auto 4px}.ydc .ydstill svg{width:100%;height:auto;display:block}' +
+      '.ydstage{position:fixed;inset:0;z-index:931;overflow:hidden;background:radial-gradient(circle at 50% 42%,#2f3519,#0d0f07 72%);touch-action:manipulation}' +
+      '.ydstage canvas{position:absolute;inset:0;width:100%;height:100%}' +
+      '.ydbuck{position:absolute;left:50%;top:40%;width:min(64vw,270px);transform:translate(-50%,-50%);z-index:1}.ydbuck svg{width:100%;height:auto;display:block;transform-origin:50% 80%}' +
+      '.ydbuck.bob svg{animation:ydbob .5s ease-in-out infinite alternate}@keyframes ydbob{to{transform:translateY(-5px) rotate(-1.5deg)}}' +
+      '.ydbuck.swell svg{animation:ydswell .55s ease-in forwards}@keyframes ydswell{0%{transform:scale(1)}25%{transform:scale(1.1,.94) rotate(4deg)}50%{transform:scale(1.05,1.15) rotate(-5deg)}75%{transform:scale(1.25,1.15) rotate(5deg)}100%{transform:scale(1.45)}}' +
+      '.ydbuck.gone{visibility:hidden}.ydbuck.dazed svg{animation:ydback .45s cubic-bezier(.3,1.6,.5,1)}@keyframes ydback{from{transform:scale(.15);opacity:0}to{transform:scale(1);opacity:1}}' +
+      '.ydbuck .ydstars{transform-origin:190px 14px;animation:ydspin 1.1s linear infinite}@keyframes ydspin{to{transform:rotate(360deg)}}' +
+      '.ydflash{position:absolute;inset:0;background:#FFF8E0;opacity:0;pointer-events:none;z-index:2}.ydflash.go{animation:ydflash .5s ease-out}@keyframes ydflash{0%{opacity:.95}100%{opacity:0}}' +
+      '.ydstage.shake{animation:ydshake .42s linear}@keyframes ydshake{0%,100%{transform:none}20%{transform:translate(-9px,5px)}40%{transform:translate(8px,-6px)}60%{transform:translate(-6px,-4px)}80%{transform:translate(5px,6px)}}' +
+      '.ydsay{position:absolute;left:0;right:0;top:68%;text-align:center;color:#F7E7B0;font-weight:800;font-size:21px;z-index:1}' +
+      '.ydsay b{display:block;font-size:40px;color:#F2C14E;font-variant-numeric:tabular-nums;text-shadow:0 2px 0 #7A5A00}';
     document.head.appendChild(c);
   }
   const ydcReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
   const ydcNight = () => { const h = new Date().getHours(); return h >= 22 || h < 6; };
-  /* Settings row "Clock-out card sound": On, Off or Door station off (the default). */
+  /* Settings row "Clock-out card sound": On, Off or Door station off (the default). Not nz(): that is for numbers. */
   const ydcSetting = () => { const s = S(), v = String(s.cardSound != null && s.cardSound !== '' ? s.cardSound : s['Clock-out card sound'] || '').trim().toLowerCase(); return v === 'on' ? 'on' : v === 'off' ? 'off' : 'door'; };
   // Mute, remembered per person on this device: 'on' (unmuted on purpose), 'off' (muted), or not said.
   const ydcPref = who => { try { return localStorage.getItem('hg-yd-sound:' + who) || ''; } catch (e) { return ''; } };
@@ -11347,9 +11369,33 @@
   const ydcSoundAllowed = c => !ydcReduced() && ydcSetting() !== 'off' && !(c.door && ydcSetting() === 'door');
   const ydcSoundStart = c => ydcSoundAllowed(c) && (ydcPref(c.who) === 'on' || (ydcPref(c.who) !== 'off' && !ydcNight()));
 
-  /* ---- sound: all synthesized ---- */
+  /* ---- the deer: ours, drawn here. Faces right; its rear (where the coins come out) is at 40,104. ---- */
+  function ydcDeerSvg(o) {
+    o = o || {};
+    const eye = o.dazed ? '<path d="M191 53l9 9M200 53l-9 9" stroke="#2b1a0e" stroke-width="3" stroke-linecap="round"/>'
+      : '<circle cx="196" cy="58" r="6" fill="#fff"/><circle cx="197.5" cy="58.5" r="3.2" fill="#2b1a0e"/><circle cx="198.6" cy="57" r="1" fill="#fff"/>';
+    const star = (x, y) => '<path d="M' + x + ' ' + (y - 7) + 'l2.1 4.6 5 .5-3.8 3.4 1.1 4.9-4.4-2.6-4.4 2.6 1.1-4.9-3.8-3.4 5-.5z" fill="#F2C14E"/>';
+    const pile = o.pile ? [[30, 188], [48, 190], [66, 189], [38, 181], [56, 182], [47, 174], [84, 190], [74, 182]].map(p =>
+      '<ellipse cx="' + p[0] + '" cy="' + p[1] + '" rx="10" ry="5" fill="#E8B931" stroke="#9A7010" stroke-width="1.5"/>').join('') : '';
+    return '<svg viewBox="0 0 240 200" role="img" aria-label="A cartoon deer' + (o.pile ? ' on a pile of gold coins' : '') + '" xmlns="http://www.w3.org/2000/svg">' +
+      (o.dazed ? '<g class="ydstars">' + star(176, 16) + star(204, 10) + star(190, 24) + '</g>' : '') +
+      '<g stroke="#E8D3A0" stroke-width="5" stroke-linecap="round" fill="none"><path d="M181 40 172 13M176 27 163 21M194 37 203 11M199 23 213 18"/></g>' +
+      '<ellipse cx="44" cy="92" rx="10" ry="8" fill="#FBF3E4"/>' +
+      '<g fill="#8A5122"><rect x="62" y="128" width="12" height="52" rx="5"/><rect x="84" y="130" width="12" height="50" rx="5"/><rect x="138" y="130" width="12" height="50" rx="5"/><rect x="160" y="128" width="12" height="52" rx="5"/></g>' +
+      '<g fill="#2b1a0e"><rect x="61" y="174" width="14" height="8" rx="3"/><rect x="83" y="174" width="14" height="8" rx="3"/><rect x="137" y="174" width="14" height="8" rx="3"/><rect x="159" y="174" width="14" height="8" rx="3"/></g>' +
+      '<ellipse cx="110" cy="108" rx="72" ry="42" fill="#A8672F"/><ellipse cx="116" cy="124" rx="48" ry="18" fill="#DDA86E"/>' +
+      '<g fill="#FBF3E4" opacity=".85"><circle cx="86" cy="86" r="4"/><circle cx="104" cy="80" r="3.5"/><circle cx="122" cy="84" r="4"/><circle cx="96" cy="96" r="3"/></g>' +
+      '<path d="M150 96 C160 70 168 62 178 60 L192 74 C180 82 172 98 166 110z" fill="#A8672F"/>' +
+      '<ellipse cx="172" cy="40" rx="6" ry="12" transform="rotate(-35 172 40)" fill="#8A5122"/><ellipse cx="200" cy="38" rx="6" ry="12" transform="rotate(30 200 38)" fill="#8A5122"/>' +
+      '<ellipse cx="190" cy="62" rx="30" ry="24" fill="#A8672F"/><ellipse cx="213" cy="72" rx="15" ry="11" fill="#DDA86E"/><circle cx="225" cy="68" r="5.5" fill="#2b1a0e"/>' +
+      '<circle cx="186" cy="74" r="5" fill="#E58C7A" opacity=".55"/>' + eye +
+      (o.dazed ? '<path d="M206 82q6 4 12 0" stroke="#2b1a0e" stroke-width="2.5" fill="none" stroke-linecap="round"/>' : '<path d="M207 80q6 5 12 1" stroke="#2b1a0e" stroke-width="2.5" fill="none" stroke-linecap="round"/>') +
+      pile + '</svg>';
+  }
+
+  /* ---- sound: all synthesized, through a compressor ---- */
   let ydAc = null;
-  // Called inside a tap, so the phone lets the sound play when the total lands a moment later.
+  // Called inside a tap, so the phone lets the sound play a moment later.
   function ydcUnlock() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
@@ -11359,93 +11405,225 @@
       return ydAc;
     } catch (e) { return null; }
   }
-  function ydcSound(big) {
-    const ac = ydAc || ydcUnlock(); if (!ac) return false;
-    ydcLog.sounds++;
+  function ydcAudio(c) {
+    if (c.au) return c.au;
+    const ac = ydAc || ydcUnlock(); if (!ac) return null;
     try {
-      const T = ac.currentTime + 0.05, out = ac.createGain(); out.gain.value = 0.22; out.connect(ac.destination);   // moderate
+      // The compressor holds every peak under its threshold: loud, never clipped, never painful at the ear.
+      const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 0; comp.ratio.value = 20; comp.attack.value = 0.002; comp.release.value = 0.2;
+      const master = ac.createGain(), trim = ac.createGain(); master.gain.value = c.soundOn ? 1 : 0; trim.gain.value = 0.8;
+      master.connect(comp); comp.connect(trim); trim.connect(ac.destination);
+      c.au = { ac: ac, master: master, trim: trim };
+      return c.au;
+    } catch (e) { return null; }
+  }
+  function ydcAudioStop(c) { const au = c.au; c.au = null; if (au) try { au.master.gain.value = 0; au.trim.disconnect(); } catch (e) { /* gone already */ } }
+  /* kind: plink, plop, boom, rustle, kaching, woohoo. Only while sound is on; counted once per card. */
+  function ydcPlay(c, kind) {
+    if (!c.soundOn || !ydcSoundAllowed(c)) return;
+    const au = ydcAudio(c); if (!au) return;
+    if (!c.sounded) { c.sounded = true; ydcLog.sounds++; }
+    try {
+      const ac = au.ac, T = ac.currentTime + 0.01, out = au.master;
       const env = (g, at, peak, a, end) => { g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(peak, at + a); g.gain.exponentialRampToValueAtTime(0.0001, end); };
-      const osc = (type, at, end, freqs, peak, a, vib) => {   // freqs: [[time, Hz], ...], glided
+      const osc = (type, at, end, freqs, peak, a, vib) => {
         const o = ac.createOscillator(), g = ac.createGain(); o.type = type;
         o.frequency.setValueAtTime(freqs[0][1], at + freqs[0][0]);
         freqs.slice(1).forEach(f => o.frequency.exponentialRampToValueAtTime(f[1], at + f[0]));
         if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = vib[0]; lg.gain.value = vib[1]; l.connect(lg); lg.connect(o.frequency); l.start(at); l.stop(end); }
         env(g, at, peak, a, end); o.connect(g); g.connect(out); o.start(at); o.stop(end + 0.02);
       };
-      const noise = (at, dur, type, f, q, peak) => {
+      const noise = (at, dur, type, f, q, peak, a) => {
         const n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
         for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
         const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = buf; fl.type = type; fl.frequency.value = f; fl.Q.value = q;
-        env(g, at, peak, 0.004, at + dur); s.connect(fl); fl.connect(g); g.connect(out); s.start(at); s.stop(at + dur + 0.02);
+        env(g, at, peak, a || 0.004, at + dur); s.connect(fl); fl.connect(g); g.connect(out); s.start(at); s.stop(at + dur + 0.02);
+        return g;
       };
-      // a firework whistling up
-      osc('sine', T + 0.35, T + 0.95, [[0, 700], [0.6, 2600]], 0.18, 0.05, [28, 35]);
-      // two or three pops, each a crack and a thump
-      [1.0, 1.16, 1.32].forEach((p, i) => { noise(T + p, 0.22, 'bandpass', 1100 - i * 200, 0.8, 0.9); osc('sine', T + p, T + p + 0.14, [[0, 150], [0.12, 45]], 0.6, 0.004); });
-      // "ka-ching!" as the number lands: the drawer's clack, then the bell (inharmonic partials)
-      noise(T + 1.5, 0.05, 'highpass', 2500, 0.7, 0.7);
-      [[1.56, 1760], [1.66, 2349]].forEach(b => [[1, 0.32, 0.75], [2.76, 0.12, 0.45], [5.4, 0.05, 0.25]].forEach(p =>
-        osc('sine', T + b[0], T + b[0] + p[2], [[0, b[1] * p[0]]], p[1], 0.003)));
-      // a new personal best: a slide-whistle "woo-hoo"
-      if (big) osc('sine', T + 2.2, T + 2.85, [[0, 520], [0.2, 1150], [0.3, 760], [0.6, 1480]], 0.2, 0.03, [9, 18]);
+      if (kind === 'plink') { const f = 2400 + Math.random() * 900; osc('sine', T, T + 0.12, [[0, f]], 0.07, 0.002); osc('sine', T, T + 0.07, [[0, f * 2.4]], 0.025, 0.002); }
+      else if (kind === 'plop') { osc('sine', T, T + 0.16, [[0, 210], [0.14, 70]], 0.22, 0.004); noise(T, 0.06, 'lowpass', 600, 0.7, 0.12); }
+      else if (kind === 'boom') {   // the loudest sound in the app: a sharp crack over a deep rumble
+        noise(T, 0.09, 'highpass', 1800, 0.7, 0.9);
+        osc('sine', T, T + 1.3, [[0, 85], [1.2, 28]], 1.0, 0.006);
+        noise(T, 1.1, 'lowpass', 380, 0.8, 0.9, 0.01);
+      } else if (kind === 'rustle') {
+        const g = noise(T, 1.5, 'bandpass', 3200, 0.6, 0.1, 0.05);
+        for (let k = 0.08; k < 1.4; k += 0.07) g.gain.setValueAtTime(0.03 + Math.random() * 0.09, T + k);
+        g.gain.exponentialRampToValueAtTime(0.0001, T + 1.5);
+      } else if (kind === 'kaching') {
+        noise(T, 0.05, 'highpass', 2500, 0.7, 0.35);
+        [[0.06, 1760], [0.16, 2349]].forEach(b => [[1, 0.3, 0.75], [2.76, 0.11, 0.45], [5.4, 0.05, 0.25]].forEach(p =>
+          osc('sine', T + b[0], T + b[0] + p[2], [[0, b[1] * p[0]]], p[1], 0.003)));
+      } else if (kind === 'woohoo') osc('sine', T, T + 0.7, [[0, 520], [0.2, 1150], [0.32, 760], [0.65, 1480]], 0.2, 0.03, [9, 18]);
     } catch (e) { /* no sound is not worth a message */ }
-    return true;
   }
 
-  /* ---- animation ---- */
+  /* ---- the show ---- */
   // $0 to the amount in about 1.5 seconds. A quiet update while it runs changes where it lands.
   function ydcCount(el, ms, done) {
     const t0 = performance.now();
     const step = now => {
       const k = Math.min(1, (now - t0) / ms), to = Number(el.dataset.to) || 0;
       el.textContent = ydMoney(to * (1 - Math.pow(1 - k, 3)));
-      if (k < 1 && el.isConnected) requestAnimationFrame(step); else { el.textContent = ydMoney(to); el.dataset.counted = '1'; if (done) done(); }
+      if (k < 1 && el.isConnected) requestAnimationFrame(step); else { el.textContent = ydMoney(to); if (done) done(); }
     };
     requestAnimationFrame(step);
   }
-  // Rockets that burst as the pops sound, then confetti from the total as it lands. No library.
-  function ydcFireworks(host, from, big) {
-    ydcLog.bursts++;
-    const cv = document.createElement('canvas'); cv.className = 'ydfx'; cv.setAttribute('aria-hidden', 'true'); cv.setAttribute('data-ydfx', big ? 'big' : '');
-    host.appendChild(cv);
-    const W = window.innerWidth, H = window.innerHeight, dpr = Math.min(2, window.devicePixelRatio || 1), g = cv.getContext && cv.getContext('2d');
-    if (!g) { cv.remove(); return; }
-    cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
-    const r = from.getBoundingClientRect(), ox = r.left + r.width / 2, oy = r.top + r.height / 2;
-    const col = () => YDC_COLORS[Math.floor(Math.random() * YDC_COLORS.length)];
-    const rockets = [], sparks = [], bits = [];
-    const nR = big ? 6 : 3, END = big ? 4300 : 3900;
-    for (let i = 0; i < nR; i++) rockets.push({ x: W * (0.15 + 0.7 * Math.random()), ty: H * (0.12 + 0.28 * Math.random()), at: 350 + i * 90, burst: 1000 + (i % 3) * 160 + (i >= 3 ? 700 : 0), c: col(), done: false });
-    let confetti = false;
-    const t0 = performance.now();
-    const frame = now => {
-      const t = now - t0;
-      if (t > END || !cv.isConnected) { cv.remove(); return; }
-      g.clearRect(0, 0, W, H);
-      rockets.forEach(k => {
-        if (t < k.at || k.done) return;
-        if (t < k.burst) { const p = (t - k.at) / (k.burst - k.at), y = H - (H - k.ty) * (1 - Math.pow(1 - p, 2));
-          g.fillStyle = k.c; g.beginPath(); g.arc(k.x, y, 3, 0, 7); g.fill(); return; }
-        k.done = true;
-        const n = big ? 70 : 50;
-        for (let i = 0; i < n; i++) { const a = Math.PI * 2 * i / n, v = 1.6 + Math.random() * 2.6; sparks.push({ x: k.x, y: k.ty, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: Math.random() < 0.7 ? k.c : col(), life: 1 }); }
-      });
-      if (!confetti && t >= 1500) {
-        confetti = true;
-        for (let i = 0, n = big ? 150 : 90; i < n; i++) { const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4, v = 4 + Math.random() * 7;
-          bits.push({ x: ox, y: oy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, w: 5 + Math.random() * 6, h: 3 + Math.random() * 4, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, c: col() }); }
-      }
-      sparks.forEach(s => { s.x += s.vx; s.y += s.vy; s.vy += 0.045; s.vx *= 0.985; s.life -= 0.012;
-        if (s.life > 0) { g.globalAlpha = s.life; g.fillStyle = s.c; g.beginPath(); g.arc(s.x, s.y, 2.2, 0, 7); g.fill(); } });
-      bits.forEach(b => { b.x += b.vx; b.y += b.vy; b.vy += 0.16; b.vx *= 0.97; b.rot += b.vr;
-        g.globalAlpha = Math.max(0, Math.min(1, (END - t) / 600)); g.save(); g.translate(b.x, b.y); g.rotate(b.rot); g.fillStyle = b.c; g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h * Math.abs(Math.cos(b.rot * 2))); g.restore(); });
-      g.globalAlpha = 1;
-      requestAnimationFrame(frame);
-    };
-    requestAnimationFrame(frame);
+  // A coin and a note, drawn once and stamped. The note is a cartoon: "$100" and an antler mark, nothing else.
+  function ydcSprites() {
+    const mk = (w, h, draw) => { const k = document.createElement('canvas'); k.width = w * 2; k.height = h * 2; const g = k.getContext('2d'); g.scale(2, 2); draw(g); return k; };
+    const coin = mk(24, 24, g => {
+      const gr = g.createRadialGradient(9, 8, 2, 12, 12, 12); gr.addColorStop(0, '#FFF3B0'); gr.addColorStop(0.45, '#F2C14E'); gr.addColorStop(1, '#A87A12');
+      g.fillStyle = gr; g.beginPath(); g.arc(12, 12, 11, 0, 7); g.fill(); g.strokeStyle = '#8A6410'; g.lineWidth = 1.5; g.stroke();
+      g.strokeStyle = '#FFF3B0'; g.lineWidth = 1.6; g.beginPath(); g.arc(12, 12, 7, 0, 7); g.stroke();
+    });
+    const note = mk(68, 32, g => {
+      const r = (x, y, w, h, rr) => { g.beginPath(); g.moveTo(x + rr, y); g.arcTo(x + w, y, x + w, y + h, rr); g.arcTo(x + w, y + h, x, y + h, rr); g.arcTo(x, y + h, x, y, rr); g.arcTo(x, y, x + w, y, rr); g.closePath(); };
+      g.fillStyle = '#4FA35A'; r(1, 1, 66, 30, 6); g.fill(); g.strokeStyle = '#1F5A2A'; g.lineWidth = 2; g.stroke();
+      g.strokeStyle = '#B9E3A8'; g.lineWidth = 1.2; r(5, 5, 58, 22, 4); g.stroke();
+      g.fillStyle = '#E9F7D8'; g.font = '900 13px -apple-system, system-ui, sans-serif'; g.textBaseline = 'middle'; g.fillText('$100', 9, 16.5);
+      g.strokeStyle = '#E9F7D8'; g.lineWidth = 1.8; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(53, 24); g.lineTo(53, 14); g.lineTo(49, 8); g.moveTo(53, 17); g.lineTo(57, 10); g.moveTo(53, 14); g.lineTo(59, 13); g.stroke();
+    });
+    return { coin: coin, note: note };
   }
-
-  /* ---- what the card says ---- */
+  /* The stage: coins while the numbers gather, then the burst. Phases run on timers; the canvas
+     only draws, at whatever rate the phone manages, and halves what it draws if frames drop. */
+  function ydcShow(c) {
+    const w = c.el, stage = document.createElement('div'); stage.className = 'ydstage'; stage.setAttribute('data-ydstage', '');
+    stage.innerHTML = '<canvas aria-hidden="true"></canvas><div class="ydbuck bob" data-ydbuck>' + ydcDeerSvg() + '</div><div class="ydflash"></div>' +
+      '<div class="ydsay" data-ydsay>Counting your deer…<b data-ydcoins>0</b></div>';
+    w.insertBefore(stage, w.firstChild);
+    w.classList.add('ydon');
+    const cv = stage.querySelector('canvas'), g = cv.getContext && cv.getContext('2d'), buck = stage.querySelector('[data-ydbuck]'), counter = stage.querySelector('[data-ydcoins]');
+    const S_ = c.show = { stage: stage, t0: performance.now(), timers: [], raf: 0, q: 1, coins: [], bills: [], sparks: [], n: 0, big: false };
+    ydcLog.shows++; ydcLog.phase = c.phase = 'gather';
+    let W = 0, H = 0;
+    const size = () => { const dpr = Math.min(2, window.devicePixelRatio || 1); W = window.innerWidth; H = window.innerHeight; if (g) { cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); } };
+    size();
+    const sp = g ? ydcSprites() : null;
+    const geo = () => { const r = buck.getBoundingClientRect(), k = r.width / 240; return { rx: r.left + 40 * k, ry: r.top + 104 * k, floor: r.top + 182 * k, cx: r.left + r.width / 2, cy: r.top + r.height / 2, k: k }; };
+    const later = (ms, f) => { S_.timers.push(setTimeout(() => { if (ydc === c && c.show === S_) f(); }, ms)); };
+    // gathering: a coin every 170 ms after the lead-in, a plink each, a plop now and then
+    const poop = () => {
+      if (c.phase !== 'gather') return;
+      const o = geo(), cap = Math.round(140 * S_.q);
+      S_.n++; counter.textContent = String(S_.n);
+      if (S_.coins.length < cap) S_.coins.push({ x: o.rx, y: o.ry, vx: -0.6 - Math.random() * 1.6, vy: 0.5 + Math.random(), spin: Math.random() * 6, vs: 0.15 + Math.random() * 0.2, rest: false, floor: o.floor });
+      if (performance.now() - S_.t0 < YDC_GATHER_MIN) { ydcPlay(c, 'plink'); if (S_.n % 7 === 3) ydcPlay(c, 'plop'); }
+      later(170, poop);
+    };
+    later(YDC_LEAD, poop);
+    // after 5 s and once the numbers are in (10 s at most): the burst, or straight to the card
+    const tick = setInterval(() => {
+      if (ydc !== c || c.show !== S_) return clearInterval(tick);
+      if (c.phase !== 'gather') return clearInterval(tick);
+      const t = performance.now() - S_.t0;
+      if (c.dy && !ydcCelebrates(c.dy)) { clearInterval(tick); return ydcReveal(c, false); }   // $0 or management pay: no show
+      if (t < YDC_GATHER_MIN || (!c.dy && t < YDC_GATHER_MAX)) return;
+      clearInterval(tick);
+      if (!c.dy) { c.pending = true; return ydcReveal(c, false); }
+      ydcBurst(c);
+    }, 100);
+    S_.timers.push(tick);
+    // drawing
+    let last = performance.now(), slow = 0, frames = 0;
+    const pileAt = {};
+    const frame = now => {
+      if (ydc !== c || c.show !== S_) return;
+      const dt = Math.min(50, now - last); last = now; frames++;
+      if (frames > 20) { slow = slow * 0.9 + (dt > 24 ? 1 : 0) * 0.1; if (slow > 0.5 && S_.q > 0.5) { S_.q = 0.5; S_.bills.splice(0, Math.floor(S_.bills.length / 2)); S_.coins.splice(0, Math.floor(S_.coins.length / 3)); slow = 0; } }
+      const f = dt / 16.7;
+      if (g) {
+        g.clearRect(0, 0, W, H);
+        S_.coins.forEach(k => {
+          if (!k.rest) {
+            k.vy += 0.35 * f; k.x += k.vx * f; k.y += k.vy * f; k.spin += k.vs * f;
+            const bin = Math.round(k.x / 10), top = k.floor - (pileAt[bin] || 0) * 4;
+            if (k.y >= top && k.vy > 0 && !k.blown) {
+              k.y = top; k.vy *= -0.42; k.vx *= 0.6;
+              if (Math.abs(k.vy) < 1.1) { k.rest = true; k.vy = 0; pileAt[bin] = Math.min(9, (pileAt[bin] || 0) + 1);
+                if (Math.random() < 0.5) S_.sparks.push({ x: k.x + (Math.random() - 0.5) * 10, y: k.y - 4, life: 1 }); }
+            }
+          }
+          const sx = k.rest ? 1 : Math.abs(Math.cos(k.spin));
+          g.drawImage(sp.coin, k.x - 11 * Math.max(0.15, sx), k.y - 11, 22 * Math.max(0.15, sx), 22);
+        });
+        S_.sparks = S_.sparks.filter(s => (s.life -= 0.03 * f) > 0);
+        S_.sparks.forEach(s => { g.globalAlpha = s.life; g.fillStyle = '#FFF6C8'; const r = 5 * s.life;
+          g.beginPath(); g.moveTo(s.x, s.y - r); g.lineTo(s.x + r / 3, s.y - r / 3); g.lineTo(s.x + r, s.y); g.lineTo(s.x + r / 3, s.y + r / 3); g.lineTo(s.x, s.y + r); g.lineTo(s.x - r / 3, s.y + r / 3); g.lineTo(s.x - r, s.y); g.lineTo(s.x - r / 3, s.y - r / 3); g.fill(); });
+        g.globalAlpha = 1;
+        S_.bills.forEach(b => {
+          b.vx *= Math.pow(0.97, f); b.vy = Math.min(b.vy + 0.14 * f, 3.4); b.ph += 0.09 * f;
+          b.x += (b.vx + Math.sin(b.ph) * 1.2) * f; b.y += b.vy * f; b.rot += b.vr * f;
+          g.save(); g.translate(b.x, b.y); g.rotate(b.rot); g.scale(b.s, b.s * (0.35 + 0.65 * Math.abs(Math.cos(b.ph * 1.3)))); g.drawImage(sp.note, -34, -16, 68, 32); g.restore();
+        });
+        S_.bills = S_.bills.filter(b => b.y < H + 60 && b.x > -80 && b.x < W + 80);
+        S_.coins = S_.coins.filter(k => k.y < H + 40 && k.x > -40 && k.x < W + 40);
+      }
+      // done: nothing left falling after the reveal, or 6 s after it whatever is left
+      if (c.phase === 'card' && (!S_.bills.length || now - S_.revealed > 6000) && now - S_.revealed > 600) return ydcStageEnd(c);
+      S_.raf = requestAnimationFrame(frame);
+    };
+    S_.raf = requestAnimationFrame(frame);
+    S_.burstNotes = (n, o) => { if (!g) return; n = Math.round(n * S_.q);
+      for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = 4 + Math.random() * 9;
+        S_.bills.push({ x: o.cx, y: o.cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 3, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.25, ph: Math.random() * 6, s: 0.8 + Math.random() * 0.5 }); }
+      S_.coins.forEach(k => { const a = Math.atan2(k.y - o.cy, k.x - o.cx); k.rest = false; k.blown = true; k.vx = Math.cos(a) * (5 + Math.random() * 6); k.vy = Math.sin(a) * 6 - 6; }); };
+    S_.buck = buck; S_.geo = geo; S_.later = later;
+  }
+  // The deer swells, wobbles and bursts; notes everywhere; it comes back dazed; the card comes up.
+  function ydcBurst(c) {
+    const S_ = c.show, big = S_.big = ydcBest(c.dy);
+    ydcLog.phase = c.phase = 'boom'; ydcLog.bursts++;
+    S_.buck.classList.remove('bob'); S_.buck.classList.add('swell');
+    S_.later(550, () => {
+      const o = S_.geo();
+      S_.buck.classList.add('gone'); S_.stage.querySelector('.ydflash').classList.add('go'); S_.stage.classList.add('shake');
+      const say = S_.stage.querySelector('[data-ydsay]'); if (say) say.hidden = true;
+      S_.burstNotes(big ? 90 : 55, o);
+      ydcPlay(c, 'boom'); S_.later(250, () => ydcPlay(c, 'rustle'));
+      if (big) S_.later(600, () => { ydcPlay(c, 'boom'); S_.stage.classList.remove('shake'); void S_.stage.offsetWidth; S_.stage.classList.add('shake'); S_.burstNotes(35, o); });
+      S_.later(800, () => { S_.buck.innerHTML = ydcDeerSvg({ dazed: true }); S_.buck.classList.remove('swell', 'gone'); S_.buck.classList.add('dazed'); });
+      S_.later(1350, () => ydcReveal(c, true));
+    });
+  }
+  // The card slides up over whatever is still falling; the total counts up and lands with a ka-ching.
+  function ydcReveal(c, counted) {
+    if (c.phase === 'card') return;
+    const S_ = c.show;
+    ydcLog.phase = c.phase = 'card'; ydcLog.revealAt = S_ ? Math.round(performance.now() - S_.t0) : 0;
+    if (S_) S_.revealed = performance.now();
+    const w = c.el, card = w.querySelector('.ydc'), skip = w.querySelector('[data-ydskip]');
+    if (skip) skip.hidden = true;
+    card.classList.add('up');
+    if (!S_ || !counted) { c.landed = true; ydcStageEnd(c); ydcDraw(c); }
+    else {
+      ydcDraw(c);
+      const n = card.querySelector('[data-ydamt]');
+      if (n) { c.counting = true; ydcCount(n, 1500, () => { c.counting = false; c.landed = true; ydcPlay(c, 'kaching'); const pb = c.el && c.el.querySelector('[data-ydpb]'); if (pb) pb.hidden = false; }); }
+      if (S_.big) S_.later(350, () => ydcPlay(c, 'woohoo'));
+    }
+    if (c.door) c.timer = setTimeout(() => { if (ydc === c) ydcClose(); }, YDC_DOOR_MS);
+  }
+  // Skip, or a tap after the first second: straight to the card, the show stopped.
+  function ydcSkip(c) {
+    if (c.phase === 'card') return;
+    ydcLog.skipped++;
+    ydcAudioStop(c);
+    ydcReveal(c, false);
+  }
+  // The stage goes and its memory with it: timers, the frame loop, the canvas, the sound.
+  function ydcStageEnd(c) {
+    const S_ = c.show; if (!S_) return;
+    c.show = null;
+    S_.timers.forEach(t => { clearTimeout(t); clearInterval(t); });
+    cancelAnimationFrame(S_.raf);
+    const cv = S_.stage.querySelector('canvas'); if (cv) { cv.width = 0; cv.height = 0; }
+    S_.coins = S_.bills = S_.sparks = [];
+    S_.stage.remove();
+    if (c.el) { c.el.classList.remove('ydon'); ydcPaintSpeaker(c); }
+  }
   const ydcFirsts = xs => (Array.isArray(xs) ? xs : String(xs || '').split(/\s*,\s*/)).map(x => first(x && x.name ? x.name : x)).filter(Boolean);
   const ydcPayOf = l => { if (l && l.pay != null && l.pay !== '' && isFinite(Number(l.pay))) return Number(l.pay);
     const m = String((l && l.how) || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*$/); return m ? Number(m[1].replace(/,/g, '')) : null; };
@@ -11495,13 +11673,14 @@
     const teams = ydcTeams(dy), tot = ydcTotal(dy), cel = ydcCelebrates(dy);
     if (!L.length && !(dy.close || dy.closePending)) return '<div class="ydthanks" data-ydthanks>Thanks for coming in today</div>' +
       '<p class="status" style="text-align:center" data-ydhours>' + esc(one(dy.hours) + ' hours') + '</p>' + ydcFootHtml(c);
-    return '<div data-ydtasks>' + groups.map(gp => '<div class="yddeer" data-yddeer>' + gp.map(l => ydcTaskHtml(l, dy)).join('') + '</div>').join('') + '</div>' +
+    return (cel && ydcReduced() ? '<div class="ydstill" data-ydstill>' + ydcDeerSvg({ pile: true }) + '</div>' : '') +
+      '<div data-ydtasks>' + groups.map(gp => '<div class="yddeer" data-yddeer>' + gp.map(l => ydcTaskHtml(l, dy)).join('') + '</div>').join('') + '</div>' +
       ydcCloseHtml(dy) +
       (teams.length ? '<div class="ydteams" data-ydteams><b>' + esc(dy.today === false ? 'Teams that day' : 'Today’s teams') + ':</b> ' + esc(teams.map(t => t.name + ' (' + t.deer + ' deer)').join(', ')) + '</div>' : '') +
       '<div class="ydbig" data-ydbig><small>' + esc(dy.today === false ? 'Total for the day' : 'Total for today') + '</small>' +
-        '<span class="ydamt" data-ydamt data-to="' + tot + '">' + (cel && !c.celebrated && !ydcReduced() ? ydMoney(0) : ydMoney(tot)) + '</span>' +
+        '<span class="ydamt" data-ydamt data-to="' + tot + '">' + (cel && !c.landed && !c.counting ? ydMoney(0) : ydMoney(tot)) + '</span>' +
         (cel && ydcReduced() ? '<span class="ydstar" data-ydstar aria-hidden="true">★</span>' : '') +
-        (cel && ydcBest(dy) ? '<div><span class="ydpb" data-ydpb' + (c.celebrated || ydcReduced() ? '' : ' hidden') + '>New personal best!</span></div>' : '') + '</div>' +
+        (cel && ydcBest(dy) ? '<div><span class="ydpb" data-ydpb' + (c.landed ? '' : ' hidden') + '>New personal best!</span></div>' : '') + '</div>' +
       ydcFootHtml(c);
   }
   const ydcFootHtml = c => '<p class="ydfoot" data-ydfoot>Minimum-wage top-up and overtime are worked out for the week on payday.</p>' +
@@ -11524,75 +11703,73 @@
   }
 
   /* ---- the card ---- */
-  /* o: { who, name, since, door, pending, dy, date, outbox }. Draws at once from what it is given;
-     nothing here waits on the network. */
+  /* o: { who, name, since, door, pending, dy, date, outbox, noDay }. Draws at once from what it is
+     given; nothing here waits on the network. */
   function ydcOpen(o) {
     if (CFG.YOUR_DAY === false || !st.staff || (!o.door && (!st.pin || isViewer()))) return null;
     ydcClose();
     ydcCss();
-    const c = ydc = Object.assign({ celebrated: false, sounded: false }, o);
+    const c = ydc = Object.assign({ phase: '', sounded: false, landed: false }, o);
     c.first = first(o.name) || 'there';
     c.soundOn = ydcSoundStart(c);
-    ydcLog.opened++;
+    ydcLog.opened++; ydcLog.revealAt = 0;
     const w = document.createElement('div'); w.className = 'hgyd'; w.id = 'hgyd'; c.el = w;
     w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Your day');
     if (c.door) w.setAttribute('data-yddoor', '');
-    w.innerHTML = '<div class="hgydin ydc">' + '<button type="button" class="ydsnd" data-ydsnd hidden></button>' +
-      '<div class="ydh" data-ydhello></div><div class="ydmeta" data-ydmeta></div>' +
+    w.innerHTML = '<button type="button" class="ydskip" data-ydskip hidden>Skip</button><button type="button" class="ydsnd" data-ydsnd hidden></button>' +
+      '<div class="hgydin ydc"><div class="ydh" data-ydhello></div><div class="ydmeta" data-ydmeta></div>' +
       '<div class="note warn ydsaving" data-ydsaving hidden>Saving… numbers may update</div>' +
       '<div id="ydbody"></div><button class="ydbtn" id="yddone">Done</button></div>';
     document.body.appendChild(w);
     elOr('yddone').onclick = e => { e.stopPropagation(); ydcClose(); };
-    const sb = w.querySelector('[data-ydsnd]');
-    sb.onclick = e => {
+    w.querySelector('[data-ydskip]').onclick = e => { e.stopPropagation(); ydcSkip(c); };
+    w.querySelector('[data-ydsnd]').onclick = e => {
       e.stopPropagation();
       c.soundOn = !c.soundOn; ydcPrefSet(c.who, c.soundOn ? 'on' : 'off'); ydcPaintSpeaker(c);
-      // Unmuted after the total landed (at night it starts muted): it plays then, once.
-      if (c.soundOn && c.celebrated && !c.sounded && ydcCelebrates(c.dy) && !ydcReduced()) { ydcUnlock(); c.sounded = true; ydcSound(ydcBest(c.dy)); }
+      if (c.au) c.au.master.gain.value = c.soundOn ? 1 : 0;
+      // Unmuted once it is over (at night it starts muted): the ka-ching then, once.
+      if (c.soundOn && c.landed && !c.sounded && ydcCelebrates(c.dy)) { ydcUnlock(); ydcPlay(c, 'kaching'); if (ydcBest(c.dy)) setTimeout(() => { if (ydc === c) ydcPlay(c, 'woohoo'); }, 350); }
     };
-    if (c.door) {   // a shared device: it goes by itself, or on a tap anywhere
-      c.timer = setTimeout(() => { if (ydc === c) ydcClose(); }, YDC_DOOR_MS);
-      w.addEventListener('click', e => { if (!e.target.closest('.ydsnd')) ydcClose(); });
+    // During the show, a tap anywhere after the first second is Skip. At the door, a tap on the card closes it.
+    w.addEventListener('click', e => {
+      if (e.target.closest('.ydsnd, .ydskip, #yddone')) return;
+      if (c.show && c.phase !== 'card') { if (performance.now() - c.show.t0 > 1000) ydcSkip(c); return; }
+      if (c.door && c.phase === 'card') ydcClose();
+    });
+    const shows = !ydcReduced() && !c.noDay && (!c.dy || ydcCelebrates(c.dy));
+    if (shows) { w.querySelector('[data-ydskip]').hidden = false; ydcShow(c); }
+    else {
+      ydcLog.phase = c.phase = 'card'; c.landed = true;
+      w.querySelector('.ydc').classList.add('up');
+      if (c.door) c.timer = setTimeout(() => { if (ydc === c) ydcClose(); }, YDC_DOOR_MS);
     }
     ydcDraw(c);
     return c;
   }
   function ydcPaintSpeaker(c) {
     const sb = c.el && c.el.querySelector('[data-ydsnd]'); if (!sb) return;
-    const show = ydcSoundAllowed(c) && ydcCelebrates(c.dy);
-    sb.hidden = !show; sb.innerHTML = ydcSpeaker(c.soundOn); sb.setAttribute('aria-label', c.soundOn ? 'Sound is on. Tap to mute.' : 'Sound is off. Tap to turn it on.');
+    sb.hidden = !(ydcSoundAllowed(c) && (c.show ? true : ydcCelebrates(c.dy)));
+    sb.innerHTML = ydcSpeaker(c.soundOn); sb.setAttribute('aria-label', c.soundOn ? 'Sound is on. Tap to mute.' : 'Sound is off. Tap to turn it on.');
     sb.setAttribute('aria-pressed', c.soundOn ? 'false' : 'true'); sb.dataset.on = c.soundOn ? '1' : '0';
   }
   function ydcDraw(c) {
     const w = c.el; if (!w || !w.isConnected) return;
     w.querySelector('[data-ydhello]').textContent = ydcHello(c);
     w.querySelector('[data-ydmeta]').textContent = ydcMeta(c);
-    w.querySelector('[data-ydsaving]').hidden = !c.pending;
+    w.querySelector('[data-ydsaving]').hidden = !c.pending || !!c.editing;
+    ydcPaintSpeaker(c);
     const root = document.getElementById('ydbody');
     if (c.editing) return;   // the pay question flow is open in the card: left alone
-    // Already celebrated: a later number is put in quietly, without a second count or burst.
+    // A later number is put in quietly: no second count, no second show.
     root.innerHTML = ydcBodyHtml(c);
     const ed = root.querySelector('[data-ydedit]');
     if (ed) ed.onclick = e => { e.stopPropagation(); c.editing = true; w.querySelector('[data-ydsaving]').hidden = true; if (c.dy) ydDraw(root, c.dy, true, msg => ydLoad(root, c.dy.date, msg)); else ydLoad(root, c.date || ''); };
-    ydcPaintSpeaker(c);
-    if (c.dy && !c.celebrated) ydcCelebrate(c);
-  }
-  function ydcCelebrate(c) {
-    c.celebrated = true;
-    const n = c.el.querySelector('[data-ydamt]');
-    if (!n || !ydcCelebrates(c.dy)) return;   // $0, or covered by management pay: no fireworks, no sound
-    const big = ydcBest(c.dy);
-    if (ydcReduced()) return;   // the number and a star, no motion and no sound
-    if (c.soundOn && !c.sounded) { c.sounded = true; ydcSound(big); }
-    ydcCount(n, 1500, () => { const pb = c.el && c.el.querySelector('[data-ydpb]'); if (pb) pb.hidden = false; });
-    ydcFireworks(c.el, n, big);
   }
   function ydcClose() {
     const c = ydc; ydc = null;
-    if (c) { clearTimeout(c.timer); clearInterval(c.poll); }
+    if (c) { clearTimeout(c.timer); clearInterval(c.poll); ydcStageEnd(c); ydcAudioStop(c); }
     const w = document.getElementById('hgyd'); if (w) w.remove();
   }
-  // A day from the server: kept for next time (it is this person's own), and drawn quietly.
   function ydcKeep(who, dy) {
     if (!dy || who !== st.number || dy.today === false || (dy.date && dy.date !== isoDate(new Date()))) return;
     st.ydLast = { who: who, date: dy.date || isoDate(new Date()), at: Date.now(), day: dy }; save();
