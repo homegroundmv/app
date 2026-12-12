@@ -578,7 +578,12 @@
   /* ---------- v184 (backend 161, Joe 12/9/2026): NOT SAVED ----------
      A deer's lugs are not saved until the server says so. The card covers the screen and says
      exactly which lug and band, so nobody puts meat in a lug the record does not have. */
-  const NOTSAVED_MS = CFG.NOTSAVED_MS != null ? Number(CFG.NOTSAVED_MS) : 10000;
+  /* v191 (backend 168, Joe 12/11/2026): 15 seconds, not 10. A finish holds the server's lock through
+     two sheet rebuilds; nine finishes on 12/11 all saved while the red card said they had not. */
+  const NOTSAVED_MS = CFG.NOTSAVED_MS != null ? Number(CFG.NOTSAVED_MS) : 15000;
+  const RED_TRIES = 3;   // v191: checks before the red card (Start processing, the Lugs form)
+  const PEND_MS = CFG.PEND_MS != null ? Number(CFG.PEND_MS) : 10000;   // v191: the first automatic retry
+  const landedIds = new Set();   // v191: confirmed by asking, so the answer still on its way is not shown twice
   const LUG_BOARD_LINE = 'Lugs in use in the app match the dry-erase board';
   let nsIds = [];
   function nsCss() {
@@ -607,8 +612,45 @@
   const nsLugs = L => (L || []).length ? 'lug' + (L.length > 1 ? 's ' : ' ') + lugTxt(L) : '';
   const nsWhat = (L, b) => (nsLugs(L) ? nsLugs(L) + ' / ' : '') + 'band ' + band(b);
   const nsDont = L => (L || []).length ? 'Don’t put meat in ' + (L.length > 1 ? 'these lugs' : 'this lug') + ' until it saves.' : 'Don’t go on with this deer until it saves.';
-  // Confirmed after the form had moved on (Keep trying in the background, a reload, the app reopened).
-  function landedLate(it) { nsClose(it.clientId); toast(it.saidOk, true); if (it.board && it.board.length) boardShow(it.board); }
+  // Confirmed after the form had moved on (the notice or the card, a reload, the app reopened).
+  function landedLate(it) { nsClose(it.clientId); toast(it.saidOk, true); if (it.board && it.board.length) boardShow(it.board); pendDraw(); }
+  /* v191 (backend 168): asked before the phone ever says "not saved". True only when every one of
+     these client IDs is on the server's Log. No answer counts as not known, never as saved. */
+  async function savedOnServer(ids) {
+    if (!ids || !ids.length || !st.pin) return false;
+    try { const out = await callRaw({ action: 'cidcheck', ids: ids.slice(0, 20) }); const m = (out && out.saved) || {};
+      return ids.every(id => Object.prototype.hasOwnProperty.call(m, id)); }
+    catch (e) { return false; }
+  }
+  // Saved, by the server's own Log: out of the outbox, and the form waiting on it carries on as saved.
+  function confirmById(ids) {
+    ids.forEach(id => { landedIds.add(id); st.outbox = st.outbox.filter(x => x.clientId !== id);
+      if (waiters[id]) { const w = waiters[id]; delete waiters[id]; w.res({ ok: true, confirmed: true }); } });
+    save(); saveOutbox(); status();
+  }
+  /* v191: queued saves the person was told are still being sent are sent again by themselves, a
+     little later each time, with the same client ID (the server answers a second copy as saved). */
+  let pendT = null, pendN = 0;
+  const pendLeft = () => st.outbox.some(x => x.saidOk && !x.error && (!x.by || x.by === st.number));
+  function pendKick() {
+    if (pendT) return;
+    if (!pendLeft()) { pendN = 0; return; }
+    pendN = Math.min(pendN + 1, 4);
+    pendT = setTimeout(() => { pendT = null; if (!pendLeft()) { pendN = 0; return; } busyN = 0; flush(); pendKick(); }, PEND_MS * [1, 2, 3, 6][pendN - 1]);
+  }
+  /* v191: the yellow notice for Finish packaging and the lug weights. It never covers the screen. It
+     stays while the save is on its way, and says so if the server refused it, with the reason. */
+  function pendDraw() {
+    const mine = (st.outbox || []).filter(x => x.quiet && x.pendSay && (!x.by || x.by === st.number));
+    let w = document.getElementById('pendnote');
+    if (!mine.length) { if (w) w.remove(); return; }
+    if (!document.getElementById('pendcss')) { const c = document.createElement('style'); c.id = 'pendcss';
+      c.textContent = '.hgpend{position:fixed;left:8px;right:8px;bottom:8px;z-index:940;background:#FFF4CE;color:#3d3000;border:2px solid #E0B000;border-radius:12px;padding:10px 12px;font-size:16px;font-weight:600;line-height:1.3;box-shadow:0 4px 16px rgba(0,0,0,.2)}.hgpend div+div{margin-top:6px}';
+      document.head.appendChild(c); }
+    if (!w) { w = document.createElement('div'); w.id = 'pendnote'; w.className = 'hgpend'; w.setAttribute('role', 'status'); document.body.appendChild(w); }
+    w.innerHTML = mine.map(x => '<div data-pend="' + esc(x.clientId) + '"' + (x.error ? ' data-pendbad' : '') + '>' +
+      (x.error ? 'Not saved: ' + esc(x.label || x.action) + '. ' + esc(x.error) + ' Keep the lug tag with the packages. It is at the top of the screen to put right.' : esc(x.pendSay)) + '</div>').join('');
+  }
   /* v187 (backend 164, Joe 12/10/2026): a refused item that something later did is superseded:
      cleared, and said so in green at the top until somebody taps OK. */
   function superNote(it, say) {
@@ -631,6 +673,7 @@
   }
   window.__hgRefused = () => checkRefused(true);   // for a test
   function refusedLate(it, e) {
+    if (it.quiet) { it.pendSay = it.pendSay || 'Not saved'; save(); pendDraw(); return; }   // v191: Finish and the weights: the yellow notice, with the reason
     nsShow({ ids: [it.clientId], head: 'NOT SAVED: ' + (it.label || it.action),
       text: (e.late ? 'Tapped at ' + t12(hhmm(e.late.tapped)) + ', refused when it reached the server: ' : 'Refused: ') + e.message +
         ' The managers have been told. It is at the top of the screen to put right.', bgLabel: 'OK' });
@@ -706,8 +749,9 @@
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0;
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
-          else if (it.saidOk) landedLate(it);   // v184: confirmed after the form had moved on
+          else if (it.saidOk && !landedIds.has(it.clientId)) landedLate(it);   // v184: confirmed after the form had moved on; v191: not twice
         } catch (e) {
+          if (landedIds.has(it.clientId)) continue;   // v191: already confirmed saved by asking the server
           if (e.fatal) {
             // v175 (backend 152): a second Start on a deer already being processed is nothing to put right. It leaves the queue.
             if (e.already && !waiters[it.clientId]) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); alreadyLocal(e.already); toast(alreadyText(e.already), true); save(); continue; }
@@ -732,7 +776,7 @@
          whole Home request had come back, and its button said "Saving" for all of it. */
       if (!st.outbox.some(x => !x.error && (!x.by || x.by === st.number))) drawAfter = true;
     } finally {
-      flushing = false; status(); setTimeout(flushPhotos, 0); setTimeout(checkRefused, 0);   // v187
+      flushing = false; status(); pendDraw(); setTimeout(flushPhotos, 0); setTimeout(checkRefused, 0);   // v187; v191: the yellow notice
       if (drawAfter) refresh(true);
       // v149: something queued while this pass was running was not in it. Send it now, not at the next poll.
       if (!broke && st.outbox.some(x => !x.error && !tried[x.clientId] && (!x.by || x.by === st.number))) setTimeout(flush, 0);
@@ -4887,19 +4931,38 @@
         : 'Saved: ' + holds(trLugs) + ' band ' + band(d.Band) + (kind === 'weigh' ? ', weighed' : '') + '.';
       // v186: the crew it was saved with, said back: "Saved: lug 16 holds band 1124202603 · Crew: Lucia".
       const okMsg = okMsg0 && trCrew && trCrew.length && (kind === 'start' || kind === 'finish') ? okMsg0.replace(/\.$/, '') + ' · Crew: ' + crewSay(trCrew) : okMsg0;
-      if (TRACE) { const it = st.outbox.find(x => x.clientId === sent[sent.length - 1]); if (it) { it.saidOk = okMsg; if (boardFor) it.board = boardFor; save(); saveOutbox(); } }
-      const nsUp = () => {
-        if (moved || !TRACE || document.getElementById('notsaved')) return;
-        nsShow({ ids: sent.slice(), head: 'NOT SAVED — ' + nsWhat(trLugs, d.Band), text: nsDont(trLugs),
-          retry: () => { busyN = 0; flush(); },
-          // Off the form, and nothing says it was started or saved: that comes when it lands.
-          bg: () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); (after || showBoard)(); toast('Not saved yet. It keeps trying, and says so when it saves.'); } });
+      /* v191 (backend 168, Joe 12/11/2026): the red card only where meat is about to go into a lug.
+         Finish packaging and the lug weights get the yellow notice, and the form closes. */
+      const RED = !!{ start: 1, lugs: 1 }[kind];
+      if (TRACE) { const it = st.outbox.find(x => x.clientId === sent[sent.length - 1]); if (it) { it.saidOk = okMsg; if (!RED) it.quiet = true; if (boardFor) it.board = boardFor; save(); saveOutbox(); } }
+      const pendWord = kind === 'finish' ? 'Band ' + band(d.Band) + ': packages not saved yet, retrying. Keep the lug tag with the packages.'
+        : 'Band ' + band(d.Band) + ': lug weights not saved yet, retrying. Keep the lug tag with the lug.';
+      // Off the form, and nothing says it was saved: that comes when it lands. It keeps trying by itself.
+      const offForm = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); (after || showBoard)(); pendKick(); };
+      let tries = 0, checking = false, cycled = false, nsT = null;
+      const nsUp = async () => {
+        cycled = true;
+        if (moved || !TRACE || checking || document.getElementById('notsaved')) return;
+        checking = true;
+        const ok = await savedOnServer(sent);   // v191: asked before ever saying "not saved"
+        checking = false;
+        if (moved) return;
+        if (ok) return confirmById(sent);   // the success below runs, as if the answer had come
+        if (!RED) {
+          const it = st.outbox.find(x => x.clientId === sent[sent.length - 1]); if (it) { it.pendSay = pendWord; save(); saveOutbox(); }
+          offForm(); pendDraw(); return;
+        }
+        if (++tries < RED_TRIES) { H.say('Still trying…'); busyN = 0; flush(); nsT = setTimeout(nsUp, NOTSAVED_MS); return; }
+        nsShow({ ids: sent.slice(), head: 'NOT SAVED — ' + nsWhat(trLugs, d.Band), text: nsDont(trLugs) + ' Not confirmed yet. It keeps trying by itself.',
+          retry: () => { busyN = 0; flush(); }, bgLabel: 'OK, it keeps trying',
+          bg: () => { offForm(); toast('Not saved yet. It keeps trying, and says so when it saves.'); } });
+        pendKick();
       };
-      const nsT = TRACE ? setTimeout(nsUp, NOTSAVED_MS) : null;
+      nsT = TRACE ? setTimeout(nsUp, NOTSAVED_MS) : null;
       /* No answer: offline, busy, or 20 seconds gone. The action stays queued and is sent again on
          its own, so say so and carry on, as the app always has without signal. */
       const held = () => { if (moved || H.held) return; H.held = true;
-        if (TRACE) { H.say('Not saved yet…'); return nsUp(); }   // v184: no "it will send" and on to the next screen
+        if (TRACE) { H.say('Checking…'); if (!cycled) nsUp(); return; }   // v184: no "it will send"; v191: asks the server first, once
         H.say('No signal? It will retry.');
         setTimeout(() => { if (!moved) { toast(msg + ' It will send when there is signal.', true); moveOn(); } }, 1500); };
       H.onStall = held;
@@ -6951,13 +7014,14 @@
     elOr('gpok').onclick = () => { if (!crewRead('gcrew').length) { const b = elOr('gpok'); b.insertAdjacentHTML('beforebegin', '<div class="err" data-gperr>Tick who is on the packaging crew. Nobody is ticked.</div>'); return; }   // v186
       grind(d, box, after, crewRead('gcrew')); };
   }
-  async function grind(d, box, after, crew) {
+  async function grind(d, box, after, crew, cid, tries) {
     const back = () => act('finish', d, box, after);
+    cid = cid || uid(); tries = tries || 0;   // v191: one client ID for every try
     box.innerHTML = '<p class="status">Getting package numbers…</p>' +
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call(Object.assign({ action: 'grind', band: d.Band, board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, clientId: cid, board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
       st.floorDay = isoDate(new Date());
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
@@ -6965,6 +7029,13 @@
       save(); (after || showBoard)();
       toast('Label packages from ' + out.first + ', in order.' + (crew && crew.length ? ' · Crew: ' + crewSay(crew) : ''), true);   // v186
     } catch (e) {
+      /* v191: no answer (slow signal, the server busy) is not a failure yet. The server gives back the
+         numbers it already drew, so asking again never draws a second set. */
+      if ((e.offline || e.busy) && tries < 2 && box.isConnected) {
+        box.innerHTML = '<p class="status" id="gslow">Still getting package numbers… the connection is slow.</p>';
+        await new Promise(r => setTimeout(r, Math.min(PEND_MS, 3000)));
+        if (box.isConnected) return grind(d, box, after, crew, cid, tries + 1);
+      }
       // The backend names the blocking deer in its message; pull the band back out of it so the
       // way to that deer can be one tap rather than a hunt through the board.
       const m = /Band (\d{10}) is on the grinder/.exec(e.message || '');
@@ -6976,7 +7047,7 @@
         '<button class="btn ghost" id="gback">Back to finishing ' + esc(band(d.Band)) + '</button>';
       const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
       on('gother', () => showDeer(m[1]));
-      on('gretry', () => grind(d, box, after, crew));
+      on('gretry', () => grind(d, box, after, crew, cid));
       on('gback', back);
     }
   }   // no browser dialogs: cancelling is one tap and can be re-booked
