@@ -11710,7 +11710,8 @@
     const crew = l.stage === 'skin' ? [] : ydcFirsts(l.with || l.crew || []);
     const n = Number(l.n) || (l.stage === 'skin' ? 0 : crew.length + 1);
     const bits = [st_, l.band ? band(l.band) : '', hn].concat(l.stage === 'skin' || !YDC_STAGE[l.stage] ? [] : [crew.length ? 'with ' + crew.join(', ') : 'solo', 'crew of ' + n]);
-    const payTxt = pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : l.pending ? 'pending' : ydMoney(pay || 0);
+    // No amount from the backend (one older than this card): its own words, never a made-up $0.00.
+    const payTxt = pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : l.pending ? 'pending' : pay == null ? String(l.how || '') : ydMoney(0);
     return '<div class="ydt" data-ydtask="' + esc(l.stage || '') + '" data-ydband="' + esc(band(l.band || '')) + '"><span class="ydtw">' + esc(bits.filter(Boolean).join(' · ')) + '</span>' +
       '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(payTxt) + '</span></div>';
   }
