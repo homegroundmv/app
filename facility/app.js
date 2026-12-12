@@ -2440,6 +2440,8 @@
       const out_ = body.dir === 'out';
       st.clockUndo = { clockedIn: st.home.clockedIn || '', expectedOut: st.home.expectedOut || '', clockKind: st.home.clockKind || '' };
       clockPending = body.dir;
+      // v191: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
+      if (out_) { try { ydcUnlock(); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
       st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined); st.home.expectedOut = out_ ? '' : (body.expected || '');
       save(); showHome();
       try {
@@ -2451,7 +2453,7 @@
         if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
         // v177: when this shift ended, for the next picker; and an entered time is said once.
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
-        if (out_) setTimeout(() => yourDayCard(), 0);   // v186: "Your day", straight after the clock-out lands
+        if (out_) setTimeout(() => yourDayLanded(out), 0);   // v191: the card has its numbers (v186: "Your day")
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
@@ -2466,6 +2468,7 @@
         }
       } catch (x) {
         clockPending = '';
+        if (out_) yourDayFailed();   // v191
         if (st.clockUndo) { Object.assign(st.home, st.clockUndo); delete st.clockUndo; }
         save();
         const why = x.offline ? 'Clocking in or out needs signal. Tell Joe the time if you can\'t get signal.' : x.message;
@@ -8464,9 +8467,11 @@
     return { f: Object.assign({ board: { status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' } }, rows.length ? { leaving: leaving } : {}) };
   }
   // Clocked out on this phone straight away; the server does it when the close-out lands.
-  function closeLeftLocal(list) {
+  function closeLeftLocal(list, cid) {
     const h = st.home || {};
-    if (list.indexOf(st.staff.number) >= 0) { h.clockedIn = ''; h.expectedOut = ''; }
+    if (list.indexOf(st.staff.number) >= 0) { const was = h.clockedIn; h.clockedIn = ''; h.expectedOut = '';
+      // v191: the clock-out card, "Saving…" until the queued close-out has sent
+      if (was) setTimeout(() => { try { yourDayCard({ since: was, pending: true, outbox: cid }); } catch (e) { /* never in the way */ } }, 0); }
     h.onSite = (h.onSite || []).filter(x => list.indexOf(x.number) < 0); save();
   }
   function doorTile() { return big('door', 'Who’s clocked in', 'The door station: anybody clocks out here with their own PIN', 'view'); }
@@ -8505,11 +8510,13 @@
         const e2 = m => { const z = document.getElementById('doorerr'); if (z) z.textContent = m; };
         const p = pin.value.trim();
         if (!p) return e2('Enter your PIN.');
+        ydcUnlock();   // v191: inside the tap, in case the Settings row lets the door station play
         try {
           const r = await call({ action: 'doorout', staff: num, doorPin: p });
           if (num === st.number && st.home) { st.home.clockedIn = ''; st.home.expectedOut = ''; save(); }
           pin.value = ''; host.innerHTML = '';
           showDoor(r.said); refresh(true).catch(() => {});
+          try { yourDayDoor(x, r); } catch (e) { /* v191: never in the way */ }
         } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal.' : e.message); }
       };
       elOr('doorgo').onclick = go;
@@ -11287,16 +11294,351 @@
       ydDraw(root, out.day, false, msg => ydLoad(root, date, msg), said);
     } catch (x) { root.innerHTML = '<div class="note bad" data-yderr>' + esc(x.offline ? 'Your day needs signal. It is in My numbers any time this week.' : x.message) + '</div>'; }
   }
-  /* The card at clock-out. CFG.YOUR_DAY === false only in the browser suites written before it. */
-  function yourDayCard() {
-    if (CFG.YOUR_DAY === false || !st.pin || !st.staff || isViewer() || document.getElementById('hgyd')) return;
+  /* CFG.YOUR_DAY === false only in the browser suites written before the card. */
+  /* ---------- v191 (Joe, 12/11/2026): the clock-out card, with fireworks and sound ----------
+     Full screen at clock-out: every task, who with, what each paid, and the total, then a short
+     celebration on the total. It never holds up the clock-out: it goes up on the tap, from what
+     this phone already has, says "Saving… numbers may update" until the server has answered, and
+     changes a number quietly if the answer differs.
+
+     Nothing here works pay out. Every amount, the total, the close-out share and the estimate
+     come from the backend's `myday` (the pay code My numbers uses), or from its last answer kept
+     on this phone. Only the team summary is counted here, and it is a count of deer, not money.
+     Crewmates are first names only, never with an amount. Nothing on the card writes a record;
+     "If any of this is wrong" opens the v186 pay question flow.
+
+     Sound is made in the browser with Web Audio: no file is fetched, nothing recorded is played. */
+  const YDC_COLORS = ['#8FA77F', '#DD7D14', '#363C17', '#E8B931', '#5E7A4E', '#B4532A'];
+  const YDC_STAGE = { skin: 'Skinned', breakdown: 'Breakdown', packaging: 'Grind and package' };
+  const YDC_DOOR_MS = CFG.YD_DOOR_MS != null ? Number(CFG.YD_DOOR_MS) : 20000;
+  const ydcLog = window.__hgYd = { sounds: 0, bursts: 0, opened: 0 };   // for the suites
+  let ydc = null;   // the card that is up, if one is
+  function ydcCss() {
     ydCss();
-    const w = document.createElement('div'); w.className = 'hgyd'; w.id = 'hgyd';
+    if (document.getElementById('ydccss')) return;
+    const c = document.createElement('style'); c.id = 'ydccss';
+    c.textContent = '.hgyd .ydc{position:relative;background:var(--paper);color:var(--ink)}' +
+      '.ydc .ydh{color:var(--green-dark);font-size:30px;padding-right:56px}.ydc .ydmeta{color:var(--muted);font-size:16px;margin:6px 0 10px}' +
+      '.ydc .ydsnd{position:absolute;top:16px;right:14px;width:48px;height:48px;border:2px solid var(--green);border-radius:50%;background:var(--card);color:var(--green-dark);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}' +
+      '.ydc .ydsnd svg{width:26px;height:26px}.ydc .ydsaving{margin:6px 0 10px}' +
+      '.ydc .yddeer{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 12px;margin:8px 0}' +
+      '.ydc .ydt{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:8px 0;border-bottom:1px dotted var(--line)}.ydc .ydt:last-child{border-bottom:0}' +
+      '.ydc .ydtw{flex:1 1 230px}.ydc .ydtp{margin-left:auto;font-weight:800;white-space:nowrap}.ydc .ydmg{font-weight:600;color:var(--muted);white-space:normal;text-align:right}' +
+      '.ydc .ydest{color:var(--warn);font-weight:600}.ydc .ydteams{margin:10px 0;font-size:16px}' +
+      '.ydc .ydbig{text-align:center;margin:18px 0 8px;padding:16px 8px;border-radius:16px;background:var(--ok-bg)}' +
+      '.ydc .ydbig small{display:block;font-size:16px;color:var(--muted);font-weight:600}' +
+      '.ydc .ydamt{display:inline-block;font-size:56px;font-weight:900;color:var(--green-dark);line-height:1.1;font-variant-numeric:tabular-nums}' +
+      '.ydc .ydstar{color:var(--brown);font-size:34px;vertical-align:middle;margin-left:6px}' +
+      '.ydc .ydpb{display:inline-block;margin-top:8px;padding:6px 14px;border-radius:999px;background:var(--brown);color:var(--on-brown);font-weight:900}' +
+      '.ydc .ydthanks{text-align:center;font-size:24px;font-weight:800;color:var(--green-dark);margin:26px 0 6px}' +
+      '.ydc .ydfoot{color:var(--muted);font-size:15px;margin:10px 0 0}.hgyd .ydc .ydbtn{background:var(--green-dark)}' +
+      '.ydfx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:931}';
+    document.head.appendChild(c);
+  }
+  const ydcReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+  const ydcNight = () => { const h = new Date().getHours(); return h >= 22 || h < 6; };
+  /* Settings row "Clock-out card sound": On, Off or Door station off (the default). */
+  const ydcSetting = () => { const s = S(), v = String(s.cardSound != null && s.cardSound !== '' ? s.cardSound : s['Clock-out card sound'] || '').trim().toLowerCase(); return v === 'on' ? 'on' : v === 'off' ? 'off' : 'door'; };
+  // Mute, remembered per person on this device: 'on' (unmuted on purpose), 'off' (muted), or not said.
+  const ydcPref = who => { try { return localStorage.getItem('hg-yd-sound:' + who) || ''; } catch (e) { return ''; } };
+  const ydcPrefSet = (who, v) => { try { localStorage.setItem('hg-yd-sound:' + who, v); } catch (e) { /* not remembered, that is all */ } };
+  // The speaker is shown at all; then whether it starts on. 10 pm to 6 am it starts off unless they unmuted it.
+  const ydcSoundAllowed = c => !ydcReduced() && ydcSetting() !== 'off' && !(c.door && ydcSetting() === 'door');
+  const ydcSoundStart = c => ydcSoundAllowed(c) && (ydcPref(c.who) === 'on' || (ydcPref(c.who) !== 'off' && !ydcNight()));
+
+  /* ---- sound: all synthesized ---- */
+  let ydAc = null;
+  // Called inside a tap, so the phone lets the sound play when the total lands a moment later.
+  function ydcUnlock() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+      if (!ydAc) ydAc = new AC();
+      if (ydAc.state === 'suspended' && ydAc.resume) ydAc.resume();
+      const b = ydAc.createBuffer(1, 1, 22050), s = ydAc.createBufferSource(); s.buffer = b; s.connect(ydAc.destination); s.start(0);
+      return ydAc;
+    } catch (e) { return null; }
+  }
+  function ydcSound(big) {
+    const ac = ydAc || ydcUnlock(); if (!ac) return false;
+    ydcLog.sounds++;
+    try {
+      const T = ac.currentTime + 0.05, out = ac.createGain(); out.gain.value = 0.22; out.connect(ac.destination);   // moderate
+      const env = (g, at, peak, a, end) => { g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(peak, at + a); g.gain.exponentialRampToValueAtTime(0.0001, end); };
+      const osc = (type, at, end, freqs, peak, a, vib) => {   // freqs: [[time, Hz], ...], glided
+        const o = ac.createOscillator(), g = ac.createGain(); o.type = type;
+        o.frequency.setValueAtTime(freqs[0][1], at + freqs[0][0]);
+        freqs.slice(1).forEach(f => o.frequency.exponentialRampToValueAtTime(f[1], at + f[0]));
+        if (vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = vib[0]; lg.gain.value = vib[1]; l.connect(lg); lg.connect(o.frequency); l.start(at); l.stop(end); }
+        env(g, at, peak, a, end); o.connect(g); g.connect(out); o.start(at); o.stop(end + 0.02);
+      };
+      const noise = (at, dur, type, f, q, peak) => {
+        const n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+        const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = buf; fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+        env(g, at, peak, 0.004, at + dur); s.connect(fl); fl.connect(g); g.connect(out); s.start(at); s.stop(at + dur + 0.02);
+      };
+      // a firework whistling up
+      osc('sine', T + 0.35, T + 0.95, [[0, 700], [0.6, 2600]], 0.18, 0.05, [28, 35]);
+      // two or three pops, each a crack and a thump
+      [1.0, 1.16, 1.32].forEach((p, i) => { noise(T + p, 0.22, 'bandpass', 1100 - i * 200, 0.8, 0.9); osc('sine', T + p, T + p + 0.14, [[0, 150], [0.12, 45]], 0.6, 0.004); });
+      // "ka-ching!" as the number lands: the drawer's clack, then the bell (inharmonic partials)
+      noise(T + 1.5, 0.05, 'highpass', 2500, 0.7, 0.7);
+      [[1.56, 1760], [1.66, 2349]].forEach(b => [[1, 0.32, 0.75], [2.76, 0.12, 0.45], [5.4, 0.05, 0.25]].forEach(p =>
+        osc('sine', T + b[0], T + b[0] + p[2], [[0, b[1] * p[0]]], p[1], 0.003)));
+      // a new personal best: a slide-whistle "woo-hoo"
+      if (big) osc('sine', T + 2.2, T + 2.85, [[0, 520], [0.2, 1150], [0.3, 760], [0.6, 1480]], 0.2, 0.03, [9, 18]);
+    } catch (e) { /* no sound is not worth a message */ }
+    return true;
+  }
+
+  /* ---- animation ---- */
+  // $0 to the amount in about 1.5 seconds. A quiet update while it runs changes where it lands.
+  function ydcCount(el, ms, done) {
+    const t0 = performance.now();
+    const step = now => {
+      const k = Math.min(1, (now - t0) / ms), to = Number(el.dataset.to) || 0;
+      el.textContent = ydMoney(to * (1 - Math.pow(1 - k, 3)));
+      if (k < 1 && el.isConnected) requestAnimationFrame(step); else { el.textContent = ydMoney(to); el.dataset.counted = '1'; if (done) done(); }
+    };
+    requestAnimationFrame(step);
+  }
+  // Rockets that burst as the pops sound, then confetti from the total as it lands. No library.
+  function ydcFireworks(host, from, big) {
+    ydcLog.bursts++;
+    const cv = document.createElement('canvas'); cv.className = 'ydfx'; cv.setAttribute('aria-hidden', 'true'); cv.setAttribute('data-ydfx', big ? 'big' : '');
+    host.appendChild(cv);
+    const W = window.innerWidth, H = window.innerHeight, dpr = Math.min(2, window.devicePixelRatio || 1), g = cv.getContext && cv.getContext('2d');
+    if (!g) { cv.remove(); return; }
+    cv.width = W * dpr; cv.height = H * dpr; g.scale(dpr, dpr);
+    const r = from.getBoundingClientRect(), ox = r.left + r.width / 2, oy = r.top + r.height / 2;
+    const col = () => YDC_COLORS[Math.floor(Math.random() * YDC_COLORS.length)];
+    const rockets = [], sparks = [], bits = [];
+    const nR = big ? 6 : 3, END = big ? 4300 : 3900;
+    for (let i = 0; i < nR; i++) rockets.push({ x: W * (0.15 + 0.7 * Math.random()), ty: H * (0.12 + 0.28 * Math.random()), at: 350 + i * 90, burst: 1000 + (i % 3) * 160 + (i >= 3 ? 700 : 0), c: col(), done: false });
+    let confetti = false;
+    const t0 = performance.now();
+    const frame = now => {
+      const t = now - t0;
+      if (t > END || !cv.isConnected) { cv.remove(); return; }
+      g.clearRect(0, 0, W, H);
+      rockets.forEach(k => {
+        if (t < k.at || k.done) return;
+        if (t < k.burst) { const p = (t - k.at) / (k.burst - k.at), y = H - (H - k.ty) * (1 - Math.pow(1 - p, 2));
+          g.fillStyle = k.c; g.beginPath(); g.arc(k.x, y, 3, 0, 7); g.fill(); return; }
+        k.done = true;
+        const n = big ? 70 : 50;
+        for (let i = 0; i < n; i++) { const a = Math.PI * 2 * i / n, v = 1.6 + Math.random() * 2.6; sparks.push({ x: k.x, y: k.ty, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: Math.random() < 0.7 ? k.c : col(), life: 1 }); }
+      });
+      if (!confetti && t >= 1500) {
+        confetti = true;
+        for (let i = 0, n = big ? 150 : 90; i < n; i++) { const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4, v = 4 + Math.random() * 7;
+          bits.push({ x: ox, y: oy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, w: 5 + Math.random() * 6, h: 3 + Math.random() * 4, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4, c: col() }); }
+      }
+      sparks.forEach(s => { s.x += s.vx; s.y += s.vy; s.vy += 0.045; s.vx *= 0.985; s.life -= 0.012;
+        if (s.life > 0) { g.globalAlpha = s.life; g.fillStyle = s.c; g.beginPath(); g.arc(s.x, s.y, 2.2, 0, 7); g.fill(); } });
+      bits.forEach(b => { b.x += b.vx; b.y += b.vy; b.vy += 0.16; b.vx *= 0.97; b.rot += b.vr;
+        g.globalAlpha = Math.max(0, Math.min(1, (END - t) / 600)); g.save(); g.translate(b.x, b.y); g.rotate(b.rot); g.fillStyle = b.c; g.fillRect(-b.w / 2, -b.h / 2, b.w, b.h * Math.abs(Math.cos(b.rot * 2))); g.restore(); });
+      g.globalAlpha = 1;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  /* ---- what the card says ---- */
+  const ydcFirsts = xs => (Array.isArray(xs) ? xs : String(xs || '').split(/\s*,\s*/)).map(x => first(x && x.name ? x.name : x)).filter(Boolean);
+  const ydcPayOf = l => { if (l && l.pay != null && l.pay !== '' && isFinite(Number(l.pay))) return Number(l.pay);
+    const m = String((l && l.how) || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*$/); return m ? Number(m[1].replace(/,/g, '')) : null; };
+  const ydcHunter = l => { if (l.hunter) return String(l.hunter).trim().split(/\s+/).pop();
+    const d = deerList().find(x => band(x.Band) === band(l.band)); if (!d) return '';
+    return String(d['Hunter last name'] || splitName(d['Hunter name'] || '').last || '').trim(); };
+  const ydcMgmt = dy => !!(dy && (dy.noPiece || dy.wage || dy.mgmt));
+  const ydcTotal = dy => Math.round((Number(dy && dy.total) || 0) * 100) / 100;
+  const ydcCelebrates = dy => !!dy && ydcTotal(dy) > 0;
+  const ydcBest = dy => !!dy && (dy.newBest === true || (Number(dy.best) > 0 && ydcTotal(dy) > Number(dy.best)));
+  function ydcTaskHtml(l, dy) {
+    const st_ = YDC_STAGE[l.stage] || String(l.what || l.stage || 'Task'), pay = ydcPayOf(l), hn = ydcHunter(l);
+    const crew = l.stage === 'skin' ? [] : ydcFirsts(l.with || l.crew || []);
+    const n = Number(l.n) || (l.stage === 'skin' ? 0 : crew.length + 1);
+    const bits = [st_, l.band ? band(l.band) : '', hn].concat(l.stage === 'skin' || !YDC_STAGE[l.stage] ? [] : [crew.length ? 'with ' + crew.join(', ') : 'solo', 'crew of ' + n]);
+    const payTxt = pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : l.pending ? 'pending' : ydMoney(pay || 0);
+    return '<div class="ydt" data-ydtask="' + esc(l.stage || '') + '" data-ydband="' + esc(band(l.band || '')) + '"><span class="ydtw">' + esc(bits.filter(Boolean).join(' · ')) + '</span>' +
+      '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(payTxt) + '</span></div>';
+  }
+  function ydcCloseHtml(dy) {
+    const c = dy.close || dy.closePending;
+    if (!c) return '';
+    const n = Number(c.n) || (Array.isArray(c.crew) ? c.crew.length : 0);
+    if (c.pending || (dy.closePending && !dy.close)) {
+      const est = c.est != null ? Number(c.est) : ydcPayOf(c);
+      return '<div class="yddeer"><div class="ydt" data-ydclose="pending"><span class="ydtw">Close-out share · pending</span><span class="ydtp ydest" data-ydpay data-ydest>' +
+        esc(est ? 'about ' + ydMoney(est) + ' when the crew is confirmed' : 'when the crew is confirmed') + '</span></div></div>';
+    }
+    const pay = ydcPayOf(c);
+    return '<div class="yddeer"><div class="ydt" data-ydclose="signed"><span class="ydtw">' + esc(['Close-out', n ? 'crew of ' + n : ''].filter(Boolean).join(' · ')) + '</span>' +
+      '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : ydMoney(0)) + '</span></div></div>';
+  }
+  // "Today's teams: Cameron (3 deer), Max (2 deer)". First names, deer counted; never an amount.
+  function ydcTeams(dy) {
+    if (Array.isArray(dy.teams)) return dy.teams.map(t => ({ name: first(t.name), deer: Number(t.deer) || 0 })).filter(t => t.name);
+    const m = {}, order = [];
+    (dy.lines || []).forEach(l => { if (l.stage === 'skin') return; ydcFirsts(l.with || l.crew || []).forEach(nm => { if (!m[nm]) { m[nm] = {}; order.push(nm); } m[nm][band(l.band || '') || Math.random()] = 1; }); });
+    return order.map(nm => ({ name: nm, deer: Object.keys(m[nm]).length })).sort((a, b) => b.deer - a.deer);
+  }
+  function ydcBodyHtml(c) {
+    const dy = c.dy, L = (dy && dy.lines || []).filter(l => l.stage !== 'old' || ydcPayOf(l));
+    if (c.noDay) return '<p class="status" data-ydnoday>Your full day, every deer and what it paid, is in My numbers on your own phone.</p>' + ydcFootHtml(c);
+    if (!dy && c.err) return '<div class="note bad" data-yderr>' + esc(c.err.offline ? 'Your numbers need signal. They are in My numbers any time this week.' : c.err.message) + '</div>' + ydcFootHtml(c);
+    if (!dy) return '<p class="status" data-ydworking>' + esc(c.pending && !navigator.onLine ? 'Your numbers show here when this phone has signal. They are in My numbers any time this week.' : 'Working out your numbers…') + '</p>';
+    const groups = [], at = {};
+    L.forEach(l => { const k = band(l.band || '') || '~' + groups.length; if (!at[k]) { at[k] = []; groups.push(at[k]); } at[k].push(l); });
+    const teams = ydcTeams(dy), tot = ydcTotal(dy), cel = ydcCelebrates(dy);
+    if (!L.length && !(dy.close || dy.closePending)) return '<div class="ydthanks" data-ydthanks>Thanks for coming in today</div>' +
+      '<p class="status" style="text-align:center" data-ydhours>' + esc(one(dy.hours) + ' hours') + '</p>' + ydcFootHtml(c);
+    return '<div data-ydtasks>' + groups.map(gp => '<div class="yddeer" data-yddeer>' + gp.map(l => ydcTaskHtml(l, dy)).join('') + '</div>').join('') + '</div>' +
+      ydcCloseHtml(dy) +
+      (teams.length ? '<div class="ydteams" data-ydteams><b>' + esc(dy.today === false ? 'Teams that day' : 'Today’s teams') + ':</b> ' + esc(teams.map(t => t.name + ' (' + t.deer + ' deer)').join(', ')) + '</div>' : '') +
+      '<div class="ydbig" data-ydbig><small>' + esc(dy.today === false ? 'Total for the day' : 'Total for today') + '</small>' +
+        '<span class="ydamt" data-ydamt data-to="' + tot + '">' + (cel && !c.celebrated && !ydcReduced() ? ydMoney(0) : ydMoney(tot)) + '</span>' +
+        (cel && ydcReduced() ? '<span class="ydstar" data-ydstar aria-hidden="true">★</span>' : '') +
+        (cel && ydcBest(dy) ? '<div><span class="ydpb" data-ydpb' + (c.celebrated || ydcReduced() ? '' : ' hidden') + '>New personal best!</span></div>' : '') + '</div>' +
+      ydcFootHtml(c);
+  }
+  const ydcFootHtml = c => '<p class="ydfoot" data-ydfoot>Minimum-wage top-up and overtime are worked out for the week on payday.</p>' +
+    (c.door ? '<p class="ydfoot">To change anything, open Your day in My numbers on your own phone.</p>'
+      : '<button type="button" class="plain" data-ydedit style="margin-top:6px">If any of this is wrong, press here to edit</button>');
+  const ydcSpeaker = on => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/>' +
+    (on ? '<path d="M16 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/>' : '<path d="M17 9l5 6M22 9l-5 6"/>') + '</svg>';
+  function ydcMeta(c) {
+    const dy = c.dy || {}, d = dy.date ? new Date(dy.date + 'T12:00:00') : new Date();
+    const dw = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    const since = c.since ? parse(c.since) : null, till = c.till || new Date();
+    const local = since && (c.pending || !dy.from);
+    const span = dy.from && !local ? dy.from + ' – ' + (dy.to || '?') : since ? t12(since.getHours() + ':' + pad(since.getMinutes())) + ' – ' + t12(till.getHours() + ':' + pad(till.getMinutes())) : '';
+    const hrs = dy.hours != null && dy.hours !== '' && !local ? Number(dy.hours) : since ? Math.max(0, (till - since) / 36e5) : null;
+    return [dw, span, hrs != null ? one(hrs) + ' h' : ''].filter(Boolean).join(' · ');
+  }
+  function ydcHello(c) {
+    const today = !c.dy || c.dy.today !== false;
+    return today ? 'Nice work today, ' + c.first + '!' : 'Nice work on ' + (c.dy.dayWords || c.dy.date) + ', ' + c.first + '!';
+  }
+
+  /* ---- the card ---- */
+  /* o: { who, name, since, door, pending, dy, date, outbox }. Draws at once from what it is given;
+     nothing here waits on the network. */
+  function ydcOpen(o) {
+    if (CFG.YOUR_DAY === false || !st.staff || (!o.door && (!st.pin || isViewer()))) return null;
+    ydcClose();
+    ydcCss();
+    const c = ydc = Object.assign({ celebrated: false, sounded: false }, o);
+    c.first = first(o.name) || 'there';
+    c.soundOn = ydcSoundStart(c);
+    ydcLog.opened++;
+    const w = document.createElement('div'); w.className = 'hgyd'; w.id = 'hgyd'; c.el = w;
     w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Your day');
-    w.innerHTML = '<div class="hgydin"><div class="ydh" id="ydhead">YOU’RE CLOCKED OUT</div><div id="ydbody"></div><button class="ydbtn" id="yddone">Done</button></div>';
+    if (c.door) w.setAttribute('data-yddoor', '');
+    w.innerHTML = '<div class="hgydin ydc">' + '<button type="button" class="ydsnd" data-ydsnd hidden></button>' +
+      '<div class="ydh" data-ydhello></div><div class="ydmeta" data-ydmeta></div>' +
+      '<div class="note warn ydsaving" data-ydsaving hidden>Saving… numbers may update</div>' +
+      '<div id="ydbody"></div><button class="ydbtn" id="yddone">Done</button></div>';
     document.body.appendChild(w);
-    elOr('yddone').onclick = () => w.remove();
-    ydLoad(document.getElementById('ydbody'), '');
+    elOr('yddone').onclick = e => { e.stopPropagation(); ydcClose(); };
+    const sb = w.querySelector('[data-ydsnd]');
+    sb.onclick = e => {
+      e.stopPropagation();
+      c.soundOn = !c.soundOn; ydcPrefSet(c.who, c.soundOn ? 'on' : 'off'); ydcPaintSpeaker(c);
+      // Unmuted after the total landed (at night it starts muted): it plays then, once.
+      if (c.soundOn && c.celebrated && !c.sounded && ydcCelebrates(c.dy) && !ydcReduced()) { ydcUnlock(); c.sounded = true; ydcSound(ydcBest(c.dy)); }
+    };
+    if (c.door) {   // a shared device: it goes by itself, or on a tap anywhere
+      c.timer = setTimeout(() => { if (ydc === c) ydcClose(); }, YDC_DOOR_MS);
+      w.addEventListener('click', e => { if (!e.target.closest('.ydsnd')) ydcClose(); });
+    }
+    ydcDraw(c);
+    return c;
+  }
+  function ydcPaintSpeaker(c) {
+    const sb = c.el && c.el.querySelector('[data-ydsnd]'); if (!sb) return;
+    const show = ydcSoundAllowed(c) && ydcCelebrates(c.dy);
+    sb.hidden = !show; sb.innerHTML = ydcSpeaker(c.soundOn); sb.setAttribute('aria-label', c.soundOn ? 'Sound is on. Tap to mute.' : 'Sound is off. Tap to turn it on.');
+    sb.setAttribute('aria-pressed', c.soundOn ? 'false' : 'true'); sb.dataset.on = c.soundOn ? '1' : '0';
+  }
+  function ydcDraw(c) {
+    const w = c.el; if (!w || !w.isConnected) return;
+    w.querySelector('[data-ydhello]').textContent = ydcHello(c);
+    w.querySelector('[data-ydmeta]').textContent = ydcMeta(c);
+    w.querySelector('[data-ydsaving]').hidden = !c.pending;
+    const root = document.getElementById('ydbody');
+    if (c.editing) return;   // the pay question flow is open in the card: left alone
+    // Already celebrated: a later number is put in quietly, without a second count or burst.
+    root.innerHTML = ydcBodyHtml(c);
+    const ed = root.querySelector('[data-ydedit]');
+    if (ed) ed.onclick = e => { e.stopPropagation(); c.editing = true; w.querySelector('[data-ydsaving]').hidden = true; if (c.dy) ydDraw(root, c.dy, true, msg => ydLoad(root, c.dy.date, msg)); else ydLoad(root, c.date || ''); };
+    ydcPaintSpeaker(c);
+    if (c.dy && !c.celebrated) ydcCelebrate(c);
+  }
+  function ydcCelebrate(c) {
+    c.celebrated = true;
+    const n = c.el.querySelector('[data-ydamt]');
+    if (!n || !ydcCelebrates(c.dy)) return;   // $0, or covered by management pay: no fireworks, no sound
+    const big = ydcBest(c.dy);
+    if (ydcReduced()) return;   // the number and a star, no motion and no sound
+    if (c.soundOn && !c.sounded) { c.sounded = true; ydcSound(big); }
+    ydcCount(n, 1500, () => { const pb = c.el && c.el.querySelector('[data-ydpb]'); if (pb) pb.hidden = false; });
+    ydcFireworks(c.el, n, big);
+  }
+  function ydcClose() {
+    const c = ydc; ydc = null;
+    if (c) { clearTimeout(c.timer); clearInterval(c.poll); }
+    const w = document.getElementById('hgyd'); if (w) w.remove();
+  }
+  // A day from the server: kept for next time (it is this person's own), and drawn quietly.
+  function ydcGot(c, dy, settled) {
+    if (!dy) return;
+    if (c.who === st.number && (dy.today !== false)) { st.ydLast = { who: c.who, date: dy.date || isoDate(new Date()), at: Date.now(), day: dy }; save(); }
+    if (ydc !== c) return;
+    c.dy = dy; if (settled) c.pending = false;
+    ydcDraw(c);
+  }
+  function ydcFetch(c) {
+    return call(Object.assign({ action: 'myday' }, c.date ? { date: c.date } : {}))
+      .then(out => ydcGot(c, out && out.day, true))
+      .catch(e => { if (ydc === c && !c.dy) { c.err = e; ydcDraw(c); } });
+  }
+  // What this phone last knew of today, for drawing before the server has answered.
+  const ydcCached = who => { const k = st.ydLast; return k && k.who === who && k.date === isoDate(new Date()) && Date.now() - k.at < 18 * 36e5 ? k.day : null; };
+
+  /* Right after a clock-out on this phone. `since` is the clock-in. Shown on the tap, "Saving…"
+     until the clock-out lands; yourDayLanded() takes it from there. */
+  function yourDayCard(o) {
+    o = o || {};
+    if (!st.staff || ydc && ydc.who === st.number && !o.date) return ydc;
+    const c = ydcOpen({ who: st.number, name: st.staff.name, since: o.since || '', pending: !!o.pending, outbox: o.outbox || '', dy: !o.date || o.date === isoDate(new Date()) ? ydcCached(st.number) : null, date: o.date || '' });
+    if (!c) return null;
+    if (!o.pending) ydcFetch(c);
+    if (c.outbox) {   // a queued close-out: "Saving…" until it has sent, then the day is asked for
+      c.poll = setInterval(() => {
+        if (ydc !== c) return clearInterval(c.poll);
+        if ((st.outbox || []).some(x => x.clientId === c.outbox)) return;
+        clearInterval(c.poll); ydcFetch(c);
+      }, 2000);
+    }
+    return c;
+  }
+  // The clock-out is saved. The reply carries the day when the backend sends it (`day`); if not, it is asked for.
+  function yourDayLanded(out) {
+    const c = ydc; if (!c || c.door || c.who !== st.number) return;   // closed already: not put back up
+    c.till = out && out.picked && out.picked.at ? parse(out.picked.at) : c.till || new Date();
+    if (out && out.day) return ydcGot(c, out.day, true);
+    c.pending = false; ydcDraw(c); ydcFetch(c);
+  }
+  // The clock-out did not go through: the card goes, and Home says so as it always has.
+  function yourDayFailed() { if (ydc && !ydc.door && !ydc.outbox) ydcClose(); }
+  // At the door station, after someone clocks out with their own PIN. Silent by default; 20 seconds.
+  function yourDayDoor(x, r) {
+    const dy = r && r.day ? r.day : null;
+    return ydcOpen({ who: x.number, name: x.name, since: x.since || '', door: true, dy: dy, till: r && r.at ? parse(r.at) : new Date(),
+      // with no day in the reply, the card is the person's time and where to find the rest
+      noDay: !dy });
   }
   /* My numbers: the same view, any day this week. */
   function ydDays() {
@@ -11308,7 +11650,7 @@
     const days = ydDays(), today = days[days.length - 1].iso;
     return '<div class="card" id="ydnum"><b>Your day</b><div id="yddays" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">' +
       days.map(x => '<button type="button" class="btn' + (x.iso === today ? '' : ' ghost') + '" data-ydday="' + x.iso + '"' + (x.iso === today ? ' aria-current="true"' : '') + '>' + esc(x.say) + '</button>').join('') +
-      '</div><div id="ydnumbody"></div></div>';
+      '</div><button type="button" class="btn alt" data-ydcard style="margin:0 0 8px">Show my day card</button><div id="ydnumbody"></div></div>';
   }
   function ydNumWire() {
     ydCss();
@@ -11318,6 +11660,9 @@
       b.classList.remove('ghost'); b.setAttribute('aria-current', 'true'); ydLoad(box, b.dataset.ydday);
     });
     ydLoad(box, ydDays().slice(-1)[0].iso);
+    // v191: the full-screen card for the day picked
+    const cb = document.querySelector('[data-ydcard]');
+    if (cb) cb.onclick = () => { const on = document.querySelector('[data-ydday][aria-current]'); ydcUnlock(); ydcClose(); yourDayCard({ date: on ? on.dataset.ydday : isoDate(new Date()) }); };
   }
 
   /* ---------- v186: Pay questions, for managers ---------- */
@@ -11976,8 +12321,8 @@
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
       let ext = {};
       if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
-      queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
-      if (ext.leaving && ext.leaving.length) closeLeftLocal(ext.leaving);
+      const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
+      if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v175: signed, so that day is no longer flagged on Home.
       if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()); st.home.closeMissing = (st.home.closeMissing || []).filter(x => x.iso !== day);
         // v187: and closed out, so opening the form again for that day says so
