@@ -11291,6 +11291,7 @@
     root.innerHTML = '<p class="status">Working out your day…</p>';
     try {
       const out = await call(Object.assign({ action: 'myday' }, date ? { date: date } : {}));
+      ydcKeep(st.number, out.day);   // v191: what the clock-out card can draw from before the server answers
       ydDraw(root, out.day, false, msg => ydLoad(root, date, msg), said);
     } catch (x) { root.innerHTML = '<div class="note bad" data-yderr>' + esc(x.offline ? 'Your day needs signal. It is in My numbers any time this week.' : x.message) + '</div>'; }
   }
@@ -11515,7 +11516,7 @@
     const local = since && (c.pending || !dy.from);
     const span = dy.from && !local ? dy.from + ' – ' + (dy.to || '?') : since ? t12(since.getHours() + ':' + pad(since.getMinutes())) + ' – ' + t12(till.getHours() + ':' + pad(till.getMinutes())) : '';
     const hrs = dy.hours != null && dy.hours !== '' && !local ? Number(dy.hours) : since ? Math.max(0, (till - since) / 36e5) : null;
-    return [dw, span, hrs != null ? one(hrs) + ' h' : ''].filter(Boolean).join(' · ');
+    return [dw, span, hrs != null ? one(hrs) + '\u00a0h' : ''].filter(Boolean).join(' · ');
   }
   function ydcHello(c) {
     const today = !c.dy || c.dy.today !== false;
@@ -11592,9 +11593,13 @@
     const w = document.getElementById('hgyd'); if (w) w.remove();
   }
   // A day from the server: kept for next time (it is this person's own), and drawn quietly.
+  function ydcKeep(who, dy) {
+    if (!dy || who !== st.number || dy.today === false || (dy.date && dy.date !== isoDate(new Date()))) return;
+    st.ydLast = { who: who, date: dy.date || isoDate(new Date()), at: Date.now(), day: dy }; save();
+  }
   function ydcGot(c, dy, settled) {
     if (!dy) return;
-    if (c.who === st.number && (dy.today !== false)) { st.ydLast = { who: c.who, date: dy.date || isoDate(new Date()), at: Date.now(), day: dy }; save(); }
+    ydcKeep(c.who, dy);
     if (ydc !== c) return;
     c.dy = dy; if (settled) c.pending = false;
     ydcDraw(c);
