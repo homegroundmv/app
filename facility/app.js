@@ -4422,7 +4422,7 @@
         (fatOn ? ', and \u201cContains pork\u201d where pork fat was added' : '') + '</label>' +
         (d.Type === 'Private' ? '<label class="choice"><input id="f6" type="checkbox"> Grinder cleared before the next hunter\'s deer, so no meat is mixed</label>' : '') +
         '<p class="status">Same food-safety steps for every deer. Full clean-down of the grinder and equipment at least once a day, signed off on the next morning\'s pre-op record.</p>',
-      release: () => (d['Skull kept'] === 'Yes'
+      release: () => mixedHtml([band(d.Band)]) + relCheckHtml(d) + (d['Skull kept'] === 'Yes'
           ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +
             'It is tagged ' + esc(band(d.Band)) + '. Do not let him leave without it.</div>' +
             (!d['Skull picked up'] && !d['Skull discarded'] ? '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') : '') +   // v176
@@ -4566,7 +4566,7 @@
     let skinTo = '';   // v173: where the skinned carcass was hung, from the prompt
     let roomSaid = '';   // v177: the place somebody has just confirmed there is room in
     let weighNote = {}, finNote = {};   // v180: the note that confirmed a yield outside the limits, and the figures it was for
-    let weighSure = '', weighFirst = '', finSure = {};   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
+    let weighSure = '', weighFirst = '', finSure = {}, relSure = false;   // v193: relSure, a release a manager confirmed   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
     elOr('fok').onclick = () => {
       const err = m => { document.getElementById('ferr').textContent = m; };
       if (kind === 'edit') {
@@ -4903,7 +4903,17 @@
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
         if (!to) return err('Say who it went to.');
-        const pay = {};
+        /* v193 (backend 169): never packaged, or re-typed after check-in. A manager confirms; nobody else can. */
+        const rc = d.relCheck || [];
+        if (rc.length && !isMgr()) return err(band(d.Band) + ': ' + rc.map(relSay).join(' ') + ' A manager has to release it.');
+        if (rc.length && !relSure) {
+          const only = rc.length === 1 && rc[0].k === 'unpackaged';
+          return sureAsk(only ? 'This donated deer was never packaged. Release it anyway?' : 'Release band ' + band(d.Band) + ' anyway?',
+            'Band ' + band(d.Band) + (d.Deer ? ' · ' + d.Deer : '') + (d['Hunter name'] ? ' · ' + d['Hunter name'] : '') + '. ' +
+            (only ? 'Nothing was broken down or packaged: it goes out as a whole carcass.' : rc.map(relSay).join(' ')),
+            'Don\'t release it', 'Release it anyway', () => { relSure = true; const b = document.getElementById('fok'); if (b) b.click(); });
+        }
+        const pay = rc.length ? { confirmed: true } : {};
         // Only when there is still something to collect. A private deer paid at the door reaches
         // this form settled, and asking again is how a payment gets written down twice.
         if (d.Type === 'Private' && owe && !owe.settled) {
@@ -6599,6 +6609,10 @@
       if (nextUpFor !== b) nextUpFor = ''; }
     if (rackView && rackView !== b) rackView = null;
     const d = deerList().filter(x => band(x.Band) === b).pop();
+    /* v193 (Joe, 12/12/2026): a state seal number scanned or typed in place of our band opens the
+       deer whose MassWildlife confirmation it is, and says so. */
+    if (why && /^seal:/.test(why)) sealHit = { band: b, seal: why.slice(5) }; else if (!sealHit || sealHit.band !== b) sealHit = null;
+    if (!d && fromScan) { const hit = bySeal(b); if (hit) return showDeer(band(hit.Band), true, 'seal:' + b); }
     if (d && scanMissed === b) scanMissed = '';
     /* v174: a scanned band the app does not have. The list is fetched once, in case this phone is
        behind; if it is still not there, it is a stop. */
@@ -6631,7 +6645,7 @@
     const rack = rackView === b && antlerBandFor(d);
     /* v169: after a scan, Scan next is a bar along the bottom of the screen, so it and the most
        urgent line of Needs attention (right under the title) are both in view without scrolling. */
-    frame('deer', 'Band ' + esc(band(d.Band)), nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
+    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
       '<div id="scanbar" style="position:sticky;bottom:0;z-index:5;margin:8px -16px 0;padding:8px 16px calc(8px + env(safe-area-inset-bottom));background:var(--paper,#F9F6EE);box-shadow:0 -1px 0 var(--line)">' +
       '<button class="btn" id="ds" style="width:100%;margin:0">Scan next</button></div>', false, band(d.Band));
     const c = $app.querySelector('[data-band]');
@@ -6686,6 +6700,8 @@
      handed to the browser. Anything else is said to be not a band, and the camera keeps looking. */
   function scanned(text) {
     const m = String(text || '').match(/[#&]d=([^&]+)/);
+    // v193: a barcode that is only a number (a state seal) is looked up as a typed number would be.
+    if (!m && /^\s*\d{4,12}\s*$/.test(String(text || ''))) { pauseScan(); scanLast = String(text); rackView = null; showDeer(String(text).trim(), true); return true; }
     if (!m) { const el = document.getElementById('sm'); if (el) el.innerHTML = '<div class="note warn">That QR code isn\'t a Home Ground band.</div>'; return false; }
     let rb = m[1]; try { rb = decodeURIComponent(rb); } catch (e) { /* as it is */ }
     pauseScan(); scanLast = String(text);
@@ -9586,22 +9602,58 @@
     if (priv && x.status && x.status !== 'Ready') out.push({ k: 'notready', text: 'not finished: it is ' + String(x.status).toLowerCase() });
     if (!x.waived && x.owing > 0) out.push({ k: 'unpaid', text: money(x.owing) + (priv ? ' private processing unpaid' : ' cold storage owed') });
     if (x.noConf) out.push({ k: 'conf', text: 'no MassWildlife confirmation number' });
+    // v193 (backend 169): re-typed after check-in, or donated and never packaged: a manager confirms.
+    (x.relCheck || []).forEach(c => out.push({ k: c.k, confirm: true, text: relSay(c).replace(/^\w/, ch => ch.toLowerCase()) }));
     return out;
   };
+  /* v193 (backend 169, Joe 12/12/2026). 1201202612, donated and whole, went out on 12/4 with the
+     hunter's cold-storage deer. A pickup with deer of more than one type lists each with its type. */
+  const LIVE_ST = ['Hanging', 'Processing', 'Ready'];
+  const relSay = c => String(c.text || '').replace(/ Release it anyway\?$/, '');
+  const asKin = d => ({ cid: d['Customer ID'], phone: d['Hunter phone'], hunter: d['Hunter name'] });
+  function pickupKin(bands) {
+    const all = deerList(), mine = all.filter(d => bands.indexOf(band(d.Band)) >= 0);
+    if (!mine.length) return [];
+    return all.filter(d => (bands.indexOf(band(d.Band)) >= 0 || LIVE_ST.indexOf(d.Status) >= 0) &&
+      mine.some(m => band(m.Band) === band(d.Band) || deskSame(asKin(m), asKin(d))));
+  }
+  const typeWord = t => t === 'Cold storage' ? 'COLD STORAGE' : t === 'Donated' ? 'DONATED' : t === 'Private' ? 'PRIVATE PROCESSING' : String(t || 'type not set').toUpperCase();
+  function mixedHtml(bands) {
+    const kin = pickupKin(bands), types = {};
+    kin.forEach(d => { types[d.Type || '?'] = 1; });
+    if (Object.keys(types).length < 2) return '';
+    return '<div class="note warn" id="mixedpick" style="font-size:16px"><b>Mixed pickup: check each deer before it goes.</b> ' +
+      esc(kin[0]['Hunter name'] || 'This hunter') + ' has ' + kin.length + ' deer here:' +
+      kin.map(d => { const go = bands.indexOf(band(d.Band)) >= 0;
+        return '<div data-mixrow="' + esc(band(d.Band)) + '" data-mixtype="' + esc(d.Type || '') + '" style="margin-top:6px"><b>' + esc(band(d.Band)) + '</b> · ' + esc(d.Deer || 'deer') +
+          ' · <b>' + esc(typeWord(d.Type)) + '</b> · ' + esc(String(d.Status || '').toLowerCase()) + ' · ' +
+          (go ? '<b>going out now</b>' : d.Type === 'Donated' ? 'stays: donated venison goes to MassWildlife' : 'not part of this release') + '</div>'; }).join('') + '</div>';
+  }
+  const relCheckHtml = d => (d.relCheck || []).map(c => '<div class="note bad" data-relcheck="' + esc(c.k) + '" style="font-size:16px"><b>' + esc(relSay(c)) + '</b> ' +
+    (isMgr() ? 'You will be asked to confirm the release.' : 'A manager has to release it.') + '</div>').join('');
+  /* v193: a seal number typed or scanned instead of our band. */
+  let sealHit = null;
+  function bySeal(raw) {
+    const k = String(raw || '').replace(/\D/g, '');
+    if (k.length < 4) return null;
+    const hits = deerList().filter(x => String(x['MassWildlife confirmation'] || '').replace(/\D/g, '') === k);
+    const live = hits.filter(x => LIVE_ST.indexOf(x.Status) >= 0);
+    return (live.length ? live : hits).slice(-1)[0] || null;
+  }
   function openMultiRelease(d) {
     const sel = d.collect.filter(x => deskSel && deskSel.has(x.band));
     if (!sel.length) return;
     const mgr = !!d.manager;
     const staff = (st.home.staff || []).filter(p => p && p.number);
     if (!staff.some(p => p.number === st.staff.number)) staff.unshift({ number: st.staff.number, name: st.staff.name });
-    const w = openSheet('<h2 id="mrh">Release ' + sel.length + ' deer</h2>' +
+    const w = openSheet('<h2 id="mrh">Release ' + sel.length + ' deer</h2>' + mixedHtml(sel.map(x => band(x.band))) +   // v193
       sel.map(x => { const bl = deskBlocks(x), priv = x.kind === 'private';
         return '<div class="tlyrow" data-mr="' + esc(x.band) + '"><div><b>' + esc(x.band) + '</b> · ' + esc(x.deer || 'deer') + ' · ' + (priv ? 'private processing' : 'cold storage') +
           '<div class="status">' + esc(x.hunter || 'no name') + ' · <span data-mrowed>' + (x.waived ? 'nothing to pay' : x.owing > 0 ? money(x.owing) + ' owed' : 'nothing owed') + '</span></div>' +
           bl.map(b => '<div class="missnote" data-mrblock="' + b.k + '">Not released: ' + esc(b.text) + '.</div>' +
             (b.k !== 'notready' && mgr
-              ? '<label class="choice"><input type="checkbox" data-mrover="' + b.k + '"> <span>' + (b.k === 'unpaid' ? 'Let it go <b>unpaid</b>' : 'Release it <b>without the number</b>') + ' <span class="hint">manager</span></span></label>' +
-                '<input type="text" data-mrwhy="' + b.k + '" maxlength="200" placeholder="' + (b.k === 'unpaid' ? 'Why it is going out unpaid' : 'Why it is going out without a number') + '" hidden>'
+              ? '<label class="choice"><input type="checkbox" data-mrover="' + b.k + '"> <span>' + (b.confirm ? '<b>Release it anyway</b>' : b.k === 'unpaid' ? 'Let it go <b>unpaid</b>' : 'Release it <b>without the number</b>') + ' <span class="hint">manager</span></span></label>' +
+                (b.confirm ? '' : '<input type="text" data-mrwhy="' + b.k + '" maxlength="200" placeholder="' + (b.k === 'unpaid' ? 'Why it is going out unpaid' : 'Why it is going out without a number') + '" hidden>')
               : '')).join('') +
           (priv ? '<label>Pounds going out <span class="hint">leave as is unless it was reweighed</span></label><input type="number" inputmode="decimal" data-mrlb value="' + esc(x.lb || '') + '">' : '') +
           (x.skull ? '<label class="choice"><input type="checkbox" data-mrskull> <span>The skull went with him</span></label>' : '') +   // v176
@@ -9628,6 +9680,7 @@
         const c = card(x.band), f = { band: x.band, to: to, releasedBy: by };
         if (!goes(x)) { left.push({ band: x.band, why: deskBlocks(x).filter(b => { const o = c.querySelector('[data-mrover="' + b.k + '"]'); return !(o && o.checked); }).map(b => b.text).join('; ') }); continue; }
         for (const b of deskBlocks(x)) {
+          if (b.confirm) { f.confirmed = true; continue; }   // v193: confirmed by the tick, no reason asked
           const why = c.querySelector('[data-mrwhy="' + b.k + '"]').value.trim();
           if (!why) return err('Say why ' + x.band + ' is going out ' + (b.k === 'unpaid' ? 'unpaid.' : 'without a confirmation number.'));
           if (b.k === 'unpaid') { f.unpaid = true; f.unpaidReason = why; } else f.confReason = why;
