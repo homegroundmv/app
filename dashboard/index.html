@@ -191,14 +191,14 @@ footer p{margin:4px 0;max-width:70ch}
     <div class="tally">
       <div class="k">Venison to island families</div>
       <div class="big orange" id="lbs">526<span class="unit">lb</span></div>
-      <div class="meals"><b id="meals">263</b> meals</div>
-      <div class="sub">packaged from deer donated to MassWildlife’s Hunters Share the Harvest program and distributed through MassWildlife’s partners. One 2 lb package is one family meal.</div>
+      <div class="meals"><b id="meals">2,104</b> meals</div>
+      <div class="sub">packaged from deer donated to MassWildlife’s Hunters Share the Harvest program and distributed through MassWildlife’s partners.</div>
     </div>
   </div>
 
   <div class="otw" id="otw">
-    <div><div class="k">Meals on the way</div><div class="otwn">about <b id="otwMeals">470</b> more meals</div></div>
-    <p id="otwNote">An estimate: the 41 donated deer hanging in the cooler now, at this season's average of 11.4 two-pound packages a deer.</p>
+    <div><div class="k">Meals on the way</div><div class="otwn">about <b id="otwMeals">3,740</b> more meals</div></div>
+    <p id="otwNote">An estimate, from the donated deer in the cooler now and this season’s average per deer.</p>
   </div>
 
   <section aria-labelledby="h-herd">
@@ -311,8 +311,8 @@ var DATA = {
   total: 80, lastSeasonApprox: 50,
   services: { privatePrice: 300, porkAddOn: 20, privateOpen: true, privateNote: "" },
   cooler: { hanging: 55, capacity: 100, alertPct: 80, fullPct: 95 },
-  lbsDonated: 526, mealsDonated: 263,
-  donatedWaiting: 41, mealsPerDonatedDeer: 11.4,
+  lbsDonated: 526, mealsDonated: 2104,   // app v198: meals are worked out by the backend (173)
+  donatedWaiting: 41, mealsOnTheWay: 3740,
   kinds: [
     { key:"doe",    label:"Does",                 n:31, sex:"f" },
     { key:"button", label:"Button bucks",         n:12, sex:"m" },
@@ -371,13 +371,11 @@ RENDER.push(function(){
 
 // meals on the way (an estimate)
 RENDER.push(function(){
-  var w = DATA.donatedWaiting || 0, avg = DATA.mealsPerDonatedDeer || 0, box = $("otw");
-  if (!w || !avg) { box.hidden = true; return; }
+  var est = Number(DATA.mealsOnTheWay) || 0, box = $("otw");   // app v198: the backend's estimate, rounded to 10
+  if (!(est > 0)) { box.hidden = true; return; }
   box.hidden = false;
-  var est = w * avg, shown = est >= 100 ? Math.round(est / 10) * 10 : Math.round(est);
-  $("otwMeals").textContent = shown.toLocaleString("en-US");
-  $("otwNote").textContent = "An estimate: the " + w + " donated deer hanging in the cooler now, at this season\u2019s average of " +
-    avg.toFixed(1) + " two-pound packages a deer.";
+  $("otwMeals").textContent = est.toLocaleString("en-US");
+  $("otwNote").textContent = "An estimate, from the " + (DATA.donatedWaiting || "") + " donated deer in the cooler now and this season\u2019s average per deer.";
 });
 
 // as-of line and cooler light
@@ -501,7 +499,7 @@ function fromBackend(j){
     asOf: j.asOf, total: j.total, lastSeasonApprox: LAST_SEASON_APPROX,
     cooler: { hanging: j.cooler.inCooler, capacity: j.cooler.capacity, alertPct: j.cooler.alertPct, fullPct: j.cooler.fullPct },
     lbsDonated: j.lbsDonated, mealsDonated: j.mealsDonated,
-    donatedWaiting: j.donatedWaiting, mealsPerDonatedDeer: j.mealsPerDonatedDeer,
+    donatedWaiting: j.donatedWaiting, mealsOnTheWay: j.mealsOnTheWay,
     kinds: [
       { key:"doe",    label:"Does",                    n:j.kinds.doe,      sex:"f" },
       { key:"button", label:"Button bucks",            n:j.kinds.button,   sex:"m" },
