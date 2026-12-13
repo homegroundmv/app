@@ -258,6 +258,14 @@
      shows 25; this shows the 0, and falls back only when the server sent nothing. */
   const nz = (v, d) => (v == null || v === '' || !isFinite(Number(v)) ? d : v);
   const isMgr = () => !!(st.staff && st.staff.manager);
+  /* v196 (backend 172): the unit this device is in, picked once and kept on the device. */
+  const UNIT_KEY = 'hg-unit', UNITS_ALL = ['MHU-1', 'MHU-2'];
+  const normU = v => { const k = String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, ''); return k === 'MHU1' ? 'MHU-1' : k === 'MHU2' ? 'MHU-2' : ''; };
+  const devUnit = () => { try { return normU(localStorage.getItem(UNIT_KEY)); } catch (e) { return ''; } };
+  const unitsOn = () => !!(st.home && st.home.settings && Array.isArray(st.home.settings.units));
+  const unitDay = iso => { const f = st.home && st.home.settings && st.home.settings.unitFrom; return !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
+  const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'lugweights', 'grind', 'finish'];
+  const withUnit = (action, fields) => (UNIT_ACTS.indexOf(action) >= 0 && fields && typeof fields === 'object' && !fields.unit && devUnit()) ? Object.assign({}, fields, { unit: devUnit() }) : fields;
   /* v147 (backend 132; Joe, 25 November): the people on the Settings row "Full record correction"
      may correct every field on a deer but its band. The backend decides; this only decides what
      the form offers. */
@@ -537,6 +545,7 @@
     catch (e) { if (h) pressOff(h, false); throw e; }
   }
   async function callRaw(body) {
+    if (body && body.fields && UNIT_ACTS.indexOf(body.action) >= 0) { const f2 = withUnit(body.action, body.fields); if (f2 !== body.fields) body = Object.assign({}, body, { fields: f2 }); }   // v196
     const by = (body && body.__by) || current;
     /* Served from the last answer, with a refresh started behind it. The screen that asked gets
        its data in the same tick, so it paints at once; when the real answer differs, the screen
@@ -750,6 +759,7 @@
   /* ---------- outbox: deer actions and log entries wait here until sent ---------- */
   function queue(action, fields, label, extra) {
     const id = uid();
+    fields = withUnit(action, fields);   // v196: the unit the tap was made in
     st.outbox.push(Object.assign({ clientId: id, action, fields, at: stamp(), label, created: Date.now(), by: st.number }, extra || {}));
     noteAct();   // v188
     /* v194: the save button tapped for this goes dark with "Saving…" until it is queued (the deer
@@ -2061,6 +2071,36 @@
   }
   document.addEventListener('click', e => { const m = document.getElementById('droplinemenu');
     if (m && !m.hidden && !(e.target.closest && e.target.closest('#dropline'))) { m.hidden = true; const b = document.getElementById('droplinebtn'); if (b) b.setAttribute('aria-expanded', 'false'); } });
+  /* v196: the unit chip in the header, and the sheet that picks it. */
+  function unitChipHtml() {
+    if (!st.staff || !st.home || !st.home.settings) return '';
+    const u = devUnit();
+    if (!u && !unitsOn()) return '';
+    return ' <button type="button" id="unitchip" data-unit="' + esc(u) + '" style="margin-left:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:1px 8px;font-weight:800;font-size:13px;color:var(--green-dark);cursor:pointer">' + esc(u || 'Pick unit') + '</button>';
+  }
+  function unitSheet(canCancel) {
+    const old = document.getElementById('hgunit'); if (old) old.remove();
+    const d = document.createElement('div'); d.id = 'hgunit';
+    d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9990;display:flex;align-items:center;justify-content:center;padding:16px';
+    const u = devUnit();
+    d.innerHTML = '<div class="card" style="max-width:420px;width:100%;margin:0"><b style="font-size:20px">Which unit is this device in?</b>' +
+      '<p class="status">Every skinning, breakdown and packaging tap from this device is recorded in that unit, and its pre-op and close-out are that unit’s. ' +
+      (u ? 'Now: <b>' + esc(u) + '</b>.' : 'Picked once; a manager can change it.') + '</p>' +
+      '<div style="display:flex;gap:10px;margin:12px 0">' + UNITS_ALL.map(x => '<button type="button" class="btn' + (x === u ? '' : ' alt') + '" data-unitset="' + x + '" style="flex:1;font-size:20px;margin:0">' + x + '</button>').join('') + '</div>' +
+      (canCancel ? '<button type="button" class="btn ghost" id="unitx">Cancel</button>' : '') + '</div>';
+    document.body.appendChild(d);
+    d.querySelectorAll('[data-unitset]').forEach(b => b.onclick = () => {
+      try { localStorage.setItem(UNIT_KEY, b.dataset.unitset); } catch (e) { /* no storage: asked again next time */ }
+      d.remove(); toast('This device is in ' + b.dataset.unitset + '.', true); redraw(true);
+    });
+    const x = document.getElementById('unitx'); if (x) x.onclick = () => d.remove();
+  }
+  /* Asked once, on Home, when the backend runs by unit. Never view-only, never the print station. */
+  function unitAsk() {
+    if (devUnit() || !unitsOn() || isViewer() || (st.station && st.station.on) || document.getElementById('hgunit')) return;
+    unitSheet(false);
+  }
+  window.__hgUnit = { get: () => devUnit(), set: u => { try { localStorage.setItem(UNIT_KEY, normU(u)); } catch (e) {} } };
   function frame(name, title, body, noBack, ident) {
     stopThread();
     setTimeout(boardResume, 0);   // v183: a board card not yet tapped
@@ -2079,7 +2119,7 @@
       /* Sign out left the header in v99. It was a 59 by 18 px link beside the version number, at
          the top of every screen, acting on one touch: a gloved thumb reaching for Home signed
          people out, and signing back in needs signal and a PIN. It is at the foot of Home now. */
-      '<div class="sub">Home Ground Facility ' + esc(APP_VERSION) + '</div></div>' +
+      '<div class="sub">Home Ground Facility ' + esc(APP_VERSION) + unitChipHtml() + '</div></div>' +
       '<div class="topmsg" id="topmsg">' + msgIconsHtml() + '</div></header>' +   // v143: the two message icons
       /* v130: two real buttons, side by side, that stay at the top of the screen while it scrolls.
          It was one underlined word, "Home", that scrolled away with the page. */
@@ -2088,6 +2128,7 @@
       (st.staff && st.staff.demo ? '<div class="note warn"><b>Demo sign-in.</b> Practice data: nothing here goes into the real Facility Log.</div>' : '') +
       '<div id="sync" class="status"></div><div id="msg"></div>' + body;
     wireDropLine();
+    { const uc = document.getElementById('unitchip'); if (uc) uc.onclick = () => { if (isMgr() || !devUnit()) unitSheet(!!devUnit()); else toast('Only a manager can change which unit this device is in.', false); }; }   // v196
     const hb = document.getElementById('home-btn');
     if (hb) hb.onclick = () => showHome();
     const bb = document.getElementById('back-btn');
@@ -2243,7 +2284,8 @@
     const next = (h.myShifts || [])[0];
     const here = (h.onSite || []).filter(x => x.number !== st.staff.number);
     const alone = !!h.clockedIn && !here.length;
-    const preop = h.preopToday || {};
+    const preop0 = h.preopToday || {}, pbu = devUnit() && preop0.byUnit ? preop0.byUnit[devUnit()] : null;   // v196: this device's unit
+    const preop = pbu ? Object.assign({}, preop0, { done: pbu.done, held: pbu.held || [], time: pbu.time, initials: pbu.initials, unit: devUnit() }) : preop0;
     const held = (preop.held || []).length;
     const processing = deerList().some(d => d.Status === 'Processing');
 
@@ -2305,7 +2347,9 @@
        the record at all. `big()` escapes the subtitle, so it is plain text here. */
     const closeout = h.closeoutToday || {};
     const closeoutLeft = (closeout.notDone || []).length;
-    const closeoutSub = closeout.done
+    const closeoutSub = closeout.byUnit && closeout.units   // v196: each unit
+      ? UNITS_ALL.map(u => { const x = closeout.units[u] || {}; return u + ': ' + (x.done ? 'closed out ' + (x.time || '') + ' by ' + (x.initials || '') + ((x.notDone || []).length ? ' (' + x.notDone.length + ' not done)' : '') : x.worked ? 'not signed' : 'no work recorded'); }).join(' · ')
+      : closeout.done
       ? (closeoutLeft
           ? closeoutLeft + ' not done: ' + (closeout.notDone || []).join(', ')
           : 'Closed out ' + (closeout.time || '') + ' by ' + (closeout.initials || ''))
@@ -2316,7 +2360,7 @@
     const preopFirst = !preop.done && !held;
     const od = h.opsDuty || {};
     const preopSub = preop.done
-      ? (held ? held + ' line' + (held === 1 ? '' : 's') + ' still not released — do not use it' : 'Signed ' + esc(preop.time || '') + ' by ' + esc(preop.initials || ''))
+      ? (preop.unit ? preop.unit + ': ' : '') + (held ? held + ' line' + (held === 1 ? '' : 's') + ' still not released — do not use it' : 'Signed ' + esc(preop.time || '') + ' by ' + esc(preop.initials || ''))
       : processing ? 'A deer is on the table — sign this now'
       : 'Start here — sign it before the first deer. Sixteen lines, A or U';
 
@@ -2548,7 +2592,8 @@
       card.querySelectorAll('[data-la]').forEach(b => b.onclick = () => act(b.dataset.la, lead.d, box, showHome));
     }
     $app.querySelectorAll('[data-stop]').forEach(b => b.onclick = () => showStop(b.dataset.stop));   // v174
-    $app.querySelectorAll('[data-closemiss]').forEach(b => b.onclick = () => showCloseOut(b.dataset.closemiss === isoDate(new Date()) ? '' : b.dataset.closemiss));   // v175
+    $app.querySelectorAll('[data-closemiss]').forEach(b => b.onclick = () => showCloseOut(b.dataset.closemiss === isoDate(new Date()) ? '' : b.dataset.closemiss, b.dataset.cmunit || ''));   // v175; v196: and its unit
+    unitAsk();   // v196
 
     const clockErr = msg => { const e = document.getElementById('clock-err'); if (e) e.innerHTML = msg; };
     hoursCardsWire(h, clockErr);   // v184
@@ -3929,6 +3974,10 @@
   const unitReady = u => !!((preopState().ready || {})[u]);
   const few = l => (l || []).slice(0, 3).join(', ') + ((l || []).length > 3 ? ' and ' + (l.length - 3) + ' more' : '');
   const unitWhy = u => {
+    { const p0 = preopState(), U = u === 'MHU #2' ? 'MHU-2' : 'MHU-1', b0 = (p0.byUnit || {})[U];   // v196 (backend 172): that unit's own pre-op
+      if (b0) { if (!b0.done) return 'No pre-op sanitation record has been signed today for ' + U + '.';
+        if ((b0.held || []).length) return U + ': ' + few(b0.held) + ' is still not released, so nothing should be using it.';
+        if (!b0.complete) return U + '\u2019s pre-op is not finished \u2014 ' + few(b0.missing) + ' still unanswered.'; return ''; } }
     const p = preopState(), b = (p.units || {})['Both units'], x = (p.units || {})[u];
     if (!p.done) return 'No pre-op sanitation record has been signed today.';
     if (b && (b.held || []).length) return 'Pre-op: ' + few(b.held) + ' is still not released, so nothing should be using it.';
@@ -3941,10 +3990,12 @@
   /* One unit, never two: a carcass in MHU #2 is skinned by definition, so a blank Skinner is a
      records gap rather than an unskinned deer, and it must not put MHU #1's record in front of
      somebody working in MHU #2 (Joe, 9 Nov). */
-  const unitsNeeded = (kind, d) => kind === 'skin' ? ['MHU #1'] : [PRE_UNIT[placeOf(d)] || 'MHU #1'];
+  const unitsNeeded = (kind, d) => devUnit() ? [PRE_UNIT[devUnit()]] : kind === 'skin' ? ['MHU #1'] : [PRE_UNIT[placeOf(d)] || 'MHU #1'];   // v196: the device's unit
   /* Why a deer cannot be skinned right now, or ''. Only a line marked unacceptable today and not
      released, on the shared list or MHU #1's. No pre-op record at all is not a reason (v124). */
   const skinHeld = () => {
+    { const p0 = preopState(), U = devUnit(), b0 = U && (p0.byUnit || {})[U];   // v196
+      if (b0) return (b0.held || []).length ? U + ' pre-op: ' + few(b0.held) + ' is still not released, so nothing should be using it. Skinning waits for that.' : ''; }
     const p = preopState(), b = (p.units || {})['Both units'], x = (p.units || {})['MHU #1'];
     if (!p.done) return '';
     const held = (b && (b.held || []).length) ? b.held : (x && (x.held || []).length) ? x.held : null;
@@ -3959,7 +4010,7 @@
        start it would be clicked through, and a prompt people dismiss by reflex is worse than no
        prompt at all - it trains the habit you need broken when it matters (Joe, 9 Nov). */
     return { unit: u, other: other, why: unitWhy(u),
-      stale: kind === 'start' && unitReady(other) && PRE_UNIT[placeOf(d)] === u };
+      stale: !devUnit() && kind === 'start' && unitReady(other) && PRE_UNIT[placeOf(d)] === u };
   };
   const preopStop = (g, d, box, after) => {
     if (!box) return toast(g.why, false);
@@ -4113,6 +4164,7 @@
       ['h', 'Where it is'],
       ['status', 'Status', ['Hanging', 'Processing', 'Ready', 'Released'], 'Status'], ['location', 'Location', PLACES, 'Location'],
       ['movedAt', 'Moved at', 'time', 'Moved at', 1], ['movedBy', 'Moved by', 'text', 'Moved by'],
+      ['skinnedIn', 'Skinned in', UNITS_ALL, 'Skinned in'], ['brokenDownIn', 'Broken down in', UNITS_ALL, 'Broken down in'], ['packagedIn', 'Packaged in', UNITS_ALL, 'Packaged in'],   // v196 (backend 172)
       ['h', 'Skinning'],
       ['lug', 'Lug number', 'lug', 'Lug'], ['skinningStarted', 'Skinning started', 'time', 'Skinning started', 1],
       ['skinningBy', 'Skinning started by', 'text', 'Skinning by'], ['skinner', 'Skinner', 'staff', 'Skinner'],
@@ -8655,11 +8707,11 @@
       $app.querySelectorAll('[data-lv="' + CSS.escape(b.dataset.lv) + '"]').forEach(x => x.classList.toggle('on', x === b));
     });
   }
-  function closeExtraRead() {
+  function closeExtraRead(only) {
     const lb = $app.querySelector('[data-lb].on'), note = ((document.getElementById('lbnote') || {}).value || '').trim();
     if (!lb) return { err: 'Say whether the lugs in use in the app match the dry-erase board.' };
     if (lb.dataset.lb === 'No' && !note) return { err: 'Say what doesn’t match the dry-erase board.' };
-    const rows = Array.prototype.slice.call($app.querySelectorAll('[data-lvrow]'));
+    const rows = Array.prototype.slice.call($app.querySelectorAll('[data-lvrow]')).filter(r => !only || only.indexOf(r.dataset.lvrow) >= 0);   // v196: a unit's close-out asks only about its crew
     const open = rows.filter(r => !r.querySelector('[data-lv].on'));
     if (open.length) return { err: 'Say for everybody still clocked in whether they are leaving now: ' + open.map(r => r.querySelector('.nm').textContent).join(', ') + '.' };
     const leaving = rows.filter(r => r.querySelector('[data-lv].on').dataset.v === 'go').map(r => r.dataset.lvrow);
@@ -11465,7 +11517,7 @@
   }
   const ydMoney = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
   const ydStageWord = { skin: 'skinning', breakdown: 'breakdown', packaging: 'packaging', closeout: 'close-out' };
-  const ydAsked = (dy, l) => (dy.questions || []).filter(q => q.stage === l.stage && (l.stage === 'closeout' || q.band === l.band)).pop();
+  const ydAsked = (dy, l) => (dy.questions || []).filter(q => q.stage === l.stage && (l.stage === 'closeout' ? (!l.unit || !q.unit || q.unit === l.unit) : q.band === l.band)).pop();   // v196: a unit's close-out
   const ydAskedSay = q => !q ? '' : q.status === 'Open' ? 'Pay question sent: a manager decides, and you will be told.'
     : q.status === 'Applied at once' ? 'You said you didn’t work this; it was taken off.'
     : q.status === 'Approved' ? 'Pay question approved.' : 'Pay question not approved' + (q.note ? ': ' + q.note : '') + '.';
@@ -11479,7 +11531,7 @@
     return '<div class="ydsub" data-ydhead>' + esc((dy.today ? 'Today you' : 'On ' + dy.dayWords + ' you') + ' (' + (dy.hours || dy.from ? span : 'no time clocked') + '):') + '</div>' +
       (L.length ? '' : '<p class="status" data-ydnone>No deer on the record for you this day.</p>') +
       L.map((l, i) => row(i, l.what, l.how, l)).join('') +
-      (dy.close ? row('c', 'Close-out', dy.close.how, dy.close) : '') +
+      ((dy.closes || []).length ? dy.closes.map((c, i) => row('c' + i, c.what || 'Close-out', c.how, c)).join('') : dy.close ? row('c', 'Close-out', dy.close.how, dy.close) : '') +   // v196: each unit's
       (dy.wage ? '<div class="ydl" data-ydwage><span class="ydw">Weekly management wage</span><span class="ydhow">not shown daily</span></div>' : '') +
       (dy.noPiece ? '<div class="ydl" data-ydnopiece><span class="ydw">No piece pay</span><span class="ydhow">on this number</span></div>' : '') +
       '<div class="ydl ydtot" data-ydtotal><span class="ydw">' + (dy.today ? 'Total so far today' : 'Total for the day') + '</span><span class="ydhow">' + ydMoney(dy.total) + '</span></div>' +
@@ -11501,7 +11553,7 @@
     const ed = root.querySelector('[data-ydedit]'); if (ed) ed.onclick = () => ydDraw(root, dy, true, reload);
     root.querySelectorAll('[data-ydfix]').forEach(b => b.onclick = () => {
       root.querySelectorAll('.ydpanel').forEach(p => p.remove());
-      const k = b.dataset.ydfix, l = k === 'c' ? dy.close : (dy.lines || [])[Number(k)], alone = l.stage === 'skin' || (l.n || 1) <= 1;
+      const k = b.dataset.ydfix, l = k === 'c' ? dy.close : /^c\d+$/.test(k) ? dy.closes[Number(k.slice(1))] : (dy.lines || [])[Number(k)], alone = l.stage === 'skin' || (l.n || 1) <= 1;
       const notme = l.stage === 'skin' ? 'I didn’t skin this deer' : l.stage === 'closeout' ? 'I wasn’t on the close-out' : 'I didn’t work this deer';
       const p = document.createElement('div'); p.className = 'ydpanel'; p.setAttribute('data-keep', '');
       p.innerHTML = '<b>What’s wrong with this line?</b>' +
@@ -11519,10 +11571,10 @@
         if (!pick) return err('Choose what is wrong.');
         const people = ydPicked(p, 'fix'), note = (document.getElementById('ydnote') || {}).value || '';
         if (pick.value === 'add' && !people.length) return err('Tick who should be on it.');
-        const body = Object.assign({ stage: l.stage, date: dy.date, note: note.trim(), people: people }, l.band ? { band: l.band } : {});
+        const body = Object.assign({ stage: l.stage, date: dy.date, note: note.trim(), people: people }, l.band ? { band: l.band } : {}, l.unit ? { unit: l.unit } : {});   // v196
         try {
           const out = await call(Object.assign({ action: pick.value === 'notme' ? 'paynotme' : 'payask', kind: 'add' }, body));
-          const msg = out.applied ? 'Done: you’re off ' + (l.band ? 'band ' + l.band + '’s ' + ydStageWord[l.stage] : 'the close-out') + '. ' + (out.crew || []).join(' and ') + (out.crew && out.crew.length > 1 ? ' were' : ' was') + ' told their share went up.'
+          const msg = out.applied ? 'Done: you’re off ' + (l.band ? 'band ' + l.band + '’s ' + ydStageWord[l.stage] : 'the ' + (l.unit ? l.unit + ' ' : '') + 'close-out') + '. ' + (out.crew || []).join(' and ') + (out.crew && out.crew.length > 1 ? ' were' : ' was') + ' told their share went up.'
             : 'Sent to a manager. You will be told when it is decided.';
           reload(msg);
         } catch (x) { err(x.offline ? 'This needs signal. Nothing was sent.' : x.message); }
@@ -11913,6 +11965,11 @@
       '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(payTxt) + '</span></div>';
   }
   function ydcCloseHtml(dy) {
+    { const cs = (dy.closes || []).filter(x => x.unit);   // v196: one line for each unit's close-out
+      if (cs.length) return '<div class="yddeer">' + cs.map(x => { const n = Number(x.n) || 0, pay = ydcPayOf(x);
+        return x.pending ? '<div class="ydt" data-ydclose="pending" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc('Close-out share · ' + x.unit + ' · pending') + '</span><span class="ydtp ydest" data-ydpay data-ydest>when the crew is confirmed</span></div>'
+          : '<div class="ydt" data-ydclose="signed" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc(['Close-out', x.unit, n ? 'crew of ' + n : ''].filter(Boolean).join(' · ')) + '</span>' +
+            '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : ydMoney(0)) + '</span></div>'; }).join('') + '</div>'; }
     const c = dy.close || dy.closePending;
     if (!c) return '';
     const n = Number(c.n) || (Array.isArray(c.crew) ? c.crew.length : 0);
@@ -12139,7 +12196,10 @@
       li('breakdown', '<b>Breakdown</b> (deboning into lugs): ' + pbMoney(c.breakdown) + ' a deer, split evenly among the breakdown crew.') +
       li('pack', '<b>Grind and package</b>: ' + pbMoney(c.pack) + ' a deer, split evenly among the packaging crew.') +
       li('skin', '<b>Skinning</b>: ' + pbMoney(c.skin) + ' a deer, to the skinner of record.') +
-      li('pool', '<b>Close-out pool</b>: ' + pbMoney(c.perDeer) + ' for each deer packaged that day + ' + pbMoney(c.base) +
+      li('pool', c.poolSkin != null ? '<b>Close-out pool, each unit</b> (from ' + esc(c.unitFrom) + '): ' + pbMoney(c.poolSkin) + ' a deer skinned, ' + pbMoney(c.poolBreak) + ' a deer broken down and ' + pbMoney(c.poolPack) +
+        ' a deer packaged in that unit that day, + ' + pbMoney(c.base) + ' when the unit did ' + esc((c.baseWhen || []).map(x => String(x).toLowerCase()).join(' or ')) +
+        ', split evenly among that unit’s signed close-out crew. Somebody on both units’ crews gets a share of each.'   // v196 (backend 172)
+        : '<b>Close-out pool</b>: ' + pbMoney(c.perDeer) + ' for each deer packaged that day + ' + pbMoney(c.base) +
         ', split evenly among everyone on that day’s signed close-out crew (one total per day, not per person).') +
       li('min', '<b>Minimum-wage guarantee</b>: if a week’s pay is under ' + pbMoney(c.minWage) + ' × hours worked, a top-up makes up the difference on payday.') +
       li('ot', '<b>Overtime</b>: hours over ' + esc(c.otHours || 40) + ' earn an extra half of the week’s regular rate.') +
@@ -12150,7 +12210,8 @@
       '<li data-pbhist="old">Before ' + esc(c.crewFrom) + ': ' + pbMoney(c.oldPiece) + ' a deer to the processor of record.</li>' +
       (c.mid ? '<li data-pbhist="mid">' + esc(c.crewFrom) + '–' + esc(c.lastBeforePool) + ': ' + pbMoney(c.oldBreakdown) + ' breakdown / ' + pbMoney(c.oldPack) + ' grind and package' +
         (Number(c.closeFee) > 0 ? ', and a ' + pbMoney(c.closeFee) + ' close-out fee a day, split among the crew' : '') + '.</li>' : '') +
-      '<li data-pbhist="now">From ' + esc(c.poolFrom) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ' and the close-out pool.</li></ul>' +
+      (c.poolSkin != null && c.lastBeforeUnits ? '<li data-pbhist="pool">' + esc(c.poolFrom) + '–' + esc(c.lastBeforeUnits) + ': one close-out a day, its pool ' + pbMoney(c.perDeer) + ' for each deer packaged + ' + pbMoney(c.base) + '.</li>' : '') +   // v196
+      '<li data-pbhist="now">From ' + esc(c.poolFrom) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ' and the close-out pool' + (c.poolSkin != null ? ' (each unit’s from ' + esc(c.unitFrom) + ')' : '') + '.</li></ul>' +
       '<p class="status">Rates go by the date processing started.</p></details>' +
       '<p id="pbexample" style="margin:8px 0 0"><b>Example:</b> a deer broken down by ' + esc(ex.b) + ' people and packaged by ' + esc(ex.k) + ': ' +
       pbMoney(ex.bShare) + ' each for breakdown, ' + pbMoney(ex.kShare) + ' to the packager.</p></div>';
@@ -12311,9 +12372,10 @@
   /* --- the close-out's crew ---
      Whoever answered Yes at clock-out and whoever is still clocked in, the person signing first,
      and nobody ticked: the signer ticks who actually helped (as at Start since v174). */
-  function closeCrewHtml(forDate) {
+  function closeCrewHtml(forDate, unit) {
     const h = st.home || {}, s = S(), me = st.staff.number, staff = (h.staff || []).slice();
     if (!staff.some(x => x.number === me)) staff.unshift({ number: me, name: st.staff.name });
+    if (unit) return closeCrewUnitHtml(forDate, unit, h, me, staff);   // v196
     const miss = forDate ? ((h.closeMissing || []).find(x => x.iso === forDate) || {}) : null;
     const said = (forDate ? (miss.said || []) : ((h.closeDay || {}).said || [])).map(x => x.number);
     const here = forDate ? [] : (h.onSite || []).map(x => x.number);
@@ -12331,6 +12393,29 @@
       (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
   }
+  /* v196 (backend 172): one unit's close-out crew. Ticked for you: who did skinning, breakdown or
+     packaging in that unit that day. Listed too: who said Yes at clock-out and who is still here. */
+  function closeCrewUnitHtml(forDate, unit, h, me, staff) {
+    const miss = forDate ? ((h.closeMissing || []).find(x => x.iso === forDate && x.unit === unit) || (h.closeMissing || []).find(x => x.iso === forDate) || {}) : null;
+    const info = forDate ? (miss.unit === unit ? miss : {}) : (((h.closeDay || {}).units || {})[unit] || {});
+    const worked = (info.worked || []).slice(), said = (forDate ? (miss.said || []) : ((h.closeDay || {}).said || [])).map(x => x.number);
+    const here = forDate ? [] : (h.onSite || []).map(x => x.number);
+    const list = worked.concat([me], said, here).filter((x, i, a) => a.indexOf(x) === i).map(k => staff.find(x => x.number === k)).filter(Boolean);
+    const rest = staff.filter(x => list.indexOf(x) < 0);
+    const pool = info.how ? unit + '’s pool ' + (forDate ? 'that day' : 'so far today') + ': ' + esc(info.how) + ', split evenly among everybody ticked.' : 'The pool is ' + esc(unit) + '’s, split evenly among everybody ticked.';
+    return '<div class="part" id="ccrewbox" data-cunit="' + esc(unit) + '"><h3>Who did the ' + esc(unit) + ' close-out?</h3><p class="why">' +
+      (worked.length ? 'Ticked for you: who did skinning, breakdown or packaging in ' + esc(unit) + (forDate ? ' that day' : ' today') + '. Untick anybody who did not help close it out, and tick anybody else who did.'
+        : 'Nobody did skinning, breakdown or packaging in ' + esc(unit) + (forDate ? ' that day' : ' today') + ' on the record, so nobody is ticked. Tick who helped close it out.') +
+      ' Somebody can be on both units’ crews. ' + pool + '</p>' +
+      '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
+      list.map(x => { let row = crewRow('ccrew', x, worked.indexOf(x.number) >= 0, false, {});
+        if (worked.indexOf(x.number) >= 0) row = row.replace('</span></label>', ' <span class="hint" data-workedin>worked in ' + esc(unit) + '</span></span></label>');
+        return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
+      (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+        rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
+  }
+  const unitSelHtml = (id, unit, label) => '<div class="card" id="' + id + 'box"><label for="' + id + '" style="margin-top:0">' + esc(label) + '</label><select id="' + id + '">' +
+    (unit ? '' : '<option value="">Choose the unit…</option>') + UNITS_ALL.map(u => '<option value="' + u + '"' + (u === unit ? ' selected' : '') + '>' + u + (u === devUnit() ? ' (this device)' : '') + '</option>').join('') + '</select></div>';
   /* v187 (backend 164): the close-out's day. Before 6:00 am, the day before. */
   const CLOSE_DAY_HOUR = 6;
   function closeDefaultIso() { const d = new Date(); if (d.getHours() < CLOSE_DAY_HOUR) d.setDate(d.getDate() - 1); return isoDate(d); }
@@ -12344,17 +12429,19 @@
       '<label style="margin:0;font-weight:400">Change the day <select id="codaysel" aria-label="The day this close-out is for" style="width:auto;display:inline-block">' +
       opts.map(o => '<option value="' + o + '"' + (o === day ? ' selected' : '') + '>' + esc(shortDay(o) + (o === today ? ' (today)' : o === def ? ' (last night)' : '')) + '</option>').join('') + '</select></label></div>' +
       (day === def && def !== today ? '<p class="status" data-coafter style="margin:6px 0 0">It is before 6:00 am, so this is the close-out for ' + esc(shortDay(day)) + '. Change the day if it is for today.</p>' : '') +
-      (done ? '<div class="note warn" id="coalready" style="margin-top:8px"><b>' + esc(shortDay(day).replace(/^\S+ /, '') + ' was closed out at ' + t12(hhmm(done.at)) + ' by ' + (String(done.by || '').split(' ')[0] || 'somebody') + '.') + '</b> ' +
+      (done ? '<div class="note warn" id="coalready" style="margin-top:8px"><b>' + esc((done.unit ? done.unit + ' on ' : '') + shortDay(day).replace(/^\S+ /, '') + ' was closed out at ' + t12(hhmm(done.at)) + ' by ' + (String(done.by || '').split(' ')[0] || 'somebody') + '.') + '</b> ' +
         'Sign again to replace it? The first one stays on the record; only the latest counts for the close-out pay.</div>' : '') + '</div>';
   }
-  function closeDayWire() { const sel = document.getElementById('codaysel'); if (sel) sel.onchange = () => showCloseOut(sel.value); }
+  function closeDayWire() { const sel = document.getElementById('codaysel'), us = document.getElementById('counit'), uv = () => us ? us.value : '';
+    if (sel) sel.onchange = () => showCloseOut(sel.value, uv());
+    if (us) us.onchange = () => showCloseOut(sel ? sel.value : '', us.value); }   // v196: and the unit
   /* Home: every day with a deer packaged and no close-out signed, until somebody signs it. */
   function closeMissHtml() {
     const m = (st.home || {}).closeMissing || [];
     if (!m.length || isViewer()) return '';
     const today = isoDate(new Date());
-    return m.map(x => '<div class="note bad" data-closemissrow style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>No close-out signed ' +
-      (x.iso === today ? 'today' : 'for ' + esc(x.date)) + '.</b> ' + esc(x.deer) + ' deer packaged.</span><button class="btn" data-closemiss="' + esc(x.iso) + '" style="margin:0;white-space:nowrap">Sign it</button></div>').join('');
+    return m.map(x => '<div class="note bad" data-closemissrow' + (x.unit ? ' data-cmrowunit="' + esc(x.unit) + '"' : '') + ' style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>No ' + (x.unit ? esc(x.unit) + ' ' : '') + 'close-out signed ' +
+      (x.iso === today ? 'today' : 'for ' + esc(x.date)) + '.</b> ' + (x.unit ? esc(x.did || '') + '.' : esc(x.deer) + ' deer packaged.') + '</span><button class="btn" data-closemiss="' + esc(x.iso) + '"' + (x.unit ? ' data-cmunit="' + esc(x.unit) + '"' : '') + ' style="margin:0;white-space:nowrap">Sign it</button></div>').join('');   // v196: each unit
   }
 
   /* --- Flagged shifts and hours: what backend 152 adds --- */
@@ -12366,15 +12453,17 @@
           : '<p class="status" style="margin:6px 0 0">None this week. A manager is not stopped at ' + esc(out.cap || 40) + ' hours; it is noted here.</p>') + '</div>' +
       '<div class="card" id="hfdisp"><b>Close-out answers not confirmed' + (disp.length ? ' (' + disp.length + ')' : '') + '</b>' +
         (disp.length ? disp.map((x, i) => '<div class="trow" data-disp="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> answered <b>' + esc(x.said) + '</b> on ' + esc(x.date) + ' to “Did you take part in today’s close-out?”' +
-          '<div class="status"><b>' + esc(x.signer) + '</b> signed that close-out and ticked: ' + esc((x.crew || []).join(', ') || 'nobody') + '.</div>' +
+          (dpUnits(x) ? x.forms.map(f => '<div class="status"><b>' + esc(f.signer) + '</b> signed the ' + esc(f.unit) + ' close-out and ticked: ' + esc((f.crew || []).join(', ') || 'nobody') + '.</div>').join('')
+            : '<div class="status"><b>' + esc(x.signer) + '</b> signed that close-out and ticked: ' + esc((x.crew || []).join(', ') || 'nobody') + '.</div>') +
           '<label for="dpwhy' + i + '">Why <span class="hint">goes in the Log with your name</span></label><input id="dpwhy' + i + '" type="text" maxlength="200" autocomplete="off">' +
-          '<div style="margin-top:8px"><button class="btn" data-dpadd="' + i + '">Add ' + esc(first(x.name)) + ' to the crew</button> <button class="btn ghost" data-dpoff="' + i + '">Leave ' + esc(first(x.name)) + ' off</button></div></div>').join('')
+          '<div style="margin-top:8px">' + (dpUnits(x) ? x.forms.map(f => '<button class="btn" data-dpadd="' + i + '" data-dpunit="' + esc(f.unit) + '">Add ' + esc(first(x.name)) + ' to the ' + esc(f.unit) + ' crew</button> ').join('')
+            : '<button class="btn" data-dpadd="' + i + '">Add ' + esc(first(x.name)) + ' to the crew</button> ') + '<button class="btn ghost" data-dpoff="' + i + '">Leave ' + esc(first(x.name)) + ' off</button></div></div>').join('')
           : '<p class="status" style="margin:6px 0 0">None. A Yes at clock-out that the person signing the close-out did not tick comes here, with both sides.</p>') + '</div>' +
       '<div class="card" id="hfleft"><b>Left before close-out</b> <span class="hint">this week' + (le.since ? ', from ' + esc(usDate(le.since)) : '') + '</span>' +
         ((le.week || []).length ? le.week.map(leRow).join('') : '<p class="status" style="margin:6px 0 0">Nobody this week.</p>') +
         ((le.last || []).length ? '<div class="status" style="margin-top:8px"><b>Last week</b></div>' + le.last.map(leRow).join('') : '') + '</div>' +
-      (miss.length ? '<div class="card" id="hfmiss"><b>No close-out signed</b>' + miss.map(x => '<div class="trow" style="display:block">' + esc(x.date) + ' · ' + esc(x.deer) +
-        ' deer packaged <button class="btn ghost" data-hfsign="' + esc(x.iso) + '">Sign it</button></div>').join('') + '</div>' : '') +
+      (miss.length ? '<div class="card" id="hfmiss"><b>No close-out signed</b>' + miss.map(x => '<div class="trow" style="display:block">' + esc(x.date) + ' · ' + (x.unit ? esc(x.unit) + ' · ' + esc(x.did || '') : esc(x.deer) + ' deer packaged') +
+        ' <button class="btn ghost" data-hfsign="' + esc(x.iso) + '"' + (x.unit ? ' data-hfunit="' + esc(x.unit) + '"' : '') + '>Sign it</button></div>').join('') + '</div>' : '') +
       '<div class="card" id="hfsite"><b>Away from Home Ground check</b><p class="status" style="margin:6px 0 8px" id="hfsitesay">' +
         (site ? 'Home Ground is set. Anybody clocked in and more than ' + esc(feetTxt(site.radiusFt)) + ' ft from it is asked "Still working?": never those on "Away check exempt", never while a form is open, and never with something done in the app in the last 15 minutes.' : 'Not set, so nothing is checked. Stand at the facility and set it.') +
         ' Only a phone or tablet with real location is checked, and only a reading within 50 miles and surer than 300 ft counts; anything else is skipped and logged. Away readings are logged with the device and the reading.</p>' +
@@ -12382,19 +12471,21 @@
         '<p class="status" id="awayhere" style="margin:10px 0 6px">' + esc(awayNotHere() || 'This device runs the away check while somebody is clocked in on it.') + '</p>' +
         (st.station && st.station.on ? '' : '<button class="btn ghost" id="noaway">' + (st.noAway ? 'Take off the station mark: check this device again' : 'This device is a station: never check it') + '</button>') + '</div>';   // v185
   }
+  const dpUnits = x => (x.forms || []).some(f => f.unit);   // v196
   function hfWire(out, box, draw, fail) {
     const disp = out.disputes || [];
-    const settle = async (i, add) => {
+    const settle = async (i, add, unit) => {
       const x = disp[i], why = (document.getElementById('dpwhy' + i).value || '').trim();
       if (!why) return fail({ message: 'Say why. The reason is the record.' });
+      const f = unit ? (x.forms || []).find(y => y.unit === unit) : null, u = unit || (dpUnits(x) ? x.forms[0].unit : '');   // v196: that unit's form
       try {
-        await call({ action: 'closecrew', fields: add ? { date: x.date, crew: (x.crewNumbers || []).concat([x.number]), reason: why } : { date: x.date, setAside: [x.number], reason: why } });
-        draw(await call({ action: 'hoursflags' }), add ? first(x.name) + ' is on the close-out crew of ' + x.date + '.' : first(x.name) + '’s answer is set aside.'); refresh(true);
+        await call({ action: 'closecrew', fields: Object.assign(add ? { date: x.date, crew: ((f ? f.crewNumbers : x.crewNumbers) || []).concat([x.number]), reason: why } : { date: x.date, setAside: [x.number], reason: why }, u ? { unit: u } : {}) });
+        draw(await call({ action: 'hoursflags' }), add ? first(x.name) + ' is on the ' + (unit ? unit + ' ' : '') + 'close-out crew of ' + x.date + '.' : first(x.name) + '’s answer is set aside.'); refresh(true);
       } catch (e) { fail(e); }
     };
-    box.querySelectorAll('[data-dpadd]').forEach(b => b.onclick = () => settle(+b.dataset.dpadd, true));
+    box.querySelectorAll('[data-dpadd]').forEach(b => b.onclick = () => settle(+b.dataset.dpadd, true, b.dataset.dpunit || ''));
     box.querySelectorAll('[data-dpoff]').forEach(b => b.onclick = () => settle(+b.dataset.dpoff, false));
-    box.querySelectorAll('[data-hfsign]').forEach(b => b.onclick = () => showCloseOut(b.dataset.hfsign));
+    box.querySelectorAll('[data-hfsign]').forEach(b => b.onclick = () => showCloseOut(b.dataset.hfsign, b.dataset.hfunit || ''));
     const na = document.getElementById('noaway');   // v185
     if (na) na.onclick = async () => {
       const on = !st.noAway;
@@ -12720,13 +12811,17 @@
       '<p class="status" style="margin-top:8px">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
-      (cfg.crew ? closeCrewHtml(cfg.forDate) : '') +
+      (cfg.crew ? closeCrewHtml(cfg.forDate, cfg.unit) : '') +
+      (cfg.pcrew ? '<div class="part" id="pcrewbox"><h3>Who did the ' + esc(cfg.unit || '') + ' pre-op?</h3><p class="why">You are ticked. Tick anybody who did it with you.</p>' + crewPick('pcrew', '', '', {}) + '</div>' : '') +   // v196
       (cfg.crew && CFG.CLOSE_BOARD !== false ? closeBoardHtml() + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161)
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
     if (cfg.wire) cfg.wire();   // v187
     if (cfg.crew && CFG.CLOSE_BOARD !== false) closeExtraWire();   // v184
+    if (cfg.crew && cfg.unit) { const cb = $app.querySelector('[data-crewbox="ccrew"]'), lv = () => { const on = crewRead('ccrew');
+        $app.querySelectorAll('[data-lvrow]').forEach(r => { r.hidden = on.indexOf(r.dataset.lvrow) < 0; }); };
+      if (cb) cb.addEventListener('change', lv); lv(); }   // v196: the leave box shows the ticked crew only
     const box = $app;
     const tally = () => {
       const done = items.filter(it => state[it].status).length;
@@ -12770,24 +12865,31 @@
       // that was not done. Caught here as well as on the server, so the answer is instant.
       const extra = cfg.extraCheck ? cfg.extraCheck(items, state, label) : '';
       if (extra) return err(extra);
+      if (cfg.unitReq && !cfg.unit) return err('Say which unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for, at the top.');   // v196
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
       let ext = {};
-      if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
-      const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
+      if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(cfg.unit ? crewRead('ccrew') : null); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
+      const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
+        cfg.unit ? { unit: cfg.unit } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v175: signed, so that day is no longer flagged on Home.
-      if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()); st.home.closeMissing = (st.home.closeMissing || []).filter(x => x.iso !== day);
+      if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()), u = cfg.unit || '', same = x => x.iso === day && (!u || !x.unit || x.unit === u);   // v196: that unit's only
+        st.home.closeMissing = (st.home.closeMissing || []).filter(x => !same(x));
         // v187: and closed out, so opening the form again for that day says so
-        st.home.closeSigned = (st.home.closeSigned || []).filter(x => x.iso !== day).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number }); save(); }
+        st.home.closeSigned = (st.home.closeSigned || []).filter(x => !(x.iso === day && (x.unit || '') === u)).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number, unit: u }); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.
       cfg.done(bad.map(label), held.map(label));
     };
   }
 
-  function showPreop() {
-    lineRecord({
-      name: 'preop', title: 'Pre-op sanitation', formTitle: 'Pre-Operational Sanitation Record', action: 'preop',
-      items: preopKeys, label: preopLabel, group: preopGroup,
+  function showPreop(unit) {
+    /* v196 (backend 172): each unit has its own pre-op: the shared lines and that unit's own, its crew
+       and its sign-off. The unit is this device's unless changed at the top. */
+    const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || 'MHU-1') : '';
+    lineRecord({ unit: U, pcrew: byU, unitReq: byU,
+      top: byU ? unitSelHtml('pounit', U, 'This pre-op is for') : '', wire: () => { const s2 = document.getElementById('pounit'); if (s2) s2.onchange = () => showPreop(s2.value); },
+      name: 'preop', title: 'Pre-op sanitation', formTitle: 'Pre-Operational Sanitation Record' + (U ? ', ' + U : ''), action: 'preop',
+      items: () => preopKeys().filter(k => !U || preopGroup(k) === 'Both units' || preopGroup(k) === PRE_UNIT[U]), label: preopLabel, group: preopGroup,
       choices: [['A', 'A', 'good'], ['U', 'U', 'bad']],
       goodValue: 'A', badValue: 'U', badWord: 'unacceptable', heldWord: 'not released',
       heldTest: x => !x.released,
@@ -12797,7 +12899,7 @@
       fixHtml: () => '<b>Actions for rejected equipment</b><div class="fl">' +
         FIXES.map(f => '<label><input type="checkbox" data-f="' + f[0] + '"> ' + f[1] + '</label>').join('') + '</div>' +
         '<input type="text" data-note placeholder="What was wrong?" maxlength="200">',
-      done: (bad, held) => showHome(!bad.length ? 'Pre-op record signed. Nothing unacceptable.'
+      done: (bad, held) => showHome(!bad.length ? (U ? U + ' p' : 'P') + 're-op record signed. Nothing unacceptable.'
         : held.length ? 'Record saved. <b>' + held.length + ' line' + (held.length === 1 ? '' : 's') + ' not released yet: ' + esc(held.join(', ')) +
           '.</b> Do not use it until it is recleaned, resanitized, reinspected and released, and fill in a corrective action record.' + corrBtn('Pre-op: ' + held.join(', '))
         : 'Record saved. ' + bad.length + ' line' + (bad.length === 1 ? '' : 's') + ' recleaned and released. Fill in a corrective action record for it.' + corrBtn('Pre-op: ' + bad.join(', '))),
@@ -12825,15 +12927,17 @@
      because this is a list of jobs rather than a judgement of conditions, and a line marked No has
      to say why: waste or a drain left overnight is the thing the pest control program exists to
      prevent, so "no" on its own is not a record of anything. */
-  function showCloseOut(forDate) {
+  function showCloseOut(forDate, unit) {
     forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
     /* v187 (backend 164, Joe 12/10/2026): before 6:00 am it is the night before's close-out. The day
        is said at the top and can be changed; a day already closed out is replaced, and says so. A
        day before the default one is a late close-out, as from Home's "No close-out signed". */
-    const def = closeDefaultIso(), day = forDate || def, done = ((st.home || {}).closeSigned || []).find(x => x.iso === day);
+    /* v196 (backend 172): from the day by unit, each unit has its own close-out, form and crew. */
+    const def = closeDefaultIso(), day = forDate || def, byU = unitDay(day), U = byU ? (normU(unit) || devUnit() || '') : '';
+    const done = ((st.home || {}).closeSigned || []).filter(x => x.iso === day && (!byU || (x.unit || '') === U)).pop();
     forDate = day < def ? day : '';
-    lineRecord({ closeDay: day, top: closeDayHtml(day, def, done), wire: closeDayWire,
-      name: 'closeout', title: forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out', formTitle: 'End-of-Shift Close-Out Record' + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
+    lineRecord({ closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U, 'This close-out is for') : ''), wire: closeDayWire, unit: U, unitReq: byU,
+      name: 'closeout', title: (forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out') + (U ? ' · ' + U : ''), formTitle: 'End-of-Shift Close-Out Record' + (U ? ', ' + U : '') + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
       goodValue: 'Done', badValue: 'No', badWord: 'not done', heldWord: 'to write up',
