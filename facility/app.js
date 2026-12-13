@@ -418,6 +418,24 @@
   const waiters = {};    // clientId of a queued action -> the form waiting for it to land
   let lastTap = { el: null, at: 0 };
   const cardBand = el => { const c = el && el.closest ? el.closest('[data-band]') : null; return c ? band(c.dataset.band) : ''; };
+  /* v194 (Joe, 12/12/2026): a save button tapped twice inside a second is tapped once. */
+  const TAP_GAP_MS = CFG.TAP_GAP_MS != null ? Number(CFG.TAP_GAP_MS) : 1000;
+  const SAVE_SEL = '#fok, button.submit, #mrgo, #cogo, #cosign, #cosave, #skinasksave, #sureyes, #dropaskok, [data-save]';
+  const isSaveBtn = b => !!(b && b.matches && b.matches(SAVE_SEL));
+  /* Anything done between the two taps (typing, a tick, a chip, another button) makes the second a
+     new tap: Save, "Say why", type the reason, Save again is two saves, however quick. */
+  let tapOther = 0;
+  ['input', 'change'].forEach(k => document.addEventListener(k, () => { tapOther = Date.now(); }, true));
+  document.addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!e.isTrusted) return;   // the app's own follow-up click (a prompt's Save clicking the form's) is not a second tap
+    if (!b || !isSaveBtn(b)) { tapOther = Date.now(); return; }
+    const t = Date.now(), was = Number(b.dataset.tapAt || 0);
+    // Swallowed only when the first tap started a save (pressOn stamps pressedAt): "tap again to confirm"
+    // and "said once, then saved" are a second tap after a message, and go through.
+    if (was && t - was < TAP_GAP_MS && tapOther <= was && Number(b.dataset.pressedAt || 0) >= was) { e.stopPropagation(); e.preventDefault(); return; }
+    b.dataset.tapAt = String(t);
+  }, true);
   document.addEventListener('click', e => {
     const b = e.target && e.target.closest ? e.target.closest('button') : null;
     if (!b) return;
@@ -429,6 +447,54 @@
     }
     lastTap = { el: b, at: Date.now() };
   }, true);
+  /* v194 (Joe, 12/12/2026): "After any button press, scroll so the next control in that screen's
+     sequence is in view: the next field to fill, or the Save / Confirm button. Never scroll to a
+     photo, and never to Scan next." `nearest` moves nothing that is already in view. */
+  let frameN = 0, lastDown = { el: null, at: 0 };
+  const NEXT_FIELDS = 'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=button]):not([type=submit]), select, textarea';
+  const shown = el => !!(el && el.isConnected && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)) && !el.closest('[hidden]');
+  function nextFrom(from, scope) {
+    scope = (scope && scope.isConnected ? scope : null) || (from && from.isConnected && from.closest ? from.closest('.form, #hgsheet, [data-seq], [data-band]') : null) || $app;
+    const live = !!(from && from.isConnected && scope.contains(from));
+    const after = el => !live || !!(from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const empty = el => el.type === 'radio' ? !(el.name && scope.querySelector('input[type=radio][name="' + CSS.escape(el.name) + '"]:checked')) : String(el.value || '').trim() === '';
+    const ok = el => shown(el) && !el.disabled && !el.readOnly && !el.closest('#scanafter, .tagimg, .tagrow');
+    const field = [...scope.querySelectorAll(NEXT_FIELDS)].find(el => ok(el) && after(el) && empty(el));
+    const saves = [...scope.querySelectorAll(SAVE_SEL)].filter(el => ok(el));
+    const t = field || saves.filter(after)[0] || (live ? null : saves[saves.length - 1]);   // never back up the page to an earlier Save
+    if (t) { try { t.scrollIntoView({ block: 'nearest' }); } catch (e) { /* an older browser */ } clearOfBars(t); }
+  }
+  /* A bar pinned to the screen (the not-saved notice, the sticky Back and Home) must not sit over the
+     control just brought into view: move it clear, by the bar's own height. */
+  function clearOfBars(t) {
+    if (!t || !t.isConnected || !document.elementFromPoint) return;
+    const r = t.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || t.contains(hit) || hit.contains(t)) return;
+    let bar = hit; while (bar && bar !== document.body) { const p = getComputedStyle(bar).position; if (p === 'fixed' || p === 'sticky') break; bar = bar.parentElement; }
+    if (!bar || bar === document.body) return;
+    const b = bar.getBoundingClientRect();
+    if (b.top > innerHeight / 2) window.scrollBy(0, r.bottom - b.top + 12); else window.scrollBy(0, -(b.bottom - r.top + 12));
+  }
+  document.addEventListener('pointerdown', e => { lastDown = { el: e.target, at: Date.now() }; }, true);
+  document.addEventListener('click', e => {
+    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!b || !e.isTrusted || !($app.contains(b) || b.closest('#hgsheet')) || isSaveBtn(b) || b.closest('.navrow, #scanafter, .tagrow, .topmsg, header, #missban') || b.id === 'ds') return;
+    const n0 = frameN, y0 = scrollY, scope = b.closest('.form, #hgsheet, [data-seq], [data-band]');
+    setTimeout(() => { if (frameN !== n0 || Math.abs(scrollY - y0) > 2) return;   // the tap's own handler moved the view (a prompt it opened): leave it
+      const ae = document.activeElement;   // the button itself went to a field (the missing-fields banner, Type the number): leave it there
+      if (ae && ae !== b && ae.matches && ae.matches('input, select, textarea')) return;
+      nextFrom(b, scope); }, 80);
+  });
+  document.addEventListener('change', e => {
+    const el = e.target;
+    if (!el || !el.matches || !el.matches('input, select, textarea') || el.type === 'file' || !($app.contains(el) || el.closest('#hgsheet'))) return;
+    const ae = document.activeElement;
+    if (ae && ae !== el && ae.matches && ae.matches('input, select, textarea')) return;   // they went to another field themselves
+    const d0 = lastDown.el;
+    if (d0 && Date.now() - lastDown.at < 500 && d0 !== el && !(d0.contains && d0.contains(el)) && !(el.labels && [...el.labels].some(l => l.contains(d0)))) return;   // they tapped something else
+    const n0 = frameN, y0 = scrollY, scope = el.closest('.form, #hgsheet, [data-seq], [data-band]');
+    setTimeout(() => { if (frameN === n0 && Math.abs(scrollY - y0) <= 2) nextFrom(el, scope); }, 30);
+  });
   function deerLock(b) {
     document.querySelectorAll('[data-band]').forEach(c => { if (band(c.dataset.band) === b) c.classList.toggle('saving', !!acting[b]); });
   }
@@ -438,7 +504,7 @@
     h.say = t => { if (btn && btn.isConnected) btn.innerHTML = '<span class="spin" aria-hidden="true"></span>' + esc(t); };
     h.tick = () => { h.timers.forEach(clearTimeout); if (!btn) return; btn.classList.remove('pressing'); btn.classList.add('pressed');
       btn.innerHTML = '<span class="tick" aria-hidden="true">\u2713</span>Saved'; };
-    if (btn) { btn.dataset.pressing = '1'; btn.classList.add('pressing'); btn.disabled = true; h.say('Saving\u2026'); }
+    if (btn) { btn.dataset.pressing = '1'; btn.dataset.pressedAt = String(Date.now()); btn.classList.add('pressing'); btn.disabled = true; h.say('Saving\u2026'); }
     try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) { /* no vibration here: nothing to do */ }
     if (b) { acting[b] = (acting[b] || 0) + 1; deerLock(b); }
     h.timers.push(setTimeout(() => h.say('Still saving, don\u2019t tap again.'), SLOW_MS));
@@ -643,13 +709,15 @@
   function pendDraw() {
     const mine = (st.outbox || []).filter(x => x.quiet && x.pendSay && (!x.by || x.by === st.number));
     let w = document.getElementById('pendnote');
-    if (!mine.length) { if (w) w.remove(); return; }
+    if (!mine.length) { if (w) w.remove(); document.body.style.paddingBottom = ''; return; }
     if (!document.getElementById('pendcss')) { const c = document.createElement('style'); c.id = 'pendcss';
       c.textContent = '.hgpend{position:fixed;left:8px;right:8px;bottom:8px;z-index:940;background:#FFF4CE;color:#3d3000;border:2px solid #E0B000;border-radius:12px;padding:10px 12px;font-size:16px;font-weight:600;line-height:1.3;box-shadow:0 4px 16px rgba(0,0,0,.2)}.hgpend div+div{margin-top:6px}';
       document.head.appendChild(c); }
     if (!w) { w = document.createElement('div'); w.id = 'pendnote'; w.className = 'hgpend'; w.setAttribute('role', 'status'); document.body.appendChild(w); }
     w.innerHTML = mine.map(x => '<div data-pend="' + esc(x.clientId) + '"' + (x.error ? ' data-pendbad' : '') + '>' +
       (x.error ? 'Not saved: ' + esc(x.label || x.action) + '. ' + esc(x.error) + ' Keep the lug tag with the packages. It is at the top of the screen to put right.' : esc(x.pendSay)) + '</div>').join('');
+    // v194: room under the page for the notice, so it never covers the last buttons (Scan next's bar used to make it)
+    document.body.style.paddingBottom = (w.offsetHeight + 16) + 'px';
   }
   /* v187 (backend 164, Joe 12/10/2026): a refused item that something later did is superseded:
      cleared, and said so in green at the top until somebody taps OK. */
@@ -684,6 +752,10 @@
     const id = uid();
     st.outbox.push(Object.assign({ clientId: id, action, fields, at: stamp(), label, created: Date.now(), by: st.number }, extra || {}));
     noteAct();   // v188
+    /* v194: the save button tapped for this goes dark with "Saving…" until it is queued (the deer
+       form's own Save is already pressed, and is left to it). */
+    { const el = lastTap.el; if (el && Date.now() - lastTap.at < 600 && el.isConnected && !el.dataset.pressing) {
+        lastTap = { el: null, at: 0 }; const h = pressOn(el, (fields || {}).band); setTimeout(() => pressOff(h, true), 0); } }
     /* Put out of date the moment the action is queued, not when it finishes sending. Screens are
        redrawn immediately after a tap — openCheckout calls showDesk() on the next line — and the
        send is still in flight at that point, so a saved front desk shown as it stood would repaint
@@ -746,6 +818,7 @@
           if (it.action === 'intake' && out && out.band && band(out.band) !== band((it.fields || {}).band)) rebanded(it, band(out.band));
           if (it.action === 'start') startedLocal(it.fields || {}, it.at);   // v175: it stays Processing on this phone until Home says so too
           if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);   // v176: and in lugs, ready to grind
+          doneLocal(it);   // v194: the card shows the next step, never the same button again
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0;
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
@@ -920,6 +993,9 @@
     if (document.getElementById('tag-css')) return;
     const c = document.createElement('style'); c.id = 'tag-css';
     c.textContent = '.tagpic{display:block;max-width:100%;border-radius:8px;margin-top:8px;border:1px solid #ccc}' +
+      /* v194: the photo loads into a box of fixed size, so the page never moves when it arrives. */
+      '.tagbox{width:100%;aspect-ratio:4/3;max-height:60vh;display:flex;align-items:center;justify-content:center;background:#F1EEE4;border:1px solid #ccc;border-radius:8px;margin-top:8px;overflow:hidden}' +
+      '.tagbox .tagpic{width:100%;height:100%;max-width:none;object-fit:contain;margin:0;border:0;border-radius:0}' +
       '.tagstep{border-top:2px solid #ddd;margin-top:14px;padding-top:10px}.tagstep h3{margin:0 0 6px}' +
       /* The file inputs are driven by their labels and never seen. The form's own input rule gave
          them the full width, so, parked where the text would have put them, they hung 33 px off
@@ -972,14 +1048,15 @@
     const card = box && box.closest('[data-band]');
     const out = (card && card.querySelector('.tagimg')) || box;
     const local = pendingPhoto(d.Band, kind);
-    if (local) { out.innerHTML = '<img class="tagpic" alt="" src="' + local.data + '"><div class="status">Still sending.</div>'; return; }
+    tagCss();
+    if (local) { out.innerHTML = '<div class="tagbox"><img class="tagpic" alt="" src="' + local.data + '"></div><div class="status">Still sending.</div>'; return; }
     const held = tagImgs[tagImgKey(d.Band, kind)];
-    if (!held) out.innerHTML = '<div class="status">Loading the photo\u2026</div>';
+    if (!held) out.innerHTML = '<div class="tagbox"><span class="status">Loading the photo\u2026</span></div>';   // v194: the photo's own size, held from the start
     try {
       const r = held || await call({ action: 'tagimg', band: d.Band, kind });
       if (!held && !r.none) tagImgKeep(d.Band, kind, r);
       out.innerHTML = r.none ? '<div class="status">No photo on this deer.</div>'
-        : '<img class="tagpic" alt="' + (kind === 'tag' ? 'Tag photo' : 'Hunter\u2019s phone') + '" src="data:' + esc(r.mime) + ';base64,' + r.data + '">';
+        : '<div class="tagbox"><img class="tagpic" alt="' + (kind === 'tag' ? 'Tag photo' : 'Hunter\u2019s phone') + '" src="data:' + esc(r.mime) + ';base64,' + r.data + '"></div>';
     } catch (e) { out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; }
   }
   /* v168 (backend 145): who may change a deer's photos after check-in. */
@@ -1766,6 +1843,9 @@
       ? '<button class="htban" id="htban"><b>Unanswered message from a hunter</b><span>' + esc(ht.who || 'A hunter') +
         (ht.unanswered > 1 ? ' and ' + (ht.unanswered - 1) + ' more' : '') + ' · tap to read and reply</span></button>' : '';
     setTimeout(() => { const u = document.getElementById('updnow'); if (u) u.onclick = () => { u.disabled = true; u.innerHTML = '<span class="status">Updating…</span>'; refresh(false).then(() => status(), () => status()); }; }, 0);
+    /* v194: the line coming or going above where the person is reading must not move the page. */
+    { const h0 = el.offsetHeight; requestAnimationFrame(() => { const dh = el.offsetHeight - h0;
+        if (dh && el.isConnected && el.getBoundingClientRect().bottom < 0) window.scrollBy(0, dh); }); }
     el.innerHTML = htBan + stationPill() + queue +
       (storageFull ? '<div class="note bad" id="storagefull"><b>This phone’s storage is full.</b> What has not sent may be lost if the app is closed. Keep the app open until everything sends, and tell Joe.</div>' : '') +
       /* v116. Stays until somebody says the band on the carcass has been replaced: a toast is gone
@@ -1986,6 +2066,7 @@
     setTimeout(boardResume, 0);   // v183: a board card not yet tapped
     const key = name + (ident == null ? '' : '|' + ident);
     const sameScreen = key === frameKey;
+    frameN++;   // v194: a screen drawn again is not where a pending "next control" belongs
     if (name === 'home') navTrail = [];
     else if (!sameScreen && !navBacking && navHere && navHere.key !== key) { navTrail.push(navHere); if (navTrail.length > 30) navTrail.shift(); }
     navHere = { name: name, ident: ident == null ? null : ident, key: key };
@@ -3945,6 +4026,8 @@
   }
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
+    // v194 (Joe, 12/12/2026): the same step this person already saved on this deer: Saved, nothing sent.
+    { const al = mineDone(kind, d); if (al) { toast('Already saved: ' + al + '.', true); if (after) after(); return; } }
     // v179: at the week's processing hours, a manager on a weekly wage is asked before Start processing or Skin it. Never refused.
     if ((kind === 'skin' || kind === 'start') && procCapStop(kind === 'skin' ? 'Skin it' : 'Start processing', () => act(kind, d, box, after))) return;
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
@@ -4932,7 +5015,8 @@
       if (!H) return go();
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
-      const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); go(); };
+      const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); go();
+        if (kind !== 'start' && !bdJust) setTimeout(() => stepNext(d.Band), 60); };   // v194: the next step on the card, in view
       /* v184 (backend 161, Joe 12/9/2026): Start processing, the Lugs form, the lug weights and
          Finish packaging count as saved only when the server says so. The last thing queued carries
          its green message and its board card, so a save confirmed later still says so. */
@@ -4983,6 +5067,7 @@
         if (nsT) clearTimeout(nsT);
         if (moved) return;
         nsClose();
+        lastSaved = { band: band(d.Band), msg: TRACE ? okMsg : msg, at: Date.now(), shown: 0 };   // v194: Scan next comes after this
         H.tick(); toast(TRACE ? okMsg : msg, true);
         setTimeout(moveOn, TICK_MS);
       }, e => {
@@ -6588,6 +6673,22 @@
   }
   /* The deer scanned this session, newest first, so any of them is one tap back. */
   let scanSeen = [];
+  /* v194: the last deer form that saved (Scan next waits for it), and Scan next's deaf first second. */
+  let lastSaved = null;
+  const SCAN_ARM_MS = CFG.SCAN_ARM_MS != null ? Number(CFG.SCAN_ARM_MS) : 1000;
+  function scanArm(btn, from) {
+    if (!btn) return;
+    btn.dataset.armAt = String((from || Date.now()) + SCAN_ARM_MS);
+    btn.onclick = e => { if (Date.now() < Number(btn.dataset.armAt)) { e.preventDefault(); return; } showScan(); };
+  }
+  /* v194: after a deer form saves, the card's next step button is brought into view (never a photo,
+     never Scan next). */
+  function stepNext(b) {
+    if (current !== 'deer' || shownBand !== band(b)) return;
+    const c = $app.querySelector('[data-band]'); if (!c) return;
+    const next = [...c.querySelectorAll('button[data-a]')].find(x => !x.disabled && !x.classList.contains('ghost') && (x.offsetWidth || x.offsetHeight));
+    if (next) { try { next.scrollIntoView({ block: 'nearest' }); } catch (e) { /* it is on screen */ } }
+  }
   const seenAdd = d => { const b = band(d.Band); scanSeen = [{ band: b, who: d['Hunter name'] || '', type: d.Type || '', at: Date.now() }].concat(scanSeen.filter(x => x.band !== b)).slice(0, 40); };
   let seenOpen = false;   // v169: one line until it is asked for
   const seenHtml = skip => { const l = scanSeen.filter(x => x.band !== skip);
@@ -6628,7 +6729,7 @@
       frame('deer', 'Band ' + esc(b), '<div class="card"><div class="note warn">This band isn\'t in the app\'s list. It may have been released over a week ago, or the list needs refreshing.</div>' +
         '<button class="btn" id="dr">Refresh and try again</button> <button class="btn ghost" id="ds">Scan next</button></div>' + seenHtml(b), false, b);
       elOr('dr').onclick = async () => { await refresh(); showDeer(b); };
-      elOr('ds').onclick = () => showScan();
+      scanArm(document.getElementById('ds'), Date.now());   // v194: a tap in its first second is ignored
       wireSeen();
       return;
     }
@@ -6643,15 +6744,18 @@
     /* The band is the screen's identity, so moving from one deer to another is a navigation and
        lands at the top, while redrawing the same deer keeps the scroll. */
     const rack = rackView === b && antlerBandFor(d);
-    /* v169: after a scan, Scan next is a bar along the bottom of the screen, so it and the most
-       urgent line of Needs attention (right under the title) are both in view without scrolling. */
-    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) + seenHtml(band(d.Band)) +
-      '<div id="scanbar" style="position:sticky;bottom:0;z-index:5;margin:8px -16px 0;padding:8px 16px calc(8px + env(safe-area-inset-bottom));background:var(--paper,#F9F6EE);box-shadow:0 -1px 0 var(--line)">' +
-      '<button class="btn" id="ds" style="width:100%;margin:0">Scan next</button></div>', false, band(d.Band));
+    /* v169 put Scan next in a bar along the bottom of the screen. v194 (Joe, 12/12/2026): it sat where
+       the thumb lands after Save and was tapped by mistake. It now comes only once this deer's step is
+       saved, under the green Saved line at the foot of the deer, outlined, and deaf for a second. */
+    const after0 = lastSaved && lastSaved.band === b && scanSeen.some(x => x.band === b) && Date.now() - lastSaved.at < 30 * 60e3;
+    if (after0 && !lastSaved.shown) lastSaved.shown = Date.now();
+    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
+      (after0 ? '<div id="scanafter" style="margin-top:12px"><div class="note ok" id="savedok">' + esc(lastSaved.msg) + '</div>' +
+        '<button class="btn ghost" id="ds" style="width:100%;margin:6px 0 0">Scan next</button></div>' : '') + seenHtml(band(d.Band)), false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
     c.querySelectorAll('[data-nolugopen]').forEach(x => x.onclick = () => showNoLug());   // v181
-    elOr('ds').onclick = () => showScan();
+    if (after0) scanArm(document.getElementById('ds'), lastSaved.shown);   // v194
     startedWire(d, b);   // v175
     nextUpWire();        // v176
     wireSeen();
@@ -10037,7 +10141,7 @@
     const f = (body && body.fields && typeof body.fields === 'object') ? body.fields : (body || {});
     const lugs = Array.isArray(f.lugs) ? f.lugs.map(Number).filter(k => k >= 1) : [];
     return { id: out.refusal, tried: body.action, band: band(f.band || ''), lug: lugs.length ? lugTxt(lugs) : (f.lug != null && f.lug !== '' ? String(f.lug) : ''),
-      message: out.error || '', kind: out.kind || 'stop', approve: !!out.approve, told: out.told || null };
+      message: out.error || '', kind: out.kind || 'stop', approve: !!out.approve, told: out.told || null, record: out.record || '' };   // v194: record
   }
   // While several deer are being started, the cards wait: each refusal is listed with its deer.
   function stopRaise(o) { if (stopQuiet) { stopHeld.push(o); return; } stopShow(o); }
@@ -10097,6 +10201,7 @@
         : '<div class="stopl" id="stopline">Don’t work around this. Tell a manager now.</div><div class="stopwhy" id="stopwhy">' + esc(msg) + '</div>') +
       '<div class="stopwhat" id="stopwhat">' + esc(STOP_WORDS[o.tried] || o.tried || '') + (o.band ? ' · band ' + esc(o.band) + (d && d['Hunter name'] ? ' (' + esc(d['Hunter name']) + ')' : '') : '') +
         (o.lug ? ' · lug ' + esc(o.lug) : '') + '</div>' +
+      (o.record ? '<div class="stopwhat" id="stoprec" style="font-size:17px;font-weight:700">' + esc(o.record) + '</div>' : '') +   // v194 (backend 170): who, what and when
       '<div id="stopsaid" class="stopsaid"></div>' +
       (yieldKind && mgr ? '<div id="stopapp"><label for="stopwhyin">You are a manager: approve it with a reason, or leave it for another manager</label>' +
         '<input id="stopwhyin" type="text" maxlength="200" placeholder="Why this figure is right"><button class="stopbtn" id="stopapprove">Approve it</button></div>' : '') +
@@ -10144,6 +10249,8 @@
     } catch (e) { fail = e.offline ? 'The refusals need signal.' : e.message; }
     if (current !== 'stops') return;
     if (id && st.home && st.home.stops) { st.home.stops = st.home.stops.filter(x => x.id !== id); save(); }
+    // v194 (backend 170): a repeat tap of something already saved is closed, and not counted.
+    const dupN = list.filter(v => v.dup).length; list = list.filter(v => !v.dup);
     const box = document.getElementById('stopbox'); if (!box) return;
     const line = v => esc(v.what || v.action || '') + (v.band ? ' · band ' + esc(v.band) + (v.hunter ? ' (' + esc(v.hunter) + ')' : '') : '') + (v.lug ? ' · lug ' + esc(v.lug) : '');
     const fate = v => (v.told ? 'Told: ' + esc(v.told) + (v.toldAuto ? ' (unasked: a second refusal inside 15 minutes)' : '') : 'No manager was told') +
@@ -10160,7 +10267,8 @@
         '</div>' : '') +
       '<div class="card" id="stoplist"><b>The last 24 hours</b>' + (list.length ? list.map(v => '<button type="button" class="stoprow" data-stoprow="' + esc(v.id) + '"><b>' + esc(v.who) + '</b> <span class="status">' + esc(when(v.when)) + '</span>' +
         '<div>' + line(v) + '</div><div class="status">' + esc(String(v.message || '').slice(0, 140)) + '</div><div class="status">' + fate(v) + '</div></button>').join('')
-        : '<p class="status" id="stopnone">Nothing was refused in the last day.</p>') + '</div>';
+        : '<p class="status" id="stopnone">Nothing was refused in the last day.</p>') +
+      (dupN ? '<p class="status" id="stopdup">' + dupN + ' closed as "Duplicate tap, already saved": the same person tapping again on something already saved.</p>' : '') + '</div>';
     box.querySelectorAll('[data-stoprow]').forEach(b => b.onclick = () => showStop(b.dataset.stoprow));
     const dz = document.getElementById('stopdeer'); if (dz) dz.onclick = () => showDeer(one.band);
     const ap = document.getElementById('stopapprove2');
@@ -10953,6 +11061,34 @@
      save had landed and left the queue, the board showed the deer as Hanging again until the next
      Home answer came back, with Start on it. A start that lands is now written onto the deer this
      phone holds, and the app goes to that deer's processing view. */
+  /* v194 (backend 170, Joe 12/12/2026). On 12/12 a skin saved and the card still offered "Finished
+     skinning" until the next Home answer; it was tapped again and the stop card came up. A save that
+     lands is written onto the deer this phone holds. */
+  function doneLocal(it) {
+    const f = (it && it.fields) || {}, b = band(f.band || ''); if (!b || !st.home) return;
+    const me = st.staff || {}, at = it.at || stamp(), who = f.skinner || me.number, wn = f.skinnerName || me.name;
+    const lugsOn = d => { if (f.lugs && f.lugs.length) { d['Lugs'] = f.lugs.map(k => ('0' + k).slice(-2)).join(', '); d['Lug'] = ('0' + f.lugs[0]).slice(-2); } };
+    (st.home.deer || []).forEach(d => {
+      if (band(d.Band) !== b) return;
+      const a = it.action;
+      if (a === 'skinbegin' && !d['Skinning started']) { d['Skinning started'] = at; d['Skinning by'] = who + ' ' + wn; lugsOn(d); }
+      if (a === 'skin' && !d['Skinner']) { d['Skinner'] = who; d['Skinner name'] = wn; d['Skinned at'] = at; if (!d['Skinning started']) d['Skinning started'] = at;
+        if (num(f.weight) > 0) d['Carcass weight (lb)'] = f.weight; lugsOn(d);
+        if (f.to) { d.Location = f.to; d['Moved at'] = at; d['Moved by'] = me.number + ' ' + me.name; } }
+      if (a === 'move' && f.to) { d.Location = f.to; d['Moved at'] = at; d['Moved by'] = me.number + ' ' + me.name; }
+      if ((a === 'release' || a === 'checkout') && d.Status !== 'Released') { d.Status = 'Released'; d.Released = at; d['Released by'] = me.number + ' ' + me.name; }
+      if (a === 'offrail') d.Location = '';
+    });
+    save();
+  }
+  /* v194: a step this person already saved on this deer, by the phone's copy: what to say, or ''. */
+  function mineDone(kind, d) {
+    const live = d ? deerList().filter(x => band(x.Band) === band(d.Band)).pop() : null; if (!live || !st.staff) return '';
+    const me = String(st.staff.number).toUpperCase(), num0 = x => String(x || '').trim().split(/\s+/)[0].toUpperCase();
+    if ((kind === 'skindone' || kind === 'skin') && num0(live['Skinner']) === me) return 'band ' + band(live.Band) + ' is skinned, by you' + (live['Skinned at'] ? ' at ' + when(live['Skinned at']) : '');
+    if (kind === 'skin' && !live['Skinner'] && live['Skinning started'] && num0(live['Skinning by']) === me) return 'you started skinning band ' + band(live.Band) + ' at ' + when(live['Skinning started']) + '. Tap Finished skinning when it is done';
+    return '';
+  }
   function startedLocal(f, at) {
     const b = band((f || {}).band); if (!b || !st.home) return;
     (st.home.deer || []).forEach(d => {
