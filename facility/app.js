@@ -3361,6 +3361,7 @@
   const TAG_TICK = CFG.LUG_TAG_TICK !== false;
   const deerTxt = v => (Math.round((Number(v) || 0) * 10) % 10 === 0 ? String(Math.round(Number(v) || 0)) : one(v));   // 3, or 0.4
   const usd = n => '$' + (Math.round((Number(n) || 0) * 100) / 100).toFixed(2);
+  const sUsd = n => (Number(n) < 0 ? '-' : '') + usd(Math.abs(Number(n) || 0));   // v195: an adjustment can be less than nothing
   const one = n => (Math.round((Number(n) || 0) * 10) / 10).toFixed(1);
   const staffName = x => { const r = (st.home.staff || []).find(y => y.number === x); return r ? r.name : x; };
   const crewNames = v => String(v || '').split(/[,;\s]+/).filter(Boolean).map(x => first(staffName(x))).join(', ');
@@ -8438,6 +8439,13 @@
       row('Processing', usd(w.pay), shares ? 'breakdown shares ' + one(w.breakdownShares) + ' at $' + nz(s.breakdownRate, 75) + ' · packaging shares ' + one(w.packagingShares) + ' at $' + nz(s.packRate, 50) +
         ' · each split evenly across the crew' : deerTxt(w.deer) + ' deer at $' + s.pieceRate) +
       (w.skinPay ? row('Skinning', usd(w.skinPay), (w.skinned || 0) + ' deer at $' + (nz(s.skinRate, 25))) : '') +
+      /* v195 (backend 171): each stage is paid in the week it was done. Work from a closed week that
+         it did not pay is paid in the first open week, and a change to work already paid is the
+         difference; each is a line here, already in Processing or Skinning above. */
+      (w.late && w.late.length ? w.late.map(l => '<div class="trow laterow" data-late="' + esc(l.band) + '"><div><b>' + esc(l.amount < 0 ? 'Adjustment' : 'Late credit') + '</b>' +
+        '<div class="status">' + esc(String(l.say || '').replace(/^(Late credit|Adjustment) · /, '') + (l.hunter ? ' · ' + l.hunter : '') + ' · included above') + '</div></div>' +
+        '<div class="tval">' + esc(sUsd(l.amount)) + '</div></div>').join('') : '') +
+      (w.asPaid ? '<div class="status" data-aspaid style="margin:2px 0 6px">This week is closed: these are the figures it paid.</div>' : '') +
       /* v182 (backend 159): no intake fee, call-out pay or standby from 12/7/2026. Each line shows
          only while there is money on it, in the backend's words: a week that earned some keeps it. */
       (w.intakePay ? row('At the door', usd(w.intakePay), (w.intakeSay || ((w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)))) +
@@ -12149,10 +12157,10 @@
   }
   function pbLookHtml(L) {
     const est = L.estimate ? ' <span class="warn" data-pbest>estimate until payday</span>' : '';
-    const line = l => '<div class="trow" data-pbline="' + esc(l.kind) + '"' + (l.band ? ' data-pbband="' + esc(l.band) + '"' : '') + '><div>' + esc(l.text) +
+    const line = l => '<div class="trow" data-pbline="' + esc(l.kind) + '"' + (l.band ? ' data-pbband="' + esc(l.band) + '"' : '') + (l.late ? ' data-pblate="' + esc(l.from || '') + '"' : '') + '><div>' + esc(l.text) +   // v195: a late credit names its week
       (l.how || (l.day && l.kind === 'deer') ? '<div class="status">' + esc([l.how, l.kind === 'deer' ? l.day : ''].filter(String).join(' · ')) + '</div>' : '') +
       (l.flag ? '<div class="note bad" data-pbflag style="margin:4px 0 0;padding:4px 8px">' + esc(l.flag) + '</div>' : '') +
-      '</div><div class="tval">' + usd(l.paid) + '</div></div>';
+      '</div><div class="tval">' + sUsd(l.paid) + '</div></div>';   // v195: an adjustment reads -$35.00
     const sec = (key, title, list) => (list || []).length ? '<div data-pbsec="' + key + '" style="margin-top:8px"><b>' + title + '</b>' + list.map(line).join('') + '</div>' : '';
     const body = sec('deer', 'Deer', L.deer) + sec('skin', 'Skinning', L.skin) + sec('close', 'Close-out pool', L.close) + sec('other', 'Other pay', L.other) + sec('adjust', 'Pay adjustments', L.adjust);
     const shifts = (L.shifts || []).map(x => '<div class="trow" data-pbshift><div>' + esc(x.day + ' · ' + x.from + ' – ' + x.to + ' · ' + x.kind) +
@@ -12160,6 +12168,7 @@
     const day = L.mode === 'day';
     const ot = L.overtime ? esc(L.overtime) + ' h over 40 at a ' + usd(L.regularRate) + ' regular rate: ' + usd(L.overtimePay) : 'none';
     return '<div class="card" id="pbres"><b>' + esc(L.name) + '</b> <span class="status">' + esc(L.number) + ' · ' + esc(L.label) + '</span>' + est +
+      (L.asPaid ? ' <span class="status" data-pbpaid>· closed week, as paid</span>' : '') +   // v195
       (body || '<p class="status" data-pbempty>No piece pay, skinning or close-out in this period.</p>') + '</div>' +
       '<div class="card" id="pbhours"><b>Hours worked: ' + esc(L.hours) + '</b>' + (day && L.from ? ' <span class="status">' + esc(L.from + ' – ' + L.to) + '</span>' : '') + shifts +
       '<div style="margin-top:8px"><b>' + (day ? 'For the ' + esc(L.weekLabel) : 'The week') + '</b>' + est + '</div>' +
