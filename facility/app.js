@@ -258,13 +258,18 @@
      shows 25; this shows the 0, and falls back only when the server sent nothing. */
   const nz = (v, d) => (v == null || v === '' || !isFinite(Number(v)) ? d : v);
   const isMgr = () => !!(st.staff && st.staff.manager);
-  /* v196 (backend 172): the unit this device is in, picked once and kept on the device. */
+  /* v196 (backend 172): the unit this device is in. v197 (Joe, 12/13/2026): for TODAY only, chosen at
+     pre-op, close-out or the first stage tap, never asked on open. Stored "MHU-2|2026-12-13"; another
+     day, or a v196 value with no day, reads as not chosen. */
   const UNIT_KEY = 'hg-unit', UNITS_ALL = ['MHU-1', 'MHU-2'];
   const normU = v => { const k = String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, ''); return k === 'MHU1' ? 'MHU-1' : k === 'MHU2' ? 'MHU-2' : ''; };
-  const devUnit = () => { try { return normU(localStorage.getItem(UNIT_KEY)); } catch (e) { return ''; } };
+  const devUnit = () => { try { const p = String(localStorage.getItem(UNIT_KEY) || '').split('|'); return p.length === 2 && p[1] === isoDate(new Date()) ? normU(p[0]) : ''; } catch (e) { return ''; } };
+  const setDevUnit = u => { u = normU(u); try { if (u) localStorage.setItem(UNIT_KEY, u + '|' + isoDate(new Date())); else localStorage.removeItem(UNIT_KEY); } catch (e) { /* no storage: asked again */ } };
   const unitsOn = () => !!(st.home && st.home.settings && Array.isArray(st.home.settings.units));
   const unitDay = iso => { const f = st.home && st.home.settings && st.home.settings.unitFrom; return !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
   const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'lugweights', 'grind', 'finish'];
+  const UNIT_KINDS = ['skin', 'skindone', 'start', 'weigh', 'grind', 'finish'];   // v197: the card's taps that send them
+  const unitNeed = () => unitsOn() && unitDay(isoDate(new Date())) && !isViewer();
   const withUnit = (action, fields) => (UNIT_ACTS.indexOf(action) >= 0 && fields && typeof fields === 'object' && !fields.unit && devUnit()) ? Object.assign({}, fields, { unit: devUnit() }) : fields;
   /* v147 (backend 132; Joe, 25 November): the people on the Settings row "Full record correction"
      may correct every field on a deer but its band. The backend decides; this only decides what
@@ -2071,36 +2076,37 @@
   }
   document.addEventListener('click', e => { const m = document.getElementById('droplinemenu');
     if (m && !m.hidden && !(e.target.closest && e.target.closest('#dropline'))) { m.hidden = true; const b = document.getElementById('droplinebtn'); if (b) b.setAttribute('aria-expanded', 'false'); } });
-  /* v196: the unit chip in the header, and the sheet that picks it. */
+  /* v196: the unit chip in the header, and the sheet that picks it. v197: the chip is redrawn in
+     place when a form or a tap sets the unit, so the screen under it is not thrown away. */
+  function redrawChip() { const c = document.getElementById('unitchip'), l = document.getElementById('unitchange'); if (!c) return;
+    const t = document.createElement('span'); t.innerHTML = unitChipHtml(); if (l) l.remove(); c.replaceWith(...t.childNodes);
+    const uc = document.getElementById('unitchange'); if (uc) uc.onclick = () => unitSheet(true); }
   function unitChipHtml() {
-    if (!st.staff || !st.home || !st.home.settings) return '';
+    if (!st.staff || !st.home || !st.home.settings || isViewer()) return '';
     const u = devUnit();
     if (!u && !unitsOn()) return '';
-    return ' <button type="button" id="unitchip" data-unit="' + esc(u) + '" style="margin-left:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:1px 8px;font-weight:800;font-size:13px;color:var(--green-dark);cursor:pointer">' + esc(u || 'Pick unit') + '</button>';
+    return ' <span id="unitchip" data-unit="' + esc(u) + '" style="margin-left:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:1px 8px;font-weight:800;font-size:13px;color:var(--green-dark)">' + esc(u || 'No unit today') + '</span>' +
+      ' <button type="button" class="plain" id="unitchange" style="padding:0;font-size:13px;text-decoration:underline">' + (u ? 'change' : 'set') + '</button>';
   }
   function unitSheet(canCancel) {
     const old = document.getElementById('hgunit'); if (old) old.remove();
     const d = document.createElement('div'); d.id = 'hgunit';
     d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9990;display:flex;align-items:center;justify-content:center;padding:16px';
     const u = devUnit();
-    d.innerHTML = '<div class="card" style="max-width:420px;width:100%;margin:0"><b style="font-size:20px">Which unit is this device in?</b>' +
-      '<p class="status">Every skinning, breakdown and packaging tap from this device is recorded in that unit, and its pre-op and close-out are that unit’s. ' +
-      (u ? 'Now: <b>' + esc(u) + '</b>.' : 'Picked once; a manager can change it.') + '</p>' +
+    d.innerHTML = '<div class="card" style="max-width:420px;width:100%;margin:0"><b style="font-size:20px">Which unit is this device in today?</b>' +
+      '<p class="status">Every skinning, breakdown and packaging tap from this device is recorded in that unit until midnight. ' +
+      (u ? 'Now: <b>' + esc(u) + '</b>.' : 'Tomorrow it starts blank and asks again at pre-op.') + '</p>' +
       '<div style="display:flex;gap:10px;margin:12px 0">' + UNITS_ALL.map(x => '<button type="button" class="btn' + (x === u ? '' : ' alt') + '" data-unitset="' + x + '" style="flex:1;font-size:20px;margin:0">' + x + '</button>').join('') + '</div>' +
       (canCancel ? '<button type="button" class="btn ghost" id="unitx">Cancel</button>' : '') + '</div>';
     document.body.appendChild(d);
     d.querySelectorAll('[data-unitset]').forEach(b => b.onclick = () => {
-      try { localStorage.setItem(UNIT_KEY, b.dataset.unitset); } catch (e) { /* no storage: asked again next time */ }
+      setDevUnit(b.dataset.unitset);
       d.remove(); toast('This device is in ' + b.dataset.unitset + '.', true); redraw(true);
     });
     const x = document.getElementById('unitx'); if (x) x.onclick = () => d.remove();
   }
-  /* Asked once, on Home, when the backend runs by unit. Never view-only, never the print station. */
-  function unitAsk() {
-    if (devUnit() || !unitsOn() || isViewer() || (st.station && st.station.on) || document.getElementById('hgunit')) return;
-    unitSheet(false);
-  }
-  window.__hgUnit = { get: () => devUnit(), set: u => { try { localStorage.setItem(UNIT_KEY, normU(u)); } catch (e) {} } };
+  /* v197: never asked on open; the header's "change" link is the only way to this sheet. */
+  window.__hgUnit = { get: () => devUnit(), set: u => setDevUnit(u) };
   function frame(name, title, body, noBack, ident) {
     stopThread();
     setTimeout(boardResume, 0);   // v183: a board card not yet tapped
@@ -2128,7 +2134,7 @@
       (st.staff && st.staff.demo ? '<div class="note warn"><b>Demo sign-in.</b> Practice data: nothing here goes into the real Facility Log.</div>' : '') +
       '<div id="sync" class="status"></div><div id="msg"></div>' + body;
     wireDropLine();
-    { const uc = document.getElementById('unitchip'); if (uc) uc.onclick = () => { if (isMgr() || !devUnit()) unitSheet(!!devUnit()); else toast('Only a manager can change which unit this device is in.', false); }; }   // v196
+    { const uc = document.getElementById('unitchange'); if (uc) uc.onclick = () => unitSheet(true); }   // v196; v197: anybody, from a small link
     const hb = document.getElementById('home-btn');
     if (hb) hb.onclick = () => showHome();
     const bb = document.getElementById('back-btn');
@@ -2593,7 +2599,6 @@
     }
     $app.querySelectorAll('[data-stop]').forEach(b => b.onclick = () => showStop(b.dataset.stop));   // v174
     $app.querySelectorAll('[data-closemiss]').forEach(b => b.onclick = () => showCloseOut(b.dataset.closemiss === isoDate(new Date()) ? '' : b.dataset.closemiss, b.dataset.cmunit || ''));   // v175; v196: and its unit
-    unitAsk();   // v196
 
     const clockErr = msg => { const e = document.getElementById('clock-err'); if (e) e.innerHTML = msg; };
     hoursCardsWire(h, clockErr);   // v184
@@ -4094,6 +4099,15 @@
     if ((kind === 'skin' || kind === 'skindone' || kind === 'start') && owesConf(d)) { toast(CONF_BLOCK); return; }
     // v158 (backend 139): an equipment issue logged with "Stop processing until fixed". The backend refuses it too.
     if (kind === 'start' && stopIssue()) { toast(stopText()); return; }
+    /* v197 (Joe, 12/13/2026): no unit chosen on this device today. Asked here, in the tap's own form,
+       once; the answer is the device's unit until midnight, and the tap carries on. */
+    if (UNIT_KINDS.indexOf(kind) >= 0 && box && unitNeed() && !devUnit()) {
+      box.innerHTML = '<div class="card" id="stageunit" style="margin:0"><b style="font-size:18px">Which unit are you working in?</b>' +
+        '<p class="status">Asked once today. Every skinning, breakdown and packaging tap from this device goes to that unit until midnight.</p>' +
+        '<div style="display:flex;gap:10px;margin:10px 0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-stageunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>';
+      box.querySelectorAll('[data-stageunit]').forEach(b => b.onclick = () => { setDevUnit(b.dataset.stageunit); redrawChip(); act(kind, d, box, after); });
+      return;
+    }
     if ((kind === 'skin' || kind === 'start') && !isViewer() && !st.home.clockedIn && !clockNudged && box) {
       box.innerHTML = '<div class="note warn" style="font-size:17px"><b>You\'re not clocked in.</b> Clock in now and carry on?</div>' +
         '<div class="err" id="cnerr"></div>' +
@@ -10542,6 +10556,8 @@
             '<label for="smlug-' + esc(b) + '">Lug <span class="hint">one deer to a lug; the next empty one is offered</span></label>' +
             '<input id="smlug-' + esc(b) + '" data-smlug="' + esc(b) + '" type="text" inputmode="numeric" autocomplete="off" value="' + esc(r.lugs) + '">' +
             '<div class="err" data-smerr="' + esc(b) + '">' + esc(r.err || '') + '</div></div>'; }).join('') + '</div>' +
+        (unitNeed() && !devUnit() ? '<div class="card" id="smunit"><b style="font-size:18px">Which unit are you working in?</b><p class="status">Asked once today; these deer and every tap from this device after them go to that unit until midnight.</p>' +
+          '<div style="display:flex;gap:10px;margin:10px 0 0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-smunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>' : '') +   // v197
         '<div class="err" id="smerr"></div><button class="submit" id="smgo" data-crewfor="bcrew" data-crewbase="' + esc(word) + '">' + esc(word) + '</button>'
         : '<p class="status" id="smhint">Tick at least one deer.</p>'), false, 'pick');
     sm.said = '';
@@ -10550,7 +10566,8 @@
     $app.querySelectorAll('[data-smpick]').forEach(x => x.onchange = () => { smKeep(); smPick(x.dataset.smpick, x.checked); showStartMany(); });
     $app.querySelectorAll('[data-smok]').forEach(x => x.onchange = () => { sm.rows[x.dataset.smok].ok = x.checked; });
     $app.querySelectorAll('[data-smlug]').forEach(x => x.oninput = () => { sm.rows[x.dataset.smlug].lugs = x.value; });
-    if (n) { wireCrew($app); const go = document.getElementById('smgo'); if (go) go.onclick = () => smStart(); }
+    if (n) { wireCrew($app); const go = document.getElementById('smgo'); if (go) go.onclick = () => smStart();
+      $app.querySelectorAll('[data-smunit]').forEach(b => b.onclick = () => { smKeep(); setDevUnit(b.dataset.smunit); showStartMany(); }); }   // v197
   }
   // The crew ticked so far, kept before the screen is drawn again.
   function smKeep() { if (sm && document.querySelector('[data-crewbox="bcrew"]')) sm.crew = crewRead('bcrew'); }
@@ -10558,6 +10575,7 @@
   async function smStart() {
     if (procCapStop('Start several', () => smStart())) return;   // v179
     const err = m => { const e = document.getElementById('smerr'); if (e) e.textContent = m; };
+    if (unitNeed() && !devUnit()) return err('Say which unit you are working in, above.');   // v197
     const all = deerList(), max = Number(S().lugs) || 24;
     smKeep();
     const crew = sm.crew || [st.staff.number];
@@ -12186,10 +12204,6 @@
   function pbCardHtml(c) {
     const li = (k, h) => '<li data-pbrate="' + k + '" style="margin:4px 0">' + h + '</li>';
     const door = !(Number(c.intakeFee) || Number(c.calloutFee) || Number(c.standby));
-    const np = c.noPiece || [], mg = c.managers || [], wg = c.waged || [];
-    const mgr = [np.map(x => esc(x.first) + ' (' + esc(x.number) + ') earns no piece pay or skinning premium; ' + esc(x.first) + '’s share of a crew is paid to nobody else.').join(' '),
-      door && mg.length ? esc(pbAnd(mg.map(x => x.first))) + ' earn no intake or call-out pay.' : '',
-      wg.map(x => esc(x.first) + '’s weekly management wage is separate.').join(' ')].filter(String).join(' ');
     const ex = c.example || {};
     return '<div class="card" id="pbrates"><b>How piece pay works</b> <span class="status">· every figure here is read from the Settings tab</span>' +
       '<ul style="padding-left:18px;margin:8px 0">' +
@@ -12205,7 +12219,7 @@
       li('ot', '<b>Overtime</b>: hours over ' + esc(c.otHours || 40) + ' earn an extra half of the week’s regular rate.') +
       li('none', door ? 'No hourly pay, and no intake, call-out or standby pay.'
         : 'No hourly pay. At the door: intake ' + pbMoney(c.intakeFee) + ' a deer, call-out ' + pbMoney(c.calloutFee) + ', standby ' + pbMoney(c.standby) + ' a day.') +
-      (mgr ? li('mgr', '<b>Managers</b>: ' + mgr) : '') + '</ul>' +
+      '</ul>' +   // v197 (Joe, 12/13/2026): the Managers line is gone; the pay rules behind it are not
       '<details id="pbhist"><summary>Rate history</summary><ul style="padding-left:18px;margin:6px 0">' +
       '<li data-pbhist="old">Before ' + esc(c.crewFrom) + ': ' + pbMoney(c.oldPiece) + ' a deer to the processor of record.</li>' +
       (c.mid ? '<li data-pbhist="mid">' + esc(c.crewFrom) + '–' + esc(c.lastBeforePool) + ': ' + pbMoney(c.oldBreakdown) + ' breakdown / ' + pbMoney(c.oldPack) + ' grind and package' +
@@ -12414,8 +12428,13 @@
       (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
   }
-  const unitSelHtml = (id, unit, label) => '<div class="card" id="' + id + 'box"><label for="' + id + '" style="margin-top:0">' + esc(label) + '</label><select id="' + id + '">' +
-    (unit ? '' : '<option value="">Choose the unit…</option>') + UNITS_ALL.map(u => '<option value="' + u + '"' + (u === unit ? ' selected' : '') + '>' + u + (u === devUnit() ? ' (this device)' : '') + '</option>').join('') + '</select></div>';
+  /* v197: the first step of the pre-op and the close-out, always shown: two buttons, today's choice on
+     this device pre-filled. The value is in the hidden input, for the save and the day picker. */
+  const unitSelHtml = (id, unit) => '<div class="card" id="' + id + 'box"><b style="font-size:18px">Which unit is this for?</b>' +
+    '<div style="display:flex;gap:10px;margin:10px 0 2px">' + UNITS_ALL.map(u => '<button type="button" class="btn' + (u === unit ? '' : ' alt') + '" data-uask="' + id + '" data-u="' + u + '" aria-pressed="' + (u === unit) + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div>' +
+    '<input type="hidden" id="' + id + '" value="' + esc(unit || '') + '">' +
+    (!unit ? '<p class="status" data-unone style="margin:6px 0 0">Pick the unit to open the form.</p>'
+      : unit === devUnit() ? '<p class="status" data-uprefill style="margin:6px 0 0">This device’s unit today. Tap the other one if this form is for it.</p>' : '') + '</div>';
   /* v187 (backend 164): the close-out's day. Before 6:00 am, the day before. */
   const CLOSE_DAY_HOUR = 6;
   function closeDefaultIso() { const d = new Date(); if (d.getHours() < CLOSE_DAY_HOUR) d.setDate(d.getDate() - 1); return isoDate(d); }
@@ -12434,7 +12453,7 @@
   }
   function closeDayWire() { const sel = document.getElementById('codaysel'), us = document.getElementById('counit'), uv = () => us ? us.value : '';
     if (sel) sel.onchange = () => showCloseOut(sel.value, uv());
-    if (us) us.onchange = () => showCloseOut(sel ? sel.value : '', us.value); }   // v196: and the unit
+    $app.querySelectorAll('[data-uask="counit"]').forEach(b => b.onclick = () => showCloseOut(sel ? sel.value : '', b.dataset.u)); }   // v196: and the unit; v197: buttons
   /* Home: every day with a deer packaged and no close-out signed, until somebody signs it. */
   function closeMissHtml() {
     const m = (st.home || {}).closeMissing || [];
@@ -12872,6 +12891,7 @@
       const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
         cfg.unit ? { unit: cfg.unit } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
+      if (cfg.unit && (cfg.name === 'preop' || (cfg.name === 'closeout' && !cfg.forDate))) setDevUnit(cfg.unit);   // v197: the device's unit for the rest of today
       // v175: signed, so that day is no longer flagged on Home.
       if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()), u = cfg.unit || '', same = x => x.iso === day && (!u || !x.unit || x.unit === u);   // v196: that unit's only
         st.home.closeMissing = (st.home.closeMissing || []).filter(x => !same(x));
@@ -12885,9 +12905,11 @@
   function showPreop(unit) {
     /* v196 (backend 172): each unit has its own pre-op: the shared lines and that unit's own, its crew
        and its sign-off. The unit is this device's unless changed at the top. */
-    const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || 'MHU-1') : '';
+    const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || '') : '';
+    const poWire = () => $app.querySelectorAll('[data-uask="pounit"]').forEach(b => b.onclick = () => showPreop(b.dataset.u));
+    if (byU && !U) { ssopCss(); frame('preop', '', unitSelHtml('pounit', '')); poWire(); return; }   // v197: the unit first
     lineRecord({ unit: U, pcrew: byU, unitReq: byU,
-      top: byU ? unitSelHtml('pounit', U, 'This pre-op is for') : '', wire: () => { const s2 = document.getElementById('pounit'); if (s2) s2.onchange = () => showPreop(s2.value); },
+      top: byU ? unitSelHtml('pounit', U) : '', wire: poWire,
       name: 'preop', title: 'Pre-op sanitation', formTitle: 'Pre-Operational Sanitation Record' + (U ? ', ' + U : ''), action: 'preop',
       items: () => preopKeys().filter(k => !U || preopGroup(k) === 'Both units' || preopGroup(k) === PRE_UNIT[U]), label: preopLabel, group: preopGroup,
       choices: [['A', 'A', 'good'], ['U', 'U', 'bad']],
@@ -12936,7 +12958,8 @@
     const def = closeDefaultIso(), day = forDate || def, byU = unitDay(day), U = byU ? (normU(unit) || devUnit() || '') : '';
     const done = ((st.home || {}).closeSigned || []).filter(x => x.iso === day && (!byU || (x.unit || '') === U)).pop();
     forDate = day < def ? day : '';
-    lineRecord({ closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U, 'This close-out is for') : ''), wire: closeDayWire, unit: U, unitReq: byU,
+    if (byU && !U) { ssopCss(); frame('closeout', '', closeDayHtml(day, def, null) + unitSelHtml('counit', '')); closeDayWire(); return; }   // v197: the unit first
+    lineRecord({ closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U) : ''), wire: closeDayWire, unit: U, unitReq: byU,
       name: 'closeout', title: (forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out') + (U ? ' · ' + U : ''), formTitle: 'End-of-Shift Close-Out Record' + (U ? ', ' + U : '') + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
