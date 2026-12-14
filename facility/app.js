@@ -417,6 +417,7 @@
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
     'mgmtlog', 'mgmtnow',   // v179
+    'myhours', 'hoursday', 'hoursweek',   // v200
     'tally',                // v173
     'skulls',               // v176
     'weightreviews',        // v180
@@ -767,6 +768,7 @@
     fields = withUnit(action, fields);   // v196: the unit the tap was made in
     st.outbox.push(Object.assign({ clientId: id, action, fields, at: stamp(), label, created: Date.now(), by: st.number }, extra || {}));
     noteAct();   // v188
+    celPrime(action);   // v201: the celebration's audio, woken on this tap
     /* v194: the save button tapped for this goes dark with "Saving…" until it is queued (the deer
        form's own Save is already pressed, and is left to it). */
     { const el = lastTap.el; if (el && Date.now() - lastTap.at < 600 && el.isConnected && !el.dataset.pressing) {
@@ -1814,6 +1816,10 @@
     else if (/^clockdue-/.test(tag)) { stillAskAt = Date.now(); showHome(); }
     else if (/^(hoursask|closeoutout)-/.test(tag)) showHome();
     else if (/^(late|lugboard)-/.test(tag) && isMgr()) showDay();
+    // v200 (backend 175): a missing shift or a correction to answer opens Hours by day on its day; the person's own answer opens My hours.
+    else if ((m = tag.match(/^hoursreq-(\d{4}-\d\d-\d\d)$/)) && isMgr()) showHoursDay(m[1], 'day');
+    else if ((m = tag.match(/^timesask-.+-(\d{12,})$/)) && isMgr()) showHoursDay(isoDate(new Date(Number(m[1]))), 'day');
+    else if ((m = tag.match(/^myhours-(\d{4}-\d\d-\d\d)$/))) showMyHours(m[1]);
     else if (/^drop-/.test(tag)) showHome();
     /* v171 (backend 148): an undo, void, discard or correction alert opens that deer's card; one
        with no deer (a 40-hour override) opens the Day view; the hours alerts open the flagged shifts. */
@@ -2354,12 +2360,12 @@
             '<button type="button" data-kind="Other" data-reason="' + esc(r) + '"' + pendOff + (h.clockKind === 'Other' && h.clockReason === r ? ' class="on"' : '') + '>' + esc(r) + '</button>').join('') +
           '</div>' : '') +
         '<button class="plain" id="still">Still here: change my finish time</button>' +
-        '<button class="plain" id="fixclock">Correct my times</button><div id="clock-err" class="err"></div></div>'
+        '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>'
       : '<div class="card"><div class="deer"><div><b>' + (clockPending === 'out' ? 'Clocked out' : 'Not clocked in') + '</b>' + pend +
         '<div class="status">Clock in when you start work, including cleaning and training time.</div>' +
         (next ? '<div class="status">Next booking: ' + esc(dayName(next.date)) + ', ' + t12(next.starts) + '–' + t12(next.ends) + (next.kind === 'Skinning' ? ' (skinning)' : '') + '</div>' : '') +
         '</div><button class="btn" id="clock"' + pendOff + '>Clock in</button></div>' +
-        '<button class="plain" id="fixclock">Correct my times</button><div id="clock-err" class="err"></div></div>';
+        '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>';
 
     const mine = '<button class="seasonline" data-go="numbers"><span>Your season: <b>' + esc(m.deer || 0) + '</b> deer · <b>' +
       esc(m.skinned || 0) + '</b> skinned · <b>' + esc(fmt(m.packagedLb || 0)) + '</b> lb</span><span class="ch">›</span></button>';
@@ -2466,6 +2472,7 @@
         big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' to check: shifts closed automatically, or close-out answers not confirmed'
           : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours, close-out answers', h.hoursFlags ? 'red' : 'view') +
         big('mgmtlog', 'Management log', 'What each manager said the management work was, day by day', 'view') +   // v179
+        big('hoursday', 'Hours by day', 'Everyone’s shifts on any day, flagged where they look wrong; the week; edit, add or take out a shift; requests to approve', 'view') +   // v200
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
           s.privateOpen === false ? 'red' : 'view') +
@@ -2705,8 +2712,7 @@
         Object.assign({ action: 'clock', dir: 'in', expected: finishGuess() }, extra), pick ? pick.ms : 0));
       // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
       const goAsk = () => { if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn); goIn(); };
-      // v179 (backend 156): a day of management time with nothing written is asked about first. It never stops the clock-in.
-      if (isMgr() && h.mgmtOwed && h.mgmtOwed.date) return mgmtOwedAsk(h.mgmtOwed, clockErr, goAsk);
+      // v200 (backend 175): an earlier day's management work is never asked about.
       goAsk();
     };
     const still = document.getElementById('still');
@@ -4845,7 +4851,7 @@
       /* v149: every action below is queued through q(), which darkens this button and blocks a
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
-      const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null;   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
+      const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null, celFin = null;   // v201: celFin, the packages and pounds the celebration counts   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
         const id = queue.apply(null, arguments); sent.push(id); return id; };
@@ -5069,6 +5075,7 @@
         trCrew = crewRead('fcrew');
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
+        celFin = { n: (c.pk || 0) + (ip || 0), lb: num(c.total) };   // v201
         q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
@@ -5149,7 +5156,7 @@
       const held = () => { if (moved || H.held) return; H.held = true;
         if (TRACE) { H.say('Checking…'); if (!cycled) nsUp(); return; }   // v184: no "it will send"; v191: asks the server first, once
         H.say('No signal? It will retry.');
-        setTimeout(() => { if (!moved) { toast(msg + ' It will send when there is signal.', true); moveOn(); } }, 1500); };
+        setTimeout(() => { if (!moved) { toast(msg + ' It will send when there is signal.', true); if (!TRACE) celStage(kind, bdJust, d, celFin); moveOn(); } }, 1500); };
       H.onStall = held;
       Promise.all(sent.map(id => whenLanded(id, held))).then(() => {
         if (nsT) clearTimeout(nsT);
@@ -5157,6 +5164,7 @@
         nsClose();
         lastSaved = { band: band(d.Band), msg: TRACE ? okMsg : msg, at: Date.now(), shown: 0 };   // v194: Scan next comes after this
         H.tick(); toast(TRACE ? okMsg : msg, true);
+        celStage(kind, bdJust, d, celFin);   // v201: saved, so the stage is celebrated
         setTimeout(moveOn, TICK_MS);
       }, e => {
         if (nsT) clearTimeout(nsT);
@@ -8540,7 +8548,7 @@
       (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' paid on the close-out crew') : '') +   // v175: its own line; the weekly wage no longer leaves anybody unpaid
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'paid by the week') : '') +
       (!w.pay && w.deer > 0 ? '<div class="status" data-nopiece style="margin:2px 0 6px">No piece or skinning pay is earned on this number (Settings “No piece pay for”).</div>' : '') +   // v176
-      (w.adjustPay ? (w.adjustments && w.adjustments.length ? w.adjustments : [{ amount: w.adjustPay, reason: '' }]).map(a => row('Adjustment', usd(a.amount), (a.reason || 'Pay adjustments') + (a.date ? ' · ' + a.date : ''))).join('') : '') +
+      (w.adjustPay || (w.adjustments || []).length ? (w.adjustments && w.adjustments.length ? w.adjustments : [{ amount: w.adjustPay, reason: '' }]).map(a => row('Adjustment', usd(a.amount), (a.reason || 'Pay adjustments') + (a.date ? ' · ' + a.date : ''))).join('') : '') +
       row('This week', usd(total + (w.adjustPay || 0)), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
       (w.uncheckedShifts ? row('Hours not final', w.uncheckedShifts + (w.uncheckedShifts === 1 ? ' shift' : ' shifts'), 'a manager checks ' + (w.uncheckedShifts === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v184
@@ -8918,7 +8926,8 @@
     let out;
     try { out = await call({ action: 'stats' }); } catch (e) { out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; } }
     const m = out.mine, s = S();
-    box.innerHTML = ydNumHtml() + weekHtml(out.week) +   // v186: Your day, any day this week
+    box.innerHTML = '<button class="seasonline" id="mhlink" data-go="myhours"><span><b>My hours</b>: any day this season, each shift and how it ended</span><span class="ch">›</span></button>' +   // v200
+      ydNumHtml() + weekHtml(out.week) +   // v186: Your day, any day this week
       '<div class="card"><b>Season so far</b><div class="tiles">' +
       tile(m.deer, 'Deer processed') + tile(m.skinned === undefined ? '—' : m.skinned, 'Deer skinned') +
       tile(m.checkedIn === undefined ? '—' : m.checkedIn, 'Checked in') + tile(m.turnedAway || 0, 'Turned away') +
@@ -8928,6 +8937,7 @@
       '</div><div class="status">Ground venison is calculated: packages × ' + esc(s.pkgSize) + ' lb, less the pork fat (' + esc(s.fatDonated) + '%).' +
       (m.avgMinutes ? ' Average ' + m.avgMinutes + ' minutes a deer.' : '') + '</div></div>';
     ydNumWire();   // v186
+    elOr('mhlink').onclick = () => showMyHours();   // v200
   }
   async function showTeam() {
     frame('team', 'Team numbers', numTabs('team') + '<div id="team"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
@@ -11443,44 +11453,27 @@
   }
 
   /* --- v179: the management duties log, and a manager's processing hours ---
-     A manager who had management time says what it was as he clocks out: specific enough that
-     somebody reading it later knows what was done. A day that asked nothing (an automatic
-     clock-out, an older app) is asked about at the next clock-in. Neither can stop the clock. */
-  const DUTIES_MIN = 40, DUTIES_MORE = 'Add more detail: who, what and which';
-  const DUTIES_FILLER = ['admin', 'administration', 'administrative', 'management', 'managing', 'managed', 'manager', 'manage', 'office', 'misc', 'miscellaneous',
-    'stuff', 'things', 'thing', 'work', 'worked', 'working', 'general', 'various', 'duties', 'duty', 'tasks', 'task', 'etc', 'other', 'usual', 'normal', 'same',
-    'lots', 'more', 'some', 'did', 'done', 'doing', 'today', 'day', 'all', 'and', 'the', 'for', 'with', 'from', 'was', 'were', 'that', 'this', 'just', 'very', 'bit', 'of', 'to', 'in', 'on', 'it', 'at', 'as', 'an', 'my', 'me'];
-  /* The backend's rule (dutiesBad_): forty characters, and at least four different words that are not filler. */
-  function dutiesBad(text) {
-    const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
-    if (t.length < DUTIES_MIN) return DUTIES_MORE;
-    const seen = {};
-    t.toLowerCase().replace(/[^a-z0-9$#' ]+/g, ' ').split(' ').forEach(w => { if (w.length >= 2 && DUTIES_FILLER.indexOf(w) < 0) seen[w] = 1; });
-    return Object.keys(seen).length < 4 ? DUTIES_MORE : '';
-  }
+     A manager who had management time is asked what it was as he clocks out. v200 (backend 175,
+     Joe 12/14/2026): optional. A blank is fine, Skip clocks out without a word, there is no length
+     rule, and no earlier day is asked about at clock-in. Nothing here can stop the clock. */
   const hrsTxt = h => String(Math.round((Number(h) || 0) * 10) / 10);
-  /* The card. `o` is { day: '' for today or "12/9/2026", hours, go: the button's words, later: true to offer Not now }.
-     done(text) when it is good; later() when it is put off. */
-  function mgmtAsk(o, say, done, later) {
+  /* The card. `o` is { day: '' for today or "12/9/2026", hours, go: the button's words }.
+     done(text): whatever is typed, '' for nothing (Skip, or the main button with the box empty). */
+  function mgmtAsk(o, say, done) {
     const today = !o.day, when = today ? 'today' : 'on ' + String(o.day).replace(/\/\d{4}$/, '');
     say('<div class="form"><div class="card" id="mgq" data-keep data-mgday="' + esc(o.day || '') + '" style="margin:10px 0 0;text-align:left;color:var(--ink)">' +
-      '<b style="font-size:18px">What management work did you do ' + esc(when) + '?</b>' +
+      '<b style="font-size:18px">What management work did you do ' + esc(when) + '?</b> <span class="status">(optional)</span>' +
       '<p class="status" id="mghours" style="margin:6px 0"><b>Management ' + esc(today ? 'today' : when) + ': ' + esc(hrsTxt(o.hours)) + ' h</b></p>' +
-      '<p class="status" id="mghelp">Be specific, so anyone reading it later knows what was done. Name who you spoke to, what you ordered or fixed, which deer or records you handled, and any problem and how you solved it.<br>' +
+      '<p class="status" id="mghelp">Optional. If you write something, it is saved as you type it. It helps to name who you spoke to, what you ordered or fixed, which deer or records you handled, and any problem and how you solved it.<br>' +
       'Example: ‘Called Friesla about the MHU-2 compressor, tech coming Tue 9 AM. Ordered 500 bands and 2 cases of vacuum bags (Uline, $212). Corrected 3 auto-closed shifts. Checked in 6 deer with Patrick. Pre-op and close-out signed.’</p>' +
-      '<textarea id="mgtext" rows="5" maxlength="1500" style="width:100%" aria-label="Management work"></textarea>' +
+      '<textarea id="mgtext" rows="5" maxlength="1500" style="width:100%" aria-label="Management work" placeholder="Optional"></textarea>' +
       '<div class="err" id="mgerr"></div><button class="btn" id="mggo">' + esc(o.go) + '</button> ' +
-      (o.later ? '<button class="btn ghost" id="mglater">Not now</button>' : '<button class="btn ghost" id="mgx">Cancel</button>') + '</div></div>');
+      '<button class="btn ghost" id="mgskip">Skip</button> <button class="btn ghost" id="mgx">Cancel</button></div></div>');
     const g = id => document.getElementById(id), err = m => { const e = g('mgerr'); if (e) e.textContent = m; };
     try { g('mgq').scrollIntoView({ block: 'nearest' }); } catch (e) { /* nothing to bring into view */ }
     elOr('mgx').onclick = () => showHome();
-    elOr('mglater').onclick = () => { if (later) later(); };
-    elOr('mgtext').oninput = () => { if (!dutiesBad((g('mgtext') || {}).value)) err(''); };
-    elOr('mggo').onclick = () => {
-      const t = String((g('mgtext') || {}).value || '').replace(/\s+/g, ' ').trim(), bad = dutiesBad(t);
-      if (bad) return err(bad);
-      done(t, g('mggo'), err);
-    };
+    elOr('mgskip').onclick = () => done('', g('mgskip'), err);
+    elOr('mggo').onclick = () => done(String((g('mgtext') || {}).value || '').replace(/\s+/g, ' ').trim(), g('mggo'), err);
   }
   /* Clocking out: is there management time on this shift's day with nothing written? Asked of the
      backend there and then, because Home may be a minute old; what Home said if it cannot be reached. */
@@ -11490,17 +11483,6 @@
     try { const out = await callRaw({ action: 'mgmtnow' }); if (out && out.mgmtNow !== undefined) m = out.mgmtNow; } catch (e) { /* what Home said will do */ }
     if (!m || !(m.owed > 0)) return go(null);
     mgmtAsk({ day: '', hours: m.hours, go: 'Clock out' }, say, t => go(t));
-  }
-  /* Clocking in: a day that is owed. Saved at once; "Not now", no signal or anything the backend
-     cannot take a second time all go on to the clock-in. */
-  function mgmtOwedAsk(owed, say, go) {
-    mgmtAsk({ day: owed.date, hours: owed.hours, go: 'Save and clock in', later: true }, say, async (t, btn, err) => {
-      if (btn) btn.disabled = true;
-      try { const out = await call({ action: 'mgmtduties', date: owed.date, duties: t });
-        if (st.home) { st.home.mgmtOwed = (out && out.mgmtOwed) || null; save(); }
-        toast('Saved to the management log for ' + String(owed.date).replace(/\/\d{4}$/, '') + '.', true); go(); }
-      catch (e) { if (e.fatal && /detail/i.test(e.message)) { if (btn) btn.disabled = false; return err(e.message); } go(); }
-    }, () => go());
   }
   /* A manager on a weekly wage and the week's processing hours (home.mgrProc). */
   function procCapHtml() {
@@ -11546,12 +11528,291 @@
         if (!host) return;
         const list = log.filter(x => (!who || x.number === who) && (!week || x.week === week));
         host.innerHTML = list.length ? list.map(x => '<div class="card" data-mlrow data-mlwho="' + esc(x.number) + '" data-mlweek="' + esc(x.week) + '"><b>' + esc(x.date) + '</b> · ' + esc(x.name) + ' · <b>' + esc(hrsTxt(x.hours)) + ' h</b> of management' +
-          '<p style="margin:6px 0;white-space:pre-wrap">' + esc(x.duties) + '</p><div class="status">Entered ' + esc(when(x.at)) + '</div></div>').join('')
-          : '<div class="card"><span class="status" id="mlnone">' + (log.length ? 'Nothing for that person and week.' : 'Nothing yet. A manager is asked what the management work was when he clocks out after management time.') + '</span></div>';
+          (x.none ? '<p style="margin:6px 0" class="status" data-mlnone>(none given)</p>' : '<p style="margin:6px 0;white-space:pre-wrap">' + esc(x.duties) + '</p>') +   // v200
+          (x.at ? '<div class="status">Entered ' + esc(when(x.at)) + '</div>' : '') + '</div>').join('')
+          : '<div class="card"><span class="status" id="mlnone">' + (log.length ? 'Nothing for that person and week.' : 'Nothing yet. A manager is asked what the management work was when he clocks out after management time; the answer is optional.') + '</span></div>';
       };
       elOr('mlwho').onchange = draw; elOr('mlweek').onchange = draw;
       draw();
     } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The management log needs signal.' : errSay(e, 'management log')) + '</div>'; }
+  }
+
+  /* ---------- v200 (backend 175; Joe, 12/14/2026): My hours, and Hours by day ----------
+     "Currently we have no way of knowing what hours we worked and if they are correct or not."
+     My hours is the signed-in person's own (the backend answers nobody else's). Hours by day is
+     the managers': everybody's shifts and app taps on a day, flagged where they look wrong, the
+     week, and an edit, an add or a duplicate taken out, each with a reason. Requests to correct a
+     shift or add a missing one go to a manager and wait there. */
+  const HBD_FLAG = { auto: 'Auto-closed', long: 'Over 12 hours', outside: 'App taps outside the shift', noshift: 'App taps, no shift' };
+  const HBD_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const hbdH = h => String(Math.round((Number(h) || 0) * 10) / 10);
+  const hbdT = s2 => { const hm = hhmm(s2); return hm ? t12(hm) : ''; };
+  const hbdHm = s2 => { const hm = hhmm(s2); return hm ? hm2(hm) : ''; };
+  const hbdIso = (iso, add) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + add); return isoDate(d); };
+  const hbdSay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'numeric', day: 'numeric', year: 'numeric' });
+  const hbdMd = iso => usDate(iso).replace(/\/\d{4}$/, '');
+  const hbdFlags = list => (list || []).map(f => '<span class="hbdflag" data-flag="' + esc(f) + '">' + esc(HBD_FLAG[f] || f) + '</span>').join('');
+  const hbdErr = e => (e && e.offline ? 'Needs signal.' : (e && e.message) || 'That did not save.');
+  function hbdCss() {
+    if (document.getElementById('hbdcss')) return;
+    const c = document.createElement('style'); c.id = 'hbdcss';
+    c.textContent = '.hbdpick{display:flex;gap:8px;align-items:center;margin:0 0 6px}.hbdpick input{flex:1;min-height:44px;font:inherit;font-size:18px}' +
+      '.hbdpick .btn{width:auto;min-width:52px;padding:8px 14px}.hbdday{font-weight:800;font-size:18px;margin:0 0 10px}' +
+      '.hbdpaid{font-size:13px;font-weight:700;background:#eee;border-radius:8px;padding:2px 8px}' +
+      '.hbdshift{border-top:1px solid #e3e3e3;padding:10px 0}.hbdgone{opacity:.65}.hbdgone>.hbdrow b{text-decoration:line-through}' +
+      '.hbdrow{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.hbdhrs{font-weight:800;white-space:nowrap}' +
+      '.hbdflag{display:inline-block;font-size:13px;font-weight:700;color:#8a1c1c;background:#fde8e8;border-radius:8px;padding:2px 8px;margin:4px 4px 0 0}' +
+      '.hbdlate{display:inline-block;font-size:13px;font-weight:700;color:#7a4b00;background:#fff3d6;border-radius:8px;padding:2px 8px;margin:4px 0 0}' +
+      '.hbdnote{font-size:13px;white-space:pre-wrap}.hbdtap{font-size:15px;padding:3px 0}.hbdtap.out{color:#8a1c1c}' +
+      '.hbdwrap{overflow-x:auto}.hbdweek{width:100%;border-collapse:collapse;font-size:14px}.hbdweek th,.hbdweek td{padding:4px 3px;text-align:center;border-bottom:1px solid #eee}' +
+      '.hbdweek td:first-child,.hbdweek th:first-child{text-align:left}.hbdweek tr.over td{background:#fde8e8}' +
+      '.hbdwd{border:0;background:none;font:inherit;font-weight:700;color:var(--green-dark);cursor:pointer;padding:2px}' +
+      '.hbdtabs{display:flex;gap:6px;margin:0 0 10px}.hbdtabs .btn{width:auto;padding:8px 14px;min-height:42px}' +
+      '.hbdbtn{width:auto!important;padding:6px 12px;min-height:40px;margin:6px 6px 0 0}' +
+      '.hbdchip{border:1px solid var(--green-dark);background:none;border-radius:14px;padding:4px 10px;font:inherit;color:var(--green-dark);cursor:pointer;margin:2px}' +
+      '.hbdreqs{border:2px solid var(--brown)}.hbdreq{border-top:1px solid #eee;padding:8px 0}';
+    document.head.appendChild(c);
+  }
+  /* The day: ‹ the day before, a date picker bounded by the season, › the day after. */
+  function hbdPicker(o, id) {
+    return '<div class="hbdpick" id="' + id + 'pick"><button type="button" class="btn ghost" id="' + id + 'prev" aria-label="The day before"' + (o.date <= o.season ? ' disabled' : '') + '>‹</button>' +
+      '<input type="date" id="' + id + 'date" value="' + esc(o.date) + '" min="' + esc(o.season) + '" max="' + esc(o.today) + '" aria-label="Day">' +
+      '<button type="button" class="btn ghost" id="' + id + 'next" aria-label="The day after"' + (o.date >= o.today ? ' disabled' : '') + '>›</button></div>' +
+      '<div class="hbdday" id="' + id + 'say">' + esc(hbdSay(o.date)) + (o.paid ? ' <span class="hbdpaid" data-paid>week already paid</span>' : '') + '</div>';
+  }
+  function hbdPickWire(id, o, go) {
+    elOr(id + 'prev').onclick = () => go(hbdIso(o.date, -1));
+    elOr(id + 'next').onclick = () => go(hbdIso(o.date, 1));
+    elOr(id + 'date').onchange = e => { const v = e.target.value; if (v && v >= o.season && v <= o.today) go(v); };
+  }
+  function hbdShift(x, i, btns) {
+    const nextDay = x.clockOut && String(x.clockOut).split(' ')[0] !== String(x.clockIn).split(' ')[0];
+    return '<div class="hbdshift' + (x.removed ? ' hbdgone' : '') + '" data-shift="' + i + '" data-clockin="' + esc(x.clockIn) + '"' + (x.removed ? ' data-removed' : '') + '>' +
+      '<div class="hbdrow"><b>' + esc(hbdT(x.clockIn)) + ' – ' + (x.clockOut ? esc(hbdT(x.clockOut)) + (nextDay ? ' (next day)' : '') : 'still clocked in') + '</b>' +
+      '<span class="hbdhrs" data-hours>' + esc(hbdH(x.hours)) + ' h</span></div>' +
+      '<div class="status">' + esc(x.kind + (x.otherReason ? ': ' + x.otherReason : '')) + ' · <span data-ended>' + esc(x.ended) + '</span></div>' +
+      hbdFlags(x.flags) +
+      (x.removed ? '<div class="status" data-removedby>Taken out: ' + esc(x.removed) + '</div>' : '') +
+      (x.late ? '<div><span class="hbdlate" data-late>' + esc(x.late) + '</span></div>' : '') +
+      (x.asked ? '<div class="status" data-asked>Waiting for a manager: ' + esc(x.asked.say) + (x.asked.reason ? ' (' + esc(x.asked.reason) + ')' : '') + '</div>' : '') +
+      (x.note ? '<div class="status hbdnote" data-note>' + esc(x.note) + '</div>' : '') +
+      (btns || '') + '<div data-form></div></div>';
+  }
+  function hbdTaps(p) {
+    const taps = (p && p.taps) || [];
+    if (!taps.length) return '';
+    return '<div class="card" data-taps><b>App taps that day</b>' + taps.map(t => '<div class="hbdtap' + (t.inside ? '' : ' out') + '" data-tap="' + esc(t.action) + '" data-inside="' + (t.inside ? 1 : 0) + '">' +
+      '<b>' + esc(hbdT(t.at)) + '</b> ' + esc(t.word) + (t.band ? ' · ' + esc(t.band) : '') + (t.inside ? '' : ' <span class="hbdflag">outside a shift</span>') + '</div>').join('') + '</div>';
+  }
+  /* Sunday to Saturday. rows: { number, name, days: [7], total, over40 }. A day's heading is [data-hwday]. */
+  function hbdWeek(days, rows) {
+    return '<div class="hbdwrap"><table class="hbdweek" data-week><tr><th></th>' + (days || []).map((d, i) => '<th><button type="button" class="hbdwd" data-hwday="' + esc(d) + '">' + HBD_DAYS[i] + '<br>' + esc(hbdMd(d)) + '</button></th>').join('') + '<th>Week</th></tr>' +
+      rows.map(r => '<tr data-hwrow="' + esc(r.number || '') + '"' + (r.over40 ? ' data-over40 class="over"' : '') + '><td>' + esc(r.name) + '</td>' +
+        (r.days || []).map(h => '<td>' + (h ? esc(hbdH(h)) : '–') + '</td>').join('') + '<td><b data-weektotal>' + esc(hbdH(r.total)) + '</b>' + (r.over40 ? ' <span class="hbdflag">over 40</span>' : '') + '</td></tr>').join('') +
+      '</table></div>';
+  }
+  const hbdKind = (kind, or, reasons) => '<label>Kind</label><select data-f="kind">' + ['Processing', 'Skinning', 'Other'].map(k => '<option' + (k === kind ? ' selected' : '') + '>' + k + '</option>').join('') + '</select>' +
+    '<div data-f="orbox"' + (kind === 'Other' ? '' : ' hidden') + '><label>Other time for</label><select data-f="or">' + (reasons || []).map(r => '<option' + (r === or ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select></div>';
+  /* A form inside `host`: fields [data-f], the error [data-f="err"], Cancel [data-f="x"]. */
+  function hbdForm(host, html, go) {
+    host.innerHTML = '<div class="form" data-keep>' + html + '<div class="err" data-f="err"></div><button type="button" class="btn" data-f="go">Save</button> <button type="button" class="btn ghost" data-f="x">Cancel</button></div>';
+    const q = k => host.querySelector('[data-f="' + k + '"]') || {}, v = k => String(q(k).value || '').trim(), err = m => { q('err').textContent = m; };
+    if (q('kind').tagName) q('kind').onchange = () => { q('orbox').hidden = q('kind').value !== 'Other'; };
+    q('x').onclick = () => { host.innerHTML = ''; };
+    q('go').onclick = () => go(v, err, q('go'));
+    try { host.scrollIntoView({ block: 'nearest' }); } catch (e) { /* nothing to bring into view */ }
+  }
+  const hbdTime = (k, label, val) => '<label>' + label + '</label><input type="time" data-f="' + k + '" value="' + esc(val || '') + '">';
+  const hbdWhy = (label, hint) => '<label>' + label + (hint ? ' <span class="hint">' + hint + '</span>' : '') + '</label><input type="text" data-f="why" maxlength="200" placeholder="A few words is enough">';
+  const hbdReasons = () => S().otherReasons || ['Management', 'Opening', 'Intake', 'Records', 'Training', 'Facility repair', 'Close-out'];
+
+  /* ---- My hours ---- */
+  let mhDay = '';
+  async function showMyHours(date, said) {
+    if (isViewer() || !st.staff) return showHome();
+    hbdCss();
+    if (date) mhDay = date;
+    frame('myhours', 'My hours', '<div id="mhbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('mhbox');
+    let out;
+    try { out = await call({ action: 'myhours', date: mhDay || '' }); }
+    catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'My hours needs signal.' : errSay(e, 'my hours')) + '</div>'; return; }
+    if (current !== 'myhours' || !document.getElementById('mhbox')) return;
+    mhDay = out.date;
+    mhDraw(out, said || '');
+  }
+  function mhDraw(out, said) {
+    const box = document.getElementById('mhbox');
+    if (!box) return;
+    const p = out.person || { shifts: [], taps: [], total: 0 }, wk = out.week || { days: [], hours: [], total: 0 }, reqs = out.requests || [];
+    box.innerHTML = (said ? '<div class="note ok" id="mhsaid">' + esc(said) + '</div>' : '') + hbdPicker(out, 'mh') +
+      '<div class="card"><div class="hbdrow"><b>Shifts</b><span class="hbdhrs" id="mhtotal">Day: ' + esc(hbdH(p.total)) + ' h</span></div>' +
+      (p.shifts.length ? p.shifts.map((x, i) => hbdShift(x, i, x.removed || x.open ? '' : '<button type="button" class="btn ghost hbdbtn" data-mhwrong="' + i + '">This is wrong</button>')).join('')
+        : '<p class="status" id="mhnone">No shift on this day.</p>') +
+      '<button type="button" class="btn ghost hbdbtn" id="mhadd">I worked but didn’t clock in</button><div id="mhaddbox"></div></div>' +
+      (reqs.length ? '<div class="card" id="mhreqs"><b>What you asked for this day</b>' + reqs.map(r => '<div class="hbdreq" data-mhreq="' + esc(r.status) + '">' +
+        esc(hbdT(r.clockIn)) + ' – ' + esc(hbdT(r.clockOut)) + ' (' + esc(hbdH(r.hours)) + ' h, ' + esc(r.kind) + '): <b>' + esc(r.status === 'Waiting' ? 'waiting for a manager' : String(r.status).toLowerCase()) + '</b>' +
+        (r.answer ? ' · ' + esc(r.answer) : '') + '</div>').join('') + '</div>' : '') +
+      hbdTaps(p) +
+      '<div class="card"><b>Week of ' + esc(hbdMd(wk.since)) + '</b> <span class="status">Sunday to Saturday</span>' + hbdWeek(wk.days, [{ name: 'Hours', days: wk.hours, total: wk.total }]) + '</div>' +
+      (out.paid ? '<p class="status" id="mhpaid">This week is already paid. A correction a manager approves is paid as a late correction in the next open week; the paid week is not reopened.</p>' : '');
+    hbdPickWire('mh', out, d => showMyHours(d));
+    box.querySelectorAll('[data-hwday]').forEach(b => b.onclick = () => showMyHours(b.dataset.hwday));
+    box.querySelectorAll('[data-mhwrong]').forEach(b => b.onclick = () => {
+      const x = p.shifts[+b.dataset.mhwrong], wasIn = hbdHm(x.clockIn), wasOut = hbdHm(x.clockOut);
+      hbdForm(b.closest('.hbdshift').querySelector('[data-form]'), hbdTime('in', 'Clock in <span class="hint">leave it if it is right</span>', wasIn) +
+        hbdTime('out', 'Clock out <span class="hint">leave it if it is right</span>', wasOut) + hbdWhy('What was wrong', 'goes on the record beside the change') +
+        '<p class="status">' + (out.paid ? 'That week is already paid: a manager approves any change, and it is paid as a late correction.' : 'An earlier clock-out is applied at once. Anything else goes to a manager to approve.') + '</p>',
+        async (v, err, btn) => {
+          const tIn = v('in'), tOut = v('out'), chIn = !!tIn && tIn !== wasIn, chOut = !!tOut && tOut !== wasOut;
+          if (!chIn && !chOut) return err('Change the clock-in, the clock-out, or both.');
+          if (!v('why')) return err('Say what was wrong. A few words is enough.');
+          btn.disabled = true;
+          try {
+            const r = await call(Object.assign({ action: 'correcttimes', clockIn: x.clockIn, reason: v('why') }, chIn ? { in: tIn } : {}, chOut ? { out: tOut } : {}));
+            if (r.week && st.home) { st.home.week = r.week; save(); }
+            showMyHours(out.date, r.waiting ? 'Sent to a manager: ' + r.asked + '. The shift keeps its times until one of them approves it.' : 'Clock-out changed to ' + t12(hhmm(r.clockOut)) + ' (' + r.hours + ' h).');
+          } catch (e) { btn.disabled = false; err(hbdErr(e)); }
+        });
+    });
+    elOr('mhadd').onclick = () => hbdForm(document.getElementById('mhaddbox'), hbdTime('in', 'Started', '') + hbdTime('out', 'Finished', '') +
+      hbdKind('Processing', '', hbdReasons()) + hbdWhy('What you were doing') + '<p class="status">It goes to a manager. It is added to your hours when one of them approves it.</p>',
+      async (v, err, btn) => {
+        if (!/^\d{1,2}:\d{2}$/.test(v('in')) || !/^\d{1,2}:\d{2}$/.test(v('out'))) return err('Give the time you started and the time you finished.');
+        if (!v('why')) return err('Say what you were doing. A few words is enough.');
+        btn.disabled = true;
+        try {
+          const r = await call({ action: 'correcttimes', add: true, date: out.date, in: v('in'), out: v('out'), kind: v('kind'), otherReason: v('kind') === 'Other' ? v('or') : '', reason: v('why') });
+          showMyHours(out.date, 'Sent to a manager: ' + r.asked + '. It is added to your hours when one of them approves it.');
+        } catch (e) { btn.disabled = false; err(hbdErr(e)); }
+      });
+  }
+
+  /* ---- Hours by day (managers) ---- */
+  let hdDay = '', hdTab = 'day';
+  async function showHoursDay(date, tab, said) {
+    if (!isMgr()) return showMyHours();
+    hbdCss();
+    if (date) hdDay = date;
+    if (tab) hdTab = tab;
+    frame('hoursday', 'Hours by day', '<div class="hbdtabs" id="hdtabs"><button type="button" class="btn' + (hdTab === 'day' ? '' : ' ghost') + '" id="hdtabday">Day</button>' +
+      '<button type="button" class="btn' + (hdTab === 'week' ? '' : ' ghost') + '" id="hdtabweek">Week</button></div><div id="hdbox"><p class="status">Loading…</p></div>');
+    elOr('hdtabday').onclick = () => showHoursDay('', 'day');
+    elOr('hdtabweek').onclick = () => showHoursDay('', 'week');
+    const box = document.getElementById('hdbox');
+    try {
+      const out = await call({ action: hdTab === 'week' ? 'hoursweek' : 'hoursday', date: hdDay || '' });
+      if (current !== 'hoursday' || !document.getElementById('hdbox')) return;
+      if (hdTab === 'week') return hdWeekDraw(out);
+      hdDay = out.date;
+      hdDraw(out, said || '');
+    } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Hours by day needs signal.' : errSay(e, 'hours by day')) + '</div>'; }
+  }
+  function hdWeekDraw(out) {
+    const box = document.getElementById('hdbox');
+    if (!box) return;
+    const later = hbdIso(out.since, 7);
+    box.innerHTML = '<div class="hbdpick"><button type="button" class="btn ghost" id="hwprev"' + (hbdIso(out.since, 6) < out.season ? ' disabled' : '') + '>‹ Week before</button>' +
+      '<button type="button" class="btn ghost" id="hwnext"' + (later > out.today ? ' disabled' : '') + '>Week after ›</button></div>' +
+      '<div class="card"><b>Week of ' + esc(hbdMd(out.since)) + '</b> <span class="status">Sunday to Saturday · over ' + esc(out.cap || 40) + ' hours is marked</span>' +
+      (out.paid ? ' <span class="hbdpaid" data-paid>week already paid</span>' : '') +
+      ((out.people || []).length ? hbdWeek(out.days, out.people) : '<p class="status" id="hwnone">Nobody clocked in this week.</p>') + '</div>' +
+      '<p class="status">Tap a day to see its shifts.</p>';
+    elOr('hwprev').onclick = () => showHoursDay(hbdIso(out.since, -7) < out.season ? out.season : hbdIso(out.since, -7), 'week');
+    elOr('hwnext').onclick = () => showHoursDay(later > out.today ? out.today : later, 'week');
+    box.querySelectorAll('[data-hwday]').forEach(b => b.onclick = () => { if (b.dataset.hwday <= out.today && b.dataset.hwday >= out.season) showHoursDay(b.dataset.hwday, 'day'); });
+  }
+  function hdDraw(out, said) {
+    const box = document.getElementById('hdbox');
+    if (!box) return;
+    const reqs = out.requests || [], people = out.people || [], me = String((st.staff || {}).number || '').toUpperCase();
+    const others = (out.waitingDays || []).filter(w => w.date !== out.date);
+    const mine = p => String(p.number).toUpperCase() === me;
+    box.innerHTML = (said ? '<div class="note ok" id="hdsaid">' + esc(said) + '</div>' : '') + hbdPicker(out, 'hd') +
+      (others.length ? '<div class="status" id="hdwaiting" style="margin:0 0 8px">Requests waiting on other days: ' + others.map(w => '<button type="button" class="hbdchip" data-hdgo="' + esc(w.date) + '">' + esc(hbdMd(w.date)) + ' (' + w.n + ')</button>').join('') + '</div>' : '') +
+      (reqs.length ? '<div class="card hbdreqs" id="hdreqs"><b>Requests waiting for this day</b>' + reqs.map((r, i) => '<div class="hbdreq" data-hdreq="' + i + '" data-type="' + esc(r.type) + '">' +
+        '<b>' + esc(r.name) + '</b> ' + (r.type === 'add' ? 'worked with no clock-in: ' + esc(hbdT(r.clockIn)) + ' – ' + esc(hbdT(r.clockOut)) + ' (' + esc(hbdH(r.hours)) + ' h, ' + esc(r.kind) + ')'
+          : 'asks to correct the shift of ' + esc(hbdT(r.clockIn)) + ': ' + esc(r.say)) +
+        (r.reason ? '<div class="status">' + esc(r.reason) + '</div>' : '') +
+        (r.paid ? '<div><span class="hbdlate">Week already paid: approved, it is a late correction in the next open week</span></div>' : '') +
+        (r.own ? '<div class="status" data-ownreq>Your own request: another manager answers it.</div>'
+          : '<button type="button" class="btn hbdbtn" data-hdok="' + i + '">Approve</button><button type="button" class="btn ghost hbdbtn" data-hdno="' + i + '">Reject</button>') +
+        '<div data-form></div></div>').join('') + '</div>' : '') +
+      (people.length ? people.map((p, pi) => '<div class="card" data-person="' + esc(p.number) + '"><div class="hbdrow"><b>' + esc(p.name) + '</b><span class="hbdhrs" data-daytotal>' + esc(hbdH(p.total)) + ' h</span></div>' +
+        hbdFlags(p.flags) + (mine(p) ? '<div class="status">Your own shifts: another manager changes them. Use My hours to ask.</div>' : '') +
+        p.shifts.map((x, i) => hbdShift(x, i, mine(p) || x.removed ? '' : '<button type="button" class="btn ghost hbdbtn" data-hdedit="' + pi + ':' + i + '">Edit</button>' +
+          '<button type="button" class="btn ghost hbdbtn" data-hddel="' + pi + ':' + i + '">Take out (duplicate)</button>')).join('') +
+        (p.shifts.length ? '' : '<p class="status" data-noshift>No shift this day.</p>') +
+        (mine(p) ? '' : '<button type="button" class="btn ghost hbdbtn" data-hdaddfor="' + pi + '">Add a shift for ' + esc(first(p.name) || p.name) + '</button><div data-addfor></div>') +
+        hbdTaps(p).replace('<div class="card" data-taps>', '<div data-taps style="margin-top:8px">') + '</div>').join('')
+        : '<div class="card"><span class="status" id="hdnone">Nobody clocked in or tapped the app this day.</span></div>') +
+      '<div class="card"><button type="button" class="btn ghost hbdbtn" id="hdadd">Add a missing shift</button><div id="hdaddbox"></div></div>';
+    hbdPickWire('hd', out, d => showHoursDay(d, 'day'));
+    box.querySelectorAll('[data-hdgo]').forEach(b => b.onclick = () => showHoursDay(b.dataset.hdgo, 'day'));
+    const saved = r => { const late = (r.late || []).length ? ' Late correction: in the pay for the week of ' + hbdMd(r.late[0].payWeek) + (r.late[0].pay ? ' (' + (r.late[0].pay > 0 ? '+' : '-') + '$' + Math.abs(r.late[0].pay).toFixed(2) + ')' : ', no change in pay') + '.' : '';
+      return late; };
+    const after = (r, msg) => { hdDay = r.date || hdDay; refresh(true); if (r.people) hdDraw(r, msg); else showHoursDay(hdDay, 'day', msg); };
+    box.querySelectorAll('[data-hdok]').forEach(b => b.onclick = async () => {
+      const r = reqs[+b.dataset.hdok];
+      b.disabled = true;
+      try {
+        const res = r.type === 'add' ? await call({ action: 'shiftreq', id: r.id, ask: 'approve' }) : await call({ action: 'hourscheck', staff: r.number, clockIn: r.clockIn, ask: 'approve' });
+        after(res, 'Approved: ' + r.name + (r.type === 'add' ? '’s missing shift is added.' : '’s shift is corrected.') + saved(res));
+      } catch (e) { b.disabled = false; toast(hbdErr(e)); }
+    });
+    box.querySelectorAll('[data-hdno]').forEach(b => b.onclick = () => {
+      const r = reqs[+b.dataset.hdno];
+      hbdForm(b.parentNode.querySelector('[data-form]'), hbdWhy('Why it is rejected', r.name + ' is told'), async (v, err, btn) => {
+        if (!v('why')) return err('Say why. The reason is the record.');
+        btn.disabled = true;
+        try {
+          const res = r.type === 'add' ? await call({ action: 'shiftreq', id: r.id, ask: 'decline', reason: v('why') }) : await call({ action: 'hourscheck', staff: r.number, clockIn: r.clockIn, ask: 'decline', reason: v('why') });
+          after(res, 'Rejected: ' + r.name + '. Nothing changed on the hours.');
+        } catch (e) { btn.disabled = false; err(hbdErr(e)); }
+      });
+    });
+    const pick = k => { const a = k.split(':'), p = people[+a[0]]; return { p: p, x: p.shifts[+a[1]] }; };
+    box.querySelectorAll('[data-hdedit]').forEach(b => b.onclick = () => {
+      const o = pick(b.dataset.hdedit), wasIn = hbdHm(o.x.clockIn), wasOut = hbdHm(o.x.clockOut);
+      hbdForm(b.closest('.hbdshift').querySelector('[data-form]'), hbdTime('in', 'Clock in', wasIn) + hbdTime('out', 'Clock out', wasOut) +
+        hbdKind(o.x.kind, o.x.otherReason, out.reasons) + hbdWhy('Reason', 'what it was is kept in the note'),
+        async (v, err, btn) => {
+          if (!v('why')) return err('Say why. A few words is enough.');
+          const chIn = !!v('in') && v('in') !== wasIn, chOut = !!v('out') && v('out') !== wasOut;
+          btn.disabled = true;
+          try {
+            const res = await call(Object.assign({ action: 'shiftedit', op: 'edit', staff: o.p.number, clockIn: o.x.clockIn, kind: v('kind'), otherReason: v('kind') === 'Other' ? v('or') : '', reason: v('why') },
+              chIn ? { in: v('in') } : {}, chOut ? { out: v('out') } : {}));
+            after(res, 'Saved: ' + o.p.name + ', ' + res.said + '.' + saved(res));
+          } catch (e) { btn.disabled = false; err(hbdErr(e)); }
+        });
+    });
+    box.querySelectorAll('[data-hddel]').forEach(b => b.onclick = () => {
+      const o = pick(b.dataset.hddel);
+      hbdForm(b.closest('.hbdshift').querySelector('[data-form]'), '<p class="status">The shift stays on the record, closed at its own clock-in so it counts no hours, with who took it out and why.</p>' + hbdWhy('Reason', 'for example: a duplicate of the 9:00 shift'),
+        async (v, err, btn) => {
+          if (!v('why')) return err('Say why. A few words is enough.');
+          btn.disabled = true;
+          try { const res = await call({ action: 'shiftedit', op: 'delete', staff: o.p.number, clockIn: o.x.clockIn, reason: v('why') });
+            after(res, 'Taken out: ' + o.p.name + ', ' + hbdT(o.x.clockIn) + ' shift.' + saved(res)); }
+          catch (e) { btn.disabled = false; err(hbdErr(e)); }
+        });
+    });
+    const addForm = (host, num) => hbdForm(host, (num ? '' : '<label>Whose shift</label><select data-f="who"><option value="">Pick…</option>' +
+        (out.staff || []).filter(x => String(x.number).toUpperCase() !== me).map(x => '<option value="' + esc(x.number) + '">' + esc(x.name) + '</option>').join('') + '</select>') +
+      hbdTime('in', 'Clock in', '') + hbdTime('out', 'Clock out', '') + hbdKind('Processing', '', out.reasons) + hbdWhy('Reason', 'for example: forgot to clock in'),
+      async (v, err, btn) => {
+        const who = num || v('who');
+        if (!who) return err('Pick whose shift it is.');
+        if (!v('in') || !v('out')) return err('Give the clock-in and the clock-out.');
+        if (!v('why')) return err('Say why. A few words is enough.');
+        btn.disabled = true;
+        try { const res = await call({ action: 'shiftedit', op: 'add', staff: who, date: out.date, in: v('in'), out: v('out'), kind: v('kind'), otherReason: v('kind') === 'Other' ? v('or') : '', reason: v('why') });
+          after(res, 'Added: ' + res.said + '.' + saved(res)); }
+        catch (e) { btn.disabled = false; err(hbdErr(e)); }
+      });
+    box.querySelectorAll('[data-hdaddfor]').forEach(b => b.onclick = () => addForm(b.parentNode.querySelector('[data-addfor]'), people[+b.dataset.hdaddfor].number));
+    elOr('hdadd').onclick = () => addForm(document.getElementById('hdaddbox'), '');
   }
 
   /* ---------- v186 (backend 163; Joe, 12/10/2026): "Your day", and "If any of this is wrong" ----------
@@ -12088,6 +12349,224 @@
   /* ---- the card ---- */
   /* o: { who, name, since, door, pending, dy, date, outbox, noDay }. Draws at once from what it is
      given; nothing here waits on the network. */
+  /* ---------- v201 (Joe, 12/14/2026): a short celebration when a stage is finished ----------
+     Its own element (#hgcel), never the clock-out card. Drawn here, sounds made here. A tap ends it;
+     it waits for nothing and nothing waits for it. See app-v201-celebrations.py. */
+  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1 };
+  const CEL_PRIME = { skin: 1, lugweights: 1, finish: 1, closeout: 1 };
+  const celLast = {};
+  let celT = null, celTimers = [], celAC = null, celBus = null;
+  const celSet = () => (S() || {}).celebrate || {};
+  const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && celSet()[k] !== false;
+  const celReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+  const celSoundOn = () => celSet().sound !== false && !stationOn() && !celReduced();
+  function celCtx() {
+    try {
+      if (!celAC) {
+        const A = window.AudioContext || window.webkitAudioContext; if (!A) return null;
+        try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) { /* not offered */ }   // follows the silent switch
+        celAC = new A();
+      }
+      if (celAC.state === 'suspended') celAC.resume().catch(() => {});
+      return celAC;
+    } catch (e) { return null; }
+  }
+  function celPrime(action) { if (CFG.CELEBRATE !== false && CEL_PRIME[action] && celSoundOn()) celCtx(); }
+  function celTone(ac, f, t0, dur, type, vol, f2) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol || 0.2, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(celBus); o.start(t0); o.stop(t0 + dur + 0.03);
+  }
+  function celNoise(ac, t0, dur, vol, type, f) {
+    const len = Math.max(1, Math.floor(ac.sampleRate * dur)), buf = ac.createBuffer(1, len, ac.sampleRate), ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain();
+    src.buffer = buf; fl.type = type || 'highpass'; fl.frequency.value = f || 5000;
+    g.gain.setValueAtTime(vol || 0.1, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(fl); fl.connect(g); g.connect(celBus); src.start(t0); src.stop(t0 + dur + 0.02);
+  }
+  /* One sound, `at` seconds from now. Every sound goes through celBus, so a tap silences it at once. */
+  function celSound(name, at, o) {
+    (window.__hgCelSounds = window.__hgCelSounds || []).push(name);
+    const ac = celAC; if (!ac || !celBus) return;
+    try {
+      const t = ac.currentTime + (at || 0);
+      if (name === 'beat') {   // 120 a minute: kick, off-beat hat, a little bass line
+        const bass = [110, 110, 146.83, 130.81];
+        for (let i = 0; i < 6; i++) { const b = t + i * 0.5;
+          celTone(ac, 150, b, 0.22, 'sine', 0.5, 42); celNoise(ac, b + 0.25, 0.05, 0.06, 'highpass', 7000);
+          celTone(ac, bass[i % 4], b, 0.4, 'square', 0.05); }
+      } else if (name === 'chime') { celTone(ac, 1046.5, t, 0.6, 'sine', 0.2); celTone(ac, 1568, t + 0.07, 0.55, 'sine', 0.12); }
+      else if (name === 'thunk') { celTone(ac, 95, t, 0.18, 'sine', 0.45, 45); celNoise(ac, t, 0.09, 0.12, 'lowpass', 700); }
+      else if (name === 'click') { celNoise(ac, t, 0.025, 0.25, 'highpass', 2500); celTone(ac, 1800, t, 0.03, 'square', 0.05); }
+      else if (name === 'lullaby') { [523.25, 659.25, 587.33, 523.25, 392, 440, 392].forEach((f, i) => celTone(ac, f, t + i * 0.3, 0.42, 'triangle', 0.12)); }
+      else if (name === 'pop') { celTone(ac, 660, t, 0.12, 'sine', 0.2, 990); celTone(ac, 1320, t + 0.08, 0.18, 'sine', 0.12); }
+    } catch (e) { /* no sound, that is all */ }
+  }
+  function celCss() {
+    if (document.getElementById('hgcelcss')) return;
+    const c = document.createElement('style'); c.id = 'hgcelcss';
+    c.textContent =
+      '#hgcel{position:fixed;inset:0;z-index:9000;background:radial-gradient(circle at 50% 38%,#33215a,#0c0916 75%);display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;padding:12px;box-sizing:border-box}' +
+      '#hgcel.still,#hgcel.short{background:#1e1733}' +
+      '#hgcel svg.celart{width:min(90vw,440px);height:auto;max-height:58vh;overflow:visible}' +
+      '#hgcelcap{color:#fff;font-weight:900;font-size:clamp(30px,10vw,56px);letter-spacing:.04em;text-align:center;text-shadow:0 3px 0 #000;margin-top:6px;line-height:1.05}' +
+      '#hgcelcap.small{font-size:clamp(22px,6.5vw,34px);letter-spacing:0}' +
+      '#hgcelsub{color:#F2C14E;font-weight:800;font-size:clamp(18px,5.5vw,26px);margin-top:8px;text-align:center;font-variant-numeric:tabular-nums}' +
+      '#hgcel .celhint{position:absolute;bottom:12px;left:0;right:0;text-align:center;color:rgba(255,255,255,.55);font-size:13px}' +
+      '#hgcel.short #hgcelcap{animation:celpop .35s ease-out}@keyframes celpop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.08);opacity:1}100%{transform:scale(1)}}' +
+      '#hgcel .celcredits{height:96px;overflow:hidden;width:100%;max-width:420px;position:relative;margin-top:6px;-webkit-mask-image:linear-gradient(transparent,#000 25%,#000 75%,transparent);mask-image:linear-gradient(transparent,#000 25%,#000 75%,transparent)}' +
+      '#hgcel .celroll{position:absolute;left:0;right:0;text-align:center;color:#E9E2FF;font-size:20px;font-weight:700;line-height:30px;animation:celroll var(--rd,2.6s) linear .9s both}@keyframes celroll{from{transform:translateY(96px)}to{transform:translateY(-100%)}}' +
+      '#hgcel svg *{transform-box:fill-box}' +
+      /* the onesie */
+      '.celzip{stroke-dasharray:70;stroke-dashoffset:70;animation:celzip .65s ease-in .1s forwards}@keyframes celzip{to{stroke-dashoffset:0}}' +
+      '.celcoat{transform-origin:50% 50%;animation:celcoat .85s ease-in-out .75s forwards}@keyframes celcoat{0%{transform:none}30%{transform:translate(-26px,-6px) rotate(-8deg)}100%{transform:translate(96px,-104px) scale(.42) rotate(4deg)}}' +
+      '.celdance{transform-origin:50% 100%;animation:celdance .38s ease-in-out 1.6s 4 alternate}@keyframes celdance{0%{transform:rotate(-7deg) translateY(0)}100%{transform:rotate(7deg) translateY(-12px)}}' +
+      '.celball{transform-origin:50% 50%;animation:celspin 1s linear infinite}@keyframes celspin{to{transform:rotate(360deg)}}' +
+      '.celspot{opacity:0;animation:celspot .3s steps(2) 1.6s infinite alternate}@keyframes celspot{0%{opacity:0}100%{opacity:.9}}' +
+      /* the lug fills */
+      '.celcut{animation:celdrop var(--d,.5s) cubic-bezier(.5,0,1,1) var(--w,0s) both}@keyframes celdrop{from{transform:translateY(-190px) rotate(-25deg)}to{transform:none}}' +
+      '.celrim{animation:celflash .25s ease-in-out var(--f,1s) 2 alternate}@keyframes celflash{to{fill:#FFE36E}}' +
+      /* the sealer */
+      '.celpkg{animation:celpkg .42s ease-out var(--w,0s) both}@keyframes celpkg{0%{transform:translate(var(--x0),var(--y0)) scale(.6);opacity:0}25%{opacity:1}100%{transform:none}}' +
+      '.cellamp{animation:cellamp .2s steps(2) infinite}@keyframes cellamp{50%{fill:#ff6b6b}}' +
+      /* lights out */
+      '.celsmudge{transform-origin:100% 50%;animation:celwipe .8s ease-in-out forwards}@keyframes celwipe{to{transform:scaleX(0)}}' +
+      '.celsq{animation:celsq .8s ease-in-out forwards}@keyframes celsq{from{transform:translateX(-30px)}to{transform:translateX(330px)}}' +
+      '.celdark{opacity:0;animation:celdark .01s linear .95s forwards}@keyframes celdark{to{opacity:.82}}' +
+      '.celmoon{opacity:0;animation:celfade .5s ease-out 1.15s forwards}@keyframes celfade{to{opacity:1}}' +
+      '.celtuck{animation:celtuck .7s ease-out 1.2s both}@keyframes celtuck{from{transform:translate(-120px,0)}to{transform:none}}' +
+      '.celblanket{animation:celblank .45s ease-out 1.75s both}@keyframes celblank{from{transform:translateY(26px)}to{transform:none}}' +
+      '.celz{opacity:0;animation:celz 1.2s ease-out var(--w,2s) forwards}@keyframes celz{0%{opacity:0;transform:none}30%{opacity:1}100%{opacity:0;transform:translate(18px,-34px)}}';
+    document.head.appendChild(c);
+  }
+  // The deer, our own: faces right. `coat` dresses it (brown); without it the body is pink.
+  const celDeer = (body, coat) =>
+    '<g>' + [[120, 160], [138, 160], [178, 160], [196, 160]].map(p => '<rect x="' + p[0] + '" y="' + p[1] + '" width="11" height="44" rx="5" fill="' + body + '"/>').join('') +
+    '<ellipse cx="160" cy="150" rx="56" ry="30" fill="' + body + '"/>' +
+    '<path d="M196 138 Q206 112 214 96" stroke="' + body + '" stroke-width="18" stroke-linecap="round" fill="none"/>' +
+    '<ellipse cx="222" cy="92" rx="20" ry="14" fill="#B57B45"/><ellipse cx="240" cy="96" rx="7" ry="5" fill="#3a2414"/>' +
+    '<path d="M210 80 l-6 -18 l12 12 z M224 78 l2 -19 l8 15 z" fill="#B57B45"/><circle cx="226" cy="88" r="2.6" fill="#1b0f08"/>' +
+    '<path d="M104 140 q-12 -6 -8 -16" stroke="' + body + '" stroke-width="8" stroke-linecap="round" fill="none"/>' + (coat || '') + '</g>';
+  const celCoat = () => '<g class="celcoat"><ellipse cx="160" cy="150" rx="58" ry="32" fill="#A0652B"/>' +
+    [[119, 160], [137, 160], [177, 160], [195, 160]].map(p => '<rect x="' + p[0] + '" y="' + p[1] + '" width="13" height="30" rx="5" fill="#A0652B"/>').join('') +
+    '<ellipse cx="160" cy="146" rx="30" ry="12" fill="#C68A4E" opacity=".5"/>' +
+    '<line class="celzip" x1="104" y1="150" x2="214" y2="150" stroke="#F2C14E" stroke-width="3" stroke-linecap="round"/></g>';
+  const celSkinArt = () => '<svg class="celart" viewBox="0 0 320 230" aria-hidden="true">' +
+    '<line x1="160" y1="0" x2="160" y2="16" stroke="#bbb" stroke-width="2"/>' +
+    '<g class="celball"><circle cx="160" cy="32" r="17" fill="#c9ccd6"/><path d="M143 32h34M160 15v34M146 22h28M146 42h28M150 17v30M170 17v30" stroke="#7d8291" stroke-width="1.2"/></g>' +
+    [[40, 70, '#ff5fd2'], [270, 60, '#5fd8ff'], [70, 190, '#fff35f'], [250, 200, '#9dff5f'], [30, 140, '#ff9b5f'], [290, 130, '#c45fff']].map((p, i) =>
+      '<circle class="celspot" style="animation-delay:' + (1.6 + i * 0.07).toFixed(2) + 's" cx="' + p[0] + '" cy="' + p[1] + '" r="9" fill="' + p[2] + '"/>').join('') +
+    '<path d="M256 34 q0 -10 9 -10 q9 0 9 9 q0 6 -9 9 v6 l-28 16 h56 l-28 -16" stroke="#ddd" stroke-width="3" fill="none"/>' +
+    '<g class="celdance">' + celDeer('#F7A1C4', celCoat()) + '</g></svg>';
+  const celCutArt = segMs => {
+    const s = segMs / 1000, cuts = [[120, 168, 34, 18, '#B5383A'], [160, 172, 40, 16, '#9E2B2E'], [204, 166, 30, 20, '#C9514F'], [138, 152, 36, 16, '#A83236'], [182, 150, 34, 18, '#C24545']];
+    const fall = Math.max(0.25, s * 0.18), gap = Math.max(0.08, s * 0.1);
+    return '<svg class="celart" viewBox="0 0 320 230" aria-hidden="true">' +
+      cuts.map((c, i) => '<rect class="celcut" style="--d:' + fall.toFixed(2) + 's;--w:' + (i * gap).toFixed(2) + 's" x="' + (c[0] - c[2] / 2) + '" y="' + c[1] + '" width="' + c[2] + '" height="' + c[3] + '" rx="6" fill="' + c[4] + '"/>').join('') +
+      '<path d="M86 150 L234 150 L220 214 L100 214 Z" fill="#8D939B"/><path d="M100 196 L220 196" stroke="#757b83" stroke-width="3"/>' +
+      '<rect class="celrim" style="--f:' + (4 * gap + fall).toFixed(2) + 's" x="80" y="142" width="160" height="12" rx="4" fill="#A9AFB7"/></svg>';
+  };
+  const celSealArt = k => {
+    const step = 2.2 / k;
+    let pk = '';
+    for (let i = 0; i < k; i++) { const y = 196 - i * 20;
+      pk += '<g class="celpkg" style="--w:' + (0.25 + i * step).toFixed(2) + 's;--x0:' + (-112) + 'px;--y0:' + (150 - y) + 'px"><rect x="186" y="' + y + '" width="86" height="18" rx="5" fill="#EFE3D0" stroke="#bfae94"/>' +
+        '<text x="229" y="' + (y + 13) + '" text-anchor="middle" font-size="10" font-weight="900" fill="#C0392B" font-family="sans-serif" letter-spacing="1" transform="rotate(-4 229 ' + (y + 9) + ')">SEALED</text></g>'; }
+    return '<svg class="celart" viewBox="0 0 320 230" aria-hidden="true">' +
+      '<rect x="18" y="122" width="100" height="70" rx="8" fill="#4d5560"/><rect x="18" y="122" width="100" height="16" rx="6" fill="#646d79"/>' +
+      '<rect x="100" y="148" width="22" height="8" rx="2" fill="#20252b"/><circle class="cellamp" cx="34" cy="160" r="5" fill="#2ecc71"/>' +
+      '<rect x="46" y="156" width="40" height="6" rx="3" fill="#2b3036"/><line x1="176" y1="216" x2="282" y2="216" stroke="#666" stroke-width="4"/>' + pk + '</svg>';
+  };
+  const celNightArt = () => '<svg class="celart" viewBox="0 0 320 230" aria-hidden="true">' +
+        '<rect x="70" y="128" width="12" height="70" rx="3" fill="#7a5230"/><rect x="250" y="148" width="10" height="50" rx="3" fill="#7a5230"/>' +
+    '<rect x="70" y="160" width="190" height="24" rx="6" fill="#ece6ff"/><ellipse cx="104" cy="156" rx="24" ry="10" fill="#fff"/>' +
+    '<g class="celtuck"><ellipse cx="108" cy="146" rx="18" ry="13" fill="#B57B45"/><path d="M98 134 l-6 -16 l12 10 z M110 132 l2 -17 l7 13 z" fill="#B57B45"/>' +
+    '<path d="M102 146 q4 3 8 0" stroke="#1b0f08" stroke-width="2" fill="none"/><ellipse cx="92" cy="150" rx="6" ry="4" fill="#3a2414"/></g>' +
+    '<rect class="celblanket" x="116" y="150" width="140" height="30" rx="8" fill="#A0652B"/><path class="celblanket" d="M120 158 h132" stroke="#C68A4E" stroke-width="3"/>' +
+    [0, 1, 2].map(i => '<text class="celz" style="--w:' + (2 + i * 0.35).toFixed(2) + 's" x="' + (124 + i * 8) + '" y="' + (128 - i * 10) + '" font-size="' + (12 + i * 4) + '" font-weight="900" fill="#cfc6ff" font-family="sans-serif">z</text>').join('') +
+    '<rect class="celdark" x="-400" y="-400" width="1120" height="1030" fill="#05030c"/>' +
+    '<g class="celmoon"><circle cx="262" cy="44" r="22" fill="#F8E9A1"/><circle cx="272" cy="38" r="20" fill="#05030c"/>' +
+    '<circle cx="60" cy="30" r="2" fill="#fff"/><circle cx="110" cy="54" r="1.6" fill="#fff"/><circle cx="200" cy="24" r="1.8" fill="#fff"/><circle cx="30" cy="80" r="1.4" fill="#fff"/></g>' +
+    '<g><rect class="celsmudge" x="-400" y="-400" width="1120" height="1030" fill="#dfe8ff" opacity=".35"/>' +
+    '<g class="celsq"><rect x="-6" y="-60" width="10" height="330" rx="4" fill="#2b2f36"/><rect x="-26" y="90" width="22" height="10" rx="3" fill="#F2C14E"/></g></g></svg>';
+  const celP2 = k => String(k).padStart(2, '0');
+  function celEnd() {
+    clearTimeout(celT); celT = null;
+    celTimers.forEach(t => { clearTimeout(t); clearInterval(t); }); celTimers = [];
+    if (celBus) { try { const b = celBus; b.gain.cancelScheduledValues(0); b.gain.value = 0; setTimeout(() => { try { b.disconnect(); } catch (e) { /* gone */ } }, 50); } catch (e) { /* gone */ } celBus = null; }
+    const w = document.getElementById('hgcel'); if (w) w.remove();
+  }
+  /* Play one. info: skin { band }; breakdown { lugs }; packaging { n, lb, donated }; closeout { crew, unit }. */
+  function celPlay(kind, info) {
+    try {
+      if (!celOn(kind)) return;
+      info = info || {};
+      const now = Date.now(), short = !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();
+      celLast[kind] = now;
+      const lugs = (info.lugs || []).map(celP2);
+      const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
+      const meals = kind === 'packaging' && info.donated && info.lb > 0 ? Math.round(info.lb * 16 / oz) : 0;
+      const cap = kind === 'skin' ? 'SKINNED!'
+        : kind === 'breakdown' ? (lugs.length > 1 && (short || still) ? 'LUGS ' + lugs.join(', ') + ' LOADED' : 'LUG ' + (lugs[0] || '') + ' LOADED').replace('LUG  ', 'LUG ')
+        : kind === 'packaging' ? (info.n || 0) + (info.n === 1 ? ' PACKAGE' : ' PACKAGES')
+        : 'Close-out signed. Nice work, crew.';
+      const sub = kind === 'skin' ? (info.band ? 'Band ' + band(info.band) : '')
+        : kind === 'packaging' ? (meals ? '+' + meals + ' meals' : '')
+        : kind === 'closeout' ? (normU(info.unit) ? normU(info.unit) + ' closed' : '') : '';
+      const sound = !still && celSoundOn();
+      celEnd(); celCss();
+      if (sound && celCtx()) { celBus = celAC.createGain(); celBus.gain.value = 1; celBus.connect(celAC.destination); }
+      const segs = kind === 'breakdown' && !short && !still ? Math.max(1, lugs.length) : 1;
+      const seg = segs > 1 ? Math.max(1000, Math.round(3000 / segs)) : 3000;
+      const ms = still ? 1500 : short ? 1000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 3200 : 3000;
+      const names = (info.crew || []).map(x => String(staffName(x) || '').trim().split(/\s+/)[0]).filter(Boolean);
+      const art = still || short ? '' : kind === 'skin' ? celSkinArt() : kind === 'breakdown' ? celCutArt(seg)
+        : kind === 'packaging' ? celSealArt(Math.max(1, Math.min(8, info.n || 1))) : celNightArt();
+      const w = document.createElement('div');
+      w.id = 'hgcel'; w.className = still ? 'still' : short ? 'short' : 'full';
+      w.dataset.kind = kind; w.dataset.short = short ? '1' : '0'; w.dataset.still = still ? '1' : '0';
+      w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
+      w.innerHTML = '<div id="hgcelart">' + art + '</div><div id="hgcelcap"' + (kind === 'closeout' ? ' class="small"' : '') + '>' + esc(cap) + '</div>' +
+        '<div id="hgcelsub">' + esc(kind === 'packaging' && meals && !short && !still ? '+0 meals' : sub) + '</div>' +
+        (kind === 'closeout' && names.length && !short && !still ? '<div class="celcredits"><div class="celroll" style="--rd:' + Math.max(1.6, 0.45 * names.length + 1).toFixed(2) + 's">' + names.map(esc).join('<br>') + '</div></div>' : '') +
+        '<div class="celhint">Tap to close</div>';
+      w.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); celEnd(); });
+      document.body.appendChild(w);
+      celT = setTimeout(celEnd, ms);
+      (window.__hgCel = window.__hgCel || []).push({ kind, short, still, sound, caption: cap, sub, ms, names, at: now });
+      if (still) return;
+      if (short) { if (sound) celSound(kind === 'packaging' ? 'thunk' : kind === 'closeout' ? 'click' : kind === 'breakdown' ? 'chime' : 'pop', 0); return; }
+      if (kind === 'skin') { if (sound) celSound('beat', 0); }
+      if (kind === 'breakdown') {
+        for (let i = 0; i < segs; i++) {
+          if (sound) celSound('chime', (i * seg + seg * 0.62) / 1000);
+          if (i > 0) celTimers.push(setTimeout(() => {   // the next lug: the cuts fall again
+            const a = document.getElementById('hgcelart'), c = document.getElementById('hgcelcap');
+            if (a) a.innerHTML = celCutArt(seg); if (c) c.textContent = 'LUG ' + lugs[i] + ' LOADED';
+          }, i * seg));
+        }
+      }
+      if (kind === 'packaging') {
+        const k = Math.max(1, Math.min(8, info.n || 1)), step = 2.2 / k;
+        if (sound) for (let i = 0; i < k; i++) celSound('thunk', 0.25 + i * step + 0.3);
+        if (meals) { const t0 = Date.now(), iv = setInterval(() => { const f = Math.min(1, (Date.now() - t0) / 2400), el = document.getElementById('hgcelsub');
+          if (el) el.textContent = '+' + Math.round(meals * f) + ' meals'; if (f >= 1) clearInterval(iv); }, 60); celTimers.push(iv); }
+      }
+      if (kind === 'closeout') { if (sound) { celSound('click', 0.95); celSound('lullaby', 1.25); } }
+    } catch (e) { celEnd(); }   // a celebration never gets in the way of the work
+  }
+  /* From act(): which stage a save finished. A re-weigh (bd false) is not the end of breakdown. */
+  function celStage(kind, bd, d, fin) {
+    try {   // never in the way of the next screen
+      if (!d) return;
+      if (kind === 'skindone') celPlay('skin', { band: d.Band });
+      else if (kind === 'weigh' && bd) celPlay('breakdown', { lugs: lugsOfD(d) });
+      else if (kind === 'finish') celPlay('packaging', { n: fin ? fin.n : 0, lb: fin ? fin.lb : 0, donated: d.Type === 'Donated' });
+    } catch (e) { celEnd(); }
+  }
+
   function ydcOpen(o) {
     if (CFG.YOUR_DAY === false || !st.staff || (!o.door && (!st.pin || isViewer()))) return null;
     ydcClose();
@@ -12748,6 +13227,8 @@
     closeout: () => showCloseOut(),
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     mgmtlog: () => showMgmtLog(),   // v179
+    myhours: () => { if (redrawing && current === 'myhours') return; showMyHours(); },   // v200
+    hoursday: () => { if (redrawing && current === 'hoursday') return; showHoursDay(); },   // v200
     weightreviews: () => showWeightReviews(),   // v180
     payqs: () => showPayQs(),   // v186
     paybreak: () => showPayBreak(),   // v190
@@ -12937,6 +13418,7 @@
         // v187: and closed out, so opening the form again for that day says so
         st.home.closeSigned = (st.home.closeSigned || []).filter(x => !(x.iso === day && (x.unit || '') === u)).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number, unit: u }); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.
+      if (cfg.name === 'closeout') celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' });   // v201
       cfg.done(bad.map(label), held.map(label));
     };
   }
