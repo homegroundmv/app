@@ -1760,7 +1760,25 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) freshCounts(); });
   window.addEventListener('pageshow', () => freshCounts());
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener)
-    navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgPush) freshCounts(); });
+    navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgPush) { freshCounts(); if (e.data.imp) impChime(); } });
+  /* v199: an important push (sw.js IMPORTANT) with the app open and in front gets its own two tones
+     and a buzz; the phone chooses the sound of the notification itself. window.__hgChimes counts them. */
+  let chimeCtx = null;
+  function impChime() {
+    window.__hgChimes = (window.__hgChimes || 0) + 1;
+    if (document.hidden) return;
+    try { if (navigator.vibrate) navigator.vibrate([400, 150, 400]); } catch (e) { /* none */ }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      chimeCtx = chimeCtx || new AC(); if (chimeCtx.state === 'suspended') chimeCtx.resume();
+      [[880, 0], [1320, 0.22], [880, 0.5], [1320, 0.72]].forEach(t => {
+        const o = chimeCtx.createOscillator(), g = chimeCtx.createGain(), at = chimeCtx.currentTime + t[1];
+        o.type = 'square'; o.frequency.value = t[0]; o.connect(g); g.connect(chimeCtx.destination);
+        g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.25, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
+        o.start(at); o.stop(at + 0.21);
+      });
+    } catch (e) { /* no sound: the notification still shows */ }
+  }
 
   /* ---------- v155: a tap on a notification opens what it is about ----------
      Until now a tap only brought the app to the front, and the person found the message through
@@ -1790,7 +1808,8 @@
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
     else if (/^payq-/.test(tag)) { if (isMgr()) showPayQs(); else showNumbers(); }   // v186 (backend 163): a pay question
-    else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground
+    else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground (no longer sent from backend 174)
+    else if ((m = tag.match(/^hold-(.+)$/))) showDeer(m[1]);   // v199 (backend 174): a deer past the maximum hold, managers only
     // v184 (backend 161): the clock-out reminder; a manager's question about a shift; clocked out at the close-out.
     else if (/^clockdue-/.test(tag)) { stillAskAt = Date.now(); showHome(); }
     else if (/^(hoursask|closeoutout)-/.test(tag)) showHome();
@@ -2511,6 +2530,7 @@
       (preopFirst ? group('Do this first') + big('preop', 'Pre-op sanitation', preopSub, preopCls) : '') +
 
       group('On the Floor') +
+      backlogCard() +   // v199 (backend 174): the backlog, never pushed
       /* A processor gets no Front desk (v97, with backend 76 behind it): that screen is the
          collection list, with hunters' names and what each owes, and the counter is not his job
          (Joe, 9 November). The one thing on it that IS anybody's job is saying a deer is on its
@@ -2574,6 +2594,7 @@
       }; }
 
     $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
+    $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess());   // v199: the backlog card (no data-go, so [data-go="inprocess"] is still the tile alone)
     wireDrops(document.getElementById('alerts'));
     wireHomeExtras();
     const tb = document.getElementById('tellbtn');
@@ -6685,9 +6706,7 @@
     if (placeGuess(d)) add(0, 'Place not recorded. It was skinned' + (d['Skinned at'] ? ' ' + when(d['Skinned at']) : '') + ' and nobody said where it was hung, so it is in no unit\u2019s list or count.', 'move', 'Set where it is');
     if (owesConf(d)) add(1, 'No MassWildlife confirmation number, ' + ago(h) + ' after check-in. It cannot be skinned or processed.', 'edit', 'Enter the number');
     if (live && !isCold && h >= s.maxHold) add(1, 'Over the maximum hold: ' + ago(h) + ' in the cooler (the limit is ' + s.maxHold + ' hours). Tell a manager.', 'start', 'Start it');
-    else if (d.Status === 'Hanging' && !isCold && h >= s.startBy) add(2, 'Hanging ' + ago(h) + ': past its start-by of ' + s.startBy + ' hours.', d['Skinner'] ? 'start' : 'skin', d['Skinner'] ? 'Start it' : 'Skin it');
-    if (d.Status === 'Processing' && s.procStuck > 0 && hrsSince(d['Processing started']) >= s.procStuck)
-      add(2, 'Marked Processing for ' + ago(hrsSince(d['Processing started'])) + ' (the limit is ' + s.procStuck + ' hours)' + (d.Butcher ? ', started by ' + d.Butcher : '') + '. Finish it, or undo the start.', 'finish', 'Finish it');
+    // v199 (Joe, 12/14/2026): no "past its start-by" or "Marked Processing for N hours" line. The board's colors and Home's backlog card say it.
     if (isCold && f.coldOverdue) add(2, 'Cold storage: ' + f.coldOverdue + ' day' + (f.coldOverdue === 1 ? '' : 's') + ' past collection' + (f.coldCollectBy ? ' (due ' + f.coldCollectBy + ')' : '') + '.', 'release', 'Hunter collected it');
     if (isCold && f.coldOwing) add(3, 'Cold storage: $' + f.coldOwing + ' owing.', 'release', 'Collect and take payment');
     if (isCold && f.coldOverdue && f.coldText !== 'sent') add(3, 'The collection reminder text ' + (f.coldText === 'failed' ? 'failed to send' : 'has not gone') + '.', 'msg', 'Message hunter');
@@ -8600,6 +8619,26 @@
     const red = timed.filter(x => x.at && x.hrs >= lim[1]).length, amb = timed.filter(x => x.at && x.hrs >= lim[0] && x.hrs < lim[1]).length;
     return big('inprocess', 'In process (' + n + ')', L.bd.length + ' breaking down · ' + L.ready.length + ' ready to grind · ' + L.held.length + ' skinned, lug held' +
       (red ? ' · ' + red + ' over ' + lim[1] + ' h' : amb ? ' · ' + amb + ' over ' + lim[0] + ' h' : ''), red ? 'red' : amb ? 'alt' : 'view');
+  }
+
+  /* ---------- v199 (backend 174): the backlog, one card, never pushed ----------
+     Joe, 12/14/2026: "we know the importance/priority of packaging all of the deer in lugs and
+     processing the deer hanging". It replaces the lug, start-by and Processing-too-long alerts. */
+  function backlogSum() {
+    const all = deerList(), now = Date.now(), by = Number(S().startBy) || 96;
+    const ready = all.filter(d => readyGrindD(d));
+    const lugs = ready.reduce((t, d) => t + Math.max(1, lugsOfD(d).length), 0);
+    const oldest = ready.reduce((m, d) => { const t = +bdAt(d); return t ? Math.max(m, (now - t) / 36e5) : m; }, 0);
+    const hang = all.filter(d => d.Status === 'Hanging' && d.Type !== 'Cold storage');
+    return { lugs: lugs, oldest: Math.floor(oldest), hanging: hang.length, past: hang.filter(d => hoursHung(d) >= by).length, startBy: by };
+  }
+  const backlogText = b => 'Lugs waiting to grind: ' + b.lugs + (b.lugs ? ' (oldest ' + b.oldest + ' h)' : '') + '. Hanging: ' + b.hanging + ', ' + b.past + ' past ' + b.startBy + ' h.';
+  function backlogCard() {
+    if (isViewer()) return '';
+    const b = backlogSum();
+    return '<button type="button" class="card" id="backlog" data-backlog data-blugs="' + b.lugs + '" data-boldest="' + b.oldest + '" data-bhang="' + b.hanging + '" data-bpast="' + b.past + '"' +
+      ' style="display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;margin:0 0 10px">' +
+      '<b>Today\u2019s backlog</b><div style="margin-top:4px">' + esc(backlogText(b)) + '</div><div class="status">Tap to open In process.</div></button>';
   }
 
   /* ---------- v183 (backend 160): the pork fat, said big ---------- */
@@ -12906,10 +12945,11 @@
     /* v196 (backend 172): each unit has its own pre-op: the shared lines and that unit's own, its crew
        and its sign-off. The unit is this device's unless changed at the top. */
     const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || '') : '';
-    const poWire = () => $app.querySelectorAll('[data-uask="pounit"]').forEach(b => b.onclick = () => showPreop(b.dataset.u));
-    if (byU && !U) { ssopCss(); frame('preop', '', unitSelHtml('pounit', '')); poWire(); return; }   // v197: the unit first
+    const poWire = () => { $app.querySelectorAll('[data-uask="pounit"]').forEach(b => b.onclick = () => showPreop(b.dataset.u));
+      $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess()); };   // v199
+    if (byU && !U) { ssopCss(); frame('preop', '', backlogCard() + unitSelHtml('pounit', '')); poWire(); return; }   // v197: the unit first; v199: the backlog above it
     lineRecord({ unit: U, pcrew: byU, unitReq: byU,
-      top: byU ? unitSelHtml('pounit', U) : '', wire: poWire,
+      top: backlogCard() + (byU ? unitSelHtml('pounit', U) : ''), wire: poWire,   // v199: the backlog at the top
       name: 'preop', title: 'Pre-op sanitation', formTitle: 'Pre-Operational Sanitation Record' + (U ? ', ' + U : ''), action: 'preop',
       items: () => preopKeys().filter(k => !U || preopGroup(k) === 'Both units' || preopGroup(k) === PRE_UNIT[U]), label: preopLabel, group: preopGroup,
       choices: [['A', 'A', 'good'], ['U', 'U', 'bad']],

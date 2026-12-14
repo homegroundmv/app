@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v197';
+const VERSION = 'hg-facility-v199';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
@@ -59,23 +59,28 @@ self.addEventListener('fetch', e => {
       }))));
 });
 
+/* v199 (backend 174, Joe 12/14/2026): the pushes that matter, by tag. The backlog pushes are gone,
+   and these are made to stand out: "IMPORTANT: " on the title, kept on screen, a long buzz. */
+const IMPORTANT = /^(drop-|hunter-(?:msg|wait|take)-|deer-msg-|drop-msg-|stop-|stopok-|clockdue-|payq-|hold-)/;
 self.addEventListener('push', e => {
   let p = {};
   try { p = e.data ? e.data.json() : {}; } catch (err) { /* not JSON */ }
-  const d = p.data || {}, n = p.notification || {};
+  const d = p.data || {}, n = p.notification || {}, imp = IMPORTANT.test(d.tag || '');
   /* v143: an open app is told a notification has just arrived, so the message counts at the top of
      its screen are fetched now and not at the next minute. Nothing of the message is passed but
      its tag, which says what kind it is (v144), so a print station knows a band is waiting. */
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    .then(list => { list.forEach(w => { try { w.postMessage({ hgPush: 1, tag: d.tag || '' }); } catch (err) { /* a closing window */ } }); })
+    .then(list => { list.forEach(w => { try { w.postMessage({ hgPush: 1, tag: d.tag || '', imp: imp }); } catch (err) { /* a closing window */ } }); })
     .catch(() => {}));
   /* v184 (backend 161): the clock-out reminder carries two buttons and a token good for that one
      shift, so Clock out and I'm still here work without opening the app. iPhones show no buttons:
      tapping the notification opens the app, which asks. */
   const due = d.act === 'clockdue' && d.tok;
-  e.waitUntil(self.registration.showNotification(d.title || n.title || 'Home Ground Facility', Object.assign({
+  const title = d.title || n.title || 'Home Ground Facility';
+  e.waitUntil(self.registration.showNotification((imp ? 'IMPORTANT: ' : '') + title, Object.assign({
     body: d.body || n.body || '', icon: ICON, badge: ICON, tag: d.tag || undefined, renotify: !!d.tag,
-    requireInteraction: /^(URGENT|Help needed|Cooler full)/.test(d.title || '') || !!due, data: { url: d.url || self.registration.scope, tok: due ? d.tok : '' } },
+    requireInteraction: /^(URGENT|Help needed|Cooler full)/.test(d.title || '') || !!due || imp, data: { url: d.url || self.registration.scope, tok: due ? d.tok : '' } },
+    imp ? { vibrate: [500, 200, 500, 200, 800], silent: false } : {},
     due ? { actions: [{ action: 'out', title: 'Clock out' }, { action: 'here', title: 'I’m still here (+1 hour)' }] } : {})));
 });
 // v184: the backend's address, read from config.js (the one place it is written), and the reminder's answer.
