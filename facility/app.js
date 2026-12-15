@@ -2793,7 +2793,7 @@
       st.clockUndo = { clockedIn: st.home.clockedIn || '', expectedOut: st.home.expectedOut || '', clockKind: st.home.clockKind || '' };
       clockPending = body.dir;
       // v192: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
-      if (out_) { try { ydcUnlock(); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
+      if (out_) { try { ydcUnlock(); celPrime('clockout'); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
       st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined); st.home.expectedOut = out_ ? '' : (body.expected || '');
       save(); showHome();
       try {
@@ -2806,6 +2806,7 @@
         // v177: when this shift ended, for the next picker; and an entered time is said once.
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
         if (out_) setTimeout(() => yourDayLanded(out), 0);   // v192: the card has its numbers (v186: "Your day")
+        if (out_) celClockOut('h:' + ((out.picked && out.picked.at) || stamp()));   // v204: saved, so "OK LUV YA, BYE!"
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
@@ -9117,7 +9118,8 @@
     const h = st.home || {};
     if (list.indexOf(st.staff.number) >= 0) { const was = h.clockedIn; h.clockedIn = ''; h.expectedOut = '';
       // v192: the clock-out card, "Saving…" until the queued close-out has sent
-      if (was) setTimeout(() => { try { yourDayCard({ since: was, pending: true, outbox: cid }); } catch (e) { /* never in the way */ } }, 0); }
+      if (was) setTimeout(() => { try { yourDayCard({ since: was, pending: true, outbox: cid }); } catch (e) { /* never in the way */ }
+        celClockOut('c:' + cid); }, 0); }   // v204: the close-out is queued, so the card follows the lights-out
     h.onSite = (h.onSite || []).filter(x => list.indexOf(x.number) < 0); save();
   }
   function doorTile() { return big('door', 'Who’s clocked in', 'The door station: anybody clocks out here with their own PIN', 'view'); }
@@ -9157,12 +9159,14 @@
         const p = pin.value.trim();
         if (!p) return e2('Enter your PIN.');
         ydcUnlock();   // v192: inside the tap, in case the Settings row lets the door station play
+        celPrime('clockout');   // v204
         try {
           const r = await call({ action: 'doorout', staff: num, doorPin: p });
           if (num === st.number && st.home) { st.home.clockedIn = ''; st.home.expectedOut = ''; save(); }
           pin.value = ''; host.innerHTML = '';
           showDoor(r.said); refresh(true).catch(() => {});
           try { yourDayDoor(x, r); } catch (e) { /* v192: never in the way */ }
+          celClockOut('d:' + num + ':' + ((r && r.at) || stamp()), { door: true });   // v204
         } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal.' : e.message); }
       };
       elOr('doorgo').onclick = go;
@@ -12682,10 +12686,15 @@
   /* ---------- v201 (Joe, 12/14/2026): a short celebration when a stage is finished ----------
      Its own element (#hgcel), never the clock-out card. Drawn here, sounds made here. A tap ends it;
      it waits for nothing and nothing waits for it. See app-v201-celebrations.py. */
-  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1 };
-  const CEL_PRIME = { skin: 1, lugweights: 1, finish: 1, closeout: 1 };
+  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1 };
+  const CEL_PRIME = { skin: 1, lugweights: 1, finish: 1, closeout: 1, clockout: 1 };
   const celLast = {};
   let celT = null, celTimers = [], celAC = null, celBus = null;
+  /* v204: the lights-out and the clock-out card are a sequence (celSeq is the one up), never cut by
+     another celebration; the clock-out card waits in celQ for the lights-out's own end. */
+  let celSeq = '', celQ = null, celRaf = 0, celOutKey = '';
+  const CEL_SEQ = { closeout: 1, clockout: 1 };
+  const LUV_MS = 7000;
   const celSet = () => (S() || {}).celebrate || {};
   const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && celSet()[k] !== false;
   const celReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
@@ -12730,7 +12739,31 @@
       } else if (name === 'chime') { celTone(ac, 1046.5, t, 0.6, 'sine', 0.2); celTone(ac, 1568, t + 0.07, 0.55, 'sine', 0.12); }
       else if (name === 'thunk') { celTone(ac, 95, t, 0.18, 'sine', 0.45, 45); celNoise(ac, t, 0.09, 0.12, 'lowpass', 700); }
       else if (name === 'click') { celNoise(ac, t, 0.025, 0.25, 'highpass', 2500); celTone(ac, 1800, t, 0.03, 'square', 0.05); }
-      else if (name === 'lullaby') { [523.25, 659.25, 587.33, 523.25, 392, 440, 392].forEach((f, i) => celTone(ac, f, t + i * 0.3, 0.42, 'triangle', 0.12)); }
+      else if (name === 'lullaby') { [523.25, 659.25, 587.33, 523.25, 392, 440, 392].forEach((f, i) => celTone(ac, f, t + i * 0.5, 0.6, 'triangle', 0.12)); }   // v204: slower, for the 6-second lights-out
+      // v204: the clock-out card's sounds
+      else if (name === 'fizz') {   // soft bubbles: tiny rising blips, and a faint hiss under them
+        const dur = (o && o.dur) || 7;
+        celNoise(ac, t, dur, 0.012, 'highpass', 6500);
+        for (let k = 0, m = Math.floor(dur * 14); k < m; k++) { const b = t + Math.random() * dur, f = 700 + Math.random() * 1400;
+          celTone(ac, f, b, 0.04 + Math.random() * 0.04, 'sine', 0.02 + Math.random() * 0.03, f * 1.6); }
+      } else if (name === 'boing') {   // a spring: a falling tone with a fast wobble
+        const o2 = ac.createOscillator(), g = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain();
+        o2.type = 'sine'; o2.frequency.setValueAtTime(330, t); o2.frequency.exponentialRampToValueAtTime(110, t + 0.45);
+        l.frequency.value = 16; lg.gain.value = 45; l.connect(lg); lg.connect(o2.frequency);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+        o2.connect(g); g.connect(celBus); o2.start(t); l.start(t); o2.stop(t + 0.55); l.stop(t + 0.55);
+      } else if (name === 'squeak') {   // a balloon being blown up: a rubbery rising squeak
+        const dur = (o && o.dur) || 0.8, o2 = ac.createOscillator(), g = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain(), bp = ac.createBiquadFilter();
+        o2.type = 'triangle'; o2.frequency.setValueAtTime(380, t); o2.frequency.exponentialRampToValueAtTime(950, t + dur);
+        l.frequency.value = 11; lg.gain.value = 35; l.connect(lg); lg.connect(o2.frequency);
+        bp.type = 'bandpass'; bp.frequency.value = 1200; bp.Q.value = 2;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.08); g.gain.setValueAtTime(0.12, t + dur - 0.1); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o2.connect(bp); bp.connect(g); g.connect(celBus); o2.start(t); l.start(t); o2.stop(t + dur + 0.05); l.stop(t + dur + 0.05);
+      } else if (name === 'balloonpop') { celNoise(ac, t, 0.12, 0.6, 'lowpass', 3500); celNoise(ac, t, 0.05, 0.5, 'highpass', 2000); celTone(ac, 160, t, 0.16, 'sine', 0.5, 45); }
+      else if (name === 'rustle') {   // paper: short soft bursts of filtered noise
+        const dur = (o && o.dur) || 2.4;
+        for (let k = 0, m = Math.floor(dur * 10); k < m; k++) celNoise(ac, t + k * 0.1 + Math.random() * 0.05, 0.08 + Math.random() * 0.06, 0.03 + Math.random() * 0.04, 'bandpass', 2500 + Math.random() * 3000);
+      }
       else if (name === 'pop') { celTone(ac, 660, t, 0.12, 'sine', 0.2, 990); celTone(ac, 1320, t + 0.08, 0.18, 'sine', 0.12); }
     } catch (e) { /* no sound, that is all */ }
   }
@@ -12762,13 +12795,31 @@
       '.celpkg{animation:celpkg .42s ease-out var(--w,0s) both}@keyframes celpkg{0%{transform:translate(var(--x0),var(--y0)) scale(.6);opacity:0}25%{opacity:1}100%{transform:none}}' +
       '.cellamp{animation:cellamp .2s steps(2) infinite}@keyframes cellamp{50%{fill:#ff6b6b}}' +
       /* lights out */
-      '.celsmudge{transform-origin:100% 50%;animation:celwipe .8s ease-in-out forwards}@keyframes celwipe{to{transform:scaleX(0)}}' +
-      '.celsq{animation:celsq .8s ease-in-out forwards}@keyframes celsq{from{transform:translateX(-30px)}to{transform:translateX(330px)}}' +
-      '.celdark{opacity:0;animation:celdark .01s linear .95s forwards}@keyframes celdark{to{opacity:.82}}' +
-      '.celmoon{opacity:0;animation:celfade .5s ease-out 1.15s forwards}@keyframes celfade{to{opacity:1}}' +
-      '.celtuck{animation:celtuck .7s ease-out 1.2s both}@keyframes celtuck{from{transform:translate(-120px,0)}to{transform:none}}' +
-      '.celblanket{animation:celblank .45s ease-out 1.75s both}@keyframes celblank{from{transform:translateY(26px)}to{transform:none}}' +
-      '.celz{opacity:0;animation:celz 1.2s ease-out var(--w,2s) forwards}@keyframes celz{0%{opacity:0;transform:none}30%{opacity:1}100%{opacity:0;transform:translate(18px,-34px)}}';
+      /* v204: 6 seconds. Wipe 0-1 s, the lights click off 1-1.5 s, into bed 1.5-2.9 s, covers up
+         2.9-3.5 s, the moon and the z's 3.5-6 s. */
+      '.celsmudge{transform-origin:100% 50%;animation:celwipe 1s ease-in-out forwards}@keyframes celwipe{to{transform:scaleX(0)}}' +
+      '.celsq{animation:celsq 1s ease-in-out forwards}@keyframes celsq{0%{transform:translateX(-30px)}85%{opacity:1}100%{transform:translateX(330px);opacity:0}}' +
+      '.celdark{opacity:0;animation:celdark .5s linear 1s forwards}@keyframes celdark{0%{opacity:0}8%{opacity:.66}22%{opacity:.3}34%{opacity:.66}100%{opacity:.66}}' +
+      '.celmoon{opacity:0;animation:celrise 1.2s ease-out 3.5s forwards}@keyframes celrise{from{opacity:0;transform:translateY(46px)}to{opacity:1;transform:none}}' +
+      '.celtuck{animation:celclimb 1.4s ease-in-out 1.5s both}@keyframes celclimb{0%{transform:translate(-150px,40px)}30%{transform:translate(-92px,-20px) rotate(-10deg)}55%{transform:translate(-40px,-16px) rotate(7deg)}80%{transform:translate(-8px,3px) rotate(-2deg)}100%{transform:none}}' +
+      '.celblanket{animation:celblank .6s ease-out 2.9s both}@keyframes celblank{from{transform:translateY(30px)}to{transform:none}}' +
+      '.celz{opacity:0;animation:celz 1.05s ease-out var(--w,3.7s) 2 forwards}@keyframes celz{0%{opacity:0;transform:none}30%{opacity:1}100%{opacity:0;transform:translate(18px,-34px)}}' +
+      /* v204: OK LUV YA, BYE! */
+      '#hgcel.luv{background:linear-gradient(170deg,#ffc2d6 0%,#ff7aa2 45%,#e8174a 100%);padding:0}' +
+      '#hgcel .luvcv{position:absolute;inset:0;width:100%;height:100%}' +
+      '#hgcel .luvwrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}' +
+      '#hgcel .luvtxt{color:#fff;font-weight:900;font-size:clamp(44px,14vw,110px);line-height:1.02;letter-spacing:.02em;text-align:center;padding:0 4vw;text-shadow:0 4px 0 #b3123c,0 8px 24px rgba(120,0,30,.45);transform:scale(.2);opacity:0;' +
+        'animation:luvpop .6s cubic-bezier(.3,1.8,.5,1) 1.5s forwards,luvshrink .25s ease-in 3.5s forwards}' +
+      '@keyframes luvpop{0%{transform:scale(.2);opacity:0}55%{transform:scale(1.15);opacity:1}75%{transform:scale(.94);opacity:1}90%{transform:scale(1.03);opacity:1}100%{transform:scale(1);opacity:1}}' +
+      '@keyframes luvshrink{from{transform:scale(1);opacity:1;color:#fff}to{transform:scale(.04);opacity:0;color:#e0102f}}' +
+      '#hgcel.still .luvtxt{animation:none;transform:none;opacity:1}' +
+      '#hgcel .luvheart{width:92vmin;height:92vmin;transform:scale(0);animation:luvhin .2s ease-out 3.55s forwards,luvgrow .8s cubic-bezier(.4,.1,.6,1) 3.7s forwards,luvgone .12s ease-out 4.5s forwards}' +
+      '#hgcel .luvheart svg{width:100%;height:100%;display:block;overflow:visible}' +
+      '@keyframes luvhin{from{transform:scale(0)}to{transform:scale(.09)}}' +
+      '@keyframes luvgrow{0%{transform:scale(.09)}20%{transform:scale(.2,.17) rotate(-5deg)}40%{transform:scale(.36,.42) rotate(4deg)}60%{transform:scale(.6,.54) rotate(-3deg)}80%{transform:scale(.82,.88) rotate(2deg)}92%{transform:scale(.97,.93)}100%{transform:scale(1)}}' +
+      '@keyframes luvgone{from{transform:scale(1);opacity:1}to{transform:scale(1.25);opacity:0}}' +
+      '#hgcel .luvflash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:luvflash .45s ease-out 4.5s}@keyframes luvflash{0%{opacity:.9}100%{opacity:0}}' +
+      '#hgcel.luv .celhint{color:rgba(255,255,255,.75);z-index:2}';
     document.head.appendChild(c);
   }
   // The deer, our own: faces right. `coat` dresses it (brown); without it the body is pink.
@@ -12812,18 +12863,20 @@
   const celNightArt = () => '<svg class="celart" viewBox="0 0 320 230" aria-hidden="true">' +
         '<rect x="70" y="128" width="12" height="70" rx="3" fill="#7a5230"/><rect x="250" y="148" width="10" height="50" rx="3" fill="#7a5230"/>' +
     '<rect x="70" y="160" width="190" height="24" rx="6" fill="#ece6ff"/><ellipse cx="104" cy="156" rx="24" ry="10" fill="#fff"/>' +
-    '<g class="celtuck"><ellipse cx="108" cy="146" rx="18" ry="13" fill="#B57B45"/><path d="M98 134 l-6 -16 l12 10 z M110 132 l2 -17 l7 13 z" fill="#B57B45"/>' +
+    '<g class="celtuck"><ellipse cx="146" cy="160" rx="34" ry="14" fill="#A0652B"/><ellipse cx="108" cy="146" rx="18" ry="13" fill="#B57B45"/><path d="M98 134 l-6 -16 l12 10 z M110 132 l2 -17 l7 13 z" fill="#B57B45"/>' +
     '<path d="M102 146 q4 3 8 0" stroke="#1b0f08" stroke-width="2" fill="none"/><ellipse cx="92" cy="150" rx="6" ry="4" fill="#3a2414"/></g>' +
     '<rect class="celblanket" x="116" y="150" width="140" height="30" rx="8" fill="#A0652B"/><path class="celblanket" d="M120 158 h132" stroke="#C68A4E" stroke-width="3"/>' +
-    [0, 1, 2].map(i => '<text class="celz" style="--w:' + (2 + i * 0.35).toFixed(2) + 's" x="' + (124 + i * 8) + '" y="' + (128 - i * 10) + '" font-size="' + (12 + i * 4) + '" font-weight="900" fill="#cfc6ff" font-family="sans-serif">z</text>').join('') +
     '<rect class="celdark" x="-400" y="-400" width="1120" height="1030" fill="#05030c"/>' +
-    '<g class="celmoon"><circle cx="262" cy="44" r="22" fill="#F8E9A1"/><circle cx="272" cy="38" r="20" fill="#05030c"/>' +
+    // v204: the z's over the dark, so they glow above the sleeping deer
+    ['Z', 'z', 'z'].map((z, i) => '<text class="celz" style="--w:' + (3.7 + i * 0.35).toFixed(2) + 's" x="' + (116 + i * 12) + '" y="' + (128 - i * 12) + '" font-size="' + (20 - i * 4) + '" font-weight="900" fill="#cfc6ff" font-family="sans-serif">' + z + '</text>').join('') +
+    '<g class="celmoon"><mask id="celmk"><rect x="230" y="12" width="70" height="70" fill="#fff"/><circle cx="272" cy="38" r="20" fill="#000"/></mask><circle cx="262" cy="44" r="22" fill="#F8E9A1" mask="url(#celmk)"/>' +
     '<circle cx="60" cy="30" r="2" fill="#fff"/><circle cx="110" cy="54" r="1.6" fill="#fff"/><circle cx="200" cy="24" r="1.8" fill="#fff"/><circle cx="30" cy="80" r="1.4" fill="#fff"/></g>' +
     '<g><rect class="celsmudge" x="-400" y="-400" width="1120" height="1030" fill="#dfe8ff" opacity=".35"/>' +
     '<g class="celsq"><rect x="-6" y="-60" width="10" height="330" rx="4" fill="#2b2f36"/><rect x="-26" y="90" width="22" height="10" rx="3" fill="#F2C14E"/></g></g></svg>';
   const celP2 = k => String(k).padStart(2, '0');
   function celEnd() {
     clearTimeout(celT); celT = null;
+    cancelAnimationFrame(celRaf); celRaf = 0; celSeq = ''; celQ = null;   // v204
     celTimers.forEach(t => { clearTimeout(t); clearInterval(t); }); celTimers = [];
     if (celBus) { try { const b = celBus; b.gain.cancelScheduledValues(0); b.gain.value = 0; setTimeout(() => { try { b.disconnect(); } catch (e) { /* gone */ } }, 50); } catch (e) { /* gone */ } celBus = null; }
     const w = document.getElementById('hgcel'); if (w) w.remove();
@@ -12833,7 +12886,12 @@
     try {
       if (!celOn(kind)) return;
       info = info || {};
-      const now = Date.now(), short = !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();
+      // v204: the lights-out and the clock-out card are never cut by another celebration; the
+      // clock-out card waits for the lights-out to end on its own.
+      if (celSeq && kind !== 'clockout') return;
+      if (celSeq === 'closeout' && kind === 'clockout') { celQ = info; return; }
+      if (celSeq === 'clockout') return;
+      const now = Date.now(), short = !CEL_SEQ[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();
       celLast[kind] = now;
       const lugs = (info.lugs || []).map(celP2);
       const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
@@ -12845,12 +12903,13 @@
       const sub = kind === 'skin' ? (info.band ? 'Band ' + band(info.band) : '')
         : kind === 'packaging' ? (meals ? '+' + meals + ' meals' : '')
         : kind === 'closeout' ? (normU(info.unit) ? normU(info.unit) + ' closed' : '') : '';
-      const sound = !still && celSoundOn();
+      const sound = !still && celSoundOn() && !(kind === 'clockout' && info.door && ydcSetting() !== 'on');   // v204: the door station's own row
       celEnd(); celCss();
       if (sound && celCtx()) { celBus = celAC.createGain(); celBus.gain.value = 1; celBus.connect(celAC.destination); }
+      if (kind === 'clockout') { celLuv(still, sound, now); return; }   // v204
       const segs = kind === 'breakdown' && !short && !still ? Math.max(1, lugs.length) : 1;
       const seg = segs > 1 ? Math.max(1000, Math.round(3000 / segs)) : 3000;
-      const ms = still ? 1500 : short ? 1000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 3200 : 3000;
+      const ms = still ? 1500 : short ? 1000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 6000 : 3000;   // v204: the lights-out is 6 seconds
       const names = (info.crew || []).map(x => String(staffName(x) || '').trim().split(/\s+/)[0]).filter(Boolean);
       const art = still || short ? '' : kind === 'skin' ? celSkinArt() : kind === 'breakdown' ? celCutArt(seg)
         : kind === 'packaging' ? celSealArt(Math.max(1, Math.min(8, info.n || 1))) : celNightArt();
@@ -12864,7 +12923,8 @@
         '<div class="celhint">Tap to close</div>';
       w.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); celEnd(); });
       document.body.appendChild(w);
-      celT = setTimeout(celEnd, ms);
+      if (CEL_SEQ[kind]) celSeq = kind;
+      celT = setTimeout(celFin, ms);   // v204: the lights-out's own end starts the clock-out card, if one is waiting
       (window.__hgCel = window.__hgCel || []).push({ kind, short, still, sound, caption: cap, sub, ms, names, at: now });
       if (still) return;
       if (short) { if (sound) celSound(kind === 'packaging' ? 'thunk' : kind === 'closeout' ? 'click' : kind === 'breakdown' ? 'chime' : 'pop', 0); return; }
@@ -12884,8 +12944,111 @@
         if (meals) { const t0 = Date.now(), iv = setInterval(() => { const f = Math.min(1, (Date.now() - t0) / 2400), el = document.getElementById('hgcelsub');
           if (el) el.textContent = '+' + Math.round(meals * f) + ' meals'; if (f >= 1) clearInterval(iv); }, 60); celTimers.push(iv); }
       }
-      if (kind === 'closeout') { if (sound) { celSound('click', 0.95); celSound('lullaby', 1.25); } }
+      if (kind === 'closeout') { if (sound) { celSound('click', 1.0); celSound('lullaby', 1.6); } }   // v204
     } catch (e) { celEnd(); }   // a celebration never gets in the way of the work
+  }
+  // v204: a celebration's own end. The clock-out card waiting behind the lights-out starts now.
+  function celFin() { const q = celQ; celEnd(); if (q) celPlay('clockout', q); }
+  /* v204 (Joe, 12/15/2026): once per clock-out, only once it is saved or queued (the callers). */
+  function celClockOut(key, o) {
+    try {
+      if (!celOn('clockout') || (key && key === celOutKey)) return;
+      celOutKey = key || '';
+      celPlay('clockout', o || {});
+    } catch (e) { celEnd(); }
+  }
+  /* ---- "OK LUV YA, BYE!": hearts like soda bubbles, the words, a heart blown up like a balloon, a pop,
+     and cartoon $100 bills. Our own drawing: a bill is a green rectangle, a plain border and "$100". ---- */
+  const LUV_PINKS = ['#ffd1e0', '#ffb3cb', '#ff8fb1', '#ff6b98', '#f2477a', '#e0245e', '#c9184a', '#ff4d6d'];
+  const LUV_TEXT = 1500, LUV_SHRINK = 3500, LUV_GROW = 3700, LUV_POP = 4500;
+  const luvHeartSvg = () => '<svg viewBox="0 0 100 100" aria-hidden="true"><defs><radialGradient id="luvg" cx="38%" cy="32%" r="75%"><stop offset="0" stop-color="#ff5a7a"/><stop offset=".6" stop-color="#e0102f"/><stop offset="1" stop-color="#a50a24"/></radialGradient></defs>' +
+    '<path d="M50 88 C18 66 6 48 6 32 C6 18 17 8 30 8 C39 8 46 13 50 21 C54 13 61 8 70 8 C83 8 94 18 94 32 C94 48 82 66 50 88 Z" fill="url(#luvg)"/>' +
+    '<ellipse cx="30" cy="27" rx="10" ry="6" fill="#fff" opacity=".35" transform="rotate(-30 30 27)"/><path d="M47 88 l3 6 l3 -6 z" fill="#a50a24"/></svg>';
+  function luvSprites() {
+    const mk = (w, h, f) => { const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d')); return c; };
+    const heart = (g, cx, cy, k) => { g.beginPath(); g.moveTo(cx, cy + 0.38 * k);
+      g.bezierCurveTo(cx - 0.62 * k, cy + 0.02 * k, cx - 0.5 * k, cy - 0.52 * k, cx, cy - 0.24 * k);
+      g.bezierCurveTo(cx + 0.5 * k, cy - 0.52 * k, cx + 0.62 * k, cy + 0.02 * k, cx, cy + 0.38 * k); g.closePath(); };
+    const hearts = LUV_PINKS.map(col => mk(64, 64, g => { heart(g, 32, 34, 56); g.fillStyle = col; g.fill();
+      g.fillStyle = 'rgba(255,255,255,.4)'; g.beginPath(); g.ellipse(22, 22, 6, 3.5, -0.6, 0, Math.PI * 2); g.fill(); }));
+    const bill = mk(120, 54, g => { g.fillStyle = '#86c98a'; g.fillRect(0, 0, 120, 54);
+      g.strokeStyle = '#2e7d32'; g.lineWidth = 4; g.strokeRect(5, 5, 110, 44);
+      g.fillStyle = '#1b5e20'; g.font = '900 24px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('$100', 60, 28); });
+    return { hearts: hearts, bill: bill };
+  }
+  function celLuv(still, sound, now) {
+    const w = document.createElement('div');
+    w.id = 'hgcel'; w.className = 'luv ' + (still ? 'still' : 'full');
+    w.dataset.kind = 'clockout'; w.dataset.short = '0'; w.dataset.still = still ? '1' : '0'; w.dataset.phase = still ? 'still' : 'hearts';
+    w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
+    w.innerHTML = (still ? '' : '<canvas class="luvcv" aria-hidden="true"></canvas>') +
+      '<div class="luvwrap"><div class="luvtxt" id="hgcelcap">OK LUV YA, BYE!</div></div>' +
+      (still ? '' : '<div class="luvwrap"><div class="luvheart" data-luvheart>' + luvHeartSvg() + '</div></div><div class="luvflash"></div>') +
+      '<div class="celhint">Tap to close</div>';
+    w.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); celEnd(); });
+    document.body.appendChild(w);
+    celSeq = 'clockout';
+    const ms = still ? 2000 : LUV_MS;
+    celT = setTimeout(celFin, ms);
+    const log = window.__hgLuv = { hearts: 0, bills: 0, phase: w.dataset.phase, frames: 0 };
+    (window.__hgCel = window.__hgCel || []).push({ kind: 'clockout', short: false, still, sound, caption: 'OK LUV YA, BYE!', sub: '', ms, names: [], at: now });
+    if (still) return;
+    if (sound) { celSound('fizz', 0, { dur: 7 }); celSound('boing', LUV_TEXT / 1000); celSound('squeak', LUV_GROW / 1000, { dur: 0.8 });
+      celSound('balloonpop', LUV_POP / 1000); celSound('rustle', LUV_POP / 1000 + 0.05, { dur: 2.4 }); }
+    [[LUV_TEXT, 'text'], [LUV_SHRINK, 'heart'], [LUV_GROW, 'inflate'], [LUV_POP, 'bills']].forEach(p =>
+      celTimers.push(setTimeout(() => { w.dataset.phase = log.phase = p[1]; }, p[0])));
+    const cv = w.querySelector('canvas'), g = cv.getContext && cv.getContext('2d');
+    if (!g) return;
+    const sp = luvSprites(), A = { hearts: [], bills: [], wait: [], acc: 0, q: 1, slow: 0, popped: false };
+    let W = 0, H = 0;
+    const size = () => { const dpr = Math.min(2, window.devicePixelRatio || 1); W = window.innerWidth; H = window.innerHeight; cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); };
+    size();
+    const t0 = performance.now(); let last = t0;
+    const R = (a, b) => a + Math.random() * (b - a);
+    const heart = y => { const k = Math.pow(Math.random(), 1.8), s = 10 + k * 46;   // most small, a few large
+      return { x0: R(0, W), y: y, s: s, c: Math.floor(Math.random() * sp.hearts.length), v: 70 + s * 2.4 + R(0, 70), amp: R(5, 18), f: R(1.4, 3.6), ph: R(0, 6.3), rot: R(-0.25, 0.25) }; };
+    for (let i = 0; i < 26; i++) A.hearts.push(heart(R(H * 0.35, H + 40)));   // already bubbling when it opens
+    const bill = (x, y, vx, vy) => ({ x: x, y: y, vx: vx, vy: vy, r: R(0, 6.3), vr: R(-4, 4), f: R(0, 6.3), fv: R(4, 11), term: R(110, 320), sw: R(20, 60), sf: R(1, 3), ph: R(0, 6.3), k: R(0.55, 1) });
+    const frame = nowT => {
+      if (!w.isConnected) return;
+      const dt = Math.min(0.05, (nowT - last) / 1000), t = (nowT - t0) / 1000; last = nowT;
+      log.frames++;
+      if (dt > 0.034) A.slow++; else A.slow = Math.max(0, A.slow - 1);
+      if (A.slow > 20 && A.q > 0.5) { A.q = 0.5; A.hearts.splice(0, Math.floor(A.hearts.length / 2)); A.bills.splice(0, Math.floor(A.bills.length / 2)); A.slow = 0; }
+      // hearts: about 24 a second, all the way through
+      A.acc += dt * 24 * A.q;
+      while (A.acc >= 1) { A.acc -= 1; if (A.hearts.length < 140 * A.q) A.hearts.push(heart(H + 40)); }
+      // the pop: some blown out from the middle, most from the top over a second
+      if (!A.popped && nowT - t0 >= LUV_POP) {
+        A.popped = true;
+        const n1 = Math.round(28 * A.q), n2 = Math.round(64 * A.q);
+        for (let i = 0; i < n1; i++) { const a = R(0, 6.3), sp_ = R(250, 650); A.bills.push(bill(W / 2, H / 2, Math.cos(a) * sp_, Math.sin(a) * sp_ - 150)); }
+        for (let i = 0; i < n2; i++) A.wait.push({ at: R(0, 1.1), b: bill(R(-20, W + 20), R(-90, -40), R(-40, 40), R(40, 160)) });
+      }
+      if (A.wait.length) { const since = (nowT - t0 - LUV_POP) / 1000; A.wait = A.wait.filter(x => { if (x.at <= since) { A.bills.push(x.b); return false; } return true; }); }
+      g.clearRect(0, 0, W, H);
+      A.hearts = A.hearts.filter(h => h.y > -h.s);
+      A.hearts.forEach(h => {
+        h.y -= h.v * dt;
+        const x = h.x0 + Math.sin(t * h.f + h.ph) * h.amp, top = H * 0.3;
+        g.globalAlpha = h.y < top ? Math.max(0, h.y / top) : Math.min(1, (H + 40 - h.y) / 60 + 0.2);
+        g.save(); g.translate(x, h.y); g.rotate(h.rot + Math.sin(t * h.f + h.ph) * 0.12);
+        g.drawImage(sp.hearts[h.c], -h.s / 2, -h.s / 2, h.s, h.s); g.restore();
+      });
+      g.globalAlpha = 1;
+      A.bills = A.bills.filter(b => b.y < H + 80);
+      A.bills.forEach(b => {
+        b.vy += 520 * dt; if (b.vy > b.term) b.vy += (b.term - b.vy) * Math.min(1, 4 * dt);
+        b.vx *= 1 - Math.min(1, 1.6 * dt);
+        b.x += (b.vx + Math.sin(t * b.sf + b.ph) * b.sw) * dt; b.y += b.vy * dt; b.r += b.vr * dt; b.f += b.fv * dt;
+        const bw = 64 * b.k, bh = 29 * b.k;
+        g.save(); g.translate(b.x, b.y); g.rotate(b.r); g.scale(1, Math.cos(b.f));
+        g.drawImage(sp.bill, -bw / 2, -bh / 2, bw, bh); g.restore();
+      });
+      log.hearts = Math.max(log.hearts, A.hearts.length); log.bills = Math.max(log.bills, A.bills.length);
+      celRaf = requestAnimationFrame(frame);
+    };
+    celRaf = requestAnimationFrame(frame);
   }
   /* From act(): which stage a save finished. A re-weigh (bd false) is not the end of breakdown. */
   function celStage(kind, bd, d, fin) {
@@ -12928,12 +13091,12 @@
       if (c.show && c.phase !== 'card') { if (performance.now() - c.show.t0 > 1000) ydcSkip(c); return; }
       if (c.door && c.phase === 'card') ydcClose();
     });
-    const shows = !ydcReduced() && !c.noDay && (!c.dy || ydcCelebrates(c.dy));
+    const shows = !c.clockout && !ydcReduced() && !c.noDay && (!c.dy || ydcCelebrates(c.dy));   // v204: never at a clock-out
     if (shows) { w.querySelector('[data-ydskip]').hidden = false; ydcShow(c); }
     else {
       ydcLog.phase = c.phase = 'card'; c.landed = true;
       w.querySelector('.ydc').classList.add('up');
-      if (c.door) c.timer = setTimeout(() => { if (ydc === c) ydcClose(); }, YDC_DOOR_MS);
+      if (c.door) c.timer = setTimeout(() => { if (ydc === c) ydcClose(); }, YDC_DOOR_MS + (c.clockout && celOn('clockout') ? LUV_MS : 0));   // v204: the card's time after the LUV YA card
     }
     ydcDraw(c);
     return c;
@@ -12986,7 +13149,7 @@
   function yourDayCard(o) {
     o = o || {};
     if (!st.staff || ydc && ydc.who === st.number && !o.date) return ydc;
-    const c = ydcOpen({ who: st.number, name: st.staff.name, since: o.since || '', pending: !!o.pending, outbox: o.outbox || '', dy: !o.date || o.date === isoDate(new Date()) ? ydcCached(st.number) : null, date: o.date || '' });
+    const c = ydcOpen({ clockout: !!o.pending, who: st.number, name: st.staff.name, since: o.since || '', pending: !!o.pending, outbox: o.outbox || '', dy: !o.date || o.date === isoDate(new Date()) ? ydcCached(st.number) : null, date: o.date || '' });
     if (!c) return null;
     if (!o.pending) ydcFetch(c);
     if (c.outbox) {   // a queued close-out: "Saving…" until it has sent, then the day is asked for
@@ -13010,7 +13173,7 @@
   // At the door station, after someone clocks out with their own PIN. Silent by default; 20 seconds.
   function yourDayDoor(x, r) {
     const dy = r && r.day ? r.day : null;
-    return ydcOpen({ who: x.number, name: x.name, since: x.since || '', door: true, dy: dy, till: r && r.at ? parse(r.at) : new Date(),
+    return ydcOpen({ clockout: true, who: x.number, name: x.name, since: x.since || '', door: true, dy: dy, till: r && r.at ? parse(r.at) : new Date(),
       // with no day in the reply, the card is the person's time and where to find the rest
       noDay: !dy });
   }
