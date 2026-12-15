@@ -461,23 +461,93 @@
     }
     lastTap = { el: b, at: Date.now() };
   }, true);
-  /* v194 (Joe, 12/12/2026): "After any button press, scroll so the next control in that screen's
-     sequence is in view: the next field to fill, or the Save / Confirm button. Never scroll to a
-     photo, and never to Scan next." `nearest` moves nothing that is already in view. */
+  /* v202 (Joe, 12/14/2026): ONE helper for the next step, used everywhere. "When I click 'finished
+     skinning' the app jumps to the bottom of the screen, but if I scroll up it asks which MHU I'm
+     in. It should naturally jump to that part of the screen."
+     After any tap or save that shows a new question, form, choice or prompt, goNext() puts the
+     first unanswered question in the middle of the screen and focuses its first input (a radio
+     button or a choice button takes the focus, which brings up no keyboard).
+     - Never the bottom of the page by default, and never past a question still unanswered: when
+       several appear at once, the top one.
+     - A pop-up (#hgsheet) is fixed and centered. Only it is looked in, and the page behind it is
+       put back where it was if anything moved it.
+     - Nothing left to answer: the next step. In a form, its Save; after a save on a deer
+       (stepNext), the deer's next step or Scan next.
+     A question: an empty text box, select or text area whose label does not say "optional"; a set
+     of radio buttons, or of two or more tick boxes with one name, none ticked; a tick box marked
+     data-req; anything marked data-q (a choice made of buttons) with no .on button inside. Only
+     inside a form (.form, [data-seq], a deer card, the sheet), so a search box or the band box on
+     a scanner is never one; data-nq leaves anything else out. It replaces v194's nextFrom and
+     stepNext and the scrolls that fought them. */
   let frameN = 0, lastDown = { el: null, at: 0 };
-  const NEXT_FIELDS = 'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=button]):not([type=submit]), select, textarea';
+  const Q_SCOPE = '.form, #hgsheet, [data-seq], [data-band]';
+  let autoFocus = null;   // the field goNext put the cursor in
+  const typedFocus = () => { const a = document.querySelector('input:focus, select:focus, textarea:focus'); return a && a !== autoFocus ? a : null; };
+  const FORM_SCREENS = ['intake', 'quick', 'corrective'];
+  const firstForm = () => [$app, ...$app.querySelectorAll('.form, [data-seq]')].find(x => x.matches('.form, [data-seq]') && openQ(x));
+  const Q_TEXT = 'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=search]), select, textarea';
   const shown = el => !!(el && el.isConnected && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)) && !el.closest('[hidden]');
-  function nextFrom(from, scope) {
-    scope = (scope && scope.isConnected ? scope : null) || (from && from.isConnected && from.closest ? from.closest('.form, #hgsheet, [data-seq], [data-band]') : null) || $app;
-    const live = !!(from && from.isConnected && scope.contains(from));
-    const after = el => !live || !!(from.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const empty = el => el.type === 'radio' ? !(el.name && scope.querySelector('input[type=radio][name="' + CSS.escape(el.name) + '"]:checked')) : String(el.value || '').trim() === '';
-    const ok = el => shown(el) && !el.disabled && !el.readOnly && !el.closest('#scanafter, .tagimg, .tagrow');
-    const field = [...scope.querySelectorAll(NEXT_FIELDS)].find(el => ok(el) && after(el) && empty(el));
-    const saves = [...scope.querySelectorAll(SAVE_SEL)].filter(el => ok(el));
-    const t = field || saves.filter(after)[0] || (live ? null : saves[saves.length - 1]);   // never back up the page to an earlier Save
-    if (t) { try { t.scrollIntoView({ block: 'nearest' }); } catch (e) { /* an older browser */ } clearOfBars(t); }
+  const qOk = el => shown(el) && !el.disabled && !el.readOnly && !el.closest('#scanafter, .tagimg, .tagrow, [data-nq], .navrow, header, #camtip');
+  const labelOf = el => { const l = (el.labels && el.labels[0]) || el.closest('label'); if (l) return l.textContent || '';
+    const p = el.previousElementSibling; return p && p.tagName === 'LABEL' ? p.textContent || '' : ''; };
+  const optQ = el => el.hasAttribute('data-opt') || !!el.closest('[data-opt]') || /\boptional\b/i.test(labelOf(el) + ' ' + (el.getAttribute('placeholder') || ''));
+  const kbdQ = el => !!el && el.matches('input:not([type=radio]):not([type=checkbox]):not([type=button]):not([type=submit]), textarea, select');
+  /** The first question in `scope` still waiting for an answer: { el: what goes in the middle, f: what takes the focus }. */
+  function openQ(scope) {
+    const seen = {};
+    for (const el of scope.querySelectorAll(Q_TEXT + ', input[type=radio], input[type=checkbox], [data-q]')) {
+      if (el.matches('[data-q]')) {
+        if (!qOk(el) || el.dataset.qdone || el.querySelector('.on, :checked, [aria-pressed="true"]')) continue;
+        return { el: el, f: el.querySelector('button:not([disabled]), input:not([disabled])') || el };
+      }
+      if (el.closest('[data-q]') || !qOk(el)) continue;   // a choice made of buttons is the question, not what is in it
+      if (el.type === 'checkbox' && !el.hasAttribute('data-req')) {
+        if (!el.name || seen[el.name]) continue;
+        seen[el.name] = 1;
+        const set = [...scope.querySelectorAll('input[type=checkbox][name="' + CSS.escape(el.name) + '"]')].filter(qOk);
+        if (set.length < 2 || set.some(x => x.checked) || optQ(el)) continue;
+        return { el: el.closest('label') || el, f: el };
+      }
+      if (el.type === 'checkbox') { if (el.checked || optQ(el)) continue; return { el: el.closest('label') || el, f: el }; }
+      if (el.type === 'radio') {
+        if (el.name ? seen[el.name] : el.checked) continue;
+        if (el.name) { seen[el.name] = 1; if (scope.querySelector('input[type=radio][name="' + CSS.escape(el.name) + '"]:checked')) continue; }
+        return { el: el.closest('label') || el, f: el };
+      }
+      if (String(el.value || '').trim() !== '' || optQ(el)) continue;
+      return { el: el, f: el };
+    }
+    return null;
   }
+  /** The next step once every question in `scope` is answered: the button after the last field. */
+  function nextStep(scope) {
+    const btns = [...scope.querySelectorAll(SAVE_SEL + ', [data-next], button.submit, button.btn:not(.ghost)')].filter(b => qOk(b) && !b.closest('[data-q]'));
+    const fields = [...scope.querySelectorAll(Q_TEXT + ', input[type=radio], input[type=checkbox]')].filter(shown), last = fields[fields.length - 1];
+    if (last) { const b = btns.find(x => last.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING); if (b) return b; }
+    return scope.matches('.form, #hgsheet, [data-seq]') ? btns[0] || null : null;
+  }
+  /** In the middle of the screen. Inside the pop-up only the pop-up moves; the page stays put. */
+  function centerOn(t, sheet) {
+    if (!t || !t.isConnected) return;
+    const y = window.scrollY;
+    try { t.scrollIntoView({ block: t.getBoundingClientRect().height > innerHeight * 0.8 ? 'start' : 'center' }); } catch (e) { try { t.scrollIntoView(); } catch (x) { /* an older browser */ } }
+    if (sheet) { if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y); return; }
+    clearOfBars(t);
+  }
+  /* o.focus: false (none), 'nokbd' (only what brings up no keyboard: the keyboard was just put away), else yes. o.step: false, no Save. */
+  function goNext(scope, o) {
+    o = o || {};
+    const sheet = document.getElementById('hgsheet');
+    if (sheet && !(scope && sheet.contains(scope))) scope = sheet;
+    if (!scope || !scope.isConnected) return null;
+    const q = openQ(scope), t = q ? q.el : o.step === false ? null : nextStep(scope);
+    if (!t) return null;
+    centerOn(t, sheet);
+    if (q && q.f && o.focus !== false && !(o.focus === 'nokbd' && kbdQ(q.f)) && document.activeElement !== q.f) { try { q.f.focus({ preventScroll: true }); autoFocus = q.f; } catch (e) { /* not focusable */ } }
+    window.__hgNext = { at: Date.now(), id: t.id || (q && q.f && q.f.id) || '', q: !!q };   // for the tests
+    return t;
+  }
+  window.__hgGoNext = goNext;
   /* A bar pinned to the screen (the not-saved notice, the sticky Back and Home) must not sit over the
      control just brought into view: move it clear, by the bar's own height. */
   function clearOfBars(t) {
@@ -489,25 +559,84 @@
     const b = bar.getBoundingClientRect();
     if (b.top > innerHeight / 2) window.scrollBy(0, r.bottom - b.top + 12); else window.scrollBy(0, -(b.bottom - r.top + 12));
   }
-  document.addEventListener('pointerdown', e => { lastDown = { el: e.target, at: Date.now() }; }, true);
+  let actSeq = 0;   // every tap and every scan: a tap's late follow-up stops once something else was done
+  const NO_NEXT = '.navrow, #scanafter, .tagrow, .topmsg, header, #missban, #camtip, [data-nq]';
+  document.addEventListener('pointerdown', e => { const t = e.target && e.target.closest ? e.target : null;
+    lastDown = { el: e.target, at: Date.now(), inApp: !!t && ($app.contains(t) || !!t.closest('#hgsheet')), scope: t ? t.closest(Q_SCOPE) : null, skip: !!t && !!t.closest(NO_NEXT),
+      frame: frameN, key: frameKey, y: scrollY };   // what was on screen before the tap's own code ran
+    actSeq++; }, true);
+  /* v202: a tap on a button that is not a save. Looked at once the tap's own code has drawn what it
+     shows, and again a little later for a form drawn after a wait. A save is followed by stepNext;
+     a pop-up by openSheet. */
   document.addEventListener('click', e => {
     const b = e.target && e.target.closest ? e.target.closest('button') : null;
-    if (!b || !e.isTrusted || !($app.contains(b) || b.closest('#hgsheet')) || isSaveBtn(b) || b.closest('.navrow, #scanafter, .tagrow, .topmsg, header, #missban') || b.id === 'ds') return;
-    const n0 = frameN, y0 = scrollY, scope = b.closest('.form, #hgsheet, [data-seq], [data-band]');
-    setTimeout(() => { if (frameN !== n0 || Math.abs(scrollY - y0) > 2) return;   // the tap's own handler moved the view (a prompt it opened): leave it
-      const ae = document.activeElement;   // the button itself went to a field (the missing-fields banner, Type the number): leave it there
-      if (ae && ae !== b && ae.matches && ae.matches('input, select, textarea')) return;
-      nextFrom(b, scope); }, 80);
+    if (!b || !e.isTrusted || isSaveBtn(b) || b.id === 'ds') return;
+    /* A button whose own code drew the screen or the form again is off the page by now: where it
+       was is taken from the press (pointerdown) that started this tap. */
+    const d0 = lastDown, gone = !b.isConnected, mine = gone && !!d0.el && (d0.el === b || b.contains(d0.el)) && Date.now() - d0.at < 2000;
+    if (gone ? !(mine && d0.inApp) || d0.skip : !($app.contains(b) || b.closest('#hgsheet')) || b.closest(NO_NEXT)) return;
+    const n0 = gone ? d0.frame : frameN, k0 = gone ? d0.key : frameKey, y0 = gone ? d0.y : scrollY, a0 = actSeq, scope0 = gone ? d0.scope : b.closest(Q_SCOPE), sheet0 = !!document.getElementById('hgsheet');
+    const run = () => {
+      if (actSeq !== a0) return true;   // they tapped or scanned since: what is on screen is not this tap's
+      const sheet = document.getElementById('hgsheet');
+      if (sheet) { if (!sheet0 && Math.abs(scrollY - y0) > 1) window.scrollTo(0, y0); return !!goNext(sheet); }
+      if (frameN !== n0) {   // the tap drew a screen (or drew this one again): its first form with a question still open
+        if (frameKey !== k0 && scrollY > 2) return true;   // something put the new screen somewhere on purpose
+        const f = firstForm();
+        if (f) return !!goNext(f, { step: false });
+        if (frameKey !== k0) return false;
+        const s0 = scope0 && scope0.isConnected ? scope0 : $app.hasAttribute('data-seq') ? $app : null;
+        return s0 ? !!goNext(s0) : false;
+      }
+      if (Math.abs(scrollY - y0) > 2) return true;   // the tap's own code moved the view on purpose: leave it
+      const ae = document.activeElement;
+      if (ae && ae !== b && ae.matches && ae.matches('input, select, textarea') && ($app.contains(ae) || ae.closest('#hgsheet'))) { centerOn(ae); return true; }   // it went to a field itself: that one, in the middle
+      const scope = scope0 && scope0.isConnected ? scope0 : b.isConnected ? b.closest(Q_SCOPE) : null;
+      return scope ? !!goNext(scope) : false;
+    };
+    let yA = null;
+    const look = () => { const r = run(); yA = scrollY; return r; };
+    setTimeout(() => { if (!look()) setTimeout(() => { if (Math.abs(scrollY - y0) <= 2) look(); }, 360); }, 90);
+    /* A form drawn after a wait (the "not clocked in" question answered, the unit picked): the
+       tapped button goes when the form comes, and the form is looked at once more then. Not when
+       they tapped or moved the view since. */
+    if (b.isConnected) {
+      const mo = new MutationObserver(() => {
+        if (b.isConnected) return;
+        mo.disconnect();
+        setTimeout(() => {
+          if (actSeq !== a0 || (yA !== null && Math.abs(scrollY - yA) > 2)) return;
+          const sheet = document.getElementById('hgsheet');
+          if (sheet) { goNext(sheet); return; }
+          if (frameN !== n0) { if (scrollY > 2) return; const f = firstForm(); if (f) goNext(f, { step: false }); return; }
+          if (scope0 && scope0.isConnected) goNext(scope0);
+        }, 60);
+      });
+      mo.observe(scope0 && scope0.isConnected ? scope0 : $app, { childList: true, subtree: true });
+      setTimeout(() => mo.disconnect(), 1500);
+    }
   });
+  /* v202: an answer given (a tick, a choice, the keyboard put away): the next question. */
   document.addEventListener('change', e => {
     const el = e.target;
-    if (!el || !el.matches || !el.matches('input, select, textarea') || el.type === 'file' || !($app.contains(el) || el.closest('#hgsheet'))) return;
+    if (!el || !el.matches || !el.matches('input, select, textarea') || el.type === 'file' || el.closest('[data-nq], #camtip')) return;
+    if (!(el.isConnected ? $app.contains(el) || el.closest('#hgsheet') : lastDown.inApp)) return;
     const ae = document.activeElement;
     if (ae && ae !== el && ae.matches && ae.matches('input, select, textarea')) return;   // they went to another field themselves
     const d0 = lastDown.el;
     if (d0 && Date.now() - lastDown.at < 500 && d0 !== el && !(d0.contains && d0.contains(el)) && !(el.labels && [...el.labels].some(l => l.contains(d0)))) return;   // they tapped something else
-    const n0 = frameN, y0 = scrollY, scope = el.closest('.form, #hgsheet, [data-seq], [data-band]');
-    setTimeout(() => { if (frameN === n0 && Math.abs(scrollY - y0) <= 2) nextFrom(el, scope); }, 30);
+    /* Its own handler drew the screen again before this ran (Quick check-in): where it was is taken
+       from the press that started it. */
+    const gone = !el.isConnected, ld = lastDown;
+    if (gone && (Date.now() - ld.at > 2000 || ld.key !== frameKey || ld.skip)) return;
+    const n0 = frameN, k0 = frameKey, y0 = gone ? ld.y : scrollY, typed = kbdQ(el) && el.tagName !== 'SELECT';
+    const scope = gone ? (ld.scope && ld.scope.isConnected ? ld.scope : $app.hasAttribute('data-seq') ? $app : null) : el.closest(Q_SCOPE);
+    if (!scope) return;
+    setTimeout(() => {
+      if (Math.abs(scrollY - y0) > 2) return;
+      const s0 = frameN === n0 ? scope : frameKey === k0 && scope.isConnected ? scope : null;
+      if (s0) goNext(s0, { focus: typed ? 'nokbd' : true });
+    }, 40);
   });
   function deerLock(b) {
     document.querySelectorAll('[data-band]').forEach(c => { if (band(c.dataset.band) === b) c.classList.toggle('saving', !!acting[b]); });
@@ -1400,7 +1529,7 @@
     const els = document.querySelectorAll('.form input, .form select, .form textarea');
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
-      if (el === document.activeElement) return true;
+      if (el === document.activeElement && el !== autoFocus) return true;   // v202: not where the next-step helper put it
       if (el.type === 'hidden') continue;
       if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked) return true; continue; }
       if ((el.value || '').trim() !== '') return true;
@@ -1432,7 +1561,7 @@
      Wired once, by delegation, because every one of these forms is drawn with innerHTML. */
   const WHY_PRESETS = {
     clock: ['Forgot to clock out', 'Phone died', 'No signal', 'Clocked out by mistake'],
-    clockin: ['Forgot to clock in'], clockout: ['Forgot to clock out'],   // v177: a time picked on the clock card
+    clockout: ['Forgot to clock out'],   // v177: a time picked on the clock card. v202: a clock-in asks nothing
     undo: ['Tapped the wrong deer', 'Tapped the wrong button', 'Done too early', 'Wrong weight or count'],
     edit: ['Typo at check-in', 'Hunter gave new details', 'Wrong hunter picked', 'Confirmation number added later'],
     void: ['Checked in twice', 'Test entry', 'Wrong deer entirely', 'Hunter took it back'],
@@ -1606,12 +1735,12 @@
       /* The fetched screens redraw themselves by being opened again, which is what happens when
          the real answer arrives behind the cached one. Never while something is half typed. */
       // v130: a check-in opened from a drop-off card stays that drop-off's check-in when redrawn.
-      else if (current === 'intake' && (intakeDrop || intakeFin) && !document.querySelector('input:focus, select:focus, textarea:focus')) showIntake(intakeDrop, intakeFin);
+      else if (current === 'intake' && (intakeDrop || intakeFin) && !typedFocus()) showIntake(intakeDrop, intakeFin);
       /* v155: not the board with a form open on one of its cards. "current === 'board' && !busy"
          above was meant to hold it, but a held board fell through to here and was rebuilt anyway
          whenever no field had the focus, throwing a half-filled form away. A redraw somebody
          asked for (quiet is false) goes ahead as it always did. */
-      else if (GO[current] && !(quiet && busy && onCards) && !document.querySelector('input:focus, select:focus, textarea:focus')) GO[current]();
+      else if (GO[current] && !(quiet && busy && onCards) && !typedFocus()) GO[current]();
       /* Nothing repainted the strip, because nothing repainted — so say it here, or a held screen
          looks exactly like a screen with no news. */
       if (formPaused) status();
@@ -2143,6 +2272,7 @@
     navHere = { name: name, ident: ident == null ? null : ident, key: key };
     frameKey = key;
     current = name;
+    $app.toggleAttribute('data-seq', FORM_SCREENS.indexOf(name) >= 0);   // v202: the whole screen is one form
     honestNav(name);
     touchedEl = null;   // a screen being drawn is a save, a cancel or a navigation: nothing entered yet
     $app.innerHTML = dropLineHtml() +
@@ -2464,8 +2594,8 @@
         // v190 (backend 167)
         big('paybreak', 'Piece Pay Breakdown', 'How somebody was paid: the rates, every deer and share, hours, top-up and overtime, and a text for them', 'view') +
         // v180 (backend 157)
-        big('weightreviews', 'Weights to review', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' confirmed at the bench with a note. Nothing is waiting on you: say what you found'
-          : 'Yields outside the limits that the bench confirmed with a note, and what a manager found', (h.weightReviews || []).length ? 'alt' : 'view') +
+        big('weightreviews', 'Weights to review', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' confirmed at the bench. Nothing is waiting on you: look at each when you can'
+          : 'Yields outside the limits that the bench confirmed, and what a manager found', (h.weightReviews || []).length ? 'alt' : 'view') +
         // v181 (backend 158)
         big('nolug', 'Deer without a lug', (h.noLug || []).length ? (h.noLug || []).length + ' started on the bench with no lug on the record: find the meat and set its lug'
           : 'Deer started on the bench with no lug on their record', (h.noLug || []).length ? 'red' : 'view') +
@@ -3023,6 +3153,7 @@
     const w = document.createElement('div'); w.id = 'hgsheet'; w.className = 'hgsheet';
     w.innerHTML = '<div class="hgsheetin" role="dialog" aria-modal="true">' + html + '</div>';
     document.body.appendChild(w);
+    { const y0 = window.scrollY; requestAnimationFrame(() => { if (Math.abs(window.scrollY - y0) > 1) window.scrollTo(0, y0); if (w.isConnected) goNext(w); }); }   // v202
     return w;
   }
   /* "GJ8V93 skinned — move to:" (Joe, 3 December). Asked before the skin is saved, so the place
@@ -3479,7 +3610,7 @@
     return '<div class="crew" data-crewbox="' + id + '" data-keep style="margin:10px 0"' + (o.wage ? ' data-wage="1"' : '') + '>' + (label ? '<label>' + label + '</label>' : '') +
       (last.some(k => k !== me) ? '<button type="button" class="btn ghost" data-crewlast="' + esc(last.join(',')) + '" style="margin:2px 0 6px">Same crew as last time</button>' : '') +
       shown.map(x => crewRow(id, x, on.indexOf(x.number) >= 0, x.number === me && !o.free, o)).join('') +
-      (rest.length ? '<select data-crewadd="' + id + '" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+      (rest.length ? '<select data-crewadd="' + id + '" data-opt aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div>';
   }
   const crewRead = id => Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked).map(x => x.value);
@@ -3551,7 +3682,7 @@
       '<label class="choice" style="font-size:18px"><input type="checkbox" id="pttick"> <span><b>The board says band ' + esc(b) + ' is in lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d)) || '?') + '.</b></span></label>' +
       '<div class="err" id="pterr"></div>' +
       '<button class="btn" id="ptgo">' + (kind === 'grind' ? 'Start packaging (get package numbers)' : 'Finish packaging') + '</button> <button class="btn ghost" id="pgx">Cancel</button></div>';
-    try { box.scrollIntoView({ block: 'center' }); } catch (e) { /* an older browser: it is under the buttons */ }
+    goNext(box);   // v202
     elOr('ptgo').onclick = () => {
       if (!document.getElementById('pttick').checked) { document.getElementById('pterr').textContent = 'Check the dry-erase board, then tick the box. Nothing goes ahead without it.'; return; }
       st.packing = { band: b, at: Date.now(), how: 'board checked' }; save();
@@ -3927,7 +4058,7 @@
       const out = yieldOut(p), seen = /\[yield [^\]]*(checked|approved)|\[weights reviewed /.test(String(d['Notes'] || '')),
         conf = /\[yield [^\]]*confirmed/.test(String(d['Notes'] || ''));   // v180: confirmed at the bench with a note
       return '<div class="' + (out ? 'note ' + (seen ? 'warn' : 'bad') : 'status') + '" data-yield="' + p + '">Yield: <b>' + p + '%</b> · ' + esc(d['Pounds packaged']) + ' lb packaged from a ' + esc(d['Carcass weight (lb)']) + ' lb carcass' +
-        (out ? (seen ? ' · outside what one deer usually gives; a manager has looked at it' : conf ? ' · outside what one deer usually gives; confirmed with a note, and on Weights to review' : ' · <b>' + (p > (S().yieldStop || [15, 55])[1] ? 'more' : 'much less') + ' than one deer gives</b>: a manager checks it') : '') + '</div>'; })();
+        (out ? (seen ? ' · outside what one deer usually gives; a manager has looked at it' : conf ? ' · outside what one deer usually gives; confirmed at the bench, and on Weights to review' : ' · <b>' + (p > (S().yieldStop || [15, 55])[1] ? 'more' : 'much less') + ' than one deer gives</b>: a manager checks it') : '') + '</div>'; })();
     return '<div class="card' + cls + (d.Type === 'Donated' ? ' donated' : '') + '" data-band="' + esc(d.Band) + '">' +
       '<div class="deer"><div><span class="band">' + esc(d.Band) + '</span> ' +
       '<span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">' + (isCold ? 'COLD STORAGE' : 'PRIVATE')) + '</span>' + (d['DDP deer'] === 'Yes' ? '<span class="tag">DDP</span>' : '') +
@@ -4129,7 +4260,7 @@
     /* v197 (Joe, 12/13/2026): no unit chosen on this device today. Asked here, in the tap's own form,
        once; the answer is the device's unit until midnight, and the tap carries on. */
     if (UNIT_KINDS.indexOf(kind) >= 0 && box && unitNeed() && !devUnit()) {
-      box.innerHTML = '<div class="card" id="stageunit" style="margin:0"><b style="font-size:18px">Which unit are you working in?</b>' +
+      box.innerHTML = '<div class="card" id="stageunit" data-q style="margin:0"><b style="font-size:18px">Which unit are you working in?</b>' +
         '<p class="status">Asked once today. Every skinning, breakdown and packaging tap from this device goes to that unit until midnight.</p>' +
         '<div style="display:flex;gap:10px;margin:10px 0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-stageunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>';
       box.querySelectorAll('[data-stageunit]').forEach(b => b.onclick = () => { setDevUnit(b.dataset.stageunit); redrawChip(); act(kind, d, box, after); });
@@ -4310,7 +4441,7 @@
          carcass and every lot number is built from it, so a wrong band is a void and a fresh
          check-in. The weights, times, packages and tickboxes are absent too — those are
          measurements made by doing the work, not answers that can be mistyped. */
-      edit: () => '<p class="status">Corrects what was taken down at check-in. Every change is kept with what it was before, your name and the reason. The band cannot be changed here — a wrong band is a void and a new check-in.</p>' +
+      edit: () => '<div data-opt><p class="status">Corrects what was taken down at check-in. Every change is kept with what it was before, your name and the reason. The band cannot be changed here — a wrong band is a void and a new check-in.</p>' +
         '<div class="grid2"><div><label for="e_firstName">First name</label><input id="e_firstName" type="text" value="' + esc(d['Hunter first name'] || splitName(d['Hunter name']).first) + '" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
         '<div><label for="e_lastName">Last name</label><input id="e_lastName" type="text" value="' + esc(d['Hunter last name'] || splitName(d['Hunter name']).last) + '" autocapitalize="words" autocorrect="off" spellcheck="false"></div></div>' +
         '<div class="grid2"><div><label for="e_customerId">MassWildlife customer ID</label><input id="e_customerId" type="text" inputmode="numeric" value="' + esc(d['Customer ID'] || '') + '"></div>' +
@@ -4377,7 +4508,7 @@
         '<div><label for="e_weighedAs">Weighed as</label><select id="e_weighedAs">' +
           ['Field dressed', 'Not dressed'].map(x => '<option' + ((d['Weighed as'] || 'Field dressed') === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div></div>' +
         '<label for="e_notes">Notes</label><input id="e_notes" type="text" value="' + esc(d['Notes'] || '') + '">' +
-        (canFullEdit() ? fullForm() : '') +   /* v147 */
+        (canFullEdit() ? fullForm() : '') + '</div>' +   /* v147. v202: the fields above are corrections, the reason is the question */
         '<label for="er">Why <span class="hint">goes on the record beside the change</span></label>' + chips('edit', 'er') + '<input id="er" type="text" placeholder="Or type what happened">',
       discard: () => '<div class="note warn" style="font-size:17px"><b>This deer is being thrown away.</b> Use this for a deer that was checked in and cannot be used. ' +
         'For a check-in that was a mistake or a duplicate, use Void instead.</div>' +
@@ -4428,8 +4559,8 @@
         (d['Skinning by'] ? ' by ' + esc(String(d['Skinning by']).replace(/^\S+\s+/, '')) : '') +
         '. The $' + esc(nz(s.skinRate, 25)) + ' skinning premium goes to whoever is named here, whether or not they process it.</p>' +
         skinWho('Skinned by') +
-        '<label class="choice"><input id="k1" type="checkbox"> Skinned and head removed inside MHU #1</label>' +
-        '<label class="choice"><input id="k2" type="checkbox"> Antimicrobial spray applied</label>' +
+        '<label class="choice"><input id="k1" type="checkbox" data-req> Skinned and head removed inside MHU #1</label>' +
+        '<label class="choice"><input id="k2" type="checkbox" data-req> Antimicrobial spray applied</label>' +
         /* The carcass is weighed straight after skinning, so the weight is taken here and is
            required (Joe, 21 November). Start processing shows it again, filled in. */
         '<label for="kw">Carcass weight (lb) <span class="hint">On the hanging scale: field dressed, skin and head off</span></label>' +
@@ -4493,19 +4624,19 @@
             'The head comes off here. Check the antler band reads SAVE FOR HUNTER, ' + esc(band(d.Band)) + ', and put it in the <b>original deer cooler</b>, do not bin it. ' +
             'Ticking it as skinned texts the hunter that it is ready for pickup there.</div>' : '') +
         '<div class="note warn" style="font-size:17px">Tag confirmation number: <b>' + esc(d['MassWildlife confirmation'] || 'none recorded') + '</b></div>' +
-        '<label class="choice"><input id="f0" type="checkbox"> The confirmation number on the deer\'s tag matches</label>' +
+        '<label class="choice"><input id="f0" type="checkbox" data-req> The confirmation number on the deer\'s tag matches</label>' +
         (d['Skinner name'] ? '<div class="note ok">Skinned by <b>' + esc(d['Skinner name']) + '</b>' + (d['Skinned at'] ? ' · ' + esc(d['Skinned at']) : '') + '. The skinning premium is theirs.</div><input id="f8" type="checkbox" checked hidden>'
           /* Who skinned it is its own question (Joe, 20 November, v124). Ticking this box used to
              make whoever was starting the deer its skinner, with no way to say otherwise, so a
              deer one person skinned and another started paid the premium to the wrong one unless
              "Skin it" had been tapped first. The processor is still the default: most of the
              time it is the same person. */
-          : '<label class="choice"><input id="f8" type="checkbox"> Skinned and head removed inside MHU #1</label>' +
+          : '<label class="choice"><input id="f8" type="checkbox" data-req> Skinned and head removed inside MHU #1</label>' +
             '<label for="fsk">Who skinned it? <span class="hint">The $' + esc(nz(s.skinRate, 25)) + ' skinning premium goes to them, whoever processes it</span></label>' +
             '<select id="fsk">' + ((st.home.staff || []).some(x => x.number === st.staff.number) ? (st.home.staff || []) : [st.staff].concat(st.home.staff || []))
               .map(x => '<option value="' + esc(x.number) + '"' + (x.number === st.staff.number ? ' selected' : '') + '>' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>') +
         (d['Antimicrobial spray'] === 'Yes' ? '<input id="f9" type="checkbox" checked hidden>'
-          : '<label class="choice"><input id="f9" type="checkbox"> Antimicrobial spray applied in MHU #1</label>') +
+          : '<label class="choice"><input id="f9" type="checkbox" data-req> Antimicrobial spray applied in MHU #1</label>') +
         // v171: the Processor number is whoever tapped Start, manager or not. Who worked on it is the crew, below.
         '<p class="status">Processor: ' + esc(st.staff.name + ' (' + st.staff.number + ')') + ', who tapped Start.</p>' +
         '<label>Carcass weight (lb) <span class="hint">On the hanging scale: field dressed, skin and head off</span></label><input id="f1" type="number" inputmode="decimal" min="0" step="0.1" value="' +
@@ -4591,13 +4722,13 @@
         // CCP 4. The wording follows how the deer was taken, because a broadhead and a lead slug
         // are not the same hazard and asking the same question about both teaches people to tick
         // without reading.
-        '<label class="choice"><input id="fw" type="checkbox"> ' +
+        '<label class="choice"><input id="fw" type="checkbox" data-req> ' +
         (/archery/i.test(d['Taken with'] || '')
           ? 'Wound channel trimmed out, and no broadhead fragments in the meat'
           : 'No meat within 6 inches of the wound channel went into the grind') + '</label>' +   // v176: the ammunition is no longer asked
-        '<label class="choice"><input id="f5" type="checkbox"> Allergen sticker on every package' +
+        '<label class="choice"><input id="f5" type="checkbox" data-req> Allergen sticker on every package' +
         (fatOn ? ', and \u201cContains pork\u201d where pork fat was added' : '') + '</label>' +
-        (d.Type === 'Private' ? '<label class="choice"><input id="f6" type="checkbox"> Grinder cleared before the next hunter\'s deer, so no meat is mixed</label>' : '') +
+        (d.Type === 'Private' ? '<label class="choice"><input id="f6" type="checkbox" data-req> Grinder cleared before the next hunter\'s deer, so no meat is mixed</label>' : '') +
         '<p class="status">Same food-safety steps for every deer. Full clean-down of the grinder and equipment at least once a day, signed off on the next morning\'s pre-op record.</p>',
       release: () => mixedHtml([band(d.Band)]) + relCheckHtml(d) + (d['Skull kept'] === 'Yes'
           ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +
@@ -4755,6 +4886,9 @@
         // v177: a number that was changed is 10 digits or blank. One left as it was is sent back as it was.
         if (changes.phone && changes.phone !== String(d['Hunter phone'] || '').trim() && !phoneOk(changes.phone)) return err(PHONE_BAD + '.');
         if (changes.skinFirst === '') changes.skinFirstReason = '';   // v176: no Skin first, no reason
+        // v202 (backend 177): Skin first set, or its reason cleared, needs a reason.
+        if (changes.skinFirst === 'Yes' && !changes.skinFirstReason && (changes.skinFirst !== String(d['Skin first'] || '').trim() || String(d['Skin first reason'] || '').trim()))
+          return err('Say why it is skin first: mange, a damaged back end, or what.');
         // Only on the form for a manager, and only while the deer is off Martin's sheet.
         if (document.getElementById('e_type') && !document.getElementById('e_type').disabled) changes.type = v('e_type').trim();
         if ((document.getElementById('e_martin') || {}).checked) changes.martinChanged = true;
@@ -4933,7 +5067,7 @@
         const outLim = pct !== null && (pct < lim[0] || pct > lim[1]);
         if (outLim && weighNote.sig !== sig) {
           return noteAsk(pct > lim[1] ? 'More meat than one deer gives' : 'Much less than one deer gives',
-            net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. ' + (pct > lim[1] ? 'Were two lugs combined?' : 'Is a lug missing?') + ' Re-weigh the lugs.', 'Re-weigh', 'Save with this note',
+            net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. ' + (pct > lim[1] ? 'Were two lugs combined?' : 'Is a lug missing?') + ' Re-weigh the lugs.', 'Re-weigh', 'It came out the same: save',
             note => { weighNote = { sig: sig, note: note }; const b = document.getElementById('fok'); if (b) b.click(); }, () => { if (!weighFirst) weighFirst = said1; });
         }
         if (inAsk && weighSure !== sig) {
@@ -4941,7 +5075,7 @@
             () => { weighSure = sig; const b = document.getElementById('fok'); if (b) b.click(); }, () => { if (!weighFirst) weighFirst = said1; });
         }
         bdJust = weighOwedD(d);   // v176: these weights are the end of breakdown
-        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, inAsk ? { sure: true } : {}, outLim ? { yieldNote: weighNote.note } : {}, weighFirst && weighFirst !== said1 ? { reweighed: weighFirst } : {}), 'Lug weights ' + d.Band);
+        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, inAsk ? { sure: true } : {}, outLim ? { yieldNote: weighNote.note, yieldOk: true } : {}, weighFirst && weighFirst !== said1 ? { reweighed: weighFirst } : {}), 'Lug weights ' + d.Band);
         say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.' + (outLim ? ' Saved with your note; a manager will review the weights.' : ''), true);
       }
       if (kind === 'crewb' || kind === 'crewp') {   // v174
@@ -4987,7 +5121,7 @@
           const pick = document.querySelector('input[name="nwr"]:checked');
           if (!pick) return err('Say why it couldn’t be weighed.');
           nwWhy = pick.value;
-          if (pick.value === 'Other') { const more = v('nwother').trim(); if (more.length < 3) return err('Say what happened, in a few words.'); nwWhy = 'Other: ' + more; }
+          if (pick.value === 'Other') { const more = v('nwother').trim(); if (!more) return err('Say what happened.'); nwWhy = 'Other: ' + more; }
         } else {
           if (!(wv > 0)) return err('Weigh the carcass on the hanging scale and enter it.' + (nwBox ? ' If it couldn’t be weighed, tap Couldn’t weigh it.' : ''));
           // 1 lb and 880 lb both reached the log on 4 November. One slipped finger either way.
@@ -5068,7 +5202,7 @@
         const finOut = ypF !== null && (ypF < limF[0] || ypF > limF[1]), sigF = c.total + '/' + cwF;
         if (finOut && finNote.sig !== sigF) {
           return noteAsk(ypF > limF[1] ? 'More meat than one deer gives' : 'Much less than one deer gives',
-            c.total + ' lb packaged from a ' + cwF + ' lb carcass is ' + ypF + '%. ' + (ypF > limF[1] ? 'Were two lugs combined?' : 'Is a lug missing?') + ' Count the packages again.', 'Count again', 'Save with this note',
+            c.total + ' lb packaged from a ' + cwF + ' lb carcass is ' + ypF + '%. ' + (ypF > limF[1] ? 'Were two lugs combined?' : 'Is a lug missing?') + ' Count the packages again.', 'Count again', 'It came out the same: save',
             note => { finNote = { sig: sigF, note: note }; const b = document.getElementById('fok'); if (b) b.click(); });
         }
         if (!crewRead('fcrew').length) return err('Tick who is on the packaging crew. Nobody is ticked.');   // v186
@@ -5076,7 +5210,7 @@
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
         celFin = { n: (c.pk || 0) + (ip || 0), lb: num(c.total) };   // v201
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', yieldOk: finOut ? true : undefined, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -5479,7 +5613,7 @@
       // other, so each says on its own label what it is.
       '<div class="grid2"><div><label for="iw">Weight (lb) <span class="hint">as it came in, hide and head on</span></label><input id="iw" type="number" inputmode="decimal" min="0" max="500" step="0.1"></div>' +
       '<div><label for="wa">Weighed as</label><select id="wa"><option value="Field dressed">Field dressed</option><option value="Not dressed">Not dressed</option></select></div></div>' +
-      '<label class="choice"><input id="fd" type="checkbox"> Field dressed within 4 hours of the shot (or the air stayed below 37°F)</label>' +
+      '<label class="choice"><input id="fd" type="checkbox" data-req> Field dressed within 4 hours of the shot (or the air stayed below 37°F)</label>' +
       '<label class="choice"><input id="ddp" type="checkbox"> Taken under a deer damage permit (DDP)</label>' +
       '<p class="status">The deer hangs in the receiving cooler skin-on, head-on. It\'s skinned and the head removed inside MHU #1 when processing starts.</p>' +
       /* The cooler duty sits HERE, at the bottom just above the notes (Joe, 11 November). It was the
@@ -5504,7 +5638,7 @@
           '<div class="status" style="margin-top:10px">The replacement tag record, as it will be kept:</div><img id="ltprev" class="tagpic" alt="Replacement tag record">' +
         '</div>' +
         '<label class="choice"><input id="nocam" type="checkbox"> The camera isn\u2019t working</label>' +
-        '<div id="nocambox" hidden><label for="nocamwhy">Why is there no photo?</label><input id="nocamwhy" type="text">' +
+        '<div id="nocambox" hidden><label for="nocamwhy">Why is there no photo? <span class="hint">optional</span></label><input id="nocamwhy" type="text">' +
           '<p class="status">The deer is checked in without one. Add it from the deer\u2019s card when you can.</p></div>' +
       '</div>' +
       '<div class="err" id="err"></div><button class="submit" id="save">Check in and print band</button>' +
@@ -6016,6 +6150,7 @@
         need(val('deer') === 'Antlered buck' && !(ptsM >= 1 && ptsM <= 40), el('pts'), 'Points', 'Count the points 1 inch and longer and enter the number.');
         need(skullAsked() && !document.querySelector('input[name=skull]:checked'), radios('skull'), 'Skull and antlers', 'Ask him whether he wants the skull and antlers back.');
         need(!val('tw'), el('tw'), 'How it was taken', 'Say how the deer was taken.');
+        need(on('skf') && !val('skfwhy'), el('skfwhy'), 'Why it is skin first', 'Say why it is skin first: mange, a damaged back end, or what.');   // v202
         need(!val('fn'), el('fn'), 'First name', 'Enter the hunter\u2019s first name.');
         need(!val('ln'), el('ln'), 'Last name', 'Enter the hunter\u2019s last name.');
         need(tribalM && !val('ttag'), el('ttag'), 'Tribal band number', 'Enter the tribal band number. It is the only number this deer has.');
@@ -6035,11 +6170,10 @@
           need(!adNone && !val('adz'), el('adz'), 'ZIP', 'Enter the ZIP.');
         }
         need(type === 'Donated' && !!el('fd') && !on('fd'), [el('fd') && (el('fd').closest('label') || el('fd'))], 'Field dressed within 4 hours', 'Donated deer must be field dressed within 4 hours of the shot.');
-        need(noCamM && !val('nocamwhy'), el('nocamwhy'), 'Why there is no photo', 'Say why there is no photo.');
-        need(!noCamM && !tagLostM && !tagShot && !preTagM, [el('tagnormal')], 'Tag photo', preM && preM.tagData ? 'Tick that the tag matches the hunter\u2019s photo, or take a new photo of the tag.' : 'Take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box and say why.',
-          preM && preM.tagData ? 'Last step: tick that the tag on the deer matches the hunter\u2019s photo, or take a new photo of the tag.' : 'Last step: take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box and say why.');
+        need(!noCamM && !tagLostM && !tagShot && !preTagM, [el('tagnormal')], 'Tag photo', preM && preM.tagData ? 'Tick that the tag matches the hunter\u2019s photo, or take a new photo of the tag.' : 'Take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box.',
+          preM && preM.tagData ? 'Last step: tick that the tag on the deer matches the hunter\u2019s photo, or take a new photo of the tag.' : 'Last step: take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box.');
         need(!noCamM && tagLostM && !scrShot && !preScrM, [el('lostbox')], 'Photo of his phone', preM && preM.scrData ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.' : 'Photograph the hunter\u2019s phone showing his confirmed deer.',
-          preM && preM.scrData ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.' : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box and say why.');
+          preM && preM.scrData ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.' : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box.');
         if (M.length) { missShow(M, true); return err(M.length === 1 ? (M[0].one || M[0].note) : M.length + ' things are missing. They are marked, and named at the top.'); }
         missClear();
       }
@@ -6109,17 +6243,16 @@
       const tagLost = !tribal && document.getElementById('taglost').checked;
       const noCam = document.getElementById('nocam').checked, noCamWhy = v('nocamwhy');
       if (!tribal && !v('htown')) return err('Which town was the deer taken in? Choose it beside the date of the shot.');
-      if (noCam && !noCamWhy) return err('Say why there is no photo, so whoever reads the record knows.');
       // v141: what the hunter sent counts only when it is this pre-registration's and its box is ticked.
       const preMine = preTag && precheckRef && preTag.ref === precheckRef ? preTag : null;
       const preTagOk = !!(preMine && preMine.tagData && (document.getElementById('pretagok') || {}).checked) && !tagLost && !tagShot;
       const preScrOk = !!(preMine && preMine.scrData && (document.getElementById('prescrok') || {}).checked);
       if (!noCam && !tagLost && !tagShot && !preTagOk) return err(preMine && preMine.tagData
         ? 'Last step: tick that the tag on the deer matches the hunter\u2019s photo, or take a new photo of the tag.'
-        : 'Last step: take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box and say why.');
+        : 'Last step: take a photo of the hunter\u2019s tag. If the camera isn\u2019t working, tick that box.');
       if (!noCam && tagLost && !scrShot && !preScrOk) return err(preMine && preMine.scrData
         ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.'
-        : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box and say why.');
+        : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box.');
       const noCall = document.getElementById('nocallout');
       const f = { band: b, completes: intakeFin ? b : undefined, iap: iap === 'Yes', type, deer: v('deer'), points: v('deer') === 'Antlered buck' ? pts : '', firstName: v('fn'), lastName: v('ln'), customerId: lic, hunterPhone: v('ph'), confirmation: tribal ? '' : v('cf'), takenWith: v('tw'), skinFirst: skfRead().on, skinFirstReason: skfRead().why,
         skull: skullAsked() ? skullPick === 'Yes' : undefined,
@@ -6138,7 +6271,7 @@
         precheckRef: precheckRef || undefined,
         precheckTagOk: preTagOk || undefined,   // v141: staff ticked that the tag on the deer matches the hunter's photo
         dropId: (intakeDrop && intakeDrop.id) || undefined,
-        tagLost, noPhotoReason: noCam ? noCamWhy : '',
+        tagLost, noPhotoReason: noCam ? noCamWhy || 'Camera not working' : '',   // v202: the tick is the reason when nothing is typed
         // He told us at the counter that it is already filed. Donated only — nothing else is paid
         // by TFMV, so there is no form to have filed.
         taxFiled: type === 'Donated' && !!(document.getElementById('taxfiled') || {}).checked,
@@ -6775,13 +6908,16 @@
     btn.dataset.armAt = String((from || Date.now()) + SCAN_ARM_MS);
     btn.onclick = e => { if (Date.now() < Number(btn.dataset.armAt)) { e.preventDefault(); return; } showScan(); };
   }
-  /* v194: after a deer form saves, the card's next step button is brought into view (never a photo,
-     never Scan next). */
+  /* v202 (Joe, 12/14/2026): after the last answer is saved, the next step in the flow: a question the
+     save brought up, else Scan next on a scanned deer, else the deer's next step. Never a photo. */
   function stepNext(b) {
+    const sheet = document.getElementById('hgsheet'); if (sheet) { goNext(sheet); return; }
     if (current !== 'deer' || shownBand !== band(b)) return;
     const c = $app.querySelector('[data-band]'); if (!c) return;
-    const next = [...c.querySelectorAll('button[data-a]')].find(x => !x.disabled && !x.classList.contains('ghost') && (x.offsetWidth || x.offsetHeight));
-    if (next) { try { next.scrollIntoView({ block: 'nearest' }); } catch (e) { /* it is on screen */ } }
+    if (goNext(c, { step: false })) return;
+    const sn = document.getElementById('ds');
+    const t = sn && shown(sn) && sn.closest('#scanafter') ? sn : [...c.querySelectorAll('button[data-a]')].find(x => !x.disabled && !x.classList.contains('ghost') && shown(x));
+    if (t) { centerOn(t); window.__hgNext = { at: Date.now(), id: t.id || t.dataset.a || '', q: false }; }
   }
   const seenAdd = d => { const b = band(d.Band); scanSeen = [{ band: b, who: d['Hunter name'] || '', type: d.Type || '', at: Date.now() }].concat(scanSeen.filter(x => x.band !== b)).slice(0, 40); };
   let seenOpen = false;   // v169: one line until it is asked for
@@ -6866,7 +7002,7 @@
       }
       const target = c.querySelector('[data-a="' + a + '"]') || (a === 'skin' ? c.querySelector('[data-a="skindone"]') : null);
       if (!target || target.disabled) { x.remove(); return; }
-      x.onclick = () => { target.click(); const f = c.querySelector('.form'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' }); };
+      x.onclick = () => { target.click(); goNext(c); };   // v202
     });
     // The band's QR code opens this view. The tag is what gets compared with the deer at checkout,
     // so it is put on screen without a tap (v105).
@@ -6878,8 +7014,10 @@
       const auto = outAction(d);
       const btn = auto && c.querySelector('[data-a="' + auto + '"]');
       if (btn) btn.click();
-      // v169: opening that form must not carry the screen down past Needs attention.
-      window.scrollTo(0, 0);
+      // v202 (Joe, 12/14/2026): a form that opened has its first question in the middle of the
+      // screen, unless Needs attention has a line: each line is a thing to fix, with its button,
+      // so it is the first open question and stays on top (v158, v169). No form opened: the top.
+      if ($app.querySelector('#att .attrow') || !(btn && !btn.disabled && goNext(c, { step: false }))) window.scrollTo(0, 0);
     }
   }
   /* ---------- v161: the scanner ----------
@@ -6888,15 +7026,65 @@
      scanner and the deer it opened, or the app goes to the background. Decoding runs only while
      the scanner is showing. */
   let scanStream = null, scanLoop = null, scanAudio = null, scanTorch = false, scanLast = '', scanGen = 0;
+  /* v202 (Joe, 12/14/2026): "Stop asking for camera permission on every scan." The stream is opened
+     once a session, the first time somebody scans, and every later scan (the scanner, Scan next,
+     the tally, Start several, the skull trailer) uses that same stream. Between scans nothing is
+     decoded and the video is paused; the tracks are never stopped, and getUserMedia is called
+     again only if the stream has really ended. It is let go when the app has been in the
+     background for more than CAM_RELEASE_MS (10 minutes), checked on the way back as well because
+     a phone may freeze the page's timers, or when the page closes. If the phone still asks each
+     time, that is its own setting: the tip card (camTip) says where. */
+  const CAM_RELEASE_MS = CFG.CAM_RELEASE_MS != null ? Number(CFG.CAM_RELEASE_MS) : 10 * 60000;
+  const SCAN_SCREENS = ['scan', 'tally', 'startmany', 'skulls'];
+  let camHiddenAt = 0, camAwayT = null, scanKick = null;
   const streamLive = () => !!(scanStream && scanStream.getVideoTracks().some(t => t.readyState === 'live'));
   function pauseScan() { if (scanLoop) { clearTimeout(scanLoop); scanLoop = null; } }
-  function stopScan() { pauseScan(); if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } scanTorch = false; }
-  window.__hgScanStream = () => ({ live: streamLive(), tracks: scanStream ? scanStream.getTracks().length : 0 });   // for the tests
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
-  setInterval(() => { if (scanStream && current !== 'scan' && current !== 'deer' && current !== 'tally' && current !== 'startmany' && current !== 'skulls') stopScan(); }, 1000);   // v173: the tally keeps it on; v174: and Start several
+  /* Between scans: no decoding, and every video showing the stream paused. The tracks stay open. */
+  function idleScan() { pauseScan(); document.querySelectorAll('video').forEach(v => { if (scanStream && v.srcObject === scanStream && !v.paused) { try { v.pause(); } catch (e) { /* gone */ } } }); }
+  function stopScan() { pauseScan(); if (camAwayT) { clearTimeout(camAwayT); camAwayT = null; } if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; } scanTorch = false; }
+  window.__hgScanStream = () => ({ live: streamLive(), tracks: scanStream ? scanStream.getTracks().length : 0,
+    playing: !!scanStream && [...document.querySelectorAll('video')].some(v => v.srcObject === scanStream && !v.paused) });   // for the tests
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      camHiddenAt = Date.now(); idleScan();
+      if (scanStream && !camAwayT) camAwayT = setTimeout(() => { camAwayT = null; if (document.hidden) stopScan(); }, CAM_RELEASE_MS);
+      return;
+    }
+    if (camAwayT) { clearTimeout(camAwayT); camAwayT = null; }
+    if (scanStream && camHiddenAt && Date.now() - camHiddenAt > CAM_RELEASE_MS) stopScan();
+    camHiddenAt = 0;
+    // Back on a scanner: the picture and the reading start again (the camera reopened once if it was let go).
+    if (SCAN_SCREENS.indexOf(current) >= 0 && scanKick) scanKick();
+  });
+  window.addEventListener('pagehide', () => stopScan());
+  setInterval(() => { if (scanStream && SCAN_SCREENS.indexOf(current) < 0) idleScan(); }, 1000);
+  /* What each scanner does once its picture is up, so coming back to it starts it again. */
+  function scanKeep(v, gone, tick) {
+    scanKick = async () => {
+      if (gone() || !v.isConnected) return;
+      if (!streamLive()) { try { await openCamera(); } catch (e) { return; } if (gone()) return; }
+      if (v.srcObject !== scanStream) v.srcObject = scanStream;
+      await v.play().catch(() => {});
+      if (!gone() && !scanLoop) tick()();
+    };
+  }
+  /* The first time a scan asks for the camera, one tip card on how to make the phone stop asking.
+     Gone for good once dismissed. Not while the camera is already allowed. */
+  async function camTip() {
+    try { if (CFG.CAM_TIP === false || localStorage.getItem('hg-camtip') === 'seen') return; } catch (e) { return; }
+    if (document.getElementById('camtip') || (await cameraState()) === 'granted') return;
+    const h = $app.querySelector('h1'); if (!h || SCAN_SCREENS.indexOf(current) < 0) return;
+    h.insertAdjacentHTML('afterend', '<div class="card" id="camtip" role="note"><b>Allow the camera once, and the app stops asking</b>' +
+      '<p class="status" style="margin-top:6px"><b>iPhone:</b> Settings, then Safari (or the browser you use), then Camera, then Allow. ' +
+      'Or in Safari, tap <b>aA</b> in the address bar, then Website Settings, then Camera, then Allow.</p>' +
+      '<p class="status"><b>Chrome:</b> tap the lock icon by the address, then Permissions, then Camera, then Allow.</p>' +
+      '<button type="button" class="btn ghost" id="camtipok" style="margin:4px 0 0">Got it</button></div>');
+    elOr('camtipok').onclick = () => { try { localStorage.setItem('hg-camtip', 'seen'); } catch (e) { /* shown again next time */ } const t = document.getElementById('camtip'); if (t) t.remove(); };
+  }
   /* What a decoded code does. A band's link opens that deer here, in the app; nothing is ever
      handed to the browser. Anything else is said to be not a band, and the camera keeps looking. */
   function scanned(text) {
+    actSeq++;   // v202
     const m = String(text || '').match(/[#&]d=([^&]+)/);
     // v193: a barcode that is only a number (a state seal) is looked up as a typed number would be.
     if (!m && /^\s*\d{4,12}\s*$/.test(String(text || ''))) { pauseScan(); scanLast = String(text); rackView = null; showDeer(String(text).trim(), true); return true; }
@@ -6929,6 +7117,7 @@
   }
   async function openCamera() {
     if (streamLive()) return scanStream;
+    camTip();   // v202: shown while the phone asks, the first time only
     const want = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false };
     try { scanStream = await navigator.mediaDevices.getUserMedia(want); }
     catch (e) { if (/Overconstrained/i.test(e.name || '')) scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); else throw e; }
@@ -7006,6 +7195,7 @@
     const v = document.getElementById('sv');
     v.srcObject = scanStream; await v.play().catch(() => {});
     if (gone()) return;
+    scanKeep(v, gone, () => tick);   // v202: started again when the app comes back to the front
     // The guide box is the square that is read: 70% of the picture's shorter side.
     /* v169: the picture fills a box of its own height (object-fit: cover), so the read square is
        worked out in screen pixels from how much the picture was scaled. */
@@ -7831,7 +8021,7 @@
       (x.deer ? '<div>' + esc(x.deer) + '</div>' : '') +
       '<label for="tawhy">Why is it being turned away?</label>' +
       '<select id="tawhy"><option value="">Choose…</option>' + TURN_AWAY.map(r => '<option>' + esc(r) + '</option>').join('') + '</select>' +
-      '<label for="tanote">Anything to add <span class="hint">optional, unless you chose Other</span></label>' +
+      '<label for="tanote">Anything to add <span class="hint">optional</span></label>' +
       '<input id="tanote" type="text" maxlength="200" autocomplete="off">' +
       '<p class="status">Tell the hunter why and how to dispose of the deer. Never argue it at the door. ' +
       'This goes on the Turned Away record and closes the drop-off. Nothing is texted to the hunter.</p>' +
@@ -7842,7 +8032,6 @@
       const why = document.getElementById('tawhy').value, note = document.getElementById('tanote').value.trim();
       const err = m => { document.getElementById('taerr').textContent = m; };
       if (!why) return err('Choose the reason.');
-      if (/^Other/.test(why) && !note) return err('Say why in the box.');
       e.target.disabled = true;
       try {
         st.home.drops = await call({ action: 'turnawaydrop', id: id, reason: /^Other/.test(why) ? 'Other' : why, note: note }); save();
@@ -9258,7 +9447,7 @@
         '<p class="status">The new lug goes on the dry-erase board once it is saved.</p></div>' +
       '<div id="lugempty" hidden>' + (lugFreeOnly(x)
         ? '<div class="note bad" data-lugonly>Its breakdown has started and lug ' + p2(x.lug) + ' is its only lug, so its meat is in a lug. Pick the lug it was moved to: a deer that is not finished is never left with no lug.</div>'
-        : '<label for="lugwhy">' + (x.broken ? 'Why was it empty? <span class="hint">required: its breakdown has started, and ' + esc(out.tells || 'the owner is') + ' told</span>'
+        : '<label for="lugwhy">' + (x.broken ? 'Why was it empty? <span class="hint">optional; its breakdown has started, so ' + esc(out.tells || 'the owner is') + ' told</span>'
           : 'Note <span class="hint">optional: it is still hanging, nothing has been broken down</span>') + '</label><input id="lugwhy" type="text" maxlength="200" autocomplete="off">') + '</div>' +
       '<div class="err" id="lugerr"></div>' +
       '<div class="actions"><button class="btn" data-lugdo="' + x.lug + '">Free lug ' + p2(x.lug) + '</button> <button class="btn ghost" data-lugno>Cancel</button></div></div>';
@@ -9288,7 +9477,6 @@
     }
     if (lugFreeOnly(x)) return say('Lug ' + p2(x.lug) + ' is the only lug band ' + x.band + ' has, and its breakdown has started. Pick the lug the meat was moved to.');
     const why = String((document.getElementById('lugwhy') || {}).value || '').trim();
-    if (x.broken && why.length < 3) return say('Say why lug ' + p2(x.lug) + ' had nothing in it. The reason is the record, and ' + (out.tells || 'the owner is') + ' told.');
     return { meat: 'empty', reason: why };
   }
   /* v181: a lug number, from the scanner's typed box. The deer whose record lists it, or the one the
@@ -9348,7 +9536,7 @@
     { const many = document.getElementById('lugstartmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
     bx.querySelectorAll('[data-lugopen]').forEach(b => b.onclick = () => showDeer(b.dataset.lugopen));
     bx.querySelectorAll('[data-lugfree]').forEach(b => b.onclick = () => { lugFree = +b.dataset.lugfree; lugFreeTo = 0; drawLugs(out);
-      const f = bx.querySelector('[data-lugform]'); if (f) try { f.scrollIntoView({ block: 'center' }); } catch (e) { /* it is on screen */ } });
+      const f = bx.querySelector('[data-lugform]'); if (f) goNext(f); });   // v202
     bx.querySelectorAll('[data-lugno]').forEach(b => b.onclick = () => { lugFree = 0; lugFreeTo = 0; drawLugs(out); });
     lugFreeWire(bx, out);
     bx.querySelectorAll('[data-lugdo]').forEach(b => b.onclick = async () => {
@@ -9610,6 +9798,7 @@
       for (let i = 0; i < qd.deer.length; i++) {
         const x = qd.deer[i], w = 'Deer ' + (i + 1) + ': ', cf = String(x.cf || '').trim().toUpperCase();
         if (cf && seen[cf] != null) return err(w + 'that number is also on deer ' + (seen[cf] + 1) + '. Each deer has its own number.');
+        if (x.skf === true && !String(x.skfwhy || '').trim()) return err(w + 'say why it is skin first: mange, a damaged back end, or what.');   // v202
         if (cf) seen[cf] = i;
         const clash = cf ? deerList().find(d => String(d['MassWildlife confirmation'] || '').trim().toUpperCase() === cf) : null;
         if (clash) return err(w + cf + ' is already on band ' + band(clash.Band) + ' (' + (clash['Hunter name'] || 'no name recorded') + '). A number belongs to one deer. If this one really is a second use, check it in with the full form.');
@@ -10097,6 +10286,7 @@
     const v = document.getElementById('tlyv');
     v.srcObject = scanStream; await v.play().catch(() => {});
     if (gone()) return;
+    scanKeep(v, gone, () => tick);   // v202: started again when the app comes back to the front
     let busy = false;
     const tick = async () => {
       scanLoop = null;
@@ -10421,14 +10611,13 @@
   function noteAsk(title, text, noWord, yesWord, onYes, onNo) {
     const w = openSheet('<h2 id="yntitle">' + esc(title) + '</h2><p id="yntext" style="font-size:18px;margin:0 0 14px">' + esc(text) + '</p>' +
       '<button class="btn" id="ynno" style="width:100%;margin:0 0 16px">' + esc(noWord) + '</button>' +
-      '<label for="ynnote">It came out the same? Say what you found <span class="hint">It saves with your note, the deer carries on, and a manager reviews it afterwards</span></label>' +
+      '<label for="ynnote">It came out the same? Say what you found <span class="hint">optional. It saves, the deer carries on, and a manager reviews it afterwards</span></label>' +
       '<textarea id="ynnote" rows="3" maxlength="300" autocapitalize="sentences" placeholder="Big buck. Weighed both lugs twice on the bench scale, same both times"></textarea>' +
       '<div class="err" id="ynerr"></div><button class="btn ghost" id="ynyes" style="width:100%;margin-top:8px">' + esc(yesWord) + '</button>');
     w.dataset.sheet = 'yieldnote';
     qsOr(w, '#ynno').onclick = () => { closeSheet(); if (onNo) onNo(); };
     qsOr(w, '#ynyes').onclick = () => {
-      const t = String(qsOr(w, '#ynnote').value || '').trim();
-      if (t.length < 3) { qsOr(w, '#ynerr').textContent = 'Write the note first: what you weighed or counted again, and what you found.'; return; }
+      const t = String(qsOr(w, '#ynnote').value || '').trim();   // v202: optional
       closeSheet(); onYes(t);
     };
   }
@@ -10455,13 +10644,13 @@
     const figs = x => (x.stage === 'Finish' ? esc(x.packaged) + ' lb packaged' : esc(x.net) + ' lb net in the lugs') + ' from a ' + esc(x.carcass) + ' lb carcass';
     const head = x => '<b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + (x.type ? ' · ' + esc(x.type) : '') + (x.status ? ' · ' + esc(String(x.status).toLowerCase()) : '') + '</span>';
     const where = x => x.stage === 'Finish' ? 'at the finish' : 'at breakdown';
-    box.innerHTML = '<p class="status">A yield under ' + esc(lim[0]) + '% or over ' + esc(lim[1]) + '% of the carcass weight, which the person at the bench checked again and confirmed with a note. ' +
+    box.innerHTML = '<p class="status">A yield under ' + esc(lim[0]) + '% or over ' + esc(lim[1]) + '% of the carcass weight, which the person at the bench checked again and confirmed. ' +
       'The deer carried on: nothing is waiting on you. Look at each one and say what you found.</p>' +
       (open.length ? open.map(x => '<div class="card" data-wr="' + esc(x.id) + '">' + head(x) +
           '<div class="note bad" data-wrfig><b>Yield ' + esc(x.pct) + '%</b> ' + where(x) + ': ' + figs(x) + '. ' + (x.high ? 'More meat than one deer gives.' : 'Much less than one deer gives.') + '</div>' +
           '<div class="status" data-wrwho>Confirmed by <b>' + esc(x.who) + '</b> · ' + esc(when(x.when)) + '</div>' +
           '<p style="margin:6px 0;white-space:pre-wrap" data-wrnote>' + esc(x.note) + '</p>' +
-          '<label>What did you find?<input type="text" maxlength="300" autocomplete="off" data-wrin></label><div class="err" data-wrerr></div>' +
+          '<label>What did you find? <span class="hint">optional</span><input type="text" maxlength="300" autocomplete="off" data-wrin></label><div class="err" data-wrerr></div>' +
           '<button class="btn" data-wrok style="margin-top:8px">Reviewed</button> <button class="btn ghost" data-wropen style="margin-top:8px">Open the deer</button></div>').join('')
         : '<div class="note ok" id="wrnone"><b>Nothing to review.</b> A yield outside the limits that somebody confirms with a note is listed here.</div>') +
       (done.length ? '<h2 style="margin-top:22px">Reviewed, last two weeks</h2>' + done.map(x => '<div class="card" data-wrdone="' + esc(x.id) + '">' + head(x) +
@@ -10472,8 +10661,7 @@
       const id = card.dataset.wr, x = open.find(y => y.id === id), ok = qsOr(card, '[data-wrok]'), er = qsOr(card, '[data-wrerr]');
       qsOr(card, '[data-wropen]').onclick = () => showDeer(x.band);
       ok.onclick = async () => {
-        const why = String(qsOr(card, '[data-wrin]').value || '').trim();
-        if (why.length < 3) { er.textContent = 'Say what you found. The note is the record.'; return; }
+        const why = String(qsOr(card, '[data-wrin]').value || '').trim();   // v202: optional
         ok.disabled = true; er.textContent = '';
         try {
           const out = await call({ action: 'weightreviewed', id: id, note: why });
@@ -10605,7 +10793,7 @@
             '<label for="smlug-' + esc(b) + '">Lug <span class="hint">one deer to a lug; the next empty one is offered</span></label>' +
             '<input id="smlug-' + esc(b) + '" data-smlug="' + esc(b) + '" type="text" inputmode="numeric" autocomplete="off" value="' + esc(r.lugs) + '">' +
             '<div class="err" data-smerr="' + esc(b) + '">' + esc(r.err || '') + '</div></div>'; }).join('') + '</div>' +
-        (unitNeed() && !devUnit() ? '<div class="card" id="smunit"><b style="font-size:18px">Which unit are you working in?</b><p class="status">Asked once today; these deer and every tap from this device after them go to that unit until midnight.</p>' +
+        (unitNeed() && !devUnit() ? '<div class="card" id="smunit" data-q><b style="font-size:18px">Which unit are you working in?</b><p class="status">Asked once today; these deer and every tap from this device after them go to that unit until midnight.</p>' +
           '<div style="display:flex;gap:10px;margin:10px 0 0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-smunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>' : '') +   // v197
         '<div class="err" id="smerr"></div><button class="submit" id="smgo" data-crewfor="bcrew" data-crewbase="' + esc(word) + '">' + esc(word) + '</button>'
         : '<p class="status" id="smhint">Tick at least one deer.</p>'), false, 'pick');
@@ -10770,6 +10958,7 @@
     const v = document.getElementById('smsv');
     v.srcObject = scanStream; await v.play().catch(() => {});
     if (gone()) return;
+    scanKeep(v, gone, () => tick);   // v202: started again when the app comes back to the front
     let busy = false;
     const tick = async () => {
       scanLoop = null;
@@ -10820,17 +11009,16 @@
         '% of the carcass weight. Look at each once and say what you found: two lugs combined, a lug missing, a weight typed wrong.</p>' +
         yl.map(x => '<div class="card" data-yl="' + esc(x.band) + '"><b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + ' · ' + esc(x.type || '') + ' · ' + esc(String(x.status || '').toLowerCase()) + ' · finished ' + esc(when(x.finished)) + '</span>' +
           '<div class="note bad"><b>Yield ' + esc(x.pct) + '%</b>: ' + esc(x.lb) + ' lb packaged from a ' + esc(x.carcass) + ' lb carcass. ' + (x.high ? 'More meat than one deer gives: were two lugs combined?' : 'Much less than one deer gives: is a lug missing?') + '</div>' +
-          '<label for="yl-' + esc(x.band) + '">What did you find?</label><input id="yl-' + esc(x.band) + '" type="text" maxlength="200" autocomplete="off"><div class="err" data-ylerr></div>' +
+          '<label for="yl-' + esc(x.band) + '">What did you find? <span class="hint">optional</span></label><input id="yl-' + esc(x.band) + '" type="text" maxlength="200" autocomplete="off"><div class="err" data-ylerr></div>' +
           '<button class="btn" data-ylok="' + esc(x.band) + '" style="margin-top:8px">Checked</button> <button class="btn ghost" data-ylopen="' + esc(x.band) + '" style="margin-top:8px">Open the deer</button></div>').join('') : '')(yieldsOwed()));
     $app.querySelectorAll('[data-yl]').forEach(card => {
       const b = card.dataset.yl;
       qsOr(card, '[data-ylopen]').onclick = () => showDeer(b);
       qsOr(card, '[data-ylok]').onclick = () => {
-        const why = String(card.querySelector('input').value || '').trim();
-        if (!why) { card.querySelector('[data-ylerr]').textContent = 'Say what you found. The note is the record.'; return; }
+        const why = String(card.querySelector('input').value || '').trim();   // v202: optional
         queue('yieldchecked', { band: b, reason: why }, 'Yield checked ' + b);
         st.home.yieldOdd = (st.home.yieldOdd || []).filter(x => x.band !== b); save();
-        showPlaces('Band ' + b + ': yield checked, with your note.');
+        showPlaces('Band ' + b + ': yield checked' + (why ? ', with your note.' : '.'));
       };
     });
     $app.querySelectorAll('[data-pl]').forEach(card => {
@@ -10897,7 +11085,7 @@
   const SKF_PICKS = ['Mange', 'Damaged back end', 'Other'];
   const skfHtml = () => '<label class="choice" id="skfbox" style="margin-top:10px"><input id="skf" type="checkbox"> <span><b>Skin first:</b> this deer can’t wait skin-on in the cooler</span></label>' +
     '<p class="status" style="margin:2px 0 6px">' + SKF_HELP + '</p>' +
-    '<div id="skfwhybox" hidden><label for="skfwhy">Why? <span class="hint">optional</span></label>' +
+    '<div id="skfwhybox" hidden><label for="skfwhy">Why? <span class="hint">required: it is the food-safety record</span></label>' +
     '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">' + SKF_PICKS.map(x => '<button type="button" class="btn ghost" data-skfpick="' + x + '" style="margin:0">' + x + '</button>').join('') + '</div>' +
     '<input id="skfwhy" type="text" maxlength="120" autocomplete="off" placeholder="Mange, damaged back end, or say what"></div>';
   const skfRead = () => { const on = !!(document.getElementById('skf') || {}).checked, w = document.getElementById('skfwhy'); return { on: on, why: on && w ? w.value.trim() : '' }; };
@@ -11113,6 +11301,7 @@
     const v = document.getElementById('skv');
     v.srcObject = scanStream; await v.play().catch(() => {});
     if (gone()) return;
+    scanKeep(v, gone, () => tick);   // v202: started again when the app comes back to the front
     let busy = false;
     const tick = async () => {
       scanLoop = null;
@@ -11257,7 +11446,7 @@
   function startedWire(d, b) {
     const fin = document.getElementById('sbfin'), join = document.getElementById('sbjoin'), back = document.getElementById('sbback');
     if (fin) fin.onclick = () => { const c = $app.querySelector('[data-band]'), t = c && ((weighOwedD(d) && c.querySelector('[data-a="weigh"]')) || c.querySelector('[data-a="finish"]'));
-      if (t) { t.click(); const f = c.querySelector('.form'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' }); } };
+      if (t) { t.click(); goNext(c); } };   // v202
     if (back) back.onclick = () => showBoard();
     if (join) join.onclick = () => {
       join.disabled = true; join.textContent = 'Adding you…';
@@ -11390,8 +11579,9 @@
       '<p class="status" id="tpsay"></p>' +
       (asks ? '<div class="kindsw" id="tpas" style="margin:8px 0"><span class="status">Clock in as:</span>' +
         ['Processing', 'Management'].map(k => '<button type="button" data-tpas="' + k + '"' + (as === k ? ' class="on"' : '') + '>' + k + '</button>').join('') + '</div>' : '') +
-      '<div id="tpwhybox" hidden><label for="tpwhy">Why is the time not now? <span class="hint">goes on your shift; a manager approves it before payday</span></label>' +
-      chips(inn ? 'clockin' : 'clockout', 'tpwhy') + '<input id="tpwhy" type="text" maxlength="200" autocomplete="off" placeholder="or in your own words"></div>' +
+      /* v202 (Joe, 12/14/2026): clocking in at another time asks nothing. A clock-out may say why. */
+      (inn ? '' : '<div id="tpwhybox" hidden><label for="tpwhy">Why is the time not now? <span class="hint">optional; a manager approves the time before payday</span></label>' +
+      chips('clockout', 'tpwhy') + '<input id="tpwhy" type="text" maxlength="200" autocomplete="off" placeholder="or in your own words"></div>') +
       '<div class="err" id="tperr"></div><button class="btn" id="tpgo">' + (inn ? 'Clock in' : 'Clock out') + '</button> <button class="btn ghost" id="tpx">Cancel</button></div></div>');
     const g = id => document.getElementById(id), err = m => { const e = g('tperr'); if (e) e.textContent = m; };
     /* v182 (Joe, 8 December 2026): one button, not two. The card's own Clock in (or Clock out) is
@@ -11429,7 +11619,7 @@
       s.textContent = r.now ? 'Now. Change it only if you ' + (inn ? 'started' : 'finished') + ' at another time.'
         : r.ms ? (inn ? 'Started ' : 'Finished ') + pickSay(r.ms) + (r.far ? ': ' + agoSay(Math.round((Date.now() - r.ms) / 6e4)) + '.' : '.') +
           (r.long ? ' That is more than ' + ENTER_BACK_H + ' hours back: it is saved as you give it, and it waits for a manager to approve it.' : '') : '';
-      box.hidden = !(r.ms && r.far && !r.bad);
+      if (box) box.hidden = !(r.ms && r.far && !r.bad);
     };
     const touch = () => { touched = true; show(); };
     if (wheel) ctl = wheelWire(touch); else { const t = g('tpt'); t.addEventListener('input', touch); t.addEventListener('change', touch); }
@@ -11440,15 +11630,14 @@
       Array.prototype.forEach.call(document.querySelectorAll('#tpday [data-tpday]'), y => y.classList.toggle('on', y === x)); touch(); }; });
     window.__hgTimePick = { get: val, set: hm => { if (wheel && ctl) ctl.set(hm2(hm)); else { g('tpt').value = hm2(hm); touch(); } }, wheel: wheel };   // for the suites
     show();
-    try { g('tpq').scrollIntoView({ block: 'nearest' }); } catch (e) { /* the button is under the wheel: bring the card onto a phone's screen */ }
+    goNext(g('tpq'));   // v202
     elOr('tpx').onclick = () => showHome();
     elOr('tpgo').onclick = () => {
       const r = resolve();
       if (r.bad) return err(r.bad);
       if (r.now) return go(asX({}), null);
-      let why = '';
-      if (r.far) { g('tpwhybox').hidden = false; why = (g('tpwhy').value || '').trim(); if (!why) return err('Say why the time is not now. The reason is the record.'); }
-      go(asX(Object.assign({ at: r.hm }, r.far ? { atReason: why } : {}, r.day ? { atDay: r.day } : {})), r);
+      const why = r.far && !inn && g('tpwhy') ? (g('tpwhy').value || '').trim() : '';   // v202: optional, and never on a clock-in
+      go(asX(Object.assign({ at: r.hm }, why ? { atReason: why } : {}, r.day ? { atDay: r.day } : {})), r);
     };
   }
 
@@ -11470,7 +11659,7 @@
       '<div class="err" id="mgerr"></div><button class="btn" id="mggo">' + esc(o.go) + '</button> ' +
       '<button class="btn ghost" id="mgskip">Skip</button> <button class="btn ghost" id="mgx">Cancel</button></div></div>');
     const g = id => document.getElementById(id), err = m => { const e = g('mgerr'); if (e) e.textContent = m; };
-    try { g('mgq').scrollIntoView({ block: 'nearest' }); } catch (e) { /* nothing to bring into view */ }
+    goNext(g('mgq'));   // v202
     elOr('mgx').onclick = () => showHome();
     elOr('mgskip').onclick = () => done('', g('mgskip'), err);
     elOr('mggo').onclick = () => done(String((g('mgtext') || {}).value || '').replace(/\s+/g, ' ').trim(), g('mggo'), err);
@@ -11620,7 +11809,7 @@
     if (q('kind').tagName) q('kind').onchange = () => { q('orbox').hidden = q('kind').value !== 'Other'; };
     q('x').onclick = () => { host.innerHTML = ''; };
     q('go').onclick = () => go(v, err, q('go'));
-    try { host.scrollIntoView({ block: 'nearest' }); } catch (e) { /* nothing to bring into view */ }
+    goNext(host);   // v202
   }
   const hbdTime = (k, label, val) => '<label>' + label + '</label><input type="time" data-f="' + k + '" value="' + esc(val || '') + '">';
   const hbdWhy = (label, hint) => '<label>' + label + (hint ? ' <span class="hint">' + hint + '</span>' : '') + '</label><input type="text" data-f="why" maxlength="200" placeholder="A few words is enough">';
@@ -12584,8 +12773,8 @@
       '<div id="ydbody"></div><button class="ydbtn" id="yddone">Done</button></div>';
     document.body.appendChild(w);
     elOr('yddone').onclick = e => { e.stopPropagation(); ydcClose(); };
-    w.querySelector('[data-ydskip]').onclick = e => { e.stopPropagation(); ydcSkip(c); };
-    w.querySelector('[data-ydsnd]').onclick = e => {
+    (w.querySelector('[data-ydskip]') || {}).onclick = e => { e.stopPropagation(); ydcSkip(c); };
+    (w.querySelector('[data-ydsnd]') || {}).onclick = e => {
       e.stopPropagation();
       c.soundOn = !c.soundOn; ydcPrefSet(c.who, c.soundOn ? 'on' : 'off'); ydcPaintSpeaker(c);
       if (c.au) c.au.master.gain.value = c.soundOn ? 1 : 0;
@@ -12885,7 +13074,7 @@
         (helper ? '<label class="choice"><input type="radio" name="coans" value=""> <span>No</span></label>'
           : '<label class="choice"><input type="radio" name="coans" value="left"> <span>No, I’m leaving before close-out</span></label>') +
         (!cd.processed && !past ? '<label class="choice"><input type="radio" name="coans" value="notoday"> <span>Close-out isn’t today</span></label>' : '') +
-        (floor ? '<label class="choice" style="margin-top:12px"><input type="checkbox" id="coclean"> <span><b>My station and tools are clean.</b></span></label>' : '') : '') +
+        (floor ? '<label class="choice" style="margin-top:12px"><input type="checkbox" id="coclean" data-req> <span><b>My station and tools are clean.</b></span></label>' : '') : '') +
       '<div class="err" id="coerr"></div><button class="btn" id="cogo">Clock out</button> <button class="btn ghost" id="cox">Cancel</button>' +
       (floor ? '<button class="plain" id="codirty">My station is not clean: clock out anyway</button>' : '') + '</div></div>');
     const err = m => { const e = document.getElementById('coerr'); if (e) e.textContent = m; };
@@ -12922,7 +13111,7 @@
       '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
       list.map(x => { const row = crewRow('ccrew', x, false, false, {});
         return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
-      (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+      (rest.length ? '<select data-crewadd="ccrew" data-opt aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
   }
   /* v196 (backend 172): one unit's close-out crew. Ticked for you: who did skinning, breakdown or
@@ -12943,12 +13132,12 @@
       list.map(x => { let row = crewRow('ccrew', x, worked.indexOf(x.number) >= 0, false, {});
         if (worked.indexOf(x.number) >= 0) row = row.replace('</span></label>', ' <span class="hint" data-workedin>worked in ' + esc(unit) + '</span></span></label>');
         return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
-      (rest.length ? '<select data-crewadd="ccrew" aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+      (rest.length ? '<select data-crewadd="ccrew" data-opt aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
   }
   /* v197: the first step of the pre-op and the close-out, always shown: two buttons, today's choice on
      this device pre-filled. The value is in the hidden input, for the save and the day picker. */
-  const unitSelHtml = (id, unit) => '<div class="card" id="' + id + 'box"><b style="font-size:18px">Which unit is this for?</b>' +
+  const unitSelHtml = (id, unit) => '<div class="card" id="' + id + 'box"' + (unit ? '' : ' data-q') + '><b style="font-size:18px">Which unit is this for?</b>' +
     '<div style="display:flex;gap:10px;margin:10px 0 2px">' + UNITS_ALL.map(u => '<button type="button" class="btn' + (u === unit ? '' : ' alt') + '" data-uask="' + id + '" data-u="' + u + '" aria-pressed="' + (u === unit) + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div>' +
     '<input type="hidden" id="' + id + '" value="' + esc(unit || '') + '">' +
     (!unit ? '<p class="status" data-unone style="margin:6px 0 0">Pick the unit to open the form.</p>'
@@ -13338,7 +13527,7 @@
     items.forEach(it => { state[it] = { status: '', note: '' }; FIXES.forEach(f => { state[it][f[0]] = false; }); });
     const row = (it, i) => (groupOf(it) && groupOf(it) !== (i ? groupOf(items[i - 1]) : null)
         ? '<div class="grp" style="margin-top:' + (i ? '18px' : '2px') + '">' + esc(groupOf(it)) + '</div>' : '') +
-      '<div class="line" data-it="' + esc(it) + '"><div class="nm">' + esc(label(it)) + '</div>' +
+      '<div class="line" data-q data-it="' + esc(it) + '"><div class="nm">' + esc(label(it)) + '</div>' +
       '<div class="seg">' + cfg.choices.map(ch => '<button type="button" data-set="' + ch[0] + '" class="' + ch[2] + '">' + esc(ch[1]) + '</button>').join('') + '</div></div>' +
       '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>';
     frame(cfg.name, '', (cfg.top || '') +   // v187: the close-out's day
@@ -13346,7 +13535,7 @@
       '<div><label for="stm">Time</label><input id="stm" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
       '<label for="sin">Your initials</label><input id="sin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '" autocorrect="off" autocomplete="off" spellcheck="false">' +
       '<p class="status">' + cfg.intro + '</p></div>' +
-      '<div class="card"><button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>' +
+      '<div class="card" data-seq><button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>' +
       '<p class="status" style="margin-top:8px">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
@@ -13623,7 +13812,7 @@
       f.innerHTML = '<div data-keep><label for="conote">What was done since?</label><textarea id="conote" maxlength="600"></textarea>' +
         '<div class="seg" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + ['Fixed', 'In progress', 'Needs follow-up'].map(x => '<button type="button" data-cos="' + x + '">' + (x === 'Fixed' ? 'Fixed: close it' : x) + '</button>').join('') + '</div>' +
         '<div class="err" id="coerr"></div><button class="btn" id="cosave" style="margin-top:8px">Save the update</button> <button class="btn ghost" id="cox">Cancel</button></div>';
-      f.scrollIntoView({ block: 'center' });
+      goNext(f);   // v202
       f.querySelectorAll('[data-cos]').forEach(x => x.onclick = () => { st2 = x.dataset.cos; f.querySelectorAll('[data-cos]').forEach(y => { y.classList.toggle('on', y === x); y.classList.toggle('good', y === x); }); });
       elOr('cox').onclick = () => { f.innerHTML = ''; };
       elOr('cosave').onclick = async () => {
@@ -13727,12 +13916,11 @@
       box.querySelectorAll('[data-iqclear]').forEach(b => b.onclick = () => send({ id: b.dataset.iqclear, unblock: true }));
       box.querySelectorAll('[data-iqfix]').forEach(b => b.onclick = () => {
         const f = box.querySelector('[data-iqf="' + b.dataset.iqfix + '"]');
-        f.innerHTML = '<div data-keep><label>What was done to fix it?</label><textarea id="iqdone" maxlength="1000"></textarea>' +
+        f.innerHTML = '<div data-keep><label>What was done to fix it? <span class="hint">optional</span></label><textarea id="iqdone" maxlength="1000"></textarea>' +
           '<label>Fixed at</label><input id="iqfat" type="text" value="' + esc(stamp()) + '"><label>Cost or invoice note <span class="hint">optional</span></label><input id="iqfcost" type="text" maxlength="300">' +
           '<div class="err" id="iqferr"></div><button class="btn" id="iqfsave" style="margin-top:8px">It is fixed</button> <button class="btn ghost" id="iqfx">Cancel</button></div>';
         elOr('iqfx').onclick = () => { f.innerHTML = ''; };
         elOr('iqfsave').onclick = () => { const done = document.getElementById('iqdone').value.trim(), er = m => { document.getElementById('iqferr').textContent = m; };
-          if (!done) return er('Say what was done to fix it.');
           send({ id: b.dataset.iqfix, fix: true, done: done, fixedAt: document.getElementById('iqfat').value.trim(), cost: document.getElementById('iqfcost').value.trim() }, er); };
       });
       box.querySelectorAll('[data-iqcost]').forEach(b => b.onclick = () => {
