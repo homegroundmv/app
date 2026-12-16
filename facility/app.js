@@ -2798,6 +2798,7 @@
       const out_ = body.dir === 'out';
       st.clockUndo = { clockedIn: st.home.clockedIn || '', expectedOut: st.home.expectedOut || '', clockKind: st.home.clockKind || '' };
       clockPending = body.dir;
+      if (!out_) { try { celPrime('clockin'); } catch (e) { /* never in the way */ } }   // v209: the audio woken on this tap
       // v192: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
       if (out_) { try { ydcUnlock(); celPrime('clockout'); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
       st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined); st.home.expectedOut = out_ ? '' : (body.expected || '');
@@ -2813,6 +2814,7 @@
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
         if (out_) setTimeout(() => yourDayLanded(out), 0);   // v192: the card has its numbers (v186: "Your day")
         if (out_) celClockOut('h:' + ((out.picked && out.picked.at) || stamp()));   // v204: saved, so "OK LUV YA, BYE!"
+        if (!out_ && out.clockedIn) setTimeout(celClockIn, 0);   // v209: saved, so Joe's clock-in animation
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
@@ -12835,8 +12837,8 @@
   /* ---------- v201 (Joe, 12/14/2026): a short celebration when a stage is finished ----------
      Its own element (#hgcel), never the clock-out card. Drawn here, sounds made here. A tap ends it;
      it waits for nothing and nothing waits for it. See app-v201-celebrations.py. */
-  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1 };
-  const CEL_PRIME = { skin: 1, lugweights: 1, finish: 1, closeout: 1, clockout: 1 };
+  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1, clockin: 1 };   // v209: clockin
+  const CEL_PRIME = { skin: 1, lugweights: 1, finish: 1, closeout: 1, clockout: 1, clockin: 1 };
   const celLast = {};
   let celT = null, celTimers = [], celAC = null, celBus = null;
   /* v204: the lights-out and the clock-out card are a sequence (celSeq is the one up), never cut by
@@ -12891,11 +12893,16 @@
     skin: { notes: [[0, 'G4', .17], [.2, 'C5', .17], [.4, 'E5', .17], [.6, 'G5', .45], [1.12, 'E5', .17], [1.32, 'G5', .17], [1.52, 'A5', .45], [2.05, 'G5', .2], [2.32, 'C6', 1.25, ['E5', 'G5']]], drums: [0, 2.32] },
     breakdown: { notes: [[0, 'C5', .14], [.18, 'C5', .14], [.36, 'D5', .3], [.72, 'C5', .14], [.9, 'D5', .14], [1.08, 'E5', .3], [1.44, 'G5', .14], [1.62, 'F5', .14], [1.8, 'E5', .14], [1.98, 'D5', .3], [2.4, 'G5', 1.2, ['B4', 'D5', 'G3']]], drums: [0, 1.08, 2.4] },
     packaging: { notes: [[0, 'E5', .11], [.14, 'G5', .11], [.28, 'E5', .11], [.42, 'C6', .32], [.85, 'A5', .11], [.99, 'B5', .11], [1.13, 'C6', .11], [1.27, 'D6', .32], [1.75, 'C6', .14], [1.95, 'G5', .14], [2.15, 'A5', .14], [2.38, 'C6', 1.2, ['E5', 'G5', 'C5']]], drums: [0, 1.27, 2.38] },
+    // v209: the clock-in, a quick light "let's go", quieter, with a hi-hat and no drums
+    clockin: { vol: 0.042, notes: [[0, 'C5', .1], [.12, 'E5', .1], [.24, 'G5', .24], [.54, 'E5', .1], [.66, 'G5', .1], [.78, 'C6', .42, ['G5']],
+      [1.32, 'A5', .1], [1.44, 'B5', .1], [1.56, 'C6', .1], [1.68, 'D6', .62, ['G5', 'B5']]], drums: [], hats: [0, .24, .54, .78, 1.08, 1.32, 1.56, 1.68] },
     closeout: { notes: [[0, 'G4', .15, ['E4']], [.18, 'G4', .15, ['E4']], [.36, 'C5', .4, ['E4', 'G4']], [.85, 'D5', .15, ['F4']], [1.03, 'E5', .15, ['G4']], [1.21, 'F5', .4, ['A4', 'C5']],
       [1.7, 'E5', .15, ['G4']], [1.88, 'F5', .15, ['A4']], [2.06, 'G5', .35, ['B4', 'D5']], [2.5, 'C6', 1.3, ['C5', 'E5', 'G5', 'C4']]], drums: [0, .36, 1.21, 2.06], roll: [2.22, 2.5], cymbal: 2.5 } };
   function celFanfare(ac, t, tune) {
     const T = CEL_TUNES[tune] || CEL_TUNES.skin;
-    T.notes.forEach(x => { celBrass(ac, CEL_HZ[x[1]], t + x[0], x[2], 0.05); (x[3] || []).forEach(h => celBrass(ac, CEL_HZ[h], t + x[0], x[2], 0.032)); });
+    const v = T.vol || 0.05;   // v209: the clock-in is quieter
+    T.notes.forEach(x => { celBrass(ac, CEL_HZ[x[1]], t + x[0], x[2], v); (x[3] || []).forEach(h => celBrass(ac, CEL_HZ[h], t + x[0], x[2], v * 0.64)); });
+    (T.hats || []).forEach(d => celNoise(ac, t + d, 0.05, 0.05, 'highpass', 7000));
     (T.drums || []).forEach(d => { celTone(ac, 92, t + d, 0.45, 'sine', 0.3, 58); celNoise(ac, t + d, 0.12, 0.06, 'lowpass', 500); });
     if (T.roll) for (let r = T.roll[0]; r < T.roll[1]; r += 0.045) celTone(ac, 88, t + r, 0.09, 'sine', 0.12, 70);
     if (T.cymbal != null) celNoise(ac, t + T.cymbal, 1.4, 0.05, 'highpass', 6000);
@@ -13092,7 +13099,8 @@
       if (celSeq && kind !== 'clockout') return;
       if (celSeq === 'closeout' && kind === 'clockout') { celQ = info; return; }
       if (celSeq === 'clockout') return;
-      const now = Date.now(), short = !info.art && !CEL_SEQ[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
+      if (kind === 'clockin' && (CFG.CEL_MEDIA === false || celReduced() || info.art)) return;   // v209: Joe's animation or nothing
+      const now = Date.now(), short = !info.art && kind !== 'clockin' && !CEL_SEQ[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
       celLast[kind] = now;
       const lugs = (info.lugs || []).map(celP2);
       const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
@@ -13157,6 +13165,8 @@
     if (q && g === 'closeout') { celPlay('closeout', Object.assign({}, gi || {}, { night: true })); if (celSeq === 'closeout') celQ = q; else celPlay('clockout', q); }
     else if (q) celPlay('clockout', q); }
   /* v204 (Joe, 12/15/2026): once per clock-out, only once it is saved or queued (the callers). */
+  // v209: after a clock-in is saved. Anything wrong here ends it quietly; the clock-in is already saved.
+  function celClockIn() { try { celPlay('clockin', {}); } catch (e) { celEnd(); } }
   function celClockOut(key, o) {
     try {
       if (!celOn('clockout') || (key && key === celOutKey)) return;
@@ -13264,9 +13274,10 @@
   const CEL_MEDIA = { skin: { file: 'cel-skinned', line: 'Skinned!', ms: 4000, tune: 'skin' },
     breakdown: { file: 'cel-processed', line: 'Processed!', ms: 4000, tune: 'breakdown' },
     packaging: { file: 'cel-packaged', line: 'Packaged!', ms: 4000, tune: 'packaging' },
-    closeout: { file: 'cel-closeout', line: 'Closed out!', ms: 4000, tune: 'closeout' } };
+    closeout: { file: 'cel-closeout', line: 'Closed out!', ms: 4000, tune: 'closeout' },
+    clockin: { file: 'cel-clockin', line: 'Clocked in!', sub: 'Let’s get to work.', ms: 4000, tune: 'clockin', quiet: true } };   // v209: no applause
   const CEL_HOLD = 1100, CEL_WAIT = 2500;
-  const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', lugweights: 'breakdown', finish: 'packaging', closeout: 'closeout' };
+  const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', lugweights: 'breakdown', finish: 'packaging', closeout: 'closeout', clockin: 'clockin' };
   const celBlob = {}, celBlobP = {};
   let celWebm = null, celGif = '', celGifInfo = null, celUrls = [];
   const celCanWebm = () => { if (celWebm == null) { try { celWebm = CFG.CEL_VIDEO !== false && !!document.createElement('video').canPlayType('video/webm; codecs="vp9"'); } catch (e) { celWebm = false; } } return celWebm; };
@@ -13292,19 +13303,19 @@
     w.id = 'hgcel'; w.className = 'gif';
     w.dataset.kind = kind; w.dataset.short = '0'; w.dataset.still = '0'; w.dataset.media = 'loading'; w.dataset.phase = 'wait';
     w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
-    w.innerHTML = '<div class="celbox" id="hgcelbox"><div class="celline"><div id="hgcelcap">' + esc(md.line) + '</div>' + (meals ? '<div id="hgcelsub">+' + meals + ' meals</div>' : '') + '</div></div>' +
+    w.innerHTML = '<div class="celbox" id="hgcelbox"><div class="celline"><div id="hgcelcap">' + esc(md.line) + '</div>' + (meals ? '<div id="hgcelsub">+' + meals + ' meals</div>' : md.sub ? '<div id="hgcelsub">' + esc(md.sub) + '</div>' : '') + '</div></div>' +
       '<div class="celhint">Tap to close</div>';
     w.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); celEnd(); });
     document.body.appendChild(w);
     if (CEL_SEQ[kind]) celSeq = kind;
     celGif = kind; celGifInfo = info;
-    const rec = { kind, short: false, still: false, sound, caption: md.line, sub: meals ? '+' + meals + ' meals' : '', ms: md.ms + CEL_HOLD, names: [], at: now, media: 'loading', plays: 0 };
+    const rec = { kind, short: false, still: false, sound, caption: md.line, sub: meals ? '+' + meals + ' meals' : md.sub || '', ms: md.ms + CEL_HOLD, names: [], at: now, media: 'loading', plays: 0 };
     (window.__hgCel = window.__hgCel || []).push(rec);
     const box = w.querySelector('#hgcelbox'), alive = () => w.isConnected;
     let started = false, lined = false;
     const line = () => { if (lined || !alive()) return; lined = true;
       w.dataset.phase = 'line'; w.classList.add('lined'); rec.lineAt = Date.now();
-      if (sound) celSound(kind === 'closeout' ? 'applause-big' : 'applause', 0);
+      if (sound && !md.quiet) celSound(kind === 'closeout' ? 'applause-big' : 'applause', 0);
       clearTimeout(celT); celT = setTimeout(celFin, CEL_HOLD); };
     const go = how => { if (started || !alive()) return false; started = true;
       w.dataset.media = rec.media = how; w.dataset.phase = 'play'; rec.startAt = Date.now();
@@ -13312,6 +13323,7 @@
       clearTimeout(celT); celT = setTimeout(line, md.ms + 1500);   // an end that never comes: the line anyway
       return true; };
     const art = why => { if (started || !alive()) return; started = true; rec.media = 'fallback'; rec.why = why;
+      if (kind === 'clockin') { celEnd(); return; }   // v209: no drawing for the clock-in: nothing
       const q = celQ; celEnd(); celPlay(kind, Object.assign({}, info, { art: true })); if (q && celSeq === 'closeout') celQ = q; else if (q) celPlay('clockout', q); };
     celT = setTimeout(() => art('slow'), CEL_WAIT);
     const tryGif = () => celMediaGet(kind, true).then(b => { if (started || !alive()) return;
