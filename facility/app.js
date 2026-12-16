@@ -354,6 +354,8 @@
      only what is newer is fetched. st.msgs[key] = { at, out, list }; at most MSG_KEEP_CONVOS of
      them and the last MSG_KEEP messages of each. Signing out clears them. */
   const MSG_KEEP = 150, MSG_KEEP_CONVOS = 16;
+  /* v207: texts to hunters tapped and not yet answered, by conversation, while the app is open. */
+  const PENDING = {};
   const convGet = k => ((st.msgs || {})[k]) || null;
   const convPut = (k, v) => {
     st.msgs = st.msgs || {};
@@ -369,7 +371,7 @@
      by definition. Left in, every refresh would look like changed data, redraw the screen, fetch
      again, and so on — a loop that would hammer the backend from every phone in the building. */
   const sameAnswer = (a, b) => {
-    const strip = o => { const c = Object.assign({}, o); delete c.ms; delete c.lockMs; delete c.fromCache; return c; };
+    const strip = o => { const c = Object.assign({}, o); delete c.ms; delete c.lockMs; delete c.fromCache; delete c.steps; return c; };   // v207: steps are timings (backend 182)
     try { return JSON.stringify(strip(a)) === JSON.stringify(strip(b)); } catch (e) { return false; }
   };
   /* And a belt for the braces: one background refresh per screen per twenty seconds, whatever
@@ -444,7 +446,8 @@
     'refusalstate', 'refusals',   // v174
     'doorlist',   // v184
     'myday', 'payquestions',   // v186
-    'paybreak'];               // v190
+    'paybreak',                // v190
+    'missedtexts'];            // v207
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -2616,6 +2619,9 @@
         big('weightreviews', 'Weights to review', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' confirmed at the bench. Nothing is waiting on you: look at each when you can'
           : 'Yields outside the limits that the bench confirmed, and what a manager found', (h.weightReviews || []).length ? 'alt' : 'view') +
         // v181 (backend 158)
+        // v207 (backend 182)
+        big('missedtexts', 'Missed texts', h.missedTexts ? h.missedTexts + ' turned away while the sheet was busy, not followed up yet'
+          : 'Texts from hunters the line turned away while the sheet was busy, oldest first', h.missedTexts ? 'red' : 'view') +
         big('nolug', 'Deer without a lug', (h.noLug || []).length ? (h.noLug || []).length + ' started on the bench with no lug on the record: find the meat and set its lug'
           : 'Deer started on the bench with no lug on their record', (h.noLug || []).length ? 'red' : 'view') +
         big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' to check: shifts closed automatically, or close-out answers not confirmed'
@@ -2703,7 +2709,7 @@
       inProcessTile() +   // v183
       // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
       (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
-      confTile() + quickTile() + placesTile() + wrTile() + noLugTile() +
+      confTile() + quickTile() + placesTile() + wrTile() + noLugTile() + missedTile() +   // v207: missedTile
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
          morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
@@ -7673,6 +7679,7 @@
        in between does not make it vanish. If it does not get through, it comes out of the thread
        and goes back in the box with the reason, exactly where it would have been before. */
     let pending = [], lastHtml = '', chain = Promise.resolve(), failed = null, lastOut = null;
+    let olderDone = false;   // v207: read whole once, on "Load older messages"
     const ckey = 'thread|' + ch;
     let have = ((convGet(ckey) || {}).list || []).slice();   // v203: the messages this phone has, oldest first
     /* v160: what a message's receipts say, and whose eyes they are for. The backend sends
@@ -7723,7 +7730,21 @@
     const pendHtml = () => pending.filter(m => !have.some(x => x.id === m.id)).map(m => '<div class="bubble mine" data-pending="1" style="opacity:.6">' + esc(m.text) + '<div class="meta">You · sending…</div></div>').join('');
     const paint = () => {
       const box = document.getElementById('msgs'); if (!box) return;
-      box.innerHTML = (lastHtml || pending.length) ? lastHtml + pendHtml() : '<span class="status">No messages yet.</span>';
+      // v207 (backend 182): only the last 30 days are read; the rest is one tap away.
+      const older = lastOut && lastOut.older && !olderDone ? '<p class="center" style="margin:0 0 8px"><button class="plain" id="msgolder" style="padding:6px 10px">Load older messages</button></p>' : '';
+      box.innerHTML = older + ((lastHtml || pending.length) ? lastHtml + pendHtml() : '<span class="status">No messages yet.</span>');
+      const ob = document.getElementById('msgolder');
+      if (ob) ob.onclick = async () => {
+        ob.disabled = true; ob.textContent = 'Loading older messages…';
+        try {
+          const out = await call({ action: 'thread', channel: ch, older: true });
+          olderDone = true;
+          have = (out.messages || []).slice(-MSG_KEEP);
+          convPut(ckey, { out: { label: out.label, kind: out.kind, members: out.members || [] }, list: have });
+          lastHtml = ''; render({ label: out.label, kind: out.kind, members: out.members || [] });
+          const b3 = document.getElementById('msgs'); if (b3) b3.scrollTop = 0;
+        } catch (e) { ob.disabled = false; ob.textContent = 'Load older messages'; toast(e.offline ? 'Older messages need signal.' : e.message); }
+      };
       box.scrollTop = box.scrollHeight;
     };
     /* v150: the ten-second reread (quiet) does not start while one is still out, and repaints
@@ -7761,7 +7782,7 @@
           const seen = {}; have.forEach(m => { if (m.id) seen[m.id] = 1; });
           have = have.concat((out.messages || []).filter(m => !m.id || !seen[m.id])).slice(-MSG_KEEP);
         } else have = (out.messages || []).slice(-MSG_KEEP);
-        const meta = { label: out.label, kind: out.kind, members: out.members || [] };
+        const meta = { label: out.label, kind: out.kind, members: out.members || [], older: !!out.older };   // v207: older
         if (JSON.stringify(have) !== before || JSON.stringify(meta) !== JSON.stringify((convGet(ckey) || {}).out || null)) convPut(ckey, { out: meta, list: have });
         updMsg('th-upd', '');
         render(meta, quiet);
@@ -7945,7 +7966,8 @@
      ten seconds while it is open. "His reply text wasn't showing until I hit Home then went back
      to Text hunter." */
   async function showDropTexts(id, note, deerBack, byPhone) {
-    const back = () => (byPhone ? showHunterInbox(byPhone === true ? undefined : byPhone) : deerBack ? deerBack() : showHome());
+    // v207: byPhone may be where Back goes (Missed texts).
+    const back = () => (byPhone ? (typeof byPhone === 'function' ? byPhone() : showHunterInbox(byPhone === true ? undefined : byPhone)) : deerBack ? deerBack() : showHome());
     /* v203 (backend 178): the conversation saved on this phone is drawn at once; a read asks only
        for the texts after its newest one (`after`: id and time) and adds them on, with `cats`
        saying what each older text is sorted as now. A full answer replaces it. */
@@ -7963,7 +7985,7 @@
       } else list = fresh.texts;
       list = list.slice(-MSG_KEEP);
       const out = Object.assign({}, fresh, { texts: list });
-      delete out.after; delete out.cats; delete out.full; delete out.ms; delete out.lockMs; delete out.counts;
+      delete out.after; delete out.cats; delete out.full; delete out.ms; delete out.lockMs; delete out.counts; delete out.steps; delete out.sending;   // v207
       const meta = Object.assign({}, out); delete meta.texts;
       const next = { out: meta, list: list };
       if (!tHave || JSON.stringify({ out: tHave.out, list: tHave.list }) !== JSON.stringify(next)) convPut(tkey, next);
@@ -7979,6 +8001,27 @@
     frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? 'Message from a hunter' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status" id="dtupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
     const box = document.getElementById('dtx');
     let t = null;   // v203: fetched below, after the saved copy is drawn
+    /* v207 (backend 182): what has been tapped and not yet answered, drawn under the conversation
+       at once. `cur` is the conversation on the screen, whichever way it was last drawn. */
+    const pend = PENDING[tkey] = PENDING[tkey] || [];
+    let cur = null, lastQueued = 0;
+    const outBody = b => (/^home ground\b/i.test(b) ? b : 'Home Ground: ' + b);
+    const inList = (tt, p) => (tt.texts || []).some(m => m.dir === 'out' && m.body === (p.quick ? p.body : outBody(p.body)));
+    const pendHtml = tt => {
+      // Gone once the server's own bubble has it, or a minute after it was answered.
+      for (let i = pend.length - 1; i >= 0; i--) {
+        const p = pend[i];
+        if (p.elsewhere && p.state === 'sending' && inList(tt, p)) { p.state = 'sent'; p.doneAt = Date.now(); }
+        if (p.state === 'sent' && (inList(tt, p) || Date.now() - p.doneAt > 60000)) pend.splice(i, 1);
+      }
+      return pend.map(p => '<div class="dtmsg dtpend" data-dir="out" data-pend="' + esc(p.cid) + '" data-state="' + p.state + '" style="margin:8px 0;display:flex;justify-content:flex-end">' +
+        '<div style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px ' + (p.state === 'failed' ? 'solid var(--bad)' : 'dashed var(--line)') + ';background:var(--paper)' + (p.state === 'sending' ? ';opacity:.7' : '') + '">' +
+        '<div style="white-space:pre-wrap;word-break:break-word">' + esc(p.quick ? p.body : outBody(p.body)) + '</div>' +
+        (p.state === 'failed'
+          ? '<button type="button" class="plain" data-retry="' + esc(p.cid) + '" style="color:var(--bad);font-weight:700;padding:6px 0;text-align:left">Failed – tap to retry</button>' +
+            '<div class="status" data-perr>' + esc(p.err || '') + '</div>'
+          : '<div class="status" data-pstate>' + (p.state === 'sending' ? 'Sending…' : 'Sent') + (p.quick ? ' · quick reply' : '') + '</div>') + '</div></div>').join('');
+    };
     /* v151 (backend 135): what the line took each of his texts for, and one tap to say
        otherwise. Managers and intake get a button for each of the other two categories. */
     const moveRow = (t, m) => m.dir !== 'in' || !CAT_WORD[m.cat] ? '' :
@@ -7992,9 +8035,10 @@
       '<div style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:' + (m.dir === 'out' ? 'var(--paper)' : '#fff') + '">' +
       '<div style="white-space:pre-wrap;word-break:break-word">' + esc(m.body) + '</div>' +
       '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : (m.quick ? 'Quick reply sent by ' : 'Sent by ') + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) + '</div>' + moveRow(t, m) + '</div></div>').join('')
-      : '<p class="status">No texts with this hunter in the last ' + (t.days ? esc(t.days) + ' days' : 'three days') + '.</p>');
+      : pend.length ? '' : '<p class="status">No texts with this hunter in the last ' + (t.days ? esc(t.days) + ' days' : 'three days') + '.</p>') + pendHtml(t);   // v207
     const sig = t => (t.texts || []).length + '|' + (((t.texts || []).slice(-1)[0] || {}).at || '') + '|' + (((t.texts || []).slice(-1)[0] || {}).body || '') +
-      '|' + (t.texts || []).map(m => m.cat || '').join(',');   // v151: a text moved on another phone redraws the list
+      '|' + (t.texts || []).map(m => m.cat || '').join(',') +   // v151: a text moved on another phone redraws the list
+      '|' + pend.map(p => p.cid + ':' + p.state).join(',');   // v207
     let remOpen = false, remHint = '';
     const REM = [['hunter', 'Hunter'], ['non-hunter', 'Not a hunter'], ['blocked', 'Blocked'], ['staff', 'Staff']];
     const lastRef = t => (((t.texts || []).filter(m => m.dir === 'in' && m.ref).pop()) || {}).ref || '';
@@ -8014,8 +8058,47 @@
     const received = t => !marked && (typeof t.unanswered === 'boolean' ? t.unanswered : atDoor() &&
       !!t.phone && ((t.texts || []).slice(-1)[0] || {}).dir === 'in' && (((st.home || {}).hunterTexts || {}).unanswered || 0) > 0);
     const ref = () => (byPhone ? { phone: id } : deerBack ? { band: id } : { id: id });
+    /* v207: the list alone, so a reply being typed is never lost. */
+    const relist = () => {
+      const l = document.getElementById('dtlist'); if (!l || !cur) return;
+      shown = sig(cur); l.innerHTML = listHtml(cur);
+      if (l.lastElementChild) l.lastElementChild.scrollIntoView({ block: 'nearest' });
+    };
+    /* v207 (Joe, 12/15/2026: "show the message in the conversation right away as 'Sending…', then
+       'Sent' or 'Failed – tap to retry' ... Never let a double tap send it twice."). Sent and sent
+       again under the client ID it was given when it was tapped. */
+    const fire = async p => {
+      p.state = 'sending'; p.err = ''; relist();
+      const b0 = p.quick ? Object.assign({ action: 'quickreply', kind: p.quick, clientId: p.cid }, ref())
+        : byPhone ? { action: 'hunterreply', phone: id, text: p.body, clientId: p.cid }
+        : deerBack ? { action: 'deerreply', band: id, text: p.body, clientId: p.cid }
+        : { action: 'dropreply', id: id, text: p.body, clientId: p.cid };
+      lastTap = { el: null, at: 0 };   // the bubble says what is happening; the Send button stays free for the next text
+      try {
+        const out = await call(b0);
+        if (out && out.sending) p.elsewhere = true;   // another copy of the same tap is on its way: shown as sent when the list has it
+        else {
+          p.state = 'sent'; p.doneAt = Date.now();
+          // The answer is the conversation with the text in it, as the server wrote it: that line stands for it.
+          if (out && Array.isArray(out.texts)) { const i = pend.indexOf(p); if (i >= 0) pend.splice(i, 1); }
+        }
+        const fresh = merge(out);
+        if (fresh && fresh.texts && box.isConnected && document.getElementById('dtlist')) {
+          const ta1 = document.getElementById('dtbody');
+          if (ta1 && ta1.value) { cur = fresh; relist(); } else draw(fresh, '');
+        }
+        refresh(true);
+      } catch (e) {
+        p.state = 'failed';
+        p.err = e.offline ? 'No signal: the text has NOT gone.' : e.message;
+        if (box.isConnected && document.getElementById('dtlist')) relist();
+        else toast('Your text to the hunter was NOT sent: "' + p.body.slice(0, 50) + (p.body.length > 50 ? '…' : '') + '". Open the conversation to send it again.');
+      }
+    };
+    const retry = cid => { const p = pend.find(x => x.cid === cid); if (p && p.state === 'failed') fire(p); };
     const draw = (t, said) => {
       const who = t.hunter || t.phone || 'the hunter';
+      cur = t;   // v207
       shown = sig(t);
       box.innerHTML = '<div class="card"><b>' + esc(who) + '</b>' + (deerBack ? ' <span class="status">· band ' + esc(t.band || id) + '</span>' : '') + (t.hunter && t.phone ? ' · <a href="tel:' + esc(t.phone.replace(/[^\d+]/g, '')) + '">' + esc(t.phone) + '</a>' : '') +
         /* v135 (Joe, 22 November): a conversation belongs to whoever started it. Said here, so
@@ -8076,26 +8159,29 @@
         try { draw(merge(await call(Object.assign({ action: 'huntertake' }, ref()))), 'This conversation is yours now. ' + was + ' has been told.'); refresh(true); }
         catch (e) { take.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
       };
-      box.querySelectorAll('[data-quick]').forEach(b => b.onclick = async () => {
-        const kind = b.dataset.quick, er = document.getElementById('dtqerr');
-        try { draw(merge(await call(Object.assign({ action: 'quickreply', kind: kind, clientId: 'qr-' + quickId[kind] }, ref()))), 'Sent: the ' + (kind === 'pickup' ? 'pickup' : 'drop-off') + ' quick reply.'); quickId[kind] = uid(); refresh(true); }
-        catch (e) { if (er) er.textContent = e.offline ? 'No signal: the text has NOT gone. Try again when you have signal.' : e.message; }
+      // v207: a quick reply shows at once too; a tap on one still being sent sends nothing.
+      box.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => {
+        const kind = b.dataset.quick;
+        if (pend.some(p => p.quick === kind && p.state === 'sending')) return;
+        const p = { cid: 'qr-' + quickId[kind], quick: kind, body: (t.quick || {})[kind] || '', state: 'sending', at: Date.now() };
+        quickId[kind] = uid();
+        pend.push(p); fire(p);
       });
       const ta = document.getElementById('dtbody'), send = document.getElementById('dtsend');
       if (!ta) return;
       ta.oninput = () => { const c = textCount(ta.value, t.max || 300), w = document.getElementById('dtwarn');
         document.getElementById('dtcount').textContent = c.say;
         if (w) { w.hidden = !(ta.value.length > (t.warnAt || 480)); w.textContent = 'This will send as ' + c.parts + ' texts.'; } };
-      const cid = uid();   // one id per reply typed, so a retry of the same send texts him once
-      send.onclick = async () => {
-        const body = ta.value.trim();
-        if (!body) { document.getElementById('dterr').textContent = 'Type the message first.'; return; }
-        send.disabled = true; send.textContent = 'Sending…';
-        try { draw(merge(await call(byPhone ? { action: 'hunterreply', phone: id, text: body, clientId: 'txt-' + cid }
-          : deerBack ? { action: 'deerreply', band: id, text: body, clientId: 'txt-' + cid }
-          : { action: 'dropreply', id: id, text: body, clientId: 'txt-' + cid })), 'Sent.'); refresh(true); }
-        catch (e) { send.disabled = false; send.textContent = 'Send text';
-          document.getElementById('dterr').textContent = e.offline ? 'No signal: the text has NOT gone. Try again when you have signal.' : e.message; }
+      /* v207: in the conversation at once, and the box emptied for the next one. One id per text
+         typed, kept for its retry, so a text that went after all is never sent twice. */
+      send.onclick = () => {
+        const body = ta.value.trim(), er = document.getElementById('dterr');
+        if (!body) { if (Date.now() - lastQueued > 1500) er.textContent = 'Type the message first.'; return; }   // a double tap: the first has it
+        const p = { cid: 'txt-' + uid(), body: body, state: 'sending', at: Date.now() };
+        lastQueued = Date.now();
+        pend.push(p);
+        ta.value = ''; ta.oninput(); er.textContent = '';
+        fire(p);
       };
       const list = document.getElementById('dtlist'); if (list && list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
     };
@@ -8108,7 +8194,7 @@
         // A reply already being typed into the saved copy is left alone: only the list is redrawn.
         const ta0 = document.getElementById('dtbody'), l0 = document.getElementById('dtlist');
         t = fresh;
-        if (kept && ta0 && ta0.value && l0) { shown = sig(t); l0.innerHTML = listHtml(t); }
+        if (kept && ta0 && ta0.value && l0) { cur = t; shown = sig(t); l0.innerHTML = listHtml(t); }   // v207: cur
         else draw(t, note || '');
       } catch (e) {
         if (!box.isConnected) return;
@@ -8121,6 +8207,9 @@
        ten seconds. call() gives the button its "Saving…" and refuses a second tap; after the
        confirm the tap is handed back to it, since it only takes one from the last 600 ms. */
     box.onclick = async e => {
+      // v207: a text that did not go, sent again under its own id.
+      const rb = e.target && e.target.closest ? e.target.closest('[data-retry]') : null;
+      if (rb) { retry(rb.dataset.retry); return; }
       const b = e.target && e.target.closest ? e.target.closest('[data-mv]') : null;
       if (!b || b.dataset.pressing) return;
       const to = b.dataset.mv, was = b.dataset.was;
@@ -8146,6 +8235,7 @@
         const now = await ask();
         const list = document.getElementById('dtlist');
         if (frameKey !== mine || !list || sig(now) === shown) return;
+        cur = now;   // v207
         shown = sig(now); list.innerHTML = listHtml(now);
         if (list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
         // A text from him changes whether we may answer; draw the whole thing if nothing is typed.
@@ -10825,6 +10915,48 @@
      Breakdown started, not finished, and no lug on the record: nobody can find the meat by its lug.
      A manager finds it and sets the lug. */
   const noLugN = () => (isMgr() ? ((st.home || {}).noLug || []).length : 0);
+  /* ---------- v207 (backend 182): the texts the line turned away ----------
+     Until backend 182 a hunter's text that came in while the sheet was busy was logged "Refused:
+     sheet was busy" and dropped. Twilio does not send it again, so nobody saw it. They are listed
+     here, oldest first, for a manager to follow up by hand; nothing is sent to the hunter. */
+  function missedTile() {
+    const k = isMgr() ? Math.max(0, Math.round(Number((st.home || {}).missedTexts) || 0)) : 0;
+    return k ? big('missedtexts', 'Missed texts (' + k + ')', 'Hunters’ texts turned away while the sheet was busy · nobody has followed up yet', 'red') : '';
+  }
+  async function showMissedTexts(said) {
+    if (!isMgr()) return showHome();
+    frame('missedtexts', 'Missed texts', (said ? '<div class="note ok" id="mtsaid">' + esc(said) + '</div>' : '') + '<div id="mtbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('mtbox');
+    let out;
+    try { out = await call({ action: 'missedtexts' }); }
+    catch (e) { if (box && current === 'missedtexts') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Missed texts need signal.' : e.message) + '</div>'; return; }
+    if (current !== 'missedtexts' || !box) return;
+    drawMissed(box, out);
+  }
+  function drawMissed(box, out) {
+    const list = out.texts || [], open = list.filter(x => !x.followed);
+    if (st.home) { st.home.missedTexts = open.length; save(); }
+    const tel = p => String(p || '').replace(/[^\d+]/g, '');
+    box.innerHTML = '<p class="status">Texts from hunters that came in while the sheet was busy and were turned away: nobody saw them. Oldest first. ' +
+      'Nothing has been sent to these hunters. Follow up with each yourself, then mark it.</p>' +
+      (list.length ? list.map(x => '<div class="card" data-mt="' + esc(x.id) + '"' + (x.followed ? ' data-mtdone="1"' : '') + '>' +
+        '<b>' + esc(x.hunter || 'Unknown hunter') + '</b> · <a href="tel:' + esc(tel(x.phone)) + '" data-mttel>' + esc(x.phone) + '</a>' +
+        '<div class="status" data-mtat>Came in ' + esc(x.at) + '</div>' +
+        '<div data-mtbody style="white-space:pre-wrap;word-break:break-word;margin:6px 0">' + esc(x.body) + '</div>' +
+        (x.followed ? '<div class="note ok" data-mtfollowed>Followed up by ' + esc(x.followed.by) + ' · ' + esc(x.followed.at) + '</div>'
+          : '<div class="err" data-mterr></div><button class="btn" data-mtok style="margin-top:6px">Mark followed up</button> ' +
+            '<button class="btn ghost" data-mtopen style="margin-top:6px">Open the conversation</button>') + '</div>').join('')
+        : '<div class="note ok" id="mtnone"><b>No missed texts.</b> A text that comes in while the sheet is busy is held and sorted within a minute now.</div>');
+    box.querySelectorAll('[data-mt]').forEach(card => {
+      const x = list.find(y => y.id === card.dataset.mt), ok = card.querySelector('[data-mtok]'), op = card.querySelector('[data-mtopen]');
+      if (op) op.onclick = () => showDropTexts(tel(x.phone).replace(/^\+?1?(\d{10})$/, '$1'), '', null, () => showMissedTexts());
+      if (ok) ok.onclick = async () => {
+        const er = card.querySelector('[data-mterr]');
+        try { const o2 = await call({ action: 'missedfollowed', id: x.id }); if (current === 'missedtexts' && box.isConnected) drawMissed(box, o2); refresh(true); }
+        catch (e) { if (er) er.textContent = e.offline ? 'This needs signal. Nothing was marked.' : e.message; }
+      };
+    });
+  }
   function noLugTile() {
     const k = noLugN();
     return k ? big('nolug', 'Deer without a lug (' + k + ')', 'Started on the bench, not finished, and in no lug · find the meat and set its lug', 'red') : '';
@@ -13726,6 +13858,7 @@
     payqs: () => showPayQs(),   // v186
     paybreak: () => showPayBreak(),   // v190
     nolug: () => showNoLug(),   // v181
+    missedtexts: () => showMissedTexts(),   // v207
     inprocess: () => showInProcess(),   // v183
     lugsinuse: () => showLugsInUse(), door: () => showDoor(),   // v184
     sensors: showSensors, temprecord: () => showTempRecord(),
