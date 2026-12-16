@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v208';
+const VERSION = 'hg-facility-v209';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
@@ -20,7 +20,7 @@ const fresh = u => new Request(u, { cache: 'reload' });
    for a phone that cannot play WebM) the first time it is used. A file that fails is fetched when
    it is played. Change MEDIA when an animation changes. */
 const MEDIA = 'hg-facmedia-1';
-const MEDIA_FILES = ['cel-skinned.webm', 'cel-processed.webm', 'cel-packaged.webm', 'cel-closeout.webm'];
+const MEDIA_FILES = ['cel-skinned.webm', 'cel-processed.webm', 'cel-packaged.webm', 'cel-closeout.webm', 'cel-clockin.webm'];   // v209: and the clock-in
 const CEL = /\/cel-[a-z-]+\.(?:webm|gif)$/i;
 self.addEventListener('install', e => {
   e.waitUntil(Promise.all([caches.open(VERSION).then(c => c.addAll(SHELL.map(fresh))),
