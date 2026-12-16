@@ -3257,7 +3257,7 @@
   /* v165: "lug 7" or "L7" asks the board which deer is in that lug. */
   let lugHit = { q: '', board: null, busy: false };
   function lugSearchHtml(q, k) {
-    const total = Number(S().lugs) || 24;
+    const total = Number(S().lugs) || 35;
     if (k < 1 || k > total) return '<p class="status" id="lughit">There is no lug ' + k + '. The lugs are numbered 1 to ' + total + '.</p>';
     const fromBoard = lugHit.q === q && lugHit.board ? (lugHit.board.lugs || []).find(x => x.lug === k) : null;
     const near = lugHolderD(k, '');
@@ -4408,7 +4408,7 @@
           return '<div>' + lab + (loc || !raw ? '<input id="' + id + '" type="datetime-local" data-time="1"' + was(loc) + ' value="' + esc(loc) + '">'
             : '<input id="' + id + '" type="text"' + was(raw) + ' value="' + esc(raw) + '">') + '</div>';
         }
-        if (kind === 'lug') return '<div>' + lab + '<input id="' + id + '" type="number" inputmode="numeric" min="1" max="' + esc(nz(s.lugs, 24)) + '" step="1"' + was(raw) + ' value="' + esc(raw) + '"></div>';
+        if (kind === 'lug') return '<div>' + lab + '<input id="' + id + '" type="number" inputmode="numeric" min="1" max="' + esc(nz(s.lugs, 35)) + '" step="1"' + was(raw) + ' value="' + esc(raw) + '"></div>';
         if (kind === 'num' || kind === 'int') return '<div>' + lab + '<input id="' + id + '" type="number" inputmode="' + (kind === 'int' ? 'numeric' : 'decimal') + '" min="0" step="' + (kind === 'int' ? '1' : '0.1') + '"' + was(raw) + ' value="' + esc(raw) + '"></div>';
         return '<div>' + lab + '<input id="' + id + '" type="text" autocomplete="off" autocorrect="off" spellcheck="false"' + was(raw) + ' value="' + esc(raw) + '"></div>';
       };
@@ -4428,7 +4428,7 @@
        holding another deer is crossed out and says whose it is. The box beside them takes "7" or
        "7, 12" for anyone who would rather type. */
     const lugPick = (id, label) => {
-      const max = Number(s.lugs) || 24, mine = lugsOfD(d);
+      const max = Number(s.lugs) || 35, mine = lugsOfD(d);
       let chips = '';
       for (let k = 1; k <= max; k++) {
         const h = lugHolderD(k, d.Band), on = mine.indexOf(k) >= 0;
@@ -4443,7 +4443,7 @@
        instead, from a full-screen card after the start or the lug change (boardShow). */
     const crewNow = v => String(v || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
     const lugsAsked = (id, err, allowNone) => {
-      const max = Number(s.lugs) || 24, raw = v(id).trim(), out = [];
+      const max = Number(s.lugs) || 35, raw = v(id).trim(), out = [];
       for (const t of raw.split(/[^0-9]+/).filter(Boolean)) {
         const k = parseInt(t, 10);
         if (!(k >= 1 && k <= max)) { err('There is no lug ' + t + '. The lugs are numbered 1 to ' + max + '.'); return null; }
@@ -4732,8 +4732,8 @@
           '<label for="fpork">Pork fat added (lb) <span class="hint">filled in with ' + esc(fatPct) + '% of the venison going to the grinder. Change it to what actually went in</span></label>' +
           '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1" data-porkauto="1" value="' + (intactD(d) ? '' : esc(one(porkLbFor(d)))) + '"></div>' : '') +
         '<label for="flug">Lug number <span class="hint">the number on the lug this deer’s trim went into</span></label>' +
-        '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 24) +
-        '" value="' + esc(String(d['Lug'] || '').replace(/^0+/, '')) + '" placeholder="1 to ' + esc(s.lugs || 24) + '">' +
+        '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 35) +
+        '" value="' + esc(String(d['Lug'] || '').replace(/^0+/, '')) + '" placeholder="1 to ' + esc(s.lugs || 35) + '">' +
         '<div class="calc" id="calc"></div>' +
         (d.Type === 'Donated' && !d['First pack #'] ? '<div class="note bad">Tap <b>Start packaging (get package numbers)</b> before grinding, so the labels run in order.</div>' : '') +
         '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>: a percentage of the venison, not of the finished blend.' : 'ok" data-nopork>All-venison grind: <b>no pork fat for this deer</b> (' + esc(porkP.why) + ').') + '</div>' +
@@ -5189,7 +5189,7 @@
         if (!document.getElementById('fw').checked) return err(/archery/i.test(d['Taken with'] || '') ? 'Trim the wound channel out and check for broadhead fragments, then check the box.' : 'Trim 6 inches around the wound channel out of the grind, then check the box. Fragments travel further than the damage you can see.');
         if (!document.getElementById('f5').checked) return err('Put the allergen sticker on every package, then check the box. No package leaves without one.');
         if (d.Type === 'Private' && !document.getElementById('f6').checked) return err('Clear the grinder before the next hunter\'s deer goes through, then check the box.');
-        const maxLug = Number(s.lugs) || 24, lug = Math.round(num(v('flug')));
+        const maxLug = Number(s.lugs) || 35, lug = Math.round(num(v('flug')));
         if (!(lug >= 1 && lug <= maxLug)) {
           return err(v('flug').trim() === ''
             ? 'Which lug did the trim go into? Read the number off the side of it.'
@@ -10902,7 +10902,7 @@
   const smLugList = t => String(t || '').split(/[^0-9]+/).filter(Boolean).map(x => parseInt(x, 10)).filter(k => k >= 1);
   /* The next empty lug that nobody in this batch has been given. */
   function smNextLug(skipBand) {
-    const max = Number(S().lugs) || 24, taken = [];
+    const max = Number(S().lugs) || 35, taken = [];
     Object.keys(sm.rows).forEach(b => { if (b !== skipBand && sm.picked.indexOf(b) >= 0) smLugList(sm.rows[b].lugs).forEach(k => taken.push(k)); });
     for (let k = 1; k <= max; k++) if (!lugHolderD(k, '') && taken.indexOf(k) < 0) return k;
     return 0;
@@ -10962,7 +10962,7 @@
     if (procCapStop('Start several', () => smStart())) return;   // v179
     const err = m => { const e = document.getElementById('smerr'); if (e) e.textContent = m; };
     if (unitNeed() && !devUnit()) return err('Say which unit you are working in, above.');   // v197
-    const all = deerList(), max = Number(S().lugs) || 24;
+    const all = deerList(), max = Number(S().lugs) || 35;
     smKeep();
     const crew = sm.crew || [st.staff.number];
     if (!crew.length) return err('Tick who is on the breakdown crew. Nobody is ticked.');   // v186
