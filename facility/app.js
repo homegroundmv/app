@@ -434,7 +434,7 @@
   const READS = ['login', 'ping', 'home', 'board', 'status', 'sensors', 'temprecord', 'donations', 'martin',
     'hunter', 'hunters', 'drops', 'oncall', 'fees', 'coldgate', 'priority', 'undostate', 'desk',
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
-    'records', 'finddeer', 'tagimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
+    'records', 'finddeer', 'tagimg', 'boardimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
     'mgmtlog', 'mgmtnow',   // v179
@@ -1089,6 +1089,19 @@
         if (it.by && it.by !== st.number) continue;
         const before = it.error || '';
         if (before) { if (photoRetried.has(it.id)) continue; photoRetried.add(it.id); }
+        if (it.kind === 'board') {   // v211 (backend 185): the MHU-2 board photo waits for no deer
+          try {
+            const r = await call({ action: 'tagphoto', kind: 'board', data: it.data, clientId: it.id, at: it.created });
+            await pDel(it.id); photoQ = photoQ.filter(x => x.id !== it.id);
+            bpLanded(it, r);
+            if (before) toast('The board photo has saved now.', true);
+          } catch (e) {
+            if (e.offline || e.busy) { photoRetried.delete(it.id); break; }
+            it.error = e.message; await pPut(it);
+            if (e.message !== before) toast('The board photo did not save: ' + e.message);
+          }
+          continue;
+        }
         if (st.outbox.some(x => x.action === 'intake' && !x.error && band((x.fields || {}).band) === it.band)) continue;
         try {
           const mv = rebandFor(it.band, it.created);   // v116: the photo follows its deer to the band it was recorded under
@@ -1986,6 +1999,8 @@
     else if (/^nolug-/.test(tag) && isMgr()) showNoLug();   // v181 (backend 158): a deer on the bench with no lug
     else if ((m = tag.match(/^stopok-(.+)$/))) { if (stopNow && stopNow.id === m[1] && document.getElementById('hgstop')) stopAsk(); else return false; }
     else if (/^day-\d{4}-\d\d-\d\d$/.test(tag) && isMgr()) showDay();
+    else if (/^boardphoto-/.test(tag)) bpCard('push');   // v211 (backend 185): the last deer in MHU-2: photograph the board
+    else if (/^boardmiss-/.test(tag) && isMgr()) showRecords();   // v211: a board erased before its photo, or a close-out with none
     else return false;
     return true;
   }
@@ -2193,8 +2208,8 @@
         d.Status = 'Processing'; d['Processing started'] = x.at; d['Processor number'] = f.processor || st.staff.number; d.Butcher = f.processorName || st.staff.name; d['Carcass weight (lb)'] = f.weight;
         if (f.notWeighed === true && !(num(f.weight) > 0)) { d['Not weighed'] = 'Yes'; d['Not weighed reason'] = f.notWeighedReason || ''; }   // v180
         if (num(f.lug) >= 1) d['Lug'] = ('0' + Math.round(num(f.lug))).slice(-2);
-        d.Location = ''; }   // v203 (backend 178): started is off the rail, lugs or not
-      if (x.action === 'finish') { d.Status = 'Ready'; d.Location = ''; d['Pounds packaged'] = f.total; d.Packages = num(f.groundPackages) + num(f.intactPackages); }
+        d.Location = ''; d['Broken down in'] = normU(f.unit) || d['Broken down in'] || ''; }   // v203 (backend 178): started is off the rail, lugs or not; v211: and its unit
+      if (x.action === 'finish') { d.Status = 'Ready'; d.Location = ''; d['Pounds packaged'] = f.total; d.Packages = num(f.groundPackages) + num(f.intactPackages); d['Packaged in'] = normU(f.unit) || d['Packaged in'] || ''; }   // v211: and its unit
       if (x.action === 'release') { d.Status = 'Released'; d.Released = x.at; d['Released to'] = f.to; d.Location = ''; }
     });
     return list;
@@ -2870,7 +2885,7 @@
         /* v179: a manager with management time on this shift's day says what it was, after the time
            and before the close-out questions. Nobody else is asked, and nothing else changed. */
         return clockTimeAsk('out', h, clockErr, (extra, pick) => mgmtOutAsk(h, clockErr, duties =>
-          clockOutAsk(b, h, sendClock, clockErr, duties ? Object.assign({}, extra, { duties: duties }) : extra, pick)));
+          clockOutAsk(b, h, bpClockSend(sendClock), clockErr, duties ? Object.assign({}, extra, { duties: duties }) : extra, pick)));   // v211: held for the board photo
       }
       /* v177: Clock in opens the time picker, set to now; tapping straight through is now. The finish
          time is filled in and shown on the card, with "change my finish time" under it. */
@@ -5281,10 +5296,11 @@
         : bdJust ? () => { showDeer(d.Band, false, 'nextup'); setTimeout(() => { if (document.getElementById('nextupcard')) window.scrollTo(0, 0); }, 80); }   // v176: "Nice work. Next up:", at the top, in view
         : (after || showBoard);
       const go = boardFor ? () => { go0(); boardShow(boardFor); } : go0;   // v183: the board card goes up over the screen it lands on
-      if (!H) return go();
+      if (!H) { if (kind === 'finish') bpLastDeer(d); return go(); }   // v211
       /* v210 (Joe, 12/16/2026): queued on this phone, so the stage is celebrated now, not when the
          server answers. The save goes on behind it; a refusal ends it and shows as before. */
       celStage(kind, bdJust, d, celFin);
+      if (kind === 'finish') bpLastDeer(d);   // v211 (backend 185): the last deer in MHU-2 for now: photograph the board
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
       const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); go();
@@ -9155,6 +9171,7 @@
     document.body.appendChild(w);
     elOr('bdok').onclick = () => {
       (st.boardDue || []).forEach(e => queue('boardwritten', { band: e.band, lugs: e.lugs, crew: e.crew, why: e.why, day: e.day, hunter: e.hunter }, 'Board ' + e.band));
+      (st.boardDue || []).forEach(e => bpEntryAdd(e));   // v211: a board photo taken before this is stale now
       delete st.boardDue; save();
       w.remove();
       toast('On the board.', true);
@@ -9162,6 +9179,192 @@
   }
   // A card not yet tapped comes back up on the next screen drawn (a reload, a sign-in).
   function boardResume() { if (st.boardDue && st.boardDue.length && !document.getElementById('hgboard')) boardShow([]); }
+
+  /* ---------- v211 (backend 185, Joe 12/16/2026): the MHU-2 dry-erase board photo ----------
+     The board was erased at the end-of-day cleanup, before the close-out could check the lugs
+     against it. So a photo of it is asked for when the last deer in MHU-2 is finished, required of
+     the last one out of MHU-2 (or anybody clocking out from the close-out), and shown on the
+     close-out beside the board entries on the Log. It goes through the tag photos' queue, and
+     counts on this phone the moment it is taken. Fresh = taken in or after the minute of the
+     day's latest board entry, as the backend decides. */
+  const BOARD_U = 'MHU-2';
+  const bpDayOf = ms => { const d = new Date(ms || Date.now()); if (d.getHours() < CLOSE_DAY_HOUR) d.setDate(d.getDate() - 1); return isoDate(d); };
+  const bpMin = ms => Math.floor(ms / 6e4) * 6e4;
+  const bpUnitOf = d => normU(d['Broken down in']) || normU(d['Packaged in']) || BOARD_U;   // the backend's stageUnits_: breakdown
+  const bpPackOf = d => normU(d['Packaged in']) || normU(d['Broken down in']) || BOARD_U;   // and packaging
+  const bpWhen = v => { const t = typeof v === 'number' ? new Date(v) : parse(v); return t ? clockPM(t.getHours() + ':' + pad(t.getMinutes())) : ''; };
+  const bpLugs = l => Array.isArray(l) ? lugTxt(l) : String(l || '').trim();
+  // A board entry tapped on this phone, until Home has it.
+  function bpEntryAdd(e) {
+    const b = (st.home || {}).boardPhoto; if (!b || !b.on) return;
+    const now = Date.now(), day = bpDayOf(now);
+    if (b.day !== day) { b.day = day; b.entries = []; b.fresh = null; b.last = ''; b.mhu2 = []; }
+    (b.entries = b.entries || []).push({ at: stamp(new Date(now)), band: e.band, lugs: bpLugs(e.lugs), hunter: e.hunter || '', local: true });
+    b.last = stamp(new Date(now)); b.need = true; save();
+  }
+  function bpState() {
+    const b = (st.home || {}).boardPhoto;
+    if (!b || !b.on || !st.staff || isViewer()) return { on: false };
+    const day = bpDayOf(), same = b.day === day, entries = (same ? (b.entries || []) : []).slice();
+    st.outbox.filter(x => x.action === 'boardwritten' && !x.error).forEach(x => { const t = parse(x.at), f = x.fields || {};
+      if (t && bpDayOf(t.getTime()) === day && !entries.some(e => e.band === band(f.band) && e.at === x.at)) entries.push({ at: x.at, band: band(f.band), lugs: bpLugs(f.lugs), hunter: f.hunter || '', local: true }); });
+    let lastMs = 0, last = null;
+    entries.forEach(e => { const t = parse(e.at); if (t && t.getTime() >= lastMs) { lastMs = t.getTime(); last = e; } });
+    if (same && b.last) { const t = parse(b.last); if (t && t.getTime() > lastMs) lastMs = t.getTime(); }
+    const cands = [];
+    if (same && b.fresh) { const t = parse(b.fresh.at); if (t) cands.push({ ms: t.getTime(), id: b.fresh.id, by: b.fresh.by, num: b.fresh.num }); }
+    (st.bpLocal || []).filter(p => p.day === day).forEach(p => cands.push({ ms: p.ms, id: p.id, by: p.by, num: p.num, local: true }));
+    const fresh = cands.filter(c => bpMin(c.ms) >= lastMs).sort((x, y) => y.ms - x.ms)[0] || null;
+    entries.sort((x, y) => ((parse(x.at) || 0) - (parse(y.at) || 0)));
+    return { on: true, day: day, need: (same && !!b.need) || entries.length > 0, entries: entries, last: last, lastMs: lastMs, fresh: fresh, mhu2: same ? (b.mhu2 || []) : [] };
+  }
+  // In MHU-2: on Home's list, or this device's unit today. The others: on the list and still clocked in.
+  const bpMine = s => s.mhu2.indexOf(st.staff.number) >= 0 || devUnit() === BOARD_U;
+  const bpOthers = s => { const on = ((st.home || {}).onSite || []).map(x => x.number); return s.mhu2.filter(k => k !== st.staff.number && on.indexOf(k) >= 0); };
+  async function bpTake(data) {
+    const now = Date.now(), it = { id: uid(), band: '', kind: 'board', data: data, by: st.staff.number, created: now };
+    st.bpLocal = (st.bpLocal || []).filter(p => p.day === bpDayOf(now)).concat({ id: it.id, ms: now, day: bpDayOf(now), by: st.staff.name, num: st.staff.number });
+    bpImgs[it.id] = data;
+    save();
+    photoQ = photoQ.concat(it); await pPut(it);
+    flushPhotos();
+    return it;
+  }
+  function bpLanded(it, r) {
+    const b = (st.home || {}).boardPhoto; r = r || {};
+    if (b && b.on && r.fresh && r.day === b.day) { b.fresh = { id: it.id, at: r.at || stamp(new Date(it.created)), by: st.staff.name, num: st.staff.number, link: r.link || '' }; save(); }
+  }
+  const bpImgs = {};
+  async function bpImgSrc(id) {
+    if (bpImgs[id]) return bpImgs[id];
+    const q = photoQ.find(x => x.id === id) || (await pAll()).find(x => x.id === id);
+    if (q && q.data) return (bpImgs[id] = q.data);
+    const r = await call({ action: 'boardimg', id: id });
+    return (bpImgs[id] = 'data:' + (r.mime || 'image/jpeg') + ';base64,' + r.data);
+  }
+  function bpCss() {
+    if (document.getElementById('bpcss')) return;
+    const c = document.createElement('style'); c.id = 'bpcss';
+    c.textContent = '.hgbp{position:fixed;inset:0;z-index:945;background:rgba(40,8,0,.72);overflow:auto}' +
+      '.hgbpin{background:#7A1F00;color:#fff;width:100%;padding:26px 18px 22px;box-shadow:0 10px 40px rgba(0,0,0,.5);box-sizing:border-box}' +
+      '.hgbpin .bph{font-size:34px;font-weight:900;line-height:1.08;letter-spacing:.01em}' +
+      '.hgbpin .bpt{font-size:21px;font-weight:700;line-height:1.3;margin:14px 0 0}' +
+      '.hgbpin .bps{font-size:16px;margin:10px 0 0;opacity:.92}' +
+      '.hgbpin .bpb{display:block;width:100%;margin:18px 0 0;padding:20px;font:inherit;font-size:22px;font-weight:800;border:0;border-radius:14px;background:#fff;color:#7A1F00;cursor:pointer;text-align:center;box-sizing:border-box}' +
+      '.hgbpin .bpb.alt{background:transparent;color:#fff;border:2px solid #fff;font-size:19px;padding:14px}' +
+      '.hgbpin .bpp{display:block;background:none;border:0;color:#fff;text-decoration:underline;font:inherit;font-size:17px;margin:16px 0 0;padding:6px 0;cursor:pointer;text-align:left}' +
+      '.hgbpin input[type=text]{width:100%;font-size:18px;padding:12px;border-radius:10px;border:0;margin:10px 0 0;box-sizing:border-box}' +
+      '.hgbpin .bperr{color:#FFD7C2;font-weight:700;margin:10px 0 0}';
+    document.head.appendChild(c);
+  }
+  /* The card. mode: 'lastdeer' (Finish packaging left MHU-2 empty), 'push' (the request on another
+     phone), 'clockout' (the last one out of MHU-2) or 'closeout' (clocking out from the close-out).
+     `go` is what waits on it: the clock-out. */
+  function bpCard(mode, go) {
+    const s = bpState();
+    if (!s.on) { if (go) go(); return; }
+    if (s.fresh && !go) { if (mode === 'push') toast('Board photo taken by ' + s.fresh.by + ' at ' + bpWhen(s.fresh.ms) + '.', true); return; }
+    bpCss();
+    const old = document.getElementById('hgbp'); if (old) old.remove();
+    const clock = mode === 'clockout' || mode === 'closeout';
+    const w = document.createElement('div'); w.className = 'hgbp'; w.id = 'hgbp'; w.dataset.mode = mode;
+    w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Photograph the ' + BOARD_U + ' board');
+    const lastLine = s.last ? 'Last board entry: ' + bpWhen(s.last.at) + (s.last.band ? ', band ' + s.last.band : '') + '.' : '';
+    w.innerHTML = '<div class="hgbpin"><div class="bph">PHOTOGRAPH THE ' + BOARD_U + ' BOARD</div>' +
+      '<div class="bpt" id="bptext">' + (mode === 'clockout' ? 'You’re the last one in ' + BOARD_U + '. Take a photo of the dry-erase board before you clock out.'
+        : mode === 'closeout' ? 'Close-out: take a photo of the ' + BOARD_U + ' dry-erase board before you clock out.'
+        : 'Last deer in ' + BOARD_U + ' for now. Photograph the dry-erase board before anyone erases it.') + '</div>' +
+      (lastLine ? '<div class="bps" id="bplast">' + esc(lastLine) + '</div>' : '') +
+      '<label class="bpb" for="bpcam" id="bptake">Take photo</label><input id="bpcam" class="camin" type="file" accept="image/*" capture="environment">' +
+      '<div class="bperr" id="bperr"></div>' +
+      (clock ? '<button type="button" class="bpp" id="bperased">The board was already erased.</button>' +
+          '<div id="bpwhybox" hidden><input type="text" id="bpwhy" maxlength="200" placeholder="What happened? One line." autocomplete="off"><button type="button" class="bpb alt" id="bperasedgo">Clock out</button></div>' +
+          '<button type="button" class="bpp" id="bpcancel">Cancel: don’t clock out</button>'
+        : '<button type="button" class="bpb alt" id="bpmore">More deer coming</button>') + '</div>';
+    document.body.appendChild(w);
+    const err = m => { const e = document.getElementById('bperr'); if (e) e.textContent = m; };
+    elOr('bpcam').onchange = async e => {
+      const file = e.target.files && e.target.files[0]; if (!file) return;
+      try { err(''); await bpTake(await shrinkPhoto(file)); w.remove();
+        toast(navigator.onLine === false ? 'Board photo saved on this phone. It uploads when there is signal.' : 'Board photo saved.', true);
+        if (go) go(); }
+      catch (x) { err(x.message || 'That photo could not be saved. Take it again.'); }
+      finally { try { e.target.value = ''; } catch (x2) { /* some browsers refuse */ } }
+    };
+    if (clock) {
+      elOr('bperased').onclick = () => { document.getElementById('bpwhybox').hidden = false; document.getElementById('bpwhy').focus(); };
+      elOr('bperasedgo').onclick = () => {
+        const why = document.getElementById('bpwhy').value.trim();
+        if (!why) return err('Say in one line what happened to the board.');
+        queue('boardmissed', { note: why, day: s.day }, 'Board erased');
+        w.remove(); toast('Recorded: board erased before its photo. Joe and Graham are told.', true);
+        if (go) go();
+      };
+      elOr('bpcancel').onclick = () => { w.remove(); showHome(); };
+    } else elOr('bpmore').onclick = () => w.remove();
+  }
+  // After Finish packaging: the last deer in MHU-2 for now, and no fresh photo.
+  function bpLastDeer(d) {
+    const s = bpState(); if (!s.on || s.fresh) return;
+    const L = deerList(), b0 = band(d.Band), now = L.find(x => band(x.Band) === b0) || d;
+    if (bpPackOf(now) !== BOARD_U) return;
+    if (L.some(x => band(x.Band) !== b0 && x.Status === 'Processing' && bpUnitOf(x) === BOARD_U)) return;
+    const up = () => bpCard('lastdeer');
+    if (celUp()) celAfter('boardphoto', up); else setTimeout(up, 0);
+  }
+  /* The clock-out's send, held for the board photo: the last one clocked in to MHU-2, or anybody who
+     took part in the close-out (not on an MHU-1 device), with a board to photograph and no fresh
+     photo. A fresh photo (anybody's) says so and the clock-out goes on. Anybody else in MHU-2 is
+     not held: a reminder line. */
+  const bpClockSend = sendClock => (b, body, atMs) => {
+    const s = bpState();
+    if (!s.on || !s.need || bpDayOf(atMs || Date.now()) !== s.day) return sendClock(b, body, atMs);
+    const mine = bpMine(s), last = mine && !bpOthers(s).length, close = !!body && body.close === 'yes' && devUnit() !== 'MHU-1';
+    const note = (m, ok) => { toast(m, ok); homeNote = { text: esc(m), until: Date.now() + 20000 }; };
+    if (s.fresh) { if (last || close) note('Board photo taken by ' + s.fresh.by + ' at ' + bpWhen(s.fresh.ms) + '.', true); return sendClock(b, body, atMs); }
+    if (!last && !close) { if (mine) note('No ' + BOARD_U + ' board photo yet today. The last one out of ' + BOARD_U + ' takes it before cleanup.'); return sendClock(b, body, atMs); }
+    bpCard(last ? 'clockout' : 'closeout', () => sendClock(b, body, atMs));
+  };
+  // The close-out's board box: the day's photo beside the board entries on the Log.
+  function bpEntriesHtml(s) {
+    return s.entries.length ? s.entries.map(e => { const l = bpLugs(e.lugs);
+      return '<div class="ln" data-bpe="' + esc(e.band) + '"><b>' + esc(l ? (l.indexOf(',') > 0 ? 'Lugs ' : 'Lug ') + l : 'No lug') + '</b> = ' + esc(e.band) + (e.hunter ? ' · ' + esc(e.hunter) : '') +
+        ' <span class="status">' + esc(bpWhen(e.at)) + '</span></div>'; }).join('') : '<p class="status">No board entry on the Log today.</p>';
+  }
+  function bpBoxWire() {
+    const box = document.getElementById('cboardbox'); if (!box || !box.dataset.bp) return;
+    const img = document.getElementById('cbpimg');
+    if (img && box.dataset.bpid) bpImgSrc(box.dataset.bpid).then(src => { img.src = src; img.hidden = false; const l = document.getElementById('cbpload'); if (l) l.remove(); })
+      .catch(e => { const l = document.getElementById('cbpload'); if (l) l.textContent = e.offline ? 'No signal: the photo shows here when there is. It is on record.' : 'The photo could not be shown here: ' + e.message; });
+    const cam = document.getElementById('cbpcam');
+    if (cam) cam.onchange = async e => {
+      const file = e.target.files && e.target.files[0]; if (!file) return;
+      const er = document.getElementById('cbperr');
+      try { await bpTake(await shrinkPhoto(file)); box.outerHTML = closeBoardHtml(); closeExtraWire(); toast('Board photo saved.', true); }
+      catch (x) { if (er) er.textContent = x.message || 'That photo could not be saved. Take it again.'; }
+      finally { try { e.target.value = ''; } catch (x2) { /* some browsers refuse */ } }
+    };
+  }
+  // Records: the board photos, for a manager.
+  function bpRecordsHtml(b) {
+    if (!b || (!b.on && !(b.day || []).length && !(b.hist || []).length)) return '';
+    const one = (r, withDay) => '<div class="rec" data-bprec="' + esc(r.id) + '"><b>' + (withDay ? esc(r.date) + ' ' : '') + esc(bpWhen(r.at)) + ' · ' + esc(r.by) + '</b> ' +
+      (r.fresh ? '<span class="tag don">FRESH</span>' : '<span class="tag prv">STALE</span>') +
+      (r.last ? '<div class="ln">Last board entry before it: ' + esc(bpWhen(r.last)) + '</div>' : '') + (r.note ? '<div class="ln">' + esc(r.note) + '</div>' : '') +
+      '<button class="btn alt" data-bpimg="' + esc(r.id) + '" style="margin-top:6px">Show the photo</button><img data-bpshow="' + esc(r.id) + '" alt="The ' + BOARD_U + ' dry-erase board" style="width:100%;border-radius:8px;margin-top:6px" hidden></div>';
+    return '<div class="card" id="bprecs">' + masthead(BOARD_U + ' Dry-Erase Board Photos') +
+      (!b.on ? '<p class="status">"Board photo required" is No on Settings: nobody is asked.</p>' : '') +
+      ((b.day || []).length ? b.day.map(r => one(r, false)).join('') : '<p class="status">No board photo today.</p>') +
+      ((b.hist || []).length ? '<details id="bphist"><summary>Earlier days (' + b.hist.length + ')</summary>' + b.hist.map(r => one(r, true)).join('') + '</details>' : '') + '</div>';
+  }
+  function bpRecordsWire() {
+    document.querySelectorAll('[data-bpimg]').forEach(btn => btn.onclick = async () => {
+      const img = document.querySelector('[data-bpshow="' + CSS.escape(btn.dataset.bpimg) + '"]');
+      btn.disabled = true; btn.textContent = 'Loading…';
+      try { img.src = await bpImgSrc(btn.dataset.bpimg); img.hidden = false; btn.remove(); }
+      catch (e) { btn.disabled = false; btn.textContent = e.offline ? 'Needs signal: try again' : 'Couldn’t load it: ' + e.message; }
+    });
+  }
 
   /* ---------- v184 (backend 161, Joe 12/9/2026): Lugs in use, the door station, the hours cards ---------- */
   let stillAskAt = 0;   // the reminder was tapped: Home asks "Still working?"
@@ -9184,10 +9387,27 @@
         : '<tr><td colspan="4">No lug is in use.</td></tr>') + '</tbody></table></div>');
     $app.querySelectorAll('[data-liu]').forEach(r => r.onclick = () => showDeer(r.dataset.liu));
   }
-  function closeBoardHtml() {
+  function closeBoardHtml(forDate) {
     const L = lugsInUse();
+    const has = (L.length ? L.length + (L.length === 1 ? ' deer' : ' deer') + ' in lugs: ' + esc(L.map(x => nsLugs(x.lugs) + ' = ' + band(x.d.Band)).join(' · ')) : 'no lug in use');
+    /* v211 (backend 185): today's close-out with a board to photograph shows the day's photo beside
+       the board entries on the Log, and cannot be ticked without a fresh photo. */
+    const s = forDate ? { on: false } : bpState();
+    if (s.on && s.need) {
+      const f = s.fresh, dis = f ? '' : ' disabled';
+      return '<div class="part" id="cboardbox" data-bp="' + (f ? 'fresh' : 'none') + '"' + (f ? ' data-bpid="' + esc(f.id) + '"' : '') + '><h3>' + esc(LUG_BOARD_LINE) + '</h3>' +
+        '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin:6px 0">' +
+        '<div id="cbphoto" style="flex:1 1 220px;min-width:200px">' + (f ? '<p class="status" id="cbpwho" style="margin-top:0">Board photo taken by ' + esc(f.by) + ' at ' + esc(bpWhen(f.ms)) + '.</p>' +
+            '<img id="cbpimg" alt="The ' + BOARD_U + ' dry-erase board" style="width:100%;border-radius:8px" hidden><p class="status" id="cbpload">Loading the photo…</p>'
+          : '<div class="note bad" id="cbpnone" style="margin-top:0"><b>No board photo since the last board entry today.</b> This can’t be ticked without one. Signing without it records “no board photo” and tells Joe and Graham.</div>' +
+            '<label class="btn alt" for="cbpcam" id="cbptake">Take photo</label><input id="cbpcam" class="camin" type="file" accept="image/*" capture="environment"><div class="err" id="cbperr"></div>') + '</div>' +
+        '<div id="cbplog" style="flex:1 1 200px"><b>On the board, from the Log</b>' + bpEntriesHtml(s) + '</div></div>' +
+        '<p class="why">The app has ' + has + '. Check it against the photo of the board.</p>' +
+        '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good"' + dis + '>Yes, they match</button><button type="button" data-lb="No" class="bad"' + dis + '>No</button></div>' +
+        '<input type="text" id="lbnote" placeholder="What doesn’t match?" maxlength="200" hidden></div>';
+    }
     return '<div class="part" id="cboardbox"><h3>' + esc(LUG_BOARD_LINE) + '</h3><p class="why">The app has ' +
-      (L.length ? L.length + (L.length === 1 ? ' deer' : ' deer') + ' in lugs: ' + esc(L.map(x => nsLugs(x.lugs) + ' = ' + band(x.d.Band)).join(' · ')) : 'no lug in use') + '. Check it against the dry-erase board.</p>' +
+      has + '. Check it against the dry-erase board.</p>' +
       '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good">Yes, they match</button><button type="button" data-lb="No" class="bad">No</button></div>' +
       '<input type="text" id="lbnote" placeholder="What doesn’t match?" maxlength="200" hidden></div>';
   }
@@ -9207,17 +9427,21 @@
     $app.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => {
       $app.querySelectorAll('[data-lv="' + CSS.escape(b.dataset.lv) + '"]').forEach(x => x.classList.toggle('on', x === b));
     });
+    bpBoxWire();   // v211
   }
   function closeExtraRead(only) {
     const asked = !!$app.querySelector('#cboardbox');   // v208: MHU-1's close-out does not ask it
     const lb = $app.querySelector('[data-lb].on'), note = ((document.getElementById('lbnote') || {}).value || '').trim();
-    if (asked && !lb) return { err: 'Say whether the lugs in use in the app match the dry-erase board.' };
-    if (asked && lb.dataset.lb === 'No' && !note) return { err: 'Say what doesn’t match the dry-erase board.' };
+    const bp = asked ? ($app.querySelector('#cboardbox').dataset.bp || '') : '', bpid = asked ? ($app.querySelector('#cboardbox').dataset.bpid || '') : '';   // v211
+    if (asked && bp !== 'none' && !lb) return { err: 'Say whether the lugs in use in the app match the dry-erase board.' };
+    if (asked && bp !== 'none' && lb.dataset.lb === 'No' && !note) return { err: 'Say what doesn’t match the dry-erase board.' };
     const rows = Array.prototype.slice.call($app.querySelectorAll('[data-lvrow]')).filter(r => !only || only.indexOf(r.dataset.lvrow) >= 0);   // v196: a unit's close-out asks only about its crew
     const open = rows.filter(r => !r.querySelector('[data-lv].on'));
     if (open.length) return { err: 'Say for everybody still clocked in whether they are leaving now: ' + open.map(r => r.querySelector('.nm').textContent).join(', ') + '.' };
     const leaving = rows.filter(r => r.querySelector('[data-lv].on').dataset.v === 'go').map(r => r.dataset.lvrow);
-    return { f: Object.assign(asked ? { board: { status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' } } : {}, rows.length ? { leaving: leaving } : {}) };
+    // v211: no fresh board photo: "nophoto" (the backend records it and tells Joe and Graham); with one, its id.
+    const board = !asked ? null : bp === 'none' ? { status: 'nophoto' } : Object.assign({ status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' }, bpid ? { photo: bpid } : {});
+    return { f: Object.assign(board ? { board: board } : {}, rows.length ? { leaving: leaving } : {}) };
   }
   // Clocked out on this phone straight away; the server does it when the close-out lands.
   function closeLeftLocal(list, cid) {
@@ -14231,7 +14455,7 @@
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
       (cfg.crew ? closeCrewHtml(cfg.forDate, cfg.unit) : '') +
       (cfg.pcrew ? '<div class="part" id="pcrewbox"><h3>Who did the ' + esc(cfg.unit || '') + ' pre-op?</h3><p class="why">You are ticked. Tick anybody who did it with you.</p>' + crewPick('pcrew', '', '', {}) + '</div>' : '') +   // v196
-      (cfg.crew && CFG.CLOSE_BOARD !== false ? (normU(cfg.unit) === 'MHU-1' ? '' : closeBoardHtml()) + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161); v208: no board for MHU-1
+      (cfg.crew && CFG.CLOSE_BOARD !== false ? (normU(cfg.unit) === 'MHU-1' ? '' : closeBoardHtml(cfg.forDate)) + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161); v208: no board for MHU-1
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
@@ -14654,7 +14878,9 @@
       '<div class="card">' + masthead('End-of-Shift Close-Out Record') +
       ((out.closeout && out.closeout.length) ? out.closeout.map(f => form(f, false)).join('') : '<p class="status">Not closed out yet today.</p>') + '</div>' +
       '<div class="card">' + masthead('Sanitation Corrective Action Form') +
-      (out.corrective.length ? out.corrective.map(corr).join('') : '<p class="status">None today.</p>') + '</div>';
+      (out.corrective.length ? out.corrective.map(corr).join('') : '<p class="status">None today.</p>') + '</div>' +
+      (out.board ? bpRecordsHtml(out.board) : '');   // v211 (backend 185): managers
+    bpRecordsWire();
   }
 
 
