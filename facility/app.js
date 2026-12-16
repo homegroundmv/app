@@ -830,6 +830,7 @@
     document.head.appendChild(c);
   }
   function nsShow(o) {
+    celStop();   // v210: the NOT SAVED card is never under a celebration
     nsCss(); nsClose(); nsIds = (o.ids || []).slice();
     const w = document.createElement('div'); w.className = 'hgns'; w.id = 'notsaved';
     w.setAttribute('role', 'alertdialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', o.head);
@@ -907,6 +908,7 @@
   }
   window.__hgRefused = () => checkRefused(true);   // for a test
   function refusedLate(it, e) {
+    celStop();   // v210: an error is never under a celebration
     if (it.quiet) { it.pendSay = it.pendSay || 'Not saved'; save(); pendDraw(); return; }   // v191: Finish and the weights: the yellow notice, with the reason
     nsShow({ ids: [it.clientId], head: 'NOT SAVED: ' + (it.label || it.action),
       text: (e.late ? 'Tapped at ' + t12(hhmm(e.late.tapped)) + ', refused when it reached the server: ' : 'Refused: ') + e.message +
@@ -2759,6 +2761,7 @@
     $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess());   // v199: the backlog card (no data-go, so [data-go="inprocess"] is still the tile alone)
     wireDrops(document.getElementById('alerts'));
     wireHomeExtras();
+    celPreSoon();   // v210: the next celebration made ready, once Home is up
     const tb = document.getElementById('tellbtn');
     if (tb) tb.onclick = () => { st.tellOpen = !st.tellOpen; save();
       document.getElementById('tellbox').hidden = !st.tellOpen;
@@ -2799,6 +2802,10 @@
       st.clockUndo = { clockedIn: st.home.clockedIn || '', expectedOut: st.home.expectedOut || '', clockKind: st.home.clockKind || '' };
       clockPending = body.dir;
       if (!out_) { try { celPrime('clockin'); } catch (e) { /* never in the way */ } }   // v209: the audio woken on this tap
+      /* v210 (Joe, 12/16/2026): the animation starts on this tap, not when the server answers; the
+         clock-in goes on behind it. One that fails ends it and says so, as before. A phone that
+         knows it has no signal sends nothing, so nothing plays. */
+      if (!out_ && navigator.onLine !== false) celClockIn();
       // v192: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
       if (out_) { try { ydcUnlock(); celPrime('clockout'); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
       st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined); st.home.expectedOut = out_ ? '' : (body.expected || '');
@@ -2814,7 +2821,7 @@
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
         if (out_) setTimeout(() => yourDayLanded(out), 0);   // v192: the card has its numbers (v186: "Your day")
         if (out_) celClockOut('h:' + ((out.picked && out.picked.at) || stamp()));   // v204: saved, so "OK LUV YA, BYE!"
-        if (!out_ && out.clockedIn) setTimeout(celClockIn, 0);   // v209: saved, so Joe's clock-in animation
+        if (!out_ && !out.clockedIn) celStop('clockin');   // v210: started on the tap; not clocked in after all
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
@@ -2829,6 +2836,7 @@
         }
       } catch (x) {
         clockPending = '';
+        if (!out_) celStop('clockin');   // v210: it did not go through: the animation goes, the error shows
         if (out_) yourDayFailed();   // v192
         if (st.clockUndo) { Object.assign(st.home, st.clockUndo); delete st.clockUndo; }
         save();
@@ -3050,7 +3058,8 @@
     const box = document.getElementById('push');
     if (!box || !window.HGPush) return;
     box.innerHTML = HGPush.panel();
-    HGPush.wire(() => HGPush.enable(sendPushToken, 'hg-push-facility'));
+    // v210: the notification request never goes up over a celebration: it waits for the end.
+    HGPush.wire(() => celUp() ? new Promise(r => celAfter('push', r)).then(() => HGPush.enable(sendPushToken, 'hg-push-facility')) : HGPush.enable(sendPushToken, 'hg-push-facility'));
     HGPush.refresh(sendPushToken, 'hg-push-facility');
   }
 
@@ -4271,6 +4280,7 @@
   }
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
+    { const pk = { skindone: 'skin', weigh: 'breakdown', finish: 'packaging' }[kind]; if (pk) setTimeout(() => { try { celPreload(pk); } catch (e) { /* later, then */ } }, 0); }   // v210: this stage's celebration made ready
     // v194 (Joe, 12/12/2026): the same step this person already saved on this deer: Saved, nothing sent.
     { const al = mineDone(kind, d); if (al) { toast('Already saved: ' + al + '.', true); if (after) after(); return; } }
     // v179: at the week's processing hours, a manager on a weekly wage is asked before Start processing or Skin it. Never refused.
@@ -5272,6 +5282,9 @@
         : (after || showBoard);
       const go = boardFor ? () => { go0(); boardShow(boardFor); } : go0;   // v183: the board card goes up over the screen it lands on
       if (!H) return go();
+      /* v210 (Joe, 12/16/2026): queued on this phone, so the stage is celebrated now, not when the
+         server answers. The save goes on behind it; a refusal ends it and shows as before. */
+      celStage(kind, bdJust, d, celFin);
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
       const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); go();
@@ -5320,7 +5333,7 @@
       const held = () => { if (moved || H.held) return; H.held = true;
         if (TRACE) { H.say('Checking…'); if (!cycled) nsUp(); return; }   // v184: no "it will send"; v191: asks the server first, once
         H.say('No signal? It will retry.');
-        setTimeout(() => { if (!moved) { toast(msg + ' It will send when there is signal.', true); if (!TRACE) celStage(kind, bdJust, d, celFin); moveOn(); } }, 1500); };
+        setTimeout(() => { if (!moved) { toast(msg + ' It will send when there is signal.', true); moveOn(); } }, 1500); };   // v210: celebrated on the queue
       H.onStall = held;
       Promise.all(sent.map(id => whenLanded(id, held))).then(() => {
         if (nsT) clearTimeout(nsT);
@@ -5328,11 +5341,11 @@
         nsClose();
         lastSaved = { band: band(d.Band), msg: TRACE ? okMsg : msg, at: Date.now(), shown: 0 };   // v194: Scan next comes after this
         H.tick(); toast(TRACE ? okMsg : msg, true);
-        celStage(kind, bdJust, d, celFin);   // v201: saved, so the stage is celebrated
         setTimeout(moveOn, TICK_MS);
       }, e => {
         if (nsT) clearTimeout(nsT);
         if (moved) return; moved = true; nsClose();
+        celStop();   // v210: celebrated on the queue; refused, so it goes and the reason shows
         // Refused: nothing was saved. Take it out of the queue and put the button back, with the reason beside it.
         st.outbox = st.outbox.filter(x => sent.indexOf(x.clientId) < 0); save(); status();
         sent.forEach(id => { delete waiters[id]; });
@@ -9273,6 +9286,7 @@
   }
   function siteHere(msg, done, btn) {
     if (!navigator.geolocation) return msg('This phone or browser has no location.');
+    if (celUp()) return celAfter('site', () => siteHere(msg, done, btn));   // v210: never over a celebration
     if (btn) btn.disabled = true; msg('Finding this phone…');
     navigator.geolocation.getCurrentPosition(async pos => {
       /* v188: only a reading surer than 100 ft, from a phone or tablet; said before it is saved. */
@@ -12846,6 +12860,27 @@
   let celSeq = '', celQ = null, celRaf = 0, celOutKey = '';
   const CEL_SEQ = { closeout: 1, clockout: 1 };
   const LUV_MS = 7000;
+  /* v210 (Joe, 12/16/2026): no permission prompt over a celebration. A location reading (the away
+     check, setting Home Ground's location) or a notification request made while one is on screen
+     waits for its end and goes then: never skipped, at most 15 s late in case one never ends. */
+  const celUp = () => !!document.getElementById('hgcel');
+  const celWaits = {}; let celWaitT = null;
+  function celAfter(key, fn) {
+    celWaits[key] = fn; (window.__hgCelHeld = window.__hgCelHeld || []).push({ key: key, at: Date.now() });
+    if (!celWaitT) celWaitT = setTimeout(() => celAfterRun(true), 15000);
+  }
+  function celAfterRun(force) {
+    if (!force && celUp()) return;   // another one started: its end runs them
+    clearTimeout(celWaitT); celWaitT = null;
+    Object.keys(celWaits).forEach(k => { const f = celWaits[k]; delete celWaits[k]; try { f(); } catch (e) { /* its own */ } });
+  }
+  // v210: a save that fails after its celebration started: the celebration goes, so the error shows as it always has.
+  function celStop(kind) {
+    const w = document.getElementById('hgcel'); if (!w || (kind && w.dataset.kind !== kind)) return;
+    (window.__hgCelStops = window.__hgCelStops || []).push({ kind: w.dataset.kind, at: Date.now() });
+    delete celLast[w.dataset.kind];   // one that was ended for an error does not make the next one the short version
+    celEnd();
+  }
   const celSet = () => (S() || {}).celebrate || {};
   const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && celSet()[k] !== false;
   const celReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
@@ -13086,6 +13121,7 @@
     celTimers.forEach(t => { clearTimeout(t); clearInterval(t); }); celTimers = [];
     if (celBus) { try { const b = celBus; b.gain.cancelScheduledValues(0); b.gain.value = 0; setTimeout(() => { try { b.disconnect(); } catch (e) { /* gone */ } }, 50); } catch (e) { /* gone */ } celBus = null; }
     const w = document.getElementById('hgcel'); if (w) w.remove();
+    if (w && Object.keys(celWaits).length) setTimeout(() => celAfterRun(false), 350);   // v210: what waited for it
     celGif = ''; celGifInfo = null; const us = celUrls; celUrls = []; us.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) { /* gone */ } });   // v208
   }
   /* Play one. info: skin { band }; breakdown { lugs }; packaging { n, lb, donated }; closeout { crew, unit }. */
@@ -13165,7 +13201,7 @@
     if (q && g === 'closeout') { celPlay('closeout', Object.assign({}, gi || {}, { night: true })); if (celSeq === 'closeout') celQ = q; else celPlay('clockout', q); }
     else if (q) celPlay('clockout', q); }
   /* v204 (Joe, 12/15/2026): once per clock-out, only once it is saved or queued (the callers). */
-  // v209: after a clock-in is saved. Anything wrong here ends it quietly; the clock-in is already saved.
+  // v209: after a clock-in is saved. v210: on the tap. Anything wrong here ends it quietly; nothing about the clock-in waits on it.
   function celClockIn() { try { celPlay('clockin', {}); } catch (e) { celEnd(); } }
   function celClockOut(key, o) {
     try {
@@ -13279,22 +13315,63 @@
   const CEL_HOLD = 1100, CEL_WAIT = 2500;
   const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', lugweights: 'breakdown', finish: 'packaging', closeout: 'closeout', clockin: 'clockin' };
   const celBlob = {}, celBlobP = {};
-  let celWebm = null, celGif = '', celGifInfo = null, celUrls = [];
-  const celCanWebm = () => { if (celWebm == null) { try { celWebm = CFG.CEL_VIDEO !== false && !!document.createElement('video').canPlayType('video/webm; codecs="vp9"'); } catch (e) { celWebm = false; } } return celWebm; };
+  let celFmts = null, celGif = '', celGifInfo = null, celUrls = [];
+  /* v210 (Joe, 12/16/2026): the videos this phone plays, best first: WebM where it plays VP9, otherwise
+     MP4 (H.264: iPhones and iPads). The GIF only when neither plays or both fail. */
+  const celVids = () => { if (celFmts == null) { celFmts = []; try { if (CFG.CEL_VIDEO !== false) { const v = document.createElement('video');
+    if (CFG.CEL_WEBM !== false && v.canPlayType('video/webm; codecs="vp9"')) celFmts.push('webm');
+    if (v.canPlayType('video/mp4; codecs="avc1.42E01E"')) celFmts.push('mp4'); } } catch (e) { /* the GIF, then */ } } return celFmts; };
+  const celMediaOk = kind => !!kind && !!CEL_MEDIA[kind] && CFG.CEL_MEDIA !== false && celOn(kind) && !stationOn() && !celReduced();
+  const celVideoEl = () => { const v = document.createElement('video');
+    v.className = 'celmedia'; v.muted = true; v.defaultMuted = true; v.loop = false; v.playsInline = true; v.preload = 'auto'; v.controls = false;
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('data-celvideo', ''); v.disablePictureInPicture = true; return v; };
   // Fetched once into memory (the service worker keeps the file): played from a blob address.
-  function celMediaGet(kind, gif) {
+  function celMediaGet(kind, ext) {   // v210: ext is webm, mp4 or gif
     const m = CEL_MEDIA[kind]; if (!m) return Promise.reject(new Error('no animation'));
-    const k = kind + (gif ? '.gif' : '.webm');
+    const k = kind + '.' + ext;
     if (celBlob[k]) return Promise.resolve(celBlob[k]);
-    if (!celBlobP[k]) celBlobP[k] = fetch(m.file + (gif ? '.gif' : '.webm')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+    if (!celBlobP[k]) celBlobP[k] = fetch(m.file + '.' + ext).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
       .then(b => { if (!b.size) throw new Error('empty'); celBlob[k] = b; return b; })
       .catch(e => { delete celBlobP[k]; throw e; });
     return celBlobP[k];
   }
   function celWarm(kind, webmOnly) {
-    try { if (!kind || !CEL_MEDIA[kind] || CFG.CEL_MEDIA === false || !celOn(kind) || stationOn() || celReduced()) return;
-      const gif = !celCanWebm(); if (gif && webmOnly) return; celMediaGet(kind, gif).catch(() => {}); } catch (e) { /* later, then */ }
+    try { if (!celMediaOk(kind)) return;
+      const ext = celVids()[0]; if (!ext && webmOnly) return; celMediaGet(kind, ext || 'gif').catch(() => {}); } catch (e) { /* later, then */ }
   }
+  /* v210 (Joe, 12/16/2026): the celebration most likely next, made ready once the first screen is up:
+     its video element loaded to its first frame and kept out of sight, so the tap plays it at once.
+     Clock-in when not clocked in, skinning when clocked in, a stage's own when its form opens. */
+  let celPre = null, celPreT = null;
+  function celPreSoon() {
+    if (celPreT || CFG.CEL_PRELOAD === false || CFG.CELEBRATE === false) return;
+    celPreT = setTimeout(() => { const go = () => { celPreT = null; try { celPreload(st.home && st.home.clockedIn ? 'skin' : 'clockin'); } catch (e) { /* later, then */ } };
+      if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 1500 }); else go(); }, 700);
+  }
+  function celPreload(kind) {
+    if (CFG.CEL_PRELOAD === false || !st.staff || !celMediaOk(kind)) return;
+    if (celUp()) return celAfter('pre', () => celPreload(kind));   // never while one plays
+    const ext = celVids()[0];
+    if (!ext) { celMediaGet(kind, 'gif').catch(() => {}); return; }   // a GIF: kept in memory
+    if (celPre && celPre.kind === kind && celPre.ext === ext) return;
+    celPreDrop();
+    const p = celPre = { kind: kind, ext: ext, v: null, url: '', ready: false, at: Date.now() };
+    celMediaGet(kind, ext).then(b => {
+      if (celPre !== p) return;
+      let hold = document.getElementById('hgcelpre');
+      if (!hold) { hold = document.createElement('div'); hold.id = 'hgcelpre'; hold.setAttribute('aria-hidden', 'true');
+        hold.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1'; document.body.appendChild(hold); }
+      const v = p.v = celVideoEl(); p.url = URL.createObjectURL(b);
+      v.addEventListener('loadeddata', () => { if (celPre === p) { p.ready = true; p.readyAt = Date.now(); } }, { once: true });
+      v.addEventListener('error', () => { if (celPre === p) celPreDrop(); }, { once: true });
+      hold.appendChild(v); v.src = p.url;
+    }).catch(() => { if (celPre === p) celPre = null; });
+  }
+  function celPreDrop() { const p = celPre; celPre = null; if (!p) return;
+    if (p.v) { try { p.v.removeAttribute('src'); p.v.load(); } catch (e) { /* gone */ } p.v.remove(); }
+    if (p.url) { try { URL.revokeObjectURL(p.url); } catch (e) { /* gone */ } } }
+  function celPreTake(kind, ext) { const p = celPre; if (!p || p.kind !== kind || p.ext !== ext || !p.v) return null; celPre = null; return p; }
+  window.__hgCelPre = () => celPre ? { kind: celPre.kind, ext: celPre.ext, ready: celPre.ready, state: celPre.v ? celPre.v.readyState : -1 } : null;   // for tests
   setTimeout(() => { try { if (st.staff && CFG.CELEBRATE !== false) Object.keys(CEL_MEDIA).forEach(k => celWarm(k, true)); } catch (e) { /* later, then */ } }, 8000);
   function celMedia(kind, info, md, sound, now) {
     const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
@@ -13326,27 +13403,35 @@
       if (kind === 'clockin') { celEnd(); return; }   // v209: no drawing for the clock-in: nothing
       const q = celQ; celEnd(); celPlay(kind, Object.assign({}, info, { art: true })); if (q && celSeq === 'closeout') celQ = q; else if (q) celPlay('clockout', q); };
     celT = setTimeout(() => art('slow'), CEL_WAIT);
-    const tryGif = () => celMediaGet(kind, true).then(b => { if (started || !alive()) return;
+    const tryGif = () => celMediaGet(kind, 'gif').then(b => { if (started || !alive()) return;
       const img = new Image(), u = URL.createObjectURL(b); celUrls.push(u);
       img.className = 'celmedia'; img.alt = ''; img.setAttribute('data-celgif', '');
       img.onload = () => { if (started || !alive()) return; box.insertBefore(img, box.firstChild);
         if (go('gif')) { clearTimeout(celT); celT = setTimeout(line, md.ms); } };   // a GIF says nothing when it ends: its length is known
       img.onerror = () => art('gif');
       img.src = u; }).catch(() => art('gif'));
-    const tryVideo = () => celMediaGet(kind, false).then(b => { if (started || !alive()) return;
-      const v = document.createElement('video'), u = URL.createObjectURL(b); celUrls.push(u);
-      v.className = 'celmedia'; v.muted = true; v.defaultMuted = true; v.loop = false; v.playsInline = true; v.preload = 'auto'; v.controls = false;
-      v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('data-celvideo', ''); v.disablePictureInPicture = true;
-      let gave = false;
-      const giveUp = () => { if (gave || started) return; gave = true; v.remove(); tryGif(); };
-      v.addEventListener('playing', () => { rec.plays++; go('video'); });
-      v.addEventListener('ended', () => { rec.endedAt = Date.now(); rec.dur = v.duration; line(); });
-      v.addEventListener('error', () => { if (!started) giveUp(); else line(); });
-      box.insertBefore(v, box.firstChild);
-      v.src = u;
-      const p = v.play(); if (p && p.catch) p.catch(giveUp);   // an iPhone in Low Power refuses: the GIF
-    }).catch(() => tryGif());
-    if (celCanWebm()) tryVideo(); else tryGif();
+    /* v210: WebM, then MP4, then the GIF. The video made ready ahead (celPreload) is played at once. */
+    const vids = celVids().slice();
+    const tryVideo = () => {
+      const ext = vids.shift(); if (!ext) { tryGif(); return; }
+      const pre = celPreTake(kind, ext);
+      const run = (v, u) => {
+        if (started || !alive()) { try { URL.revokeObjectURL(u); } catch (e) { /* gone */ } v.remove(); return; }
+        celUrls.push(u); rec.fmt = w.dataset.fmt = ext; rec.pre = !!pre; rec.preReady = !!(pre && pre.ready);
+        let gave = false;
+        const giveUp = () => { if (gave || started) return; gave = true; v.remove(); tryVideo(); };   // the next format, then the GIF
+        v.addEventListener('playing', () => { rec.plays++; go('video'); });
+        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => { if (!rec.frameAt) rec.frameAt = Date.now(); });
+        v.addEventListener('ended', () => { rec.endedAt = Date.now(); rec.dur = v.duration; line(); });
+        v.addEventListener('error', () => { if (!started) giveUp(); else line(); });
+        box.insertBefore(v, box.firstChild);
+        if (!pre) v.src = u; else if (v.currentTime) v.currentTime = 0;
+        const p = v.play(); if (p && p.catch) p.catch(giveUp);   // an iPhone in Low Power refuses: the GIF
+      };
+      if (pre) { run(pre.v, pre.url); return; }
+      celMediaGet(kind, ext).then(b => run(celVideoEl(), URL.createObjectURL(b))).catch(() => tryVideo());
+    };
+    tryVideo();
   }
   /* From act(): which stage a save finished. A re-weigh (bd false) is not the end of breakdown. */
   function celStage(kind, bd, d, fin) {
@@ -13902,11 +13987,13 @@
   }
   const awayIsExempt = () => (S().awayExempt || []).indexOf(String(st.number || (st.staff && st.staff.number) || '').toUpperCase()) >= 0;
   const awayMin = (k, d) => Number(nz(S()[k], d));
-  async function awayCheck(why) {
+  async function awayCheck(why, celDone) {
     const site = awaySite();
     if (!st.home || !st.home.clockedIn) { if (st.away || document.getElementById('awayq')) awayReset(); return; }
     if (!site || !st.pin || !st.staff || isViewer() || document.hidden || AWAY.busy || AWAY.out || clockPending) return;
     if (awayNotHere()) { if (st.away || document.getElementById('awayq')) awayReset(); return; }   // v185
+    /* v210: never over a celebration: the reading (and the phone's location prompt) waits for it to end. */
+    if (!celDone && celUp()) { AWAY.celWhy = AWAY.celWhy === 'force' ? 'force' : why; celAfter('away', () => { const w = AWAY.celWhy; AWAY.celWhy = null; awayCheck(w, true); }); return; }
     const now = Date.now();
     if (!st.away || st.away.shift !== st.home.clockedIn) st.away = { shift: st.home.clockedIn };
     const a = st.away;
@@ -14266,6 +14353,7 @@
      to say why: waste or a drain left overnight is the thing the pest control program exists to
      prevent, so "no" on its own is not a record of anything. */
   function showCloseOut(forDate, unit) {
+    setTimeout(() => { try { celPreload('closeout'); } catch (e) { /* later, then */ } }, 0);   // v210: its celebration made ready
     forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
     /* v187 (backend 164, Joe 12/10/2026): before 6:00 am it is the night before's close-out. The day
        is said at the top and can be changed; a day already closed out is replaced, and says so. A
