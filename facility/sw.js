@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v207';
+const VERSION = 'hg-facility-v208';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
@@ -15,14 +15,23 @@ const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 
    can hand back yesterday's app.js for several minutes after an update (6 November), and from
    v120 that stale file would be saved under the new version's name and served from then on. */
 const fresh = u => new Request(u, { cache: 'reload' });
+/* v208: the celebration animations, in a cache of their own that a new version does not clear: the
+   four WebMs (about 500 KB) are saved once, at the first install that lacks them; a GIF (about 3 MB,
+   for a phone that cannot play WebM) the first time it is used. A file that fails is fetched when
+   it is played. Change MEDIA when an animation changes. */
+const MEDIA = 'hg-facmedia-1';
+const MEDIA_FILES = ['cel-skinned.webm', 'cel-processed.webm', 'cel-packaged.webm', 'cel-closeout.webm'];
+const CEL = /\/cel-[a-z-]+\.(?:webm|gif)$/i;
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(fresh))).then(() => self.skipWaiting()));
+  e.waitUntil(Promise.all([caches.open(VERSION).then(c => c.addAll(SHELL.map(fresh))),
+    caches.open(MEDIA).then(c => Promise.all(MEDIA_FILES.map(u => c.match(u).then(hit => hit || c.add(fresh(u))).catch(() => {}))))])
+    .then(() => self.skipWaiting()));
 });
 
 // Only clear this app's old copies: the hunter and landowner apps share this web address.
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith('hg-facility-') && k !== VERSION).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => (k.startsWith('hg-facility-') && k !== VERSION) || (k.startsWith('hg-facmedia-') && k !== MEDIA)).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -49,6 +58,12 @@ const good = res => !!res && res.ok && res.type === 'basic';
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith(new URL(self.registration.scope).pathname)) return;
+  // v208: a celebration animation, from its own cache (saved on first use).
+  if (CEL.test(url.pathname)) {
+    e.respondWith(caches.open(MEDIA).then(c => c.match(e.request, { ignoreSearch: true }).then(hit => hit ||
+      fetch(e.request).then(res => { if (good(res) && res.status === 200 && !e.request.headers.get('range')) c.put(e.request, res.clone()); return res; }))));
+    return;
+  }
   // Opening the app, with or without something after a "?", is always index.html.
   const nav = e.request.mode === 'navigate';
   e.respondWith(caches.open(VERSION).then(c =>

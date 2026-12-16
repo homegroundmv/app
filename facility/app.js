@@ -9194,14 +9194,15 @@
     });
   }
   function closeExtraRead(only) {
+    const asked = !!$app.querySelector('#cboardbox');   // v208: MHU-1's close-out does not ask it
     const lb = $app.querySelector('[data-lb].on'), note = ((document.getElementById('lbnote') || {}).value || '').trim();
-    if (!lb) return { err: 'Say whether the lugs in use in the app match the dry-erase board.' };
-    if (lb.dataset.lb === 'No' && !note) return { err: 'Say what doesn’t match the dry-erase board.' };
+    if (asked && !lb) return { err: 'Say whether the lugs in use in the app match the dry-erase board.' };
+    if (asked && lb.dataset.lb === 'No' && !note) return { err: 'Say what doesn’t match the dry-erase board.' };
     const rows = Array.prototype.slice.call($app.querySelectorAll('[data-lvrow]')).filter(r => !only || only.indexOf(r.dataset.lvrow) >= 0);   // v196: a unit's close-out asks only about its crew
     const open = rows.filter(r => !r.querySelector('[data-lv].on'));
     if (open.length) return { err: 'Say for everybody still clocked in whether they are leaving now: ' + open.map(r => r.querySelector('.nm').textContent).join(', ') + '.' };
     const leaving = rows.filter(r => r.querySelector('[data-lv].on').dataset.v === 'go').map(r => r.dataset.lvrow);
-    return { f: Object.assign({ board: { status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' } }, rows.length ? { leaving: leaving } : {}) };
+    return { f: Object.assign(asked ? { board: { status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' } } : {}, rows.length ? { leaving: leaving } : {}) };
   }
   // Clocked out on this phone straight away; the server does it when the close-out lands.
   function closeLeftLocal(list, cid) {
@@ -12314,11 +12315,12 @@
     const L = dy.lines || [];
     return '<div class="ydsub" data-ydhead>' + esc((dy.today ? 'Today you' : 'On ' + dy.dayWords + ' you') + ' (' + (dy.hours || dy.from ? span : 'no time clocked') + '):') + '</div>' +
       (L.length ? '' : '<p class="status" data-ydnone>No deer on the record for you this day.</p>') +
-      L.map((l, i) => row(i, l.what, l.how, l)).join('') +
+      L.map((l, i) => row(i, l.what, dy.owner && l.wouldHow ? l.wouldHow + ' · not paid' : l.how, l)).join('') +   // v208: the owner's would-have
       ((dy.closes || []).length ? dy.closes.map((c, i) => row('c' + i, c.what || 'Close-out', c.how, c)).join('') : dy.close ? row('c', 'Close-out', dy.close.how, dy.close) : '') +   // v196: each unit's
       (dy.wage ? '<div class="ydl" data-ydwage><span class="ydw">Weekly management wage</span><span class="ydhow">not shown daily</span></div>' : '') +
       (dy.noPiece ? '<div class="ydl" data-ydnopiece><span class="ydw">No piece pay</span><span class="ydhow">on this number</span></div>' : '') +
       '<div class="ydl ydtot" data-ydtotal><span class="ydw">' + (dy.today ? 'Total so far today' : 'Total for the day') + '</span><span class="ydhow">' + ydMoney(dy.total) + '</span></div>' +
+      (dy.owner && dy.would != null ? '<div class="ydl ydtot" data-ydwould><span class="ydw">' + (dy.today ? 'Would have earned so far today' : 'Would have earned that day') + ' (owner, not paid)</span><span class="ydhow">' + ydMoney(dy.would) + '</span></div>' : '') +   // v208
       (dy.minNote ? '<p class="ydnote" data-ydmin>Minimum-wage top-up for the week is worked out on payday.</p>' : '') +
       (dy.payOpen ? '<p class="ydnote" data-ydpayopen><b>Pay not final:</b> ' + dy.payOpen + ' pay question' + (dy.payOpen === 1 ? '' : 's') + ' open this week.</p>' : '') +
       (edit ? '<button type="button" class="btn ghost" data-ydmissing style="margin-top:12px">I worked a deer that’s missing</button><div data-ydmissbox></div>'
@@ -12440,6 +12442,8 @@
       '.ydc .yddeer{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 12px;margin:8px 0}' +
       '.ydc .ydt{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:8px 0;border-bottom:1px dotted var(--line)}.ydc .ydt:last-child{border-bottom:0}' +
       '.ydc .ydtw{flex:1 1 230px}.ydc .ydtp{margin-left:auto;font-weight:800;white-space:nowrap}.ydc .ydmg{font-weight:600;color:var(--muted);white-space:normal;text-align:right}' +
+      '.ydc .ydnp{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:9px;background:#eceff4;color:#5b6270;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;vertical-align:2px}' +
+      '.ydc .ydownnote{margin:8px 0 0;text-align:center;color:var(--muted);font-size:14px}' +   // v208
       '.ydc .ydest{color:var(--warn);font-weight:600}.ydc .ydteams{margin:10px 0;font-size:16px}' +
       '.ydc .ydbig{text-align:center;margin:18px 0 8px;padding:16px 8px;border-radius:16px;background:var(--ok-bg)}' +
       '.ydc .ydbig small{display:block;font-size:16px;color:var(--muted);font-weight:600}' +
@@ -12735,7 +12739,18 @@
     const d = deerList().find(x => band(x.Band) === band(l.band)); if (!d) return '';
     return String(d['Hunter last name'] || splitName(d['Hunter name'] || '').last || '').trim(); };
   const ydcMgmt = dy => !!(dy && (dy.noPiece || dy.wage || dy.mgmt));
-  const ydcTotal = dy => Math.round((Number(dy && dy.total) || 0) * 100) / 100;
+  /* v208 (backend 183, Joe 12/16/2026): the owner's card shows what he WOULD have made, each line
+     marked "not paid". Display only. An older backend sends no `would`: drawn as before. */
+  const ydcOwner = dy => !!(dy && dy.owner && dy.would != null);
+  const ydcMgmtNo = dy => ydcMgmt(dy) && !ydcOwner(dy);
+  const ydcOwnerMe = () => ((S() || {}).noPiece || []).indexOf(st.number) >= 0;
+  const ydcNotPaid = '<span class="ydnp" data-ydnotpaid>not paid</span>';
+  function ydcOwnNote(dy) {
+    if (!ydcOwner(dy)) return '';
+    const paid = Math.round((Number(dy.total) || 0) * 100) / 100, gone = Math.max(0, Math.round(((Number(dy.would) || 0) - paid) * 100) / 100);
+    return '<p class="ydownnote" data-ydownnote>Not paid: ' + esc(ydMoney(gone)) + ' in piece and skinning pay.' + (paid > 0 ? ' The ' + esc(ydMoney(paid)) + ' close-out share is paid.' : '') + '</p>';
+  }
+  const ydcTotal = dy => Math.round((Number(dy && (ydcOwner(dy) ? dy.would : dy.total)) || 0) * 100) / 100;
   const ydcCelebrates = dy => !!dy && ydcTotal(dy) > 0;
   const ydcBest = dy => !!dy && (dy.newBest === true || (Number(dy.best) > 0 && ydcTotal(dy) > Number(dy.best)));
   function ydcTaskHtml(l, dy) {
@@ -12744,16 +12759,17 @@
     const n = Number(l.n) || (l.stage === 'skin' ? 0 : crew.length + 1);
     const bits = [st_, l.band ? band(l.band) : '', hn].concat(l.stage === 'skin' || !YDC_STAGE[l.stage] ? [] : [crew.length ? 'with ' + crew.join(', ') : 'solo', 'crew of ' + n]);
     // No amount from the backend (one older than this card): its own words, never a made-up $0.00.
-    const payTxt = pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : l.pending ? 'pending' : pay == null ? String(l.how || '') : ydMoney(0);
+    const own = ydcOwner(dy) && l.would != null;   // v208: what it would have paid, not paid
+    const payTxt = own ? ydMoney(l.would) : pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : l.pending ? 'pending' : pay == null ? String(l.how || '') : ydMoney(0);
     return '<div class="ydt" data-ydtask="' + esc(l.stage || '') + '" data-ydband="' + esc(band(l.band || '')) + '"><span class="ydtw">' + esc(bits.filter(Boolean).join(' · ')) + '</span>' +
-      '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(payTxt) + '</span></div>';
+      '<span class="ydtp' + (own ? ' ydown' : !pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay' + (own ? ' data-ydwould' : '') + '>' + esc(payTxt) + (own ? ydcNotPaid : '') + '</span></div>';
   }
   function ydcCloseHtml(dy) {
     { const cs = (dy.closes || []).filter(x => x.unit);   // v196: one line for each unit's close-out
       if (cs.length) return '<div class="yddeer">' + cs.map(x => { const n = Number(x.n) || 0, pay = ydcPayOf(x);
         return x.pending ? '<div class="ydt" data-ydclose="pending" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc('Close-out share · ' + x.unit + ' · pending') + '</span><span class="ydtp ydest" data-ydpay data-ydest>when the crew is confirmed</span></div>'
           : '<div class="ydt" data-ydclose="signed" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc(['Close-out', x.unit, n ? 'crew of ' + n : ''].filter(Boolean).join(' · ')) + '</span>' +
-            '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : ydMoney(0)) + '</span></div>'; }).join('') + '</div>'; }
+            '<span class="ydtp' + (!pay && ydcMgmtNo(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(pay ? ydMoney(pay) : ydcMgmtNo(dy) ? 'Covered by management pay' : ydMoney(0)) + '</span></div>'; }).join('') + '</div>'; }
     const c = dy.close || dy.closePending;
     if (!c) return '';
     const n = Number(c.n) || (Array.isArray(c.crew) ? c.crew.length : 0);
@@ -12764,7 +12780,7 @@
     }
     const pay = ydcPayOf(c);
     return '<div class="yddeer"><div class="ydt" data-ydclose="signed"><span class="ydtw">' + esc(['Close-out', n ? 'crew of ' + n : ''].filter(Boolean).join(' · ')) + '</span>' +
-      '<span class="ydtp' + (!pay && ydcMgmt(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(pay ? ydMoney(pay) : ydcMgmt(dy) ? 'Covered by management pay' : ydMoney(0)) + '</span></div></div>';
+      '<span class="ydtp' + (!pay && ydcMgmtNo(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(pay ? ydMoney(pay) : ydcMgmtNo(dy) ? 'Covered by management pay' : ydMoney(0)) + '</span></div></div>';
   }
   // "Today's teams: Cameron (3 deer), Max (2 deer)". First names, deer counted; never an amount.
   function ydcTeams(dy) {
@@ -12787,10 +12803,11 @@
       '<div data-ydtasks>' + groups.map(gp => '<div class="yddeer" data-yddeer>' + gp.map(l => ydcTaskHtml(l, dy)).join('') + '</div>').join('') + '</div>' +
       ydcCloseHtml(dy) +
       (teams.length ? '<div class="ydteams" data-ydteams><b>' + esc(dy.today === false ? 'Teams that day' : 'Today’s teams') + ':</b> ' + esc(teams.map(t => t.name + ' (' + t.deer + ' deer)').join(', ')) + '</div>' : '') +
-      '<div class="ydbig" data-ydbig><small>' + esc(dy.today === false ? 'Total for the day' : 'Total for today') + '</small>' +
+      '<div class="ydbig" data-ydbig><small>' + esc((dy.today === false ? 'Total for the day' : 'Total for today') + (ydcOwner(dy) ? ' (owner, not paid)' : '')) + '</small>' +
         '<span class="ydamt" data-ydamt data-to="' + tot + '">' + (cel && !c.landed && !c.counting ? ydMoney(0) : ydMoney(tot)) + '</span>' +
         (cel && ydcReduced() ? '<span class="ydstar" data-ydstar aria-hidden="true">★</span>' : '') +
         (cel && ydcBest(dy) ? '<div><span class="ydpb" data-ydpb' + (c.landed ? '' : ' hidden') + '>New personal best!</span></div>' : '') + '</div>' +
+      ydcOwnNote(dy) +   // v208
       ydcFootHtml(c);
   }
   const ydcFootHtml = c => '<p class="ydfoot" data-ydfoot>Minimum-wage top-up and overtime are worked out for the week on payday.</p>' +
@@ -12842,7 +12859,7 @@
       return celAC;
     } catch (e) { return null; }
   }
-  function celPrime(action) { if (CFG.CELEBRATE !== false && CEL_PRIME[action] && celSoundOn()) celCtx(); }
+  function celPrime(action) { if (CFG.CELEBRATE !== false && CEL_PRIME[action] && celSoundOn()) celCtx(); celWarm(CEL_ACT_KIND[action]); }   // v208: and the animation, fetched now
   function celTone(ac, f, t0, dur, type, vol, f2) {
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = type || 'sine'; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
@@ -12856,6 +12873,47 @@
     src.buffer = buf; fl.type = type || 'highpass'; fl.frequency.value = f || 5000;
     g.gain.setValueAtTime(vol || 0.1, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     src.connect(fl); fl.connect(g); g.connect(celBus); src.start(t0); src.stop(t0 + dur + 0.02);
+  }
+  /* v208: a brass-like voice (three detuned saws, a lowpass that opens on the note, a little
+     vibrato) and the four tunes, our own. [start s, note, length s, harmony notes]. */
+  function celBrass(ac, f, t0, dur, vol) {
+    const g = ac.createGain(), lp = ac.createBiquadFilter(), l = ac.createOscillator(), lg = ac.createGain(), end = t0 + dur;
+    lp.type = 'lowpass'; lp.Q.value = 1.1;
+    lp.frequency.setValueAtTime(f * 1.4, t0); lp.frequency.linearRampToValueAtTime(Math.min(9000, f * 6), t0 + 0.05); lp.frequency.exponentialRampToValueAtTime(Math.min(6000, f * 3), t0 + Math.max(0.06, Math.min(dur, 0.35)));
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.035); g.gain.setValueAtTime(vol * 0.8, Math.max(t0 + 0.04, end - 0.06)); g.gain.exponentialRampToValueAtTime(0.0001, end + 0.08);
+    l.frequency.value = 5.5; lg.gain.setValueAtTime(0, t0); lg.gain.linearRampToValueAtTime(f * 0.006, t0 + Math.min(0.3, dur));
+    l.connect(lg); lp.connect(g); g.connect(celBus);
+    [-7, 0, 6].forEach(dt => { const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t0); o.detune.value = dt; lg.connect(o.frequency); o.connect(lp); o.start(t0); o.stop(end + 0.12); });
+    l.start(t0); l.stop(end + 0.12);
+  }
+  const CEL_HZ = { G3: 196, C4: 261.63, E4: 329.63, F4: 349.23, G4: 392, A4: 440, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880, B5: 987.77, C6: 1046.5, D6: 1174.66 };
+  const CEL_TUNES = {
+    skin: { notes: [[0, 'G4', .17], [.2, 'C5', .17], [.4, 'E5', .17], [.6, 'G5', .45], [1.12, 'E5', .17], [1.32, 'G5', .17], [1.52, 'A5', .45], [2.05, 'G5', .2], [2.32, 'C6', 1.25, ['E5', 'G5']]], drums: [0, 2.32] },
+    breakdown: { notes: [[0, 'C5', .14], [.18, 'C5', .14], [.36, 'D5', .3], [.72, 'C5', .14], [.9, 'D5', .14], [1.08, 'E5', .3], [1.44, 'G5', .14], [1.62, 'F5', .14], [1.8, 'E5', .14], [1.98, 'D5', .3], [2.4, 'G5', 1.2, ['B4', 'D5', 'G3']]], drums: [0, 1.08, 2.4] },
+    packaging: { notes: [[0, 'E5', .11], [.14, 'G5', .11], [.28, 'E5', .11], [.42, 'C6', .32], [.85, 'A5', .11], [.99, 'B5', .11], [1.13, 'C6', .11], [1.27, 'D6', .32], [1.75, 'C6', .14], [1.95, 'G5', .14], [2.15, 'A5', .14], [2.38, 'C6', 1.2, ['E5', 'G5', 'C5']]], drums: [0, 1.27, 2.38] },
+    closeout: { notes: [[0, 'G4', .15, ['E4']], [.18, 'G4', .15, ['E4']], [.36, 'C5', .4, ['E4', 'G4']], [.85, 'D5', .15, ['F4']], [1.03, 'E5', .15, ['G4']], [1.21, 'F5', .4, ['A4', 'C5']],
+      [1.7, 'E5', .15, ['G4']], [1.88, 'F5', .15, ['A4']], [2.06, 'G5', .35, ['B4', 'D5']], [2.5, 'C6', 1.3, ['C5', 'E5', 'G5', 'C4']]], drums: [0, .36, 1.21, 2.06], roll: [2.22, 2.5], cymbal: 2.5 } };
+  function celFanfare(ac, t, tune) {
+    const T = CEL_TUNES[tune] || CEL_TUNES.skin;
+    T.notes.forEach(x => { celBrass(ac, CEL_HZ[x[1]], t + x[0], x[2], 0.05); (x[3] || []).forEach(h => celBrass(ac, CEL_HZ[h], t + x[0], x[2], 0.032)); });
+    (T.drums || []).forEach(d => { celTone(ac, 92, t + d, 0.45, 'sine', 0.3, 58); celNoise(ac, t + d, 0.12, 0.06, 'lowpass', 500); });
+    if (T.roll) for (let r = T.roll[0]; r < T.roll[1]; r += 0.045) celTone(ac, 88, t + r, 0.09, 'sine', 0.12, 70);
+    if (T.cymbal != null) celNoise(ac, t + T.cymbal, 1.4, 0.05, 'highpass', 6000);
+  }
+  // A cheer: a voice gliding up through two vowel bands ("woo")
+  function celWoo(ac, t0, dur, f) {
+    const o = ac.createOscillator(), g = ac.createGain(), a = ac.createBiquadFilter(), b = ac.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t0); o.frequency.exponentialRampToValueAtTime(f * 1.7, t0 + dur * 0.45); o.frequency.exponentialRampToValueAtTime(f * 1.35, t0 + dur);
+    a.type = 'bandpass'; a.frequency.value = 650; a.Q.value = 5; b.type = 'bandpass'; b.frequency.value = 1150; b.Q.value = 6;
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(a); o.connect(b); a.connect(g); b.connect(g); g.connect(celBus); o.start(t0); o.stop(t0 + dur + 0.05);
+  }
+  function celApplause(ac, t, big) {
+    const dur = big ? 1.5 : 1.15, claps = big ? 80 : 46;
+    celNoise(ac, t, dur + 0.2, big ? 0.14 : 0.1, 'bandpass', 1500);   // the crowd under the claps
+    for (let k = 0; k < claps; k++) { const b = t + Math.pow(Math.random(), 1.3) * dur, fade = 1 - 0.6 * (b - t) / dur;
+      celNoise(ac, b, 0.025 + Math.random() * 0.02, (0.22 + Math.random() * 0.18) * fade, 'bandpass', 1000 + Math.random() * 1600); }
+    for (let k = 0, m = big ? 4 : 2; k < m; k++) celWoo(ac, t + 0.05 + Math.random() * 0.45, 0.45 + Math.random() * 0.3, 330 + Math.random() * 170);
   }
   /* One sound, `at` seconds from now. Every sound goes through celBus, so a tap silences it at once. */
   function celSound(name, at, o) {
@@ -12897,6 +12955,8 @@
         for (let k = 0, m = Math.floor(dur * 10); k < m; k++) celNoise(ac, t + k * 0.1 + Math.random() * 0.05, 0.08 + Math.random() * 0.06, 0.03 + Math.random() * 0.04, 'bandpass', 2500 + Math.random() * 3000);
       }
       else if (name === 'pop') { celTone(ac, 660, t, 0.12, 'sine', 0.2, 990); celTone(ac, 1320, t + 0.08, 0.18, 'sine', 0.12); }
+      else if (name.indexOf('fanfare-') === 0) celFanfare(ac, t, name.slice(8));   // v208
+      else if (name === 'applause' || name === 'applause-big') celApplause(ac, t, name === 'applause-big');
     } catch (e) { /* no sound, that is all */ }
   }
   function celCss() {
@@ -12951,7 +13011,14 @@
       '@keyframes luvgrow{0%{transform:scale(.09)}20%{transform:scale(.2,.17) rotate(-5deg)}40%{transform:scale(.36,.42) rotate(4deg)}60%{transform:scale(.6,.54) rotate(-3deg)}80%{transform:scale(.82,.88) rotate(2deg)}92%{transform:scale(.97,.93)}100%{transform:scale(1)}}' +
       '@keyframes luvgone{from{transform:scale(1);opacity:1}to{transform:scale(1.25);opacity:0}}' +
       '#hgcel .luvflash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:luvflash .45s ease-out 4.5s}@keyframes luvflash{0%{opacity:.9}100%{opacity:0}}' +
-      '#hgcel.luv .celhint{color:rgba(255,255,255,.75);z-index:2}';
+      '#hgcel.luv .celhint{color:rgba(255,255,255,.75);z-index:2}' +
+      /* v208: Joe's animations, the line over the last frame */
+      '#hgcel.gif{background:#000;padding:0}' +
+      '#hgcel .celbox{position:relative;width:min(100vw,640px,calc(100vh * 16 / 9));aspect-ratio:16/9;max-height:100vh}' +
+      '#hgcel .celmedia{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}' +
+      '#hgcel .celline{position:absolute;left:0;right:0;bottom:7%;display:flex;flex-direction:column;align-items:center;opacity:0;pointer-events:none}' +
+      '#hgcel .celline #hgcelcap{text-shadow:0 3px 0 #000,0 0 18px rgba(0,0,0,.85)}#hgcel .celline #hgcelsub{text-shadow:0 2px 0 #000,0 0 12px rgba(0,0,0,.8)}' +
+      '#hgcel.lined .celline{animation:celline .35s ease-out forwards}@keyframes celline{0%{opacity:0;transform:scale(.6)}70%{opacity:1;transform:scale(1.08)}100%{opacity:1;transform:scale(1)}}';
     document.head.appendChild(c);
   }
   // The deer, our own: faces right. `coat` dresses it (brown); without it the body is pink.
@@ -13012,18 +13079,20 @@
     celTimers.forEach(t => { clearTimeout(t); clearInterval(t); }); celTimers = [];
     if (celBus) { try { const b = celBus; b.gain.cancelScheduledValues(0); b.gain.value = 0; setTimeout(() => { try { b.disconnect(); } catch (e) { /* gone */ } }, 50); } catch (e) { /* gone */ } celBus = null; }
     const w = document.getElementById('hgcel'); if (w) w.remove();
+    celGif = ''; celGifInfo = null; const us = celUrls; celUrls = []; us.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) { /* gone */ } });   // v208
   }
   /* Play one. info: skin { band }; breakdown { lugs }; packaging { n, lb, donated }; closeout { crew, unit }. */
   function celPlay(kind, info) {
     try {
       if (!celOn(kind)) return;
+      if (kind !== 'clockout' && stationOn()) return;   // v208: never on a print station
       info = info || {};
       // v204: the lights-out and the clock-out card are never cut by another celebration; the
       // clock-out card waits for the lights-out to end on its own.
       if (celSeq && kind !== 'clockout') return;
       if (celSeq === 'closeout' && kind === 'clockout') { celQ = info; return; }
       if (celSeq === 'clockout') return;
-      const now = Date.now(), short = !CEL_SEQ[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();
+      const now = Date.now(), short = !info.art && !CEL_SEQ[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
       celLast[kind] = now;
       const lugs = (info.lugs || []).map(celP2);
       const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
@@ -13039,6 +13108,9 @@
       celEnd(); celCss();
       if (sound && celCtx()) { celBus = celAC.createGain(); celBus.gain.value = 1; celBus.connect(celAC.destination); }
       if (kind === 'clockout') { celLuv(still, sound, now); return; }   // v204
+      // v208: Joe's animation, unless it is the short one, the still one, the lights-out after it, or its fallback
+      const md = CFG.CEL_MEDIA !== false && CEL_MEDIA[kind] && !short && !still && !info.night && !info.art ? CEL_MEDIA[kind] : null;
+      if (md) { celMedia(kind, info, md, sound, now); return; }
       const segs = kind === 'breakdown' && !short && !still ? Math.max(1, lugs.length) : 1;
       const seg = segs > 1 ? Math.max(1000, Math.round(3000 / segs)) : 3000;
       const ms = still ? 1500 : short ? 1000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 6000 : 3000;   // v204: the lights-out is 6 seconds
@@ -13080,7 +13152,10 @@
     } catch (e) { celEnd(); }   // a celebration never gets in the way of the work
   }
   // v204: a celebration's own end. The clock-out card waiting behind the lights-out starts now.
-  function celFin() { const q = celQ; celEnd(); if (q) celPlay('clockout', q); }
+  // v208: after the close-out's animation, a clock-out waiting behind it gets the lights-out first, then the card.
+  function celFin() { const q = celQ, g = celGif, gi = celGifInfo; celEnd();
+    if (q && g === 'closeout') { celPlay('closeout', Object.assign({}, gi || {}, { night: true })); if (celSeq === 'closeout') celQ = q; else celPlay('clockout', q); }
+    else if (q) celPlay('clockout', q); }
   /* v204 (Joe, 12/15/2026): once per clock-out, only once it is saved or queued (the callers). */
   function celClockOut(key, o) {
     try {
@@ -13181,6 +13256,85 @@
       celRaf = requestAnimationFrame(frame);
     };
     celRaf = requestAnimationFrame(frame);
+  }
+  /* ---------- v208 (Joe, 12/16/2026): Joe's four animations ----------
+     Each plays once, full length (its own frame timing), then holds on its last frame for 1.1 s with
+     its line over it; a tap ends it; never a loop. The WebM (made from the GIF by tests/celmedia.js)
+     where the phone plays it, the GIF where it cannot, the v201 drawing if neither loads in 2.5 s. */
+  const CEL_MEDIA = { skin: { file: 'cel-skinned', line: 'Skinned!', ms: 4000, tune: 'skin' },
+    breakdown: { file: 'cel-processed', line: 'Processed!', ms: 4000, tune: 'breakdown' },
+    packaging: { file: 'cel-packaged', line: 'Packaged!', ms: 4000, tune: 'packaging' },
+    closeout: { file: 'cel-closeout', line: 'Closed out!', ms: 4000, tune: 'closeout' } };
+  const CEL_HOLD = 1100, CEL_WAIT = 2500;
+  const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', lugweights: 'breakdown', finish: 'packaging', closeout: 'closeout' };
+  const celBlob = {}, celBlobP = {};
+  let celWebm = null, celGif = '', celGifInfo = null, celUrls = [];
+  const celCanWebm = () => { if (celWebm == null) { try { celWebm = CFG.CEL_VIDEO !== false && !!document.createElement('video').canPlayType('video/webm; codecs="vp9"'); } catch (e) { celWebm = false; } } return celWebm; };
+  // Fetched once into memory (the service worker keeps the file): played from a blob address.
+  function celMediaGet(kind, gif) {
+    const m = CEL_MEDIA[kind]; if (!m) return Promise.reject(new Error('no animation'));
+    const k = kind + (gif ? '.gif' : '.webm');
+    if (celBlob[k]) return Promise.resolve(celBlob[k]);
+    if (!celBlobP[k]) celBlobP[k] = fetch(m.file + (gif ? '.gif' : '.webm')).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      .then(b => { if (!b.size) throw new Error('empty'); celBlob[k] = b; return b; })
+      .catch(e => { delete celBlobP[k]; throw e; });
+    return celBlobP[k];
+  }
+  function celWarm(kind, webmOnly) {
+    try { if (!kind || !CEL_MEDIA[kind] || CFG.CEL_MEDIA === false || !celOn(kind) || stationOn() || celReduced()) return;
+      const gif = !celCanWebm(); if (gif && webmOnly) return; celMediaGet(kind, gif).catch(() => {}); } catch (e) { /* later, then */ }
+  }
+  setTimeout(() => { try { if (st.staff && CFG.CELEBRATE !== false) Object.keys(CEL_MEDIA).forEach(k => celWarm(k, true)); } catch (e) { /* later, then */ } }, 8000);
+  function celMedia(kind, info, md, sound, now) {
+    const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
+    const meals = kind === 'packaging' && info.donated && info.lb > 0 ? Math.round(info.lb * 16 / oz) : 0;
+    const w = document.createElement('div');
+    w.id = 'hgcel'; w.className = 'gif';
+    w.dataset.kind = kind; w.dataset.short = '0'; w.dataset.still = '0'; w.dataset.media = 'loading'; w.dataset.phase = 'wait';
+    w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
+    w.innerHTML = '<div class="celbox" id="hgcelbox"><div class="celline"><div id="hgcelcap">' + esc(md.line) + '</div>' + (meals ? '<div id="hgcelsub">+' + meals + ' meals</div>' : '') + '</div></div>' +
+      '<div class="celhint">Tap to close</div>';
+    w.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); celEnd(); });
+    document.body.appendChild(w);
+    if (CEL_SEQ[kind]) celSeq = kind;
+    celGif = kind; celGifInfo = info;
+    const rec = { kind, short: false, still: false, sound, caption: md.line, sub: meals ? '+' + meals + ' meals' : '', ms: md.ms + CEL_HOLD, names: [], at: now, media: 'loading', plays: 0 };
+    (window.__hgCel = window.__hgCel || []).push(rec);
+    const box = w.querySelector('#hgcelbox'), alive = () => w.isConnected;
+    let started = false, lined = false;
+    const line = () => { if (lined || !alive()) return; lined = true;
+      w.dataset.phase = 'line'; w.classList.add('lined'); rec.lineAt = Date.now();
+      if (sound) celSound(kind === 'closeout' ? 'applause-big' : 'applause', 0);
+      clearTimeout(celT); celT = setTimeout(celFin, CEL_HOLD); };
+    const go = how => { if (started || !alive()) return false; started = true;
+      w.dataset.media = rec.media = how; w.dataset.phase = 'play'; rec.startAt = Date.now();
+      if (sound) celSound('fanfare-' + md.tune, 0);
+      clearTimeout(celT); celT = setTimeout(line, md.ms + 1500);   // an end that never comes: the line anyway
+      return true; };
+    const art = why => { if (started || !alive()) return; started = true; rec.media = 'fallback'; rec.why = why;
+      const q = celQ; celEnd(); celPlay(kind, Object.assign({}, info, { art: true })); if (q && celSeq === 'closeout') celQ = q; else if (q) celPlay('clockout', q); };
+    celT = setTimeout(() => art('slow'), CEL_WAIT);
+    const tryGif = () => celMediaGet(kind, true).then(b => { if (started || !alive()) return;
+      const img = new Image(), u = URL.createObjectURL(b); celUrls.push(u);
+      img.className = 'celmedia'; img.alt = ''; img.setAttribute('data-celgif', '');
+      img.onload = () => { if (started || !alive()) return; box.insertBefore(img, box.firstChild);
+        if (go('gif')) { clearTimeout(celT); celT = setTimeout(line, md.ms); } };   // a GIF says nothing when it ends: its length is known
+      img.onerror = () => art('gif');
+      img.src = u; }).catch(() => art('gif'));
+    const tryVideo = () => celMediaGet(kind, false).then(b => { if (started || !alive()) return;
+      const v = document.createElement('video'), u = URL.createObjectURL(b); celUrls.push(u);
+      v.className = 'celmedia'; v.muted = true; v.defaultMuted = true; v.loop = false; v.playsInline = true; v.preload = 'auto'; v.controls = false;
+      v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('data-celvideo', ''); v.disablePictureInPicture = true;
+      let gave = false;
+      const giveUp = () => { if (gave || started) return; gave = true; v.remove(); tryGif(); };
+      v.addEventListener('playing', () => { rec.plays++; go('video'); });
+      v.addEventListener('ended', () => { rec.endedAt = Date.now(); rec.dur = v.duration; line(); });
+      v.addEventListener('error', () => { if (!started) giveUp(); else line(); });
+      box.insertBefore(v, box.firstChild);
+      v.src = u;
+      const p = v.play(); if (p && p.catch) p.catch(giveUp);   // an iPhone in Low Power refuses: the GIF
+    }).catch(() => tryGif());
+    if (celCanWebm()) tryVideo(); else tryGif();
   }
   /* From act(): which stage a save finished. A re-weigh (bd false) is not the end of breakdown. */
   function celStage(kind, bd, d, fin) {
@@ -13978,7 +14132,7 @@
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
       (cfg.crew ? closeCrewHtml(cfg.forDate, cfg.unit) : '') +
       (cfg.pcrew ? '<div class="part" id="pcrewbox"><h3>Who did the ' + esc(cfg.unit || '') + ' pre-op?</h3><p class="why">You are ticked. Tick anybody who did it with you.</p>' + crewPick('pcrew', '', '', {}) + '</div>' : '') +   // v196
-      (cfg.crew && CFG.CLOSE_BOARD !== false ? closeBoardHtml() + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161)
+      (cfg.crew && CFG.CLOSE_BOARD !== false ? (normU(cfg.unit) === 'MHU-1' ? '' : closeBoardHtml()) + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161); v208: no board for MHU-1
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
@@ -14037,6 +14191,8 @@
       const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
         cfg.unit ? { unit: cfg.unit } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
+      // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
+      if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '' }); } catch (e) { /* never in the way */ } }, 0);
       if (cfg.unit && (cfg.name === 'preop' || (cfg.name === 'closeout' && !cfg.forDate))) setDevUnit(cfg.unit);   // v197: the device's unit for the rest of today
       // v175: signed, so that day is no longer flagged on Home.
       if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()), u = cfg.unit || '', same = x => x.iso === day && (!u || !x.unit || x.unit === u);   // v196: that unit's only
