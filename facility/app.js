@@ -444,6 +444,7 @@
     'weightreviews',        // v180
     'nolug',                // v181
     'refusalstate', 'refusals',   // v174
+    'bohstaff', 'bohrecords', 'coldchainday', 'checkimg',   // v212 (backend 186)
     'doorlist',   // v184
     'myday', 'payquestions',   // v186
     'paybreak',                // v190
@@ -1979,6 +1980,10 @@
     else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground (no longer sent from backend 174)
     else if ((m = tag.match(/^hold-(.+)$/))) showDeer(m[1]);   // v199 (backend 174): a deer past the maximum hold, managers only
     // v184 (backend 161): the clock-out reminder; a manager's question about a shift; clocked out at the close-out.
+    else if (/^(bohchk|check)-/.test(tag)) showChecks();   // v212 (backend 186)
+    else if (tag === 'bohrem-hyg') showHygiene();
+    else if (tag === 'bohrem-haccp') showHaccp();
+    else if (/^(haccp-|pic$|picover-|cold-)/.test(tag)) showHome();
     else if (/^clockdue-/.test(tag)) { stillAskAt = Date.now(); showHome(); }
     else if (/^(hoursask|closeoutout)-/.test(tag)) showHome();
     else if (/^(late|lugboard)-/.test(tag) && isMgr()) showDay();
@@ -2625,6 +2630,10 @@
         '<div id="mgrbox"' + (st.mgrOpen ? '' : ' hidden') + '>' +
         // v171 (backend 148)
         big('day', 'Day', 'What happened on a day: who did what, every deer, the logs, and what needs your eye', 'view') +
+        // v212 (backend 186)
+        (h.boh ? big('boh', 'Board of Health', h.boh.counts && (h.boh.counts.hyg || h.boh.counts.haccp)
+          ? h.boh.counts.hyg + ' still to acknowledge the hygiene program · ' + h.boh.counts.haccp + ' without confirmed HACCP training'
+          : 'Who has acknowledged and been trained, scheduled checks, and the records to print for the Board', h.boh.counts && (h.boh.counts.hyg || h.boh.counts.haccp) ? 'alt' : 'view') : '') +
         // v174 (backend 151)
         big('stops', 'Refusals', (h.stops || []).length ? (h.stops || []).length + ' waiting for a manager to open' : 'Every time the app said no in the last day, and who was told', (h.stops || []).length ? 'red' : 'view') +
         // v186 (backend 163)
@@ -2696,6 +2705,7 @@
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
         '. Donated deer and cold storage are open as usual.</div>' : '') +
       (lead ? leadCard(lead) : '') + hoursCardsHtml(h) + clockStrip +   // v184
+      bohHomeHtml(h) +   // v212 (backend 186): the Board of Health plan
       /* One slim red button, on the first screen (Joe, 12 November). Need help went into the
          "Need help, supplies, messages" group on 8 November and stays first in it; but that made
          it a scroll and two taps at the one moment nobody has time for either. This is a single
@@ -2746,6 +2756,7 @@
           : od.chosen ? 'With ' + (od.name || 'someone on the crew') + ' today'
           : 'Every line C, N or N/A. At least once a day',
         od.done ? 'view' : od.mine && od.active ? 'red' : od.mine ? 'alt' : '') +
+      bohColdTile(h) +   // v212 (backend 186): the daily cold chain log
       group('Before you lock up') +
       big('closeout', 'Close-out' + (closeout.done && !closeoutLeft ? ' \u2713' : ''), closeoutSub, closeoutCls) +
 
@@ -2776,6 +2787,7 @@
     $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess());   // v199: the backlog card (no data-go, so [data-go="inprocess"] is still the tile alone)
     wireDrops(document.getElementById('alerts'));
     wireHomeExtras();
+    bohHomeWire();   // v212
     celPreSoon();   // v210: the next celebration made ready, once Home is up
     const tb = document.getElementById('tellbtn');
     if (tb) tb.onclick = () => { st.tellOpen = !st.tellOpen; save();
@@ -2831,6 +2843,7 @@
         st.home.clockedIn = out.clockedIn; st.home.week = out.week;
         st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
         if (out.onSite) st.home.onSite = out.onSite;
+        if (out.boh) { st.home.boh = out.boh; if (!(out.boh.hyg || {}).need) delete st.hygAck; }   // v212: who is in charge now, and the acknowledgment on the record
         if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
         // v177: when this shift ended, for the next picker; and an entered time is said once.
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
@@ -2890,9 +2903,11 @@
       /* v177: Clock in opens the time picker, set to now; tapping straight through is now. The finish
          time is filled in and shown on the card, with "change my finish time" under it. */
       const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => sendClock(document.getElementById('clock') || b,
-        Object.assign({ action: 'clock', dir: 'in', expected: finishGuess() }, extra), pick ? pick.ms : 0));
+        Object.assign({ action: 'clock', dir: 'in', expected: finishGuess() }, st.hygAck ? { hygieneAck: st.hygAck } : {}, extra), pick ? pick.ms : 0));   // v212: the hygiene program read just now
       // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
       const goAsk = () => { if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn); goIn(); };
+      // v212 (backend 186): from 12/21/2026 the Employee Hygiene Program is read and acknowledged before the clock-in goes.
+      { const hb = h.boh; if (hb && hb.on && hb.hyg && hb.hyg.need && st.hygAck !== hb.hyg.version) return showHygiene(true); }
       // v200 (backend 175): an earlier day's management work is never asked about.
       goAsk();
     };
@@ -4300,6 +4315,8 @@
     { const al = mineDone(kind, d); if (al) { toast('Already saved: ' + al + '.', true); if (after) after(); return; } }
     // v179: at the week's processing hours, a manager on a weekly wage is asked before Start processing or Skin it. Never refused.
     if ((kind === 'skin' || kind === 'start') && procCapStop(kind === 'skin' ? 'Skin it' : 'Start processing', () => act(kind, d, box, after))) return;
+    // v212 (backend 186): from 12/21/2026, HACCP training before processing or packaging, and a person in charge before a start.
+    if (['start', 'grind', 'finish'].indexOf(kind) >= 0 && !isViewer() && bohActGate(kind, box, () => act(kind, d, box, after))) return;
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
     // v174: packaging waits for the lug weights. Any way into the two forms lands on the weights instead.
     if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
@@ -14328,6 +14345,7 @@
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => showCloseOut(),
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
+    hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohchecks: () => showChecks(), bohplan: () => showBohPlan(), boh: () => showBoh(),   // v212
     mgmtlog: () => showMgmtLog(),   // v179
     myhours: () => { if (redrawing && current === 'myhours') return; showMyHours(); },   // v200
     hoursday: () => { if (redrawing && current === 'hoursday') return; showHoursDay(); },   // v200
@@ -14489,6 +14507,8 @@
       fx.querySelectorAll('[data-f]').forEach(cb => { cb.onchange = () => { state[it][cb.dataset.f] = cb.checked; tally(); }; });
       const nt = fx.querySelector('[data-note]');
       if (nt) nt.oninput = () => { state[it].note = nt.value; };
+      const dn = fx.querySelector('[data-do]');   // v212: the hygiene line's "what was done"
+      if (dn) dn.oninput = () => { state[it].done = dn.value; };
     });
     elOr('allgood').onclick = () => {
       items.forEach(it => { if (!state[it].status) { state[it].status = cfg.goodValue; paint(it); } });
@@ -14512,7 +14532,7 @@
       let ext = {};
       if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(cfg.unit ? crewRead('ccrew') : null); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
       const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
-        cfg.unit ? { unit: cfg.unit } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
+        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
       if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '' }); } catch (e) { /* never in the way */ } }, 0);
@@ -14535,7 +14555,7 @@
     const poWire = () => { $app.querySelectorAll('[data-uask="pounit"]').forEach(b => b.onclick = () => showPreop(b.dataset.u));
       $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess()); };   // v199
     if (byU && !U) { ssopCss(); frame('preop', '', backlogCard() + unitSelHtml('pounit', '')); poWire(); return; }   // v197: the unit first; v199: the backlog above it
-    lineRecord({ unit: U, pcrew: byU, unitReq: byU,
+    lineRecord({ unit: U, pcrew: byU, unitReq: byU, boh: true,   // v212: the hand sink line
       top: backlogCard() + (byU ? unitSelHtml('pounit', U) : ''), wire: poWire,   // v199: the backlog at the top
       name: 'preop', title: 'Pre-op sanitation', formTitle: 'Pre-Operational Sanitation Record' + (U ? ', ' + U : ''), action: 'preop',
       items: () => preopKeys().filter(k => !U || preopGroup(k) === 'Both units' || preopGroup(k) === PRE_UNIT[U]), label: preopLabel, group: preopGroup,
@@ -14557,7 +14577,7 @@
 
   function showOpSsop() {
     lineRecord({
-      name: 'opssop', title: 'Operational sanitation', formTitle: 'Processing Operational Sanitation Record', action: 'opssop',
+      name: 'opssop', title: 'Operational sanitation', formTitle: 'Processing Operational Sanitation Record', action: 'opssop', boh: true,   // v212
       items: opItems,
       choices: [['C', 'C', 'good'], ['N', 'N', 'bad'], ['N/A', 'N/A', 'na']],
       goodValue: 'C', badValue: 'N', badWord: 'noncompliant', heldWord: 'to write up',
@@ -14565,8 +14585,11 @@
       intro: 'At least once every day the facility runs, and as often after that as you walk it. C = compliant, N = noncompliant, N/A = does not apply. Each walk is its own record.',
       allLabel: 'Mark every line C', allWhy: 'change any line you found a problem with.',
       saveLabel: 'Sign and save the record',
-      fixHtml: () => '<b>Noncompliant</b><p class="status" style="margin:2px 0 0">Say what you found, then fill in a corrective action record.</p>' +
-        '<input type="text" data-note placeholder="What did you find?" maxlength="200">',
+      fixHtml: it => '<b>Noncompliant</b><p class="status" style="margin:2px 0 0">Say what you found' + (it === BOH_HYG ? ' and what was done about it.' : ', then fill in a corrective action record.') + '</p>' +
+        '<input type="text" data-note placeholder="What did you find?" maxlength="200">' +
+        (it === BOH_HYG ? '<input type="text" data-do placeholder="What was done about it?" maxlength="200">' : ''),   // v212 (backend 186)
+      extraCheck: (items, state) => { const x = state[BOH_HYG]; return x && x.status === 'N' && (!String(x.note || '').trim() || !String(x.done || '').trim())
+        ? 'Employee hygiene is marked N: say what you saw and what was done about it.' : ''; },
       done: bad => showHome(!bad.length ? 'Operational sanitation record signed. All compliant.'
         : 'Record saved. <b>' + bad.length + ' noncompliant: ' + esc(bad.join(', ')) + '.</b> Fill in a corrective action record now.' + corrBtn('Operational: ' + bad.join(', '))),
     });
@@ -14760,6 +14783,393 @@
     return l.map(x => '<div class="card alert amber" data-task="' + esc(x.id) + '"><b>' + esc(x.task) + '</b><div class="status">' + esc(x.about) + (x.by ? ' · raised by ' + esc(x.by) : '') + '</div>' +
       '<button class="btn" data-taskdone="' + esc(x.id) + '" style="margin-top:8px">Done: ' + esc(x.party) + ' has been told</button></div>').join('');
   }
+  /* ---------- v212 (backend 186; Joe, 12/16/2026): the Board of Health corrective action plan ----------
+     The West Tisbury Board of Health asked for a written corrective action plan, due Monday 12/21/2026.
+     Every record shows who did it, when and what they saw, and prints for the Board. Graham Stearns
+     owns it; Joe is the backup. "Keep screens short and plain, and nothing heavy on startup." */
+  const BOH_HYG = 'Employee hygiene (hands, gloves, hair and beard covering, no jewelry, no food or drink)';
+  const HYG_OBJ = 'All employees have reviewed sanitary practices that will not allow for cross contamination from employees to food product or food contact surfaces.';
+  const HYG_PROCS = [
+    'Persons known to be suffering from or known to be carriers of a communicable disease or other disease likely to be transmitted through food are restricted from any food-handling area. Likewise, persons afflicted with infected wounds, skin infections, sores, etc. are also restricted from these areas. Any person with an open cut or wound will not handle food unless the injury is completely protected by a secure, waterproof covering.',
+    'Facilities with hot water for hand washing are provided. All personnel involved in food handling will thoroughly wash hands and arms with soap under warm running potable water whenever necessary, and especially before starting work, after handling contaminated materials, after using toilet facilities, after touching the face, nose, arms, eyes, hair or other parts of the body, after coughing or sneezing, and when returning from breaks or other activities. The hand sink is in MHU-1; anyone working in MHU-2 washes there before entering MHU-2.',
+    'All employees start the day with clean hands, clean clothing, clean head covering and clean aprons or frocks.',
+    'Protective clothing (aprons, frocks, gloves, etc.) must be kept clean and sanitary.',
+    'Gloves are required for processing and must be clean and sanitary. Clean plastic or disposable gloves must cover fabric gloves.',
+    'Remove jewelry and similar objects, such as pens or small tools, that may fall into or contaminate the product. Medical alert bracelets or necklaces may be worn but must be covered throughout production.',
+    'No nail polish, artificial nails or false eyelashes.',
+    'No tobacco, gum, food or drinks in any production or storage area.',
+    'Hair and beard coverings must be worn on the processing floor and in coolers where there is unpackaged product.'];
+  const HYG_MON = 'Employee adherence is checked daily and recorded on the operational sanitation record.';
+  const HACCP_TOPICS = ['Receiving and holding limits', 'The skinning-station rule', 'Carcass treatment (antimicrobial spray)',
+    'Temperature limits and what to do on an alert', 'Packaging', 'Lot numbers and labeling'];
+  const COLD_CHECKS = ['Opening', 'Midday', 'Close'];
+  const bohH = () => (st.home && st.home.boh) || null;
+  const bohWho = x => String(x || '').replace(/^[A-Z]+-\d+\s+/, '');   // "P-006 Graham Stearns" -> "Graham Stearns"
+  let bohLater = false, bohAsked = false;   // this session only: "Later" on the hygiene card; the trainers pushed once
+  const bohTick = (id, text, on, dis) => '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:17px;margin:6px 0">' +
+    '<input type="checkbox" id="' + id + '" style="width:26px;height:26px;flex:none;margin:0"' + (on ? ' checked' : '') + (dis ? ' disabled' : '') + '> ' + esc(text) + '</label>';
+
+  function bohHomeHtml(h) {
+    const b = h.boh; if (!b || isViewer()) return '';
+    let o = '';
+    if (b.hyg && b.hyg.need && st.hygAck !== b.hyg.version && (b.on || !bohLater))
+      o += '<div class="note ' + (b.on ? 'bad' : 'warn') + '" id="bohhyg"><b>Employee Hygiene Program</b>: read and acknowledge it' + (b.on ? ' before you clock in.' : '.') +
+        ' <button class="plain" data-go="hygiene">Read it</button>' + (b.on ? '' : ' <button class="plain" id="hyglater">Later</button>') + '</div>';
+    if (b.haccp && !b.haccp.ok)
+      o += '<div class="note warn" id="bohhaccp"><b>HACCP training</b>: ' + (b.haccp.mine ? 'waiting for ' + esc(b.trainerWords || 'a trainer') + ' to confirm it.'
+        : 'tick that you were trained, then a trainer confirms it.') + (b.on ? ' Until then you can’t start processing or packaging.' : '') +
+        ' <button class="plain" data-go="haccp">Open it</button></div>';
+    o += picLineHtml(b);
+    if ((b.toConfirm || []).length)
+      o += '<div class="card" id="haccpconf"><b>HACCP training to confirm</b><p class="status">They ticked that you trained them. Confirm under your own sign-in.</p>' +
+        b.toConfirm.map(x => '<div class="deer" style="margin-top:8px"><span>' + esc(x.name) + '</span><button class="btn alt" data-hconf="' + esc(x.number) + '">Confirm</button></div>').join('') + '</div>';
+    if (b.plan || (b.lead && b.checks)) {
+      o += group('Board of Health plan');
+      if (b.plan) { const left = b.plan.filter(p => !p.done).length;
+        o += big('bohplan', 'Plan checklist: due Mon 12/21', left + ' of ' + b.plan.length + ' still to do', left ? 'alt' : 'view'); }
+      if (b.lead && b.checks) o += checksTile(b.checks);
+    }
+    return o;
+  }
+  function checksTile(list) {
+    const over = list.filter(c => c.state === 'overdue').length, due = list.filter(c => c.state === 'due').length;
+    return big('bohchecks', 'Scheduled checks', over ? over + ' overdue' + (due ? ', ' + due + ' due today' : '') : due ? due + ' due today' : 'All up to date · cooler floor, junctures, storage, pest control',
+      over ? 'red' : due ? 'alt' : 'view');
+  }
+  function picLineHtml(b) {
+    if (b.pic) {
+      const mine = b.pic.number === st.number, others = (b.picsHere || []).filter(x => x.number !== b.pic.number);
+      return '<div class="status" id="picline" style="margin:4px 2px 10px">Person in charge: <b>' + esc(b.pic.name) + '</b>' + (mine ? ' (you)' : '') +
+        ((mine || isMgr()) && others.length ? ' <button class="plain" id="pichand">Hand off</button>' : '') + '</div><div id="picbox"></div>';
+    }
+    if (b.picOver) return '<div class="note warn" id="picline">No person in charge clocked in. ' + esc(b.picOver.name) + ' let processing go ahead: ' + esc(b.picOver.reason) + '</div>';
+    if (!b.on) return '';
+    return '<div class="note bad" id="picline"><b>No person in charge is clocked in.</b> Processing can’t start until one clocks in.' +
+      (isMgr() ? ' <button class="plain" id="picover">Override with a reason</button>' : '') + '</div><div id="picbox"></div>';
+  }
+  function picOverHtml() {
+    return '<div class="card" style="margin:0 0 10px"><label for="pwhy">Why does processing have to go ahead with no person in charge here?</label>' +
+      '<input id="pwhy" type="text" maxlength="300" placeholder="The reason, for the record"><p class="status">Written to Corrective Actions; Joe and Graham are told.</p>' +
+      '<div class="err" id="pwerr"></div><button class="btn" id="pwgo">Override</button></div>';
+  }
+  function picOverWire(done) {
+    elOr('pwgo').onclick = async () => {
+      const why = document.getElementById('pwhy').value.trim(), err = m => { document.getElementById('pwerr').textContent = m; };
+      if (why.length < 3) return err('Say why.');
+      try { const out = await call({ action: 'picoverride', reason: why }); if (st.home.boh) st.home.boh.picOver = out.override; save();
+        toast('Override recorded. Joe and Graham have been told.', true); done(); }
+      catch (e) { err(e.offline ? 'This needs signal.' : e.message); }
+    };
+  }
+  function bohHomeWire() {
+    const lt = document.getElementById('hyglater'); if (lt) lt.onclick = () => { bohLater = true; showHome(); };
+    $app.querySelectorAll('[data-hconf]').forEach(btn => btn.onclick = async () => {
+      try { const out = await call({ action: 'haccpconfirm', staff: btn.dataset.hconf }), b = bohH();
+        if (b) b.toConfirm = (b.toConfirm || []).filter(x => x.number !== btn.dataset.hconf); save();
+        showHome('HACCP training confirmed' + (out.already ? ' (it already was)' : '') + '.'); }
+      catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+    });
+    const ph = document.getElementById('pichand'), box = document.getElementById('picbox');
+    if (ph && box) ph.onclick = () => { const b = bohH() || {};
+      box.innerHTML = '<div class="card" style="margin:0 0 10px"><b>Hand off to</b>' + (b.picsHere || []).filter(x => !b.pic || x.number !== b.pic.number)
+        .map(x => '<button class="btn alt" data-picto="' + esc(x.number) + '" style="margin:6px 6px 0 0">' + esc(x.name) + '</button>').join('') + '<div class="err" id="picerr"></div></div>';
+      box.querySelectorAll('[data-picto]').forEach(t => t.onclick = async () => {
+        try { const out = await call({ action: 'pichand', to: t.dataset.picto }); if (st.home.boh) st.home.boh.pic = out.pic; save(); showHome(esc(out.pic.name) + ' is the person in charge.'); }
+        catch (e) { document.getElementById('picerr').textContent = e.offline ? 'This needs signal.' : e.message; }
+      }); };
+    const po = document.getElementById('picover');
+    if (po && box) po.onclick = () => { box.innerHTML = picOverHtml(); picOverWire(() => showHome()); };
+  }
+  /* The gate at the bench, from 12/21/2026. The backend refuses the same things (backend 186); this
+     says so before the form opens, and pushes the trainers once. */
+  function bohActGate(kind, box, again) {
+    const b = bohH(); if (!b || !b.on) return false;
+    let msg = '', extra = '';
+    if (b.haccp && !b.haccp.ok) {
+      msg = 'Ask ' + (b.trainerWords || 'a trainer') + ' to confirm your HACCP training.';
+      if (!bohAsked) { bohAsked = true; callRaw({ action: 'haccpask' }).catch(() => { bohAsked = false; }); }
+      extra = '<button class="btn alt" id="bohgo">HACCP training</button>';
+    } else if (kind === 'start' && !b.pic && !b.picOver) {
+      msg = 'No person in charge is clocked in, so processing can’t start. A person in charge has to clock in, or ' + (isMgr() ? 'you can override it with a reason.' : 'a manager can override it with a reason.');
+      if (isMgr()) extra = picOverHtml();
+    } else return false;
+    if (!box) { toast(msg); return true; }
+    box.innerHTML = '<div class="note bad" id="bohgate" style="font-size:17px">' + esc(msg) + '</div>' + extra;
+    const g = document.getElementById('bohgo'); if (g) g.onclick = () => showHaccp();
+    if (document.getElementById('pwgo')) picOverWire(again);
+    return true;
+  }
+
+  function showHygiene(atClock) {
+    const b = bohH() || {}, v = (b.hyg && b.hyg.version) || S().hygVer || '';
+    ssopCss();
+    frame('hygiene', 'Employee Hygiene Program', '<div class="card" id="hygdoc">' + masthead('Employee Hygiene Program') +
+      '<p class="status">Version ' + esc(v) + '</p><h3>Objective</h3><p>' + esc(HYG_OBJ) + '</p>' +
+      '<h3>Procedures</h3><ul style="padding-left:20px">' + HYG_PROCS.map(p => '<li style="margin:6px 0">' + esc(p) + '</li>').join('') + '</ul>' +
+      '<h3>Monitoring</h3><p>' + esc(HYG_MON) + '</p></div>' +
+      '<div class="card">' + bohTick('hygok', 'I have read and will follow the Employee Hygiene Program.') + '<div class="err" id="hygerr"></div>' +
+      '<button class="submit" id="hygsave">' + (atClock ? 'Acknowledge and clock in' : 'Acknowledge') + '</button></div>');
+    elOr('hygsave').onclick = () => {
+      if (!document.getElementById('hygok').checked) { document.getElementById('hygerr').textContent = 'Tick the box first.'; return; }
+      if (atClock) {   // sent with the clock-in itself, so it is on the record before the shift
+        st.hygAck = v; save(); showHome();
+        setTimeout(() => { const c = document.getElementById('clock'); if (c && !st.home.clockedIn) c.click(); }, 0);
+        return;
+      }
+      queue('ack', { doc: 'hygiene', version: v }, 'Employee Hygiene Program acknowledged');
+      if (b.hyg) b.hyg.need = false; save();
+      showHome('Employee Hygiene Program acknowledged. Thank you.');
+    };
+  }
+  function showHaccp() {
+    const b = bohH() || {}, hc = b.haccp || {}, v = hc.version || S().haccpVer || '';
+    ssopCss();
+    frame('haccp', 'HACCP training', '<div class="card">' + masthead('HACCP and ROP plan training') + '<p class="status">' + esc(v) + '</p>' +
+      '<p>For your duties:</p><ul style="padding-left:20px">' + HACCP_TOPICS.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div>' +
+      (hc.ok ? '<div class="note ok" id="hcdone">Confirmed by ' + esc(hc.trainer) + ', ' + esc(when(hc.trainerAt)) + '.</div>'
+        : '<div class="card">' + bohTick('hcok', 'I was trained on the HACCP plan and ROP plan procedures for my duties and can carry them out.', hc.mine, hc.mine) +
+          (hc.mine ? '<p class="status" id="hcwait">Ticked ' + esc(when(hc.at)) + '. Waiting for a trainer to confirm it.</p>' : '<button class="btn" id="hcsave">Save my tick</button>') +
+          '<h3 style="margin-top:18px">A trainer is here?</h3><p class="status">' + esc(b.trainerWords || 'A trainer') + ' can confirm it now with their own number and PIN. Neither is kept on this phone.</p>' +
+          '<div class="grid2"><div><label for="hctn">Trainer’s number</label><input id="hctn" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>' +
+          '<div><label for="hctp">Trainer’s PIN</label><input id="hctp" type="password" inputmode="numeric" autocomplete="off"></div></div>' +
+          '<div class="err" id="hcerr"></div><button class="btn alt" id="hcconf">Trainer: confirm</button></div>'));
+    const err = m => { const e = document.getElementById('hcerr'); if (e) e.textContent = m; };
+    const sv = document.getElementById('hcsave');
+    if (sv) sv.onclick = () => {
+      if (!document.getElementById('hcok').checked) return err('Tick the box first.');
+      queue('ack', { doc: 'haccp', version: v }, 'HACCP training ticked');
+      if (b.haccp) Object.assign(b.haccp, { mine: true, at: stamp() }); save();
+      showHome('Saved. ' + esc(b.trainerWords || 'A trainer') + ' has been asked to confirm it.');
+    };
+    const cf = document.getElementById('hcconf');
+    if (cf) cf.onclick = async () => {
+      const tn = document.getElementById('hctn').value.trim(), tp = document.getElementById('hctp');
+      if (!document.getElementById('hcok').checked) return err('Tick the box first.');
+      if (!tn || !tp.value) return err('The trainer types their number and PIN.');
+      const pin = tp.value; tp.value = '';   // never kept: not on the screen, not saved, not queued
+      cf.disabled = true;
+      try { const out = await callRaw({ action: 'haccpconfirm', trainer: tn, tpin: pin, clientId: uid() });
+        if (st.home.boh && out.haccp) st.home.boh.haccp = out.haccp; save();
+        showHome('HACCP training confirmed by ' + esc(out.by || 'the trainer') + '.'); }
+      catch (e) { cf.disabled = false; err(e.offline ? 'This needs signal.' : e.message); }
+    };
+  }
+
+  /* The daily cold chain log. */
+  function bohColdTile(h) {
+    const b = h.boh; if (!b || isViewer()) return '';
+    const c = b.cold || {}, out = COLD_CHECKS.some(k => c[k] && c[k].out), all = COLD_CHECKS.every(k => c[k]);
+    return big('coldchain', 'Daily cold chain log' + (all && !out ? ' ✓' : ''),
+      COLD_CHECKS.map(k => k + (c[k] ? ' ✓ ' + t12(c[k].at) + (c[k].out ? ' (' + c[k].out + ' out of range)' : '') : '')).join(' · '), out ? 'red' : all ? 'view' : '');
+  }
+  function showColdChain(check) {
+    const b = bohH() || {}, units = S().coldUnits || [], c = b.cold || {};
+    check = COLD_CHECKS.indexOf(check) >= 0 ? check : b.coldNow || 'Opening';
+    ssopCss();
+    frame('coldchain', 'Daily cold chain log', '<div class="card">' + masthead('Daily Cold Chain Management Log') +
+      '<div class="yn" id="ccwhich">' + COLD_CHECKS.map(k => '<button type="button" data-cc="' + k + '"' + (k === check ? ' class="on"' : '') + '>' + k + (c[k] ? ' ✓' : '') + '</button>').join('') + '</div>' +
+      '<p class="status">Read each thermometer. The cooler and both MHUs 41°F or below; the freezers never above 10°F. A reading over its limit needs what you did about it.</p>' +
+      units.map((u, i) => '<div class="line" data-ccu="' + i + '"><div class="nm">' + esc(u.unit) + ' <span class="status">(' + u.limit + '°F)</span></div>' +
+        '<input type="number" step="0.1" data-ccf style="width:92px;margin:0"><label class="status" style="display:flex;gap:4px;align-items:center;margin:0"><input type="checkbox" data-ccoff style="width:20px;height:20px;margin:0">Not in use</label></div>' +
+        '<div class="fix" data-ccfix="' + i + '" hidden><b>Over ' + u.limit + '°F.</b> What did you do about it?<input type="text" data-ccca maxlength="300" placeholder="Corrective action"></div>').join('') +
+      '<label for="ccin">Your initials</label><input id="ccin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '">' +
+      '<div class="err" id="ccerr"></div><button class="submit" id="ccsave">Save the ' + esc(check.toLowerCase()) + ' check</button></div>' +
+      '<button class="btn ghost" id="ccprint" style="width:100%">Print today’s log</button>');
+    $app.querySelectorAll('[data-cc]').forEach(x => x.onclick = () => showColdChain(x.dataset.cc));
+    const read = i => { const l = $app.querySelector('[data-ccu="' + i + '"]'), f = l.querySelector('[data-ccf]'), off = l.querySelector('[data-ccoff]').checked;
+      return { off: off, raw: f.value.trim(), v: Number(f.value), ca: $app.querySelector('[data-ccfix="' + i + '"] [data-ccca]').value.trim() }; };
+    const paint = i => { const x = read(i), over = !x.off && x.raw !== '' && isFinite(x.v) && x.v > units[i].limit;
+      $app.querySelector('[data-ccfix="' + i + '"]').hidden = !over; $app.querySelector('[data-ccu="' + i + '"] [data-ccf]').disabled = x.off; };
+    units.forEach((u, i) => { const l = $app.querySelector('[data-ccu="' + i + '"]'); qsOr(l, '[data-ccf]').oninput = () => paint(i); qsOr(l, '[data-ccoff]').onchange = () => paint(i); });
+    elOr('ccsave').onclick = () => {
+      const err = m => { document.getElementById('ccerr').textContent = m; }, readings = {}, over = [];
+      const initials = document.getElementById('ccin').value.trim().toUpperCase();
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i], x = read(i);
+        if (!x.off && (x.raw === '' || !isFinite(x.v))) return err('Give a reading for ' + u.unit + ', or tick Not in use.');
+        if (!x.off && x.v > u.limit && !x.ca) return err(u.unit + ' is ' + x.v + '°F, over ' + u.limit + '°F. Say what you did about it before saving.');
+        if (!x.off && x.v > u.limit) over.push(u.unit + ' ' + x.v + '°F');
+        readings[u.unit] = x.off ? { off: true } : Object.assign({ f: x.v }, x.v > u.limit ? { ca: x.ca } : {});
+      }
+      if (!initials) return err('Put your initials on the log.');
+      queue('coldchain', { check: check, initials: initials, readings: readings }, 'Cold chain log, ' + check.toLowerCase());
+      if (st.home.boh) { st.home.boh.cold = Object.assign({}, st.home.boh.cold, { [check]: { at: nowHM(), by: initials, out: over.length } }); save(); }
+      showHome('Cold chain log saved: ' + check.toLowerCase() + ' check.' + (over.length ? ' <b>Out of range: ' + esc(over.join(', ')) + '.</b> The managers have been told.' : ''));
+    };
+    elOr('ccprint').onclick = () => printColdDay(isoDate(new Date()));
+  }
+  async function printColdDay(iso) {
+    try { const d = await call({ action: 'coldchainday', date: iso }); bohPrint(coldDayHtml(d)); }
+    catch (e) { toast(e.offline ? 'Printing the log needs signal.' : e.message); }
+  }
+  const bohTable = (cols, rows) => '<table><tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr>' +
+    rows.map(r => '<tr>' + r.map(v => '<td>' + v + '</td>').join('') + '</tr>').join('') + '</table>';
+  function coldDayHtml(d) {
+    const units = (d.units || []).map(u => u.unit), lim = {};
+    (d.units || []).forEach(u => { lim[u.unit] = u.limit; });
+    (d.rows || []).forEach(r => { if (units.indexOf(r.unit) < 0) { units.push(r.unit); lim[r.unit] = r.limit; } });
+    const cell = (u, k) => { const r = (d.rows || []).filter(x => x.unit === u && x.check === k).pop();
+      return r ? esc(r.inRange === 'Not in use' ? 'Not in use' : r.reading + '°F' + (r.inRange === 'No' ? ' (over)' : '')) + '<br><small>' + esc(t12(r.time) + ' · ' + r.initials) + '</small>' : ''; };
+    const cas = (d.rows || []).filter(r => r.inRange === 'No');
+    return '<div class="bp-page"><h1>Home Ground Inc. · Daily Cold Chain Management Log</h1><p>' + esc(d.date) +
+      ' · Limits (HACCP plan v2): receiving cooler, MHU-1 and MHU-2 41°F or below; freezers never above 10°F.</p>' +
+      bohTable(['Space', 'Limit'].concat(COLD_CHECKS), units.map(u => [esc(u), esc(lim[u] + '°F')].concat(COLD_CHECKS.map(k => cell(u, k))))) +
+      '<h2>Corrective actions</h2>' + (cas.length ? '<ul>' + cas.map(r => '<li>' + esc(r.unit + ' ' + r.reading + '°F at the ' + r.check.toLowerCase() + ' check (' + t12(r.time) + ', ' + bohWho(r.by) + '): ' + r.ca) + '</li>').join('') + '</ul>' : '<p>None.</p>') +
+      '<p><small>Who read each check is on the record by their own sign-in.</small></p></div>';
+  }
+  /* A print on letter paper. The band print's style hides everything but the band, so it is cleared
+     here; the next band print writes it again (bandCss runs on every band print). */
+  function bohPrint(html) {
+    const band = document.getElementById('band-css'); if (band) band.textContent = '';
+    let host = document.getElementById('bohprint'); if (!host) { host = document.createElement('div'); host.id = 'bohprint'; document.body.appendChild(host); }
+    let c = document.getElementById('bohprint-css'); if (!c) { c = document.createElement('style'); c.id = 'bohprint-css'; document.head.appendChild(c); }
+    c.textContent = '#bohprint{display:none}@media print{@page{size:letter;margin:0.5in}body.bohprinting>*:not(#bohprint){display:none!important}' +
+      'body.bohprinting #bohprint{display:block!important;color:#000;font:11pt Arial,Helvetica,sans-serif}' +
+      '#bohprint .bp-page{break-after:page;page-break-after:always}#bohprint .bp-page:last-child{break-after:auto;page-break-after:auto}' +
+      '#bohprint h1{font-size:15pt;margin:0 0 4pt}#bohprint h2{font-size:12.5pt;margin:12pt 0 4pt}#bohprint h3{font-size:11pt;margin:8pt 0 3pt}' +
+      '#bohprint table{border-collapse:collapse;width:100%;margin:2pt 0 6pt}#bohprint th,#bohprint td{border:1px solid #000;padding:2pt 4pt;text-align:left;vertical-align:top;font-size:9.5pt}' +
+      '#bohprint img{max-width:100%;max-height:6.5in;margin:4pt 0}}';
+    host.innerHTML = html;
+    document.body.classList.add('bohprinting');
+    const done = () => { document.body.classList.remove('bohprinting'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    setTimeout(() => { try { window.print(); } catch (e) { done(); } }, 80);
+  }
+
+  /* Scheduled checks: Graham's, Joe the backup. */
+  function showChecks(said) {
+    const b = bohH() || {}, list = b.checks || [];
+    const stateSay = c => c.state === 'overdue' ? '<b style="color:var(--bad)">Overdue: due ' + esc(usDate(c.due)) + '</b>' : c.state === 'due' ? '<b>Due today</b>'
+      : c.due ? 'Next due ' + esc(usDate(c.due)) : 'When the vendor visits';
+    frame('bohchecks', 'Scheduled checks', (said ? '<div class="note ok">' + said + '</div>' : '') +
+      '<p class="status">Graham’s, with Joe as backup. A check that is due reminds Graham that day and Joe the day after.</p>' +
+      (list.length ? '' : '<div class="card"><span class="status">Nothing to show. Open Home again with signal.</span></div>') +
+      list.map(c => '<div class="card" data-chk="' + esc(c.id) + '"><div class="deer"><div><b>' + esc(c.name) + '</b><div class="status">' + stateSay(c) +
+        (c.why === 'the cooler is empty' ? ' · the cooler is empty' : '') + '</div>' +
+        (c.last ? '<div class="status">Last: ' + esc(when(c.last.at)) + ', ' + esc(bohWho(c.last.by)) + (c.last.result ? ' · ' + esc(c.last.result) : '') + '</div>' : '') +
+        '</div><button class="btn' + (c.state === 'overdue' || c.state === 'due' ? '' : ' alt') + '" data-chkgo="' + esc(c.id) + '">Record</button></div><div data-chkf="' + esc(c.id) + '"></div></div>').join(''));
+    $app.querySelectorAll('[data-chkgo]').forEach(x => x.onclick = () => checkForm(list.find(c => c.id === x.dataset.chkgo)));
+  }
+  function checkForm(c) {
+    const box = $app.querySelector('[data-chkf="' + c.id + '"]'); if (!box) return;
+    const photos = {}, res = {};
+    const yn = (key, opts) => '<div class="yn" data-yn="' + esc(key) + '">' + opts.map(o => '<button type="button" data-v="' + esc(o) + '">' + esc(o) + '</button>').join('') + '</div>';
+    let body = '';
+    if (c.id === 'coolerfloor') body = '<label for="cksan">Sanitizer</label><input id="cksan" type="text" maxlength="80"><label for="ckppm">Concentration (ppm)</label><input id="ckppm" type="number" inputmode="numeric">';
+    else if (c.id === 'junctures') body = (c.areas || []).map(a => '<div style="margin-top:10px"><b>' + esc(a) + '</b>' + yn(a, ['OK', 'Needs sealing']) +
+      '<div data-ckph="' + esc(a) + '" hidden><label>Photo of what needs sealing</label><input type="file" accept="image/*" capture="environment" data-ckfile="' + esc(a) + '"><span class="status" data-ckok="' + esc(a) + '"></span></div></div>').join('');
+    else if (c.id === 'storage') body = '<p class="status">Storage 6 inches off the floor; premises clear of unused equipment and litter.</p>' + yn('result', ['OK', 'Not OK']);
+    else body = '<label for="ckpests">Dead pests removed</label><input id="ckpests" type="number" inputmode="numeric" min="0">';
+    box.innerHTML = '<div class="form" style="margin-top:10px">' + body + '<label for="cknote">Note' + (c.id === 'storage' ? ' (what was wrong and what was done, if Not OK)' : c.id === 'pest' ? ' (vendor, what was found)' : '') + '</label>' +
+      '<input id="cknote" type="text" maxlength="300"><label for="ckin">Your initials</label><input id="ckin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '">' +
+      '<div class="err" id="ckerr"></div><button class="submit" id="cksave">Save</button></div>';
+    box.querySelectorAll('[data-yn]').forEach(g => g.querySelectorAll('[data-v]').forEach(btn => btn.onclick = () => {
+      res[g.dataset.yn] = btn.dataset.v; g.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x === btn));
+      const ph = box.querySelector('[data-ckph="' + CSS.escape(g.dataset.yn) + '"]'); if (ph) ph.hidden = btn.dataset.v === 'OK'; }));
+    box.querySelectorAll('[data-ckfile]').forEach(inp => inp.onchange = async () => {
+      const a = inp.dataset.ckfile, f = inp.files && inp.files[0]; if (!f) return;
+      try { photos[a] = await shrinkPhoto(f, 1600); box.querySelector('[data-ckok="' + CSS.escape(a) + '"]').textContent = 'Photo ready.'; }
+      catch (e) { box.querySelector('#ckerr').textContent = e.message; }
+    });
+    elOr('cksave').onclick = async () => {
+      const err = m => { box.querySelector('#ckerr').textContent = m; }, v = id => ((box.querySelector('#' + id) || {}).value || '').trim();
+      const fields = { initials: v('ckin').toUpperCase(), note: v('cknote') };
+      if (!fields.initials) return err('Put your initials on it.');
+      if (c.id === 'coolerfloor') { if (!v('cksan')) return err('Which sanitizer?'); if (!(Number(v('ckppm')) > 0)) return err('Give the concentration in ppm.'); fields.sanitizer = v('cksan'); fields.ppm = v('ckppm'); }
+      else if (c.id === 'junctures') { for (const a of c.areas || []) { if (!res[a]) return err('Mark ' + a + ' OK or Needs sealing.'); if (res[a] !== 'OK' && !photos[a]) return err('Take a photo of what needs sealing: ' + a + '.'); } fields.areas = res; }
+      else if (c.id === 'storage') { if (!res.result) return err('Mark it OK or Not OK.'); if (res.result !== 'OK' && !fields.note) return err('Say what was wrong and what was done.'); fields.result = res.result; }
+      else { if (!/^\d{1,4}$/.test(v('ckpests'))) return err('How many dead pests were removed? 0 if none.'); fields.pests = v('ckpests'); }
+      try { const out = await call({ action: 'checkdone', check: c.id, fields: fields, photos: photos });
+        if (st.home.boh && out.checks) st.home.boh.checks = out.checks; save(); showChecks('Saved: ' + esc(c.name) + '.'); }
+      catch (e) { err(e.offline ? 'This needs signal (it has a photo or goes straight on the record). Try again in a moment.' : e.message); }
+    };
+  }
+
+  /* The plan checklist, due Monday 12/21/2026. */
+  function showBohPlan() {
+    const b = bohH() || {}, plan = b.plan || [];
+    frame('bohplan', 'Board of Health plan', '<p class="status">The corrective action plan for the West Tisbury Board of Health, due Monday 12/21/2026. Graham owns it; Joe is the backup.</p>' +
+      (plan.length ? '' : '<div class="note ok">Every item is done.</div>') +
+      plan.map(p => '<div class="card" data-plan="' + esc(p.id) + '"><div class="deer"><div><b>' + (p.done ? '✓ ' : '') + esc(p.item) + '</b><div class="status">' + esc(p.who || p.owner) + ' · due ' + esc(usDate(p.due)) +
+        (p.auto ? ' · ' + (p.done ? 'everyone done' : esc(p.count + ' of ' + p.total + ' still to do: ' + p.left.slice(0, 10).join(', ') + (p.left.length > 10 ? ' …' : ''))) : p.done ? ' · ticked ' + esc(when(p.at)) + ' by ' + esc(bohWho(p.by)) : '') + '</div></div>' +
+        (p.auto ? '' : '<button class="btn ' + (p.done ? 'ghost' : 'alt') + '" data-plantick="' + esc(p.id) + '" data-done="' + (p.done ? '0' : '1') + '">' + (p.done ? 'Untick' : 'Done') + '</button>') + '</div></div>').join(''));
+    $app.querySelectorAll('[data-plantick]').forEach(x => x.onclick = async () => {
+      try { const out = await call({ action: 'bohplan', id: x.dataset.plantick, done: x.dataset.done === '1' }), all = (out.plan || []).every(p => p.done);
+        if (st.home.boh) st.home.boh.plan = all ? null : out.plan; save(); all ? showHome('Every item on the Board of Health plan is done.') : showBohPlan(); }
+      catch (e) { toast(e.offline ? 'This needs signal.' : e.message); }
+    });
+  }
+
+  /* Managers > Board of Health: who has acknowledged and been trained, and the records to print. */
+  async function showBoh() {
+    if (!isMgr()) return showHome();
+    const b = bohH() || {}, today = isoDate(new Date()), wk = isoDate(new Date(Date.now() - 6 * 864e5));
+    frame('boh', 'Board of Health', '<div class="card"><b>Records for the Board</b><p class="status">Acknowledgments, HACCP training, the person in charge, the cold chain logs, the scheduled checks, pre-op and operational records, corrective actions and board photos. Prints to PDF or paper.</p>' +
+      '<div class="grid2"><div><label for="brfrom">From</label><input id="brfrom" type="date" value="' + wk + '"></div><div><label for="brto">To</label><input id="brto" type="date" value="' + today + '"></div></div>' +
+      '<div class="err" id="brerr"></div><button class="btn" id="brprint">Print the records</button></div>' +
+      (b.checks ? checksTile(b.checks) : '') +
+      '<div class="card" id="bsbox"><b>Hygiene program and HACCP training</b><p class="status">Loading…</p></div>');
+    $app.querySelectorAll('[data-go]').forEach(x => x.onclick = () => GO[x.dataset.go]());
+    elOr('brprint').onclick = () => printBohRecords(document.getElementById('brfrom').value, document.getElementById('brto').value);
+    const box = document.getElementById('bsbox');
+    try {
+      const out = await call({ action: 'bohstaff' }), list = out.staff || [];
+      if (current !== 'boh' || !box) return;
+      const hygN = list.filter(x => x.hyg.need).length, hacN = list.filter(x => !x.haccp.ok).length;
+      box.innerHTML = '<b>Hygiene program and HACCP training</b><p class="status" id="bscount">' + hygN + ' of ' + list.length + ' still to acknowledge the hygiene program · ' + hacN + ' without confirmed HACCP training</p>' +
+        list.map(x => '<div class="deer" data-bsrow="' + esc(x.number) + '" style="border-top:1px solid var(--line);padding:8px 0"><div><b>' + esc(x.name) + '</b>' +
+          '<div class="status">Hygiene: ' + (x.hyg.need ? '<b style="color:var(--bad)">not acknowledged</b>' : 'acknowledged ' + esc(when(x.hyg.at))) + '</div>' +
+          '<div class="status">HACCP: ' + (x.haccp.ok ? 'confirmed by ' + esc(x.haccp.trainer) : x.haccp.mine ? 'ticked, waiting for a trainer' : '<b style="color:var(--bad)">not trained on the record</b>') + '</div></div>' +
+          (x.hyg.need || !x.haccp.ok ? '<button class="btn alt" data-rem="' + esc(x.number) + '" data-what="' + (x.hyg.need ? 'hygiene' : 'haccp') + '">Send reminder</button>' : '') + '</div>').join('');
+      box.querySelectorAll('[data-rem]').forEach(x => x.onclick = async () => {
+        try { const r = await call({ action: 'bohremind', staff: x.dataset.rem, what: x.dataset.what }); toast(r.say || 'Reminder sent.', true); x.disabled = true; }
+        catch (e) { toast(e.offline ? 'This needs signal.' : e.message); }
+      });
+    } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : errSay(e, 'board of health')) + '</div>'; }
+  }
+  async function printBohRecords(from, to) {
+    const err = m => { const e = document.getElementById('brerr'); if (e) e.textContent = m; };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from || '') || !/^\d{4}-\d{2}-\d{2}$/.test(to || '')) return err('Pick both dates.');
+    err('Getting the records…');
+    try {
+      const r = await call({ action: 'bohrecords', from: from, to: to }), imgs = {};
+      const want = (r.board || []).map(x => ({ k: 'b' + x.id, a: { action: 'boardimg', id: x.id } }))
+        .concat((r.checks || []).filter(x => x.photo).map(x => ({ k: 'c' + x.ID, a: { action: 'checkimg', id: x.ID } }))).slice(0, 40);
+      for (let i = 0; i < want.length; i++) {
+        err('Getting the photos (' + (i + 1) + ' of ' + want.length + ')…');
+        try { const p = await call(want[i].a); imgs[want[i].k] = 'data:' + p.mime + ';base64,' + p.data; } catch (e) { /* the record says a photo is on file */ }
+      }
+      err('');
+      bohPrint(bohRecordsHtml(r, imgs));
+    } catch (e) { err(e.offline ? 'The records need signal.' : e.message); }
+  }
+  function bohRecordsHtml(r, imgs) {
+    const e = esc, rng = usDate(r.from) + (r.to !== r.from ? ' to ' + usDate(r.to) : '');
+    const head = t => '<h1>Home Ground Inc. · ' + e(t) + '</h1><p>' + e(rng) + ' · printed ' + e(when(r.made)) + ' by ' + e(r.by) + '</p>';
+    const page = (t, body) => '<div class="bp-page">' + head(t) + body + '</div>';
+    const none = '<p>None in these dates.</p>';
+    const cols = (rows, keys, names) => rows.length ? bohTable(names || keys, rows.map(x => keys.map(k => e(x[k] == null ? '' : x[k])))) : none;
+    const out = [];
+    out.push(page('Board of Health records', '<p>Home Ground Inc., West Tisbury · records kept in the Home Ground Facility app. Every entry is made under the person’s own staff number and PIN.</p>' +
+      '<h2>Staff: hygiene program and HACCP training (as of today)</h2>' +
+      bohTable(['Staff', 'Hygiene program acknowledged', 'HACCP training confirmed', 'Trainer'], (r.staff || []).map(x => [e(x.number + ' ' + x.name), x.hyg ? e(x.hygAt) : 'No', x.haccp ? e(x.haccpAt) : 'No', e(x.trainer || '')])) +
+      '<h2>Acknowledgments and training records</h2>' + cols(r.acks || [], ['When', 'Number', 'Name', 'Document', 'Version', 'Role', 'For'])));
+    out.push(page('Person in charge by shift', cols(r.pic || [], ['When', 'Event', 'Name', 'From', 'To', 'Reason'])));
+    const days = {};
+    (r.cold || []).forEach(x => { (days[x.date] = days[x.date] || []).push(x); });
+    Object.keys(days).sort((a, b) => new Date(a) - new Date(b)).forEach(d => out.push(coldDayHtml({ date: d, units: r.units, rows: days[d] })));
+    if (!Object.keys(days).length) out.push(page('Daily cold chain logs', none));
+    out.push(page('Scheduled checks: cooler floor, junctures, storage, pest control', cols(r.checks || [], ['When', 'Check', 'Area', 'Result', 'Sanitizer', 'Concentration (ppm)', 'Dead pests removed', 'Done by', 'Initials', 'Note']) +
+      (r.checks || []).filter(x => imgs['c' + x.ID]).map(x => '<h3>' + e(x.Area + ', ' + x.When + ': ' + x.Result) + '</h3><img src="' + imgs['c' + x.ID] + '">').join('')));
+    const recs = (list, title) => list.map(f => '<h3>' + e(title + ' · ' + (f.time || '') + ' · ' + (f.initials || '') + ' · ' + bohWho(f.staff)) + '</h3>' +
+      bohTable(['Line', 'Status', 'Note'], f.lines.map(l => [e(l.item), e(l.status), e([l.note, l.released === true ? 'released' : ''].filter(Boolean).join('; '))]))).join('');
+    out.push(page('Pre-op and operational sanitation records', (r.ssop || []).length ? (r.ssop || []).map(d => '<h2>' + e(d.date) + '</h2>' + recs(d.preop || [], 'Pre-op') + recs(d.op || [], 'Operational')).join('') : none));
+    out.push(page('Corrective actions', cols(r.corrective || [], ['Form date', 'Form time', 'Staff', 'Kind', 'What was found', 'What was done', 'Status'])));
+    out.push(page('MHU-2 dry-erase board photos', (r.board || []).length ? (r.board || []).map(x => '<h3>' + e(x.date + ' · ' + x.at + ' · ' + x.by + (x.fresh ? '' : ' · taken before a later board entry')) + '</h3>' +
+      (imgs['b' + x.id] ? '<img src="' + imgs['b' + x.id] + '">' : '<p>(photo on file)</p>')).join('') : none));
+    return out.join('');
+  }
+
   function wireHomeExtras() {
     $app.querySelectorAll('[data-issue]').forEach(b => b.onclick = () => showIssues());
     $app.querySelectorAll('[data-taskdone]').forEach(b => b.onclick = async () => {
