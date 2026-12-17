@@ -322,6 +322,8 @@
      later is slow-but-correct rather than fast-but-wrong. */
   // v144: the print queue's own traffic changes nothing a saved screen shows, so it does not put them out of date.
   const PRINT_ACTIONS = ['queueprint', 'nextprint', 'printdone', 'printfail', 'stationbeat', 'stationset', 'printpending', 'printqueue', 'printclear', 'printreprint'];
+  // v216: signing in and out (the Log's rows, other devices) changes nothing a saved screen shows either.
+  const SESSION_ACTIONS = ['signedin', 'signout', 'signoutdev'];
   const OPENS_THREAD = ['thread', 'dropthread', 'deerthread', 'hunterthread'];
   const CACHEABLE = ['desk', 'fees', 'oncall', 'priority', 'martin', 'records', 'ssop',
     'stats', 'team', 'shifts', 'shiftlog', 'supplies', 'status', 'sensors',
@@ -437,6 +439,7 @@
     'records', 'finddeer', 'tagimg', 'boardimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
+    'devlist',              // v216
     'mgmtlog', 'mgmtnow',   // v179
     'myhours', 'hoursday', 'hoursweek',   // v200
     'tally',                // v173
@@ -702,6 +705,10 @@
     try { const out = await callRaw(body); if (h) pressOff(h, true); return out; }
     catch (e) { if (h) pressOff(h, false); throw e; }
   }
+  /* v216 (backend 190): what kind of device this is, sent with every request for the Log's Device
+     column. The away check's test (awayDevKind), hoisted so it is there for the first request. */
+  function devKind() { const u = navigator.userAgent || '';
+    return /iPhone|iPod/i.test(u) ? 'iPhone' : /iPad/i.test(u) || (/Macintosh/i.test(u) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/i.test(u) ? 'Android' : 'Computer'; }
   async function callRaw(body) {
     if (body && body.fields && UNIT_ACTS.indexOf(body.action) >= 0) { const f2 = withUnit(body.action, body.fields); if (f2 !== body.fields) body = Object.assign({}, body, { fields: f2 }); }   // v196
     const by = (body && body.__by) || current;
@@ -739,7 +746,7 @@
     const t0 = Date.now();
     try {
       res = await fetch(CFG.BACKEND_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(Object.assign({ number: st.number, pin: st.pin, device: st.device }, body)),
+        body: JSON.stringify(Object.assign({ number: st.number, pin: st.pin, device: st.device, devKind: devKind() }, body)),   // v216: and its kind
         redirect: 'follow', signal: ctl ? ctl.signal : undefined });
     } catch (e) {
       const timedOut = ctl && ctl.signal.aborted;
@@ -777,6 +784,7 @@
       if (out.late) e.late = out.late;   // v184 (backend 161): refused when it arrived, long after the tap
       if (out.superseded) e.superseded = out.superseded;   // v187 (backend 164): done since by something else
       if (out.again) e.again = true;   // v187: refused before, and not run again unasked
+      if (out.signedOut) { e.signedOut = true; remoteOut(out.error); }   // v216 (backend 190): signed out from another device
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
       throw e; }
     st.busy = null;
@@ -802,7 +810,7 @@
        photos threw away the saved copy of the next screen, which then sat on "Loading" for a
        round trip. Opening a conversation still counts (OPENS_THREAD): it marks messages read,
        which changes the unread counts other screens show. */
-    else if (body && body.action && (READS.indexOf(body.action) < 0 || OPENS_THREAD.indexOf(body.action) >= 0) && PRINT_ACTIONS.indexOf(body.action) < 0) wrote();
+    else if (body && body.action && (READS.indexOf(body.action) < 0 || OPENS_THREAD.indexOf(body.action) >= 0) && PRINT_ACTIONS.indexOf(body.action) < 0 && SESSION_ACTIONS.indexOf(body.action) < 0) wrote();   // v216
     // v169 (backend 146): a conversation's answer carries the counts after it was read; up at once.
     if (out && out.counts) { const c = out.counts; setTimeout(() => applyCounts(c), 0); }
     return out;
@@ -2334,7 +2342,7 @@
     $app.toggleAttribute('data-seq', FORM_SCREENS.indexOf(name) >= 0);   // v202: the whole screen is one form
     honestNav(name);
     touchedEl = null;   // a screen being drawn is a save, a cancel or a navigation: nothing entered yet
-    $app.innerHTML = dropLineHtml() +
+    $app.innerHTML = sharedBarHtml() + dropLineHtml() +   // v216: who is signed in, on a shared device
       '<header class="top"><img src="icon-192.png" alt=""><div><div class="who">' + esc(st.staff && st.staff.name) + ' · ' + esc(st.staff && st.staff.number) + '</div>' +
       /* Sign out left the header in v99. It was a 59 by 18 px link beside the version number, at
          the top of every screen, acting on one touch: a gloved thumb reaching for Home signed
@@ -2385,6 +2393,189 @@
     homeSig = ''; save(); showLogin(msg);
     badgeShown = 0; appBadge(0); }   // v143: nobody is signed in, so the app's icon carries no number
 
+  /* ---------- v216 (backend 190, Joe 12/17/2026): which device did what, and shared devices ----------
+     On 12/16 the facility iPad was left signed in as Joe: Max and Graham packaged about 30 deer and
+     started a breakdown on it, and the records said Joe did it. A device on Settings "Shared devices"
+     (or marked shared from Managers > This device) shows who is signed in, large, at the top of every
+     screen with "Not you? Sign out.", signs out after "Shared device sign-out after (minutes)" with no
+     taps (5 for a manager), and always after a clock-out or a close-out. Before it signs out it sends
+     what is waiting. A device in print-station mode is never signed out by itself: printing needs a
+     sign-in. */
+  const SHARED_TAP_KEY = 'hg-tap-at';
+  const sharedDev = () => ((S().sharedDevs) || []).indexOf(st.device) >= 0;
+  const sharedOn = () => !!(st.pin && st.staff && sharedDev());
+  const sharedAuto = () => sharedOn() && !stationOn();
+  const sharedMgr = () => isMgr() || (S().sharedMgrs || ['P-001', 'P-006', 'P-007']).indexOf(st.number) >= 0;
+  function sharedLimitMin() {
+    const s = S(), base = Number(s.sharedIdleMin) > 0 ? Number(s.sharedIdleMin) : 10;
+    return sharedMgr() ? Math.min(base, Number(s.sharedMgrMin) > 0 ? Number(s.sharedMgrMin) : 5) : base;
+  }
+  const tapAt = () => { try { return Number(localStorage.getItem(SHARED_TAP_KEY)) || 0; } catch (e) { return 0; } };
+  let tapSaved = 0;
+  function tapNote(force) {
+    const now = Date.now(); if (!force && now - tapSaved < 5000) return;
+    tapSaved = now; try { localStorage.setItem(SHARED_TAP_KEY, String(now)); } catch (e) { /* the check reads none and waits for a tap */ }
+  }
+  ['pointerdown', 'keydown', 'touchstart'].forEach(k => document.addEventListener(k, () => tapNote(false), { capture: true, passive: true }));
+  let sharedGoing = false, sharedWaitT = null, remoteOutT = null;
+  /** Signed out after the minutes with no taps, if this is a shared device. Every 15 seconds and on coming back to the front. */
+  function sharedCheck() {
+    if (!sharedAuto() || sharedGoing) return '';
+    const at = tapAt(), lim = sharedLimitMin();
+    if (!at) { tapNote(true); return ''; }
+    if (Date.now() - at < lim * 6e4) return '';
+    sharedSignOut('idle', lim);
+    return 'idle';
+  }
+  setInterval(sharedCheck, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sharedCheck(); });
+  window.addEventListener('pageshow', () => sharedCheck());
+  /* What is waiting from this person is sent first: up to `ms`, and only with signal. */
+  async function sharedFlush(ms) {
+    const end = Date.now() + ms, mine = () => st.outbox.filter(x => x.by === st.number && !x.error).length;
+    let left = mine();
+    while (left && Date.now() < end && navigator.onLine !== false) {
+      if (!flushing) { try { await flush(); } catch (e) { /* tried */ } } else await new Promise(r => setTimeout(r, 300));
+      const now = mine(); if (!now) break;
+      if (now >= left && !flushing) break;   // nothing went (no signal, or held): it waits on this device
+      left = now; await new Promise(r => setTimeout(r, 500));
+    }
+  }
+  // The Log's "signed out" row. Signing out here never waits on it; a view-only sign-in sends none.
+  function sharedTell(why, mins) { if (!st.pin || isViewer()) return; callRaw({ action: 'signout', why: why, mins: mins || 0, clientId: uid() }).catch(() => { /* never waited on */ }); }
+  function sharedOutSay(why, mins, name, left) {
+    const w = why === 'idle' ? name + ' was signed out after ' + mins + ' minutes with no taps on this shared device.'
+      : why === 'clockout' ? name + ' clocked out, so this shared device signed out.'
+      : why === 'closeout' ? 'Close-out signed, so this shared device signed out.'
+      : why === 'notyou' ? name + ' is signed out. Sign in as yourself.' : '';
+    return (w + (left ? ' ' + left + (left === 1 ? ' entry' : ' entries') + ' by ' + name + ' did not send yet: ' + (left === 1 ? 'it stays' : 'they stay') +
+      ' on this device and ' + (left === 1 ? 'sends' : 'send') + ' when ' + String(name).split(' ')[0] + ' signs in here again.' : '')).trim();
+  }
+  /* Sends what is waiting, tells the server why (the Log's "signed out" row), then signs out here.
+     why: idle, clockout, closeout, notyou, tap; remote: the server already signed this device out. */
+  async function sharedSignOut(why, mins, msg, remote) {
+    if (sharedGoing || !st.pin) return;
+    sharedGoing = true;
+    clearTimeout(sharedWaitT); sharedWaitT = null;
+    const num = st.number, name = (st.staff && st.staff.name) || num;
+    try {
+      await sharedFlush(8000);
+      if (!remote && why) sharedTell(why, mins);
+    } catch (e) { /* signing out never waits on the server */ }
+    const left = st.outbox.filter(x => x.by === num && !x.error).length;
+    ['hgbp', 'hgboard', 'hgsink', 'hgstop', 'awayq', 'awaytold', 'alsoq', 'hgsheet'].forEach(id => { const el = document.getElementById(id); if (el) el.remove(); });
+    try { if (ydc) ydcClose(); } catch (e) { /* its own */ }
+    try { if (celUp()) celEnd(); } catch (e) { /* its own */ }
+    sharedGoing = false;
+    signOut(msg || sharedOutSay(why, mins, name, left) || undefined);
+  }
+  // The server said another device signed this one out: what is waiting is still taken, then sign out.
+  function remoteOut(msg) {
+    if (!st.pin || remoteOutT) return;
+    remoteOutT = setTimeout(() => { remoteOutT = null; if (st.pin) sharedSignOut('', 0, msg || 'Signed out from another device. Sign in again.', true); }, 0);
+  }
+  /* After a clock-out or a close-out on a shared device: once the celebration and the Your day card are
+     done (at most 90 seconds), it signs out. */
+  function sharedAfter(why) {
+    if (!sharedAuto() || sharedWaitT || sharedGoing) return;
+    const until = Date.now() + (CFG.SHARED_WAIT_MS || 90000);
+    const tick = () => { sharedWaitT = null; if (!sharedAuto()) return;
+      if ((celUp() || ydc || document.getElementById('hgbp')) && Date.now() < until) { sharedWaitT = setTimeout(tick, 1000); return; }
+      sharedSignOut(why, 0); };
+    sharedWaitT = setTimeout(tick, 1500);
+  }
+  function sharedBarHtml() {
+    if (!sharedOn()) return '';
+    return '<div id="sharedbar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#1F2613;color:#fff;padding:10px 14px;margin:0 0 8px;border-radius:10px">' +
+      '<div id="sharedname" style="font-size:28px;font-weight:900;line-height:1.1">' + esc((st.staff && st.staff.name) || st.number) + '</div>' +
+      '<button type="button" id="notyou" style="font:inherit;font-size:17px;font-weight:700;background:#fff;color:#1F2613;border:0;border-radius:10px;padding:10px 14px;cursor:pointer">Not you? Sign out.</button></div>';
+  }
+  document.addEventListener('click', e => { const b = e.target && e.target.closest ? e.target.closest('#notyou') : null; if (b) { e.preventDefault(); sharedSignOut('notyou', 0); } });
+  /* Straight after a sign-in: the Log's "signed in" row, and the person's other devices still signed in. */
+  async function alsoSignedIn() {
+    if (isViewer()) return;   // a view-only sign-in has nothing to sign out elsewhere
+    let out;
+    try { out = await callRaw({ action: 'signedin', clientId: uid() }); } catch (e) { return; }
+    const L = (out && out.others) || [];
+    if (L.length && st.pin) alsoCard(L);
+  }
+  function alsoCard(L) {
+    const old = document.getElementById('alsoq'); if (old) old.remove();
+    const el = awaySheet('alsoq');
+    el.innerHTML = L.map(o => '<div data-also="' + esc(o.device) + '" style="margin:0 0 14px">' +
+      '<p style="margin:0 0 8px;font-size:19px">You’re also signed in on <b>' + esc(o.name || o.device) + '</b>.' + (o.seen ? ' <span class="status">Last used ' + esc(when(o.seen)) + '.</span>' : '') + ' Sign that one out?</p>' +
+      '<button type="button" class="btn" data-alsoout>Sign that one out</button> <button type="button" class="btn ghost" data-alsokeep>Keep it signed in</button>' +
+      '<div class="status" data-alsosaid style="margin-top:6px"></div></div>').join('');
+    document.body.appendChild(el);
+    const gone = row => { row.remove(); if (!el.querySelector('[data-also]')) el.remove(); };
+    el.querySelectorAll('[data-also]').forEach(row => {
+      const id = row.dataset.also, said = row.querySelector('[data-alsosaid]');
+      const keep = row.querySelector('[data-alsokeep]'); if (keep) keep.onclick = () => gone(row);
+      const go = row.querySelector('[data-alsoout]'); if (!go) return;
+      go.onclick = async () => {
+        go.disabled = true;
+        try { const out = await callRaw({ action: 'signoutdev', target: id, clientId: uid() });
+          said.textContent = (out.name || 'That device') + ' is signed out. It goes back to the sign-in the next time it asks the server for anything.';
+          row.querySelectorAll('button').forEach(b => b.remove()); setTimeout(() => { if (row.isConnected) gone(row); }, 4000); }
+        catch (e) { go.disabled = false; said.textContent = e.offline ? 'Signing it out needs signal. Try again in a moment.' : e.message; }
+      };
+    });
+  }
+  /* Managers > This device: name this device, mark it shared, and the devices used lately. */
+  function thisDevSub() {
+    const nm = (S().devNames || {})[st.device];
+    return (nm || devKind() + ' \u2026' + String(st.device || '').slice(-4)) + (sharedDev() ? ' · shared: signs out after ' + sharedLimitMin() + ' minutes with no taps' : ' · not shared') + ' · name it, or mark it shared';
+  }
+  function devApply(out) {
+    if (!out || !st.home) return;
+    st.home.settings = Object.assign({}, st.home.settings || {}, out.devNames ? { devNames: out.devNames } : {}, out.sharedDevs ? { sharedDevs: out.sharedDevs } : {}); save();
+  }
+  function showThisDevice(said) {
+    if (!isMgr()) return showHome();
+    const s = S(), nm = (s.devNames || {})[st.device] || '', sh = sharedDev();
+    frame('thisdevice', 'This device', (said ? '<div class="note ok" id="tdsaid">' + esc(said) + '</div>' : '') +
+      '<div class="card" id="tdcard"><div id="tdname" style="font-size:20px;font-weight:800">' + esc(nm || 'Not named') + (sh ? ' <span class="tag prv">SHARED</span>' : '') + '</div>' +
+      '<div class="status" id="tdid">' + esc(devKind()) + ' · device ID ' + esc(st.device) + '</div>' +
+      '<label for="tdnm">Name</label><input id="tdnm" type="text" maxlength="40" value="' + esc(nm) + '" placeholder="Facility iPad" autocomplete="off">' +
+      '<label style="display:flex;gap:8px;align-items:center;margin:12px 0;font-weight:700"><input type="checkbox" id="tdsh"' + (sh ? ' checked' : '') + '> Shared device: anybody can pick it up</label>' +
+      '<p class="status" id="tdwhy">A shared device shows who is signed in, large, at the top of every screen with “Not you? Sign out.”, signs out after ' +
+        (Number(s.sharedIdleMin) > 0 ? Number(s.sharedIdleMin) : 10) + ' minutes with no taps (' + (Number(s.sharedMgrMin) > 0 ? Number(s.sharedMgrMin) : 5) + ' for a manager), and always after a clock-out or a close-out.' +
+        (stationOn() ? ' This device is the print station, so it never signs out by itself.' : '') + '</p>' +
+      '<button class="btn" id="tdsave" style="width:100%">Save</button><div class="err" id="tderr"></div></div>' +
+      '<h3 style="margin:18px 0 6px">Devices used in the last 14 days</h3><div id="tdlist"><p class="status">Loading…</p></div>');
+    elOr('tdsave').onclick = async () => {
+      const e = document.getElementById('tderr'); e.textContent = '';
+      try {
+        const out = await call({ action: 'devset', name: document.getElementById('tdnm').value.trim(), shared: document.getElementById('tdsh').checked });
+        devApply(out);
+        showThisDevice(out.same ? 'Nothing changed.' : 'Saved. ' + (out.name || 'This device') + (out.shared ? ' is a shared device.' : ' is not shared.'));
+      } catch (x) { e.textContent = x.offline ? 'Saving needs signal. Try again in a moment.' : x.message; }
+    };
+    tdList();
+  }
+  async function tdList() {
+    const box = document.getElementById('tdlist'); if (!box) return;
+    let out;
+    try { out = await call({ action: 'devlist' }); }
+    catch (e) { box.innerHTML = '<p class="status">' + esc(e.offline ? 'No signal: the list needs a connection.' : e.message) + '</p>'; return; }
+    if (!box.isConnected) return;
+    const L = out.devices || [];
+    box.innerHTML = L.length ? L.map(d => '<div class="card" data-tddev="' + esc(d.id) + '"><b>' + esc(d.name || (d.kind || 'Device') + ' \u2026' + String(d.id).slice(-4)) + '</b>' +
+        (d.id === st.device ? ' <span class="tag don">THIS DEVICE</span>' : '') + (d.shared ? ' <span class="tag prv">SHARED</span>' : '') +
+        '<div class="status">' + esc([d.kind, d.id].filter(Boolean).join(' · ')) + '</div>' +
+        '<div class="status">Last used ' + esc(when(d.seen)) + (d.who ? ' by ' + esc(d.who) : '') + (d.on && d.on.length ? ' · signed in: ' + esc(d.on.join(', ')) : ' · nobody signed in') + '</div>' +
+        (d.id === st.device ? '' : '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input type="text" data-tdnm maxlength="40" value="' + esc(d.name || '') + '" placeholder="Name it" style="flex:1 1 160px">' +
+          '<button class="btn ghost" data-tdsave>Save name</button><button class="btn ghost" data-tdsh="' + (d.shared ? '0' : '1') + '">' + (d.shared ? 'Not shared' : 'Mark shared') + '</button></div><div class="err" data-tderr></div>') + '</div>').join('')
+      : '<p class="status">No device has been used for 14 days.</p>';
+    box.querySelectorAll('[data-tddev]').forEach(c => {
+      const id = c.dataset.tddev, er = c.querySelector('[data-tderr]');
+      const send = async b => { try { const o = await call(Object.assign({ action: 'devset', target: id }, b)); devApply(o); tdList(); }
+        catch (x) { if (er) er.textContent = x.offline ? 'Needs signal. Try again in a moment.' : x.message; } };
+      const sv = c.querySelector('[data-tdsave]'); if (sv) sv.onclick = () => send({ name: c.querySelector('[data-tdnm]').value.trim() });
+      const shb = c.querySelector('[data-tdsh]'); if (shb) shb.onclick = () => send({ shared: shb.dataset.tdsh === '1' });
+    });
+  }
+
   function showLogin(msg) {
     stopThread();
     current = 'login';
@@ -2405,7 +2596,7 @@
         const me = first.me; delete first.me;
         const out = me ? { staff: me } : await call({ action: 'login' });
         primeHome(first);
-        st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } else if (pendingTap) { const t = pendingTap; pendingTap = null; openFromTag(t); } }); flush(); }
+        st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); tapNote(true); setTimeout(alsoSignedIn, 0); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } else if (pendingTap) { const t = pendingTap; pendingTap = null; openFromTag(t); } }); flush(); }
       catch (e) { st.pin = ''; save(); showLogin(e.offline ? 'No signal. Sign-in needs a connection.' : e.message); }
     };
     elOr('go').onclick = go;
@@ -2674,7 +2865,8 @@
           s.privateOpen === false ? 'red' : 'view') +
         logTile + bandTile +
         // v183: Team numbers is a tab of Numbers now.
-        big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') + '</div>'
+        big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') +
+        big('thisdevice', 'This device', thisDevSub(), sharedDev() ? 'alt' : 'view') + '</div>'   // v216
       : (isIntake || stationOn() ? group('Office') + (isIntake ? logTile : '') + (stationOn() ? bandTile : '') : '');
 
     /* The tiles whose job is to reach another person, behind one tap so the work above them is not
@@ -2788,7 +2980,7 @@
       '<button class="btn ghost" id="out" style="width:100%;margin-top:22px">Sign out</button><div id="outnote"></div>', true);
     { const ob = document.getElementById('out') || {};   // v177: guarded
       ob.onclick = () => {
-        if (ob.dataset.armed === '1') return signOut();
+        if (ob.dataset.armed === '1') { sharedTell('tap', 0); return signOut(); }   // v216: the server is told (the Log's "signed out" row); the second tap already said what is waiting
         ob.dataset.armed = '1'; ob.textContent = 'Tap again to sign out';
         const waiting = st.outbox.length;   // v184: refused ones too: nothing in it is cleared by signing out
         document.getElementById('outnote').innerHTML = '<div class="note warn">Signing back in needs signal and your PIN.' +
@@ -2864,6 +3056,7 @@
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
         if (out_) setTimeout(() => yourDayLanded(out), 0);   // v192: the card has its numbers (v186: "Your day")
         if (out_) celClockOut('h:' + ((out.picked && out.picked.at) || stamp()));   // v204: saved, so "OK LUV YA, BYE!"
+        if (out_) sharedAfter('clockout');   // v216: a shared device signs out after a clock-out
         if (!out_ && !out.clockedIn) celStop('clockin');   // v210: started on the tap; not clocked in after all
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
         // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
@@ -3657,9 +3850,13 @@
   const one = n => (Math.round((Number(n) || 0) * 10) / 10).toFixed(1);
   const staffName = x => { const r = (st.home.staff || []).find(y => y.number === x); return r ? r.name : x; };
   const crewNames = v => String(v || '').split(/[,;\s]+/).filter(Boolean).map(x => first(staffName(x))).join(', ');
+  // v216 (backend 190): who entered a crew they are not on: "(entered by Joe Capece on Facility iPad, not on the crew)".
+  const crewBy = (d, k) => { const e = String(d[k + ' crew entered by'] || '').trim(), num = e.split(/\s+/)[0].toUpperCase();
+    return e && String(d[k + ' crew'] || '').toUpperCase().split(/[,;\s]+/).indexOf(num) < 0
+      ? ' <span data-crewby="' + k.toLowerCase() + '">(entered by ' + esc(e.replace(/^\S+\s+/, '')) + ', not on the crew)</span>' : ''; };
   const crewLine = d => (d['Breakdown crew'] || d['Packaging crew']) ? '<div class="status" data-crewline>' +
-    (d['Breakdown crew'] ? 'Breakdown crew: <b>' + esc(crewNames(d['Breakdown crew'])) + '</b>' : '') + (d['Breakdown crew'] && d['Packaging crew'] ? ' · ' : '') +
-    (d['Packaging crew'] ? 'Packaging crew: <b>' + esc(crewNames(d['Packaging crew'])) + '</b>' : '') + '</div>' : '';
+    (d['Breakdown crew'] ? 'Breakdown crew: <b>' + esc(crewNames(d['Breakdown crew'])) + '</b>' + crewBy(d, 'Breakdown') : '') + (d['Breakdown crew'] && d['Packaging crew'] ? ' · ' : '') +
+    (d['Packaging crew'] ? 'Packaging crew: <b>' + esc(crewNames(d['Packaging crew'])) + '</b>' + crewBy(d, 'Packaging') : '') + '</div>' : '';
   /* v174 (Joe, 3 December 2026): nobody is on a crew by default but the person tapping. The picker
      used to tick everyone clocked in, people tapped through it, and whoever was on the clock (Joe
      in the office, a manager on Other time) landed on crews they were never on: Joe on five deer
@@ -3700,9 +3897,16 @@
   const crewRead = id => Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked).map(x => x.value);
   /* The button that saves names the crew it is about to save: "Save — crew: Ben, Hunter". */
   function crewBtn(id) {
-    const names = Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked).map(x => x.dataset.crewname || x.value);
+    const on = Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked);
+    const names = on.map(x => x.dataset.crewname || x.value);
     document.querySelectorAll('button[data-crewfor="' + id + '"]').forEach(b => { if (b.dataset.pressing) return;
       b.textContent = (b.dataset.crewbase || 'Save') + ' — crew: ' + (names.length ? names.join(', ') : 'nobody'); });
+    // v216 (backend 190): the person tapping is not on the crew: saved as entered by them, paid to the crew.
+    const notMe = !!(names.length && st.staff && !on.some(x => x.value === st.staff.number));
+    document.querySelectorAll('[data-crewbox="' + id + '"]').forEach(bx => { const nx = bx.nextElementSibling, has = !!nx && nx.hasAttribute('data-crewnotme');
+      if (notMe && !has) { const p = document.createElement('p'); p.className = 'status'; p.setAttribute('data-crewnotme', id); p.style.margin = '0 0 8px';
+        p.textContent = 'You are not on this crew: it is saved as entered by you, and the pay goes to the crew.'; bx.insertAdjacentElement('afterend', p); }
+      if (!notMe && has) nx.remove(); });
   }
   function wireCrew(root) {
     (root || document).querySelectorAll('[data-crewbox]').forEach(bx => {
@@ -3939,7 +4143,7 @@
     if (!(o.people || []).length) L.push('  Nobody clocked in or did anything in the app.', '');
     L.push('BY DEER');
     (o.deer || []).forEach(x => { L.push(x.band + (x.hunter ? ' ' + x.hunter : '') + (x.type ? ' · ' + x.type : '') + (x.lugs.length ? ' · lugs ' + x.lugs.join(', ') : ''));
-      x.steps.forEach(q => L.push('  ' + q.at + '  ' + q.who + ': ' + q.text)); });
+      x.steps.forEach(q => L.push('  ' + q.at + '  ' + q.who + ': ' + q.text + (q.dev ? ' (' + q.dev + ')' : ''))); });   // v216: the device
     if (!(o.deer || []).length) L.push('  No deer was touched.');
     L.push('', 'LOGS');
     (o.logs || []).forEach(l => L.push('  ' + (l.status === 'missing' ? 'MISSING  ' : l.status === 'warn' ? 'CHECK    ' : l.status === 'none' ? 'none     ' : 'done     ') + l.name + ': ' + l.text));
@@ -4008,7 +4212,7 @@
       body = (o.deer || []).map(x => ({ x: x, steps: x.steps.filter(q => catOk(q.cat) && (!who || q.number === who)) })).filter(q => q.steps.length).map(q =>
         '<div class="card" data-ddeer="' + esc(q.x.band) + '"><button type="button" class="dband" style="font-size:18px" data-dband="' + esc(q.x.band) + '">' + esc(q.x.band) + '</button> ' +
         '<span class="status">' + esc([q.x.hunter, q.x.type, q.x.status].filter(Boolean).join(' · ')) + (q.x.lugs.length ? ' · lugs ' + esc(q.x.lugs.join(', ')) : '') + '</span>' +
-        q.steps.map(z => '<div class="dline' + (z.cat === 'eye' ? ' eye' : '') + '"><div class="tm">' + esc(z.at) + '</div><div class="tx"><b>' + esc(z.who) + '</b>: ' + esc(z.text) + '</div></div>').join('') + '</div>').join('') ||
+        q.steps.map(z => '<div class="dline' + (z.cat === 'eye' ? ' eye' : '') + '"><div class="tm">' + esc(z.at) + '</div><div class="tx"><b>' + esc(z.who) + '</b>: ' + esc(z.text) + (z.dev ? ' <span class="status" data-ddev>· ' + esc(z.dev) + '</span>' : '') + '</div></div>').join('') + '</div>').join('') ||
         '<div class="card"><span class="status">' + ((o.deer || []).length ? 'Nothing matches that filter.' : 'No deer was touched that day.') + '</span></div>';
     } else {
       body = '<div class="card" id="daylogs">' + ((o.logs || []).map(l => '<div class="dline' + (l.status === 'missing' || l.status === 'warn' ? ' eye' : '') + '" data-dlog="' + esc(l.status) + '"><div class="tm">' +
@@ -9239,21 +9443,26 @@
     (b.entries = b.entries || []).push({ at: stamp(new Date(now)), band: e.band, lugs: bpLugs(e.lugs), hunter: e.hunter || '', local: true });
     b.last = stamp(new Date(now)); b.need = true; save();
   }
+  /* v216 (backend 190, Joe 12/17/2026): the deer whose meat is still in a lug on the MHU-2 board: being
+     processed, broken down there (the backend's boardInProg_). A deer finished from the close-out is off
+     it at once. Once a deer is packaged its line comes off the board. */
+  const bpHeldD = () => deerList().filter(d => d.Status === 'Processing' && !!band(d.Band) && bpUnitOf(d) === BOARD_U &&
+    !(coLug && coLug.gone.some(g => g.ans === 'finish' && g.band === band(d.Band))));
   function bpState() {
     const b = (st.home || {}).boardPhoto;
     if (!b || !b.on || !st.staff || isViewer()) return { on: false };
-    const day = bpDayOf(), same = b.day === day, entries = (same ? (b.entries || []) : []).slice();
+    // v216: only the board entries for a deer still in a lug; one for a deer packaged since makes no photo stale.
+    const day = bpDayOf(), same = b.day === day, held = bpHeldD().map(d => band(d.Band)), entries = (same ? (b.entries || []) : []).filter(e => held.indexOf(band(e.band)) >= 0);
     st.outbox.filter(x => x.action === 'boardwritten' && !x.error).forEach(x => { const t = parse(x.at), f = x.fields || {};
-      if (t && bpDayOf(t.getTime()) === day && !entries.some(e => e.band === band(f.band) && e.at === x.at)) entries.push({ at: x.at, band: band(f.band), lugs: bpLugs(f.lugs), hunter: f.hunter || '', local: true }); });
+      if (t && bpDayOf(t.getTime()) === day && held.indexOf(band(f.band)) >= 0 && !entries.some(e => band(e.band) === band(f.band) && e.at === x.at)) entries.push({ at: x.at, band: band(f.band), lugs: bpLugs(f.lugs), hunter: f.hunter || '', local: true }); });
     let lastMs = 0, last = null;
     entries.forEach(e => { const t = parse(e.at); if (t && t.getTime() >= lastMs) { lastMs = t.getTime(); last = e; } });
-    if (same && b.last) { const t = parse(b.last); if (t && t.getTime() > lastMs) lastMs = t.getTime(); }
     const cands = [];
     if (same && b.fresh) { const t = parse(b.fresh.at); if (t) cands.push({ ms: t.getTime(), id: b.fresh.id, by: b.fresh.by, num: b.fresh.num }); }
     (st.bpLocal || []).filter(p => p.day === day).forEach(p => cands.push({ ms: p.ms, id: p.id, by: p.by, num: p.num, local: true }));
     const fresh = cands.filter(c => bpMin(c.ms) >= lastMs).sort((x, y) => y.ms - x.ms)[0] || null;
     entries.sort((x, y) => ((parse(x.at) || 0) - (parse(y.at) || 0)));
-    return { on: true, day: day, need: (same && !!b.need) || entries.length > 0, entries: entries, last: last, lastMs: lastMs, fresh: fresh, mhu2: same ? (b.mhu2 || []) : [] };
+    return { on: true, day: day, need: held.length > 0, held: held, entries: entries, last: last, lastMs: lastMs, fresh: fresh, mhu2: same ? (b.mhu2 || []) : [] };   // v216: a photo only while a deer is in a lug
   }
   // In MHU-2: on Home's list, or this device's unit today. The others: on the list and still clocked in.
   const bpMine = s => s.mhu2.indexOf(st.staff.number) >= 0 || devUnit() === BOARD_U;
@@ -9301,6 +9510,7 @@
     const s = bpState();
     if (!s.on) { if (go) go(); return; }
     if (s.fresh && !go) { if (mode === 'push') toast('Board photo taken by ' + s.fresh.by + ' at ' + bpWhen(s.fresh.ms) + '.', true); return; }
+    if (mode === 'push' && !s.need && !go) { toast('No deer is in a lug in ' + BOARD_U + ', so the board should be empty: no photo needed.', true); return; }   // v216
     bpCss();
     const old = document.getElementById('hgbp'); if (old) old.remove();
     const clock = mode === 'clockout' || mode === 'closeout';
@@ -9340,15 +9550,10 @@
       elOr('bpcancel').onclick = () => { w.remove(); showHome(); };
     } else elOr('bpmore').onclick = () => w.remove();
   }
-  // After Finish packaging: the last deer in MHU-2 for now, and no fresh photo.
-  function bpLastDeer(d) {
-    const s = bpState(); if (!s.on || s.fresh) return;
-    const L = deerList(), b0 = band(d.Band), now = L.find(x => band(x.Band) === b0) || d;
-    if (bpPackOf(now) !== BOARD_U) return;
-    if (L.some(x => band(x.Band) !== b0 && x.Status === 'Processing' && bpUnitOf(x) === BOARD_U)) return;
-    const up = () => bpCard('lastdeer');
-    if (celUp()) celAfter('boardphoto', up); else setTimeout(up, 0);
-  }
+  /* After Finish packaging. v216 (backend 190): a packaged deer's line comes off the board, so when the
+     last deer in MHU-2 is finished the board should be empty and needs no photo: nothing is asked here
+     any more. Kept so its callers need no change. */
+  function bpLastDeer() { /* v216: no last-deer card */ }
   /* The clock-out's send, held for the board photo: the last one clocked in to MHU-2, or anybody who
      took part in the close-out (not on an MHU-1 device), with a board to photograph and no fresh
      photo. A fresh photo (anybody's) says so and the clock-out goes on. Anybody else in MHU-2 is
@@ -9377,7 +9582,7 @@
     if (cam) cam.onchange = async e => {
       const file = e.target.files && e.target.files[0]; if (!file) return;
       const er = document.getElementById('cbperr');
-      try { await bpTake(await shrinkPhoto(file)); box.outerHTML = closeBoardHtml(); closeExtraWire(); toast('Board photo saved.', true); }
+      try { await bpTake(await shrinkPhoto(file)); cbPhotoNow(); toast('Board photo saved.', true); }   // v216: the list and its answers stay as they are
       catch (x) { if (er) er.textContent = x.message || 'That photo could not be saved. Take it again.'; }
       finally { try { e.target.value = ''; } catch (x2) { /* some browsers refuse */ } }
     };
@@ -9430,7 +9635,7 @@
       // A lug answered for here (finished now, freed) stays off the list even while the phone's copy
       // of the deer still holds it; the same lug on another deer is listed again.
       x.lugs.forEach(k => { if (coLug && coLug.gone.some(g => g.lug === k && g.band === band(d.Band))) return;
-        out.push({ lug: k, band: band(d.Band), hunter: d['Hunter name'] || boardName(d) || '', did: did, proc: proc }); });
+        out.push({ lug: k, band: band(d.Band), hunter: d['Hunter name'] || boardName(d) || '', did: did, proc: proc, board: proc && bpUnitOf(d) === BOARD_U, last: coLast(d) }); });   // v216: on the MHU-2 board
     });
     return out.sort((a, b) => a.lug - b.lug);
   }
@@ -9439,24 +9644,49 @@
     return coLugRows().filter(r => coLug.ans[r.lug]).map(r => ({ lug: r.lug, band: r.band, hunter: r.hunter, ans: coLug.ans[r.lug] }))
       .concat((coLug.gone || []).map(x => ({ lug: x.lug, band: x.band, hunter: x.hunter, ans: x.ans, reason: x.reason || '' })));
   }
-  function coLugHtml() {
-    const L = coLugRows(), g = (coLug && coLug.gone) || [], mgr = isMgr();
-    if (!L.length && !g.length) return '';
-    return '<div class="part" id="colugs"><h3>Lugs the app still has in use</h3>' +
-      '<p class="why">Before the lugs go to the sink, answer for every one. A lug the app still has in use blocks the next crew from starting a deer.</p>' +
-      L.map(r => '<div data-colug="' + r.lug + '" data-coband="' + esc(r.band) + '" style="border-top:1px solid var(--line);padding:6px 0">' +
-        '<div class="nm"><b>Lug ' + lugTxt([r.lug]) + '</b> · band ' + esc(r.band) + (r.hunter ? ' · ' + esc(r.hunter) : '') +
-        '<div class="status" style="margin:2px 0 0" data-codid>' + esc(r.did) + '</div></div>' +
+  // v216: the hunter's last name, for the board list.
+  const coLast = d => { const l = String(d['Hunter last name'] || '').trim(); if (l) return l;
+    const p = String(d['Hunter name'] || '').trim().split(/\s+/).filter(Boolean); return p.length ? p[p.length - 1] : 'no hunter name'; };
+  // v216: a deer still in a lug in MHU-2 with no lug on its record (it is on Deer without a lug).
+  const coHeldRow = d => { const who = crewNames(d['Breakdown crew']) || first(String(d.Butcher || '')), at = d['Breakdown finished'] || d['Lugs weighed at'] || d['Processing started'] || '';
+    return { lug: 0, band: band(d.Band), hunter: d['Hunter name'] || '', last: coLast(d), proc: true, board: true,
+      did: ((d['Breakdown finished'] || d['Lugs weighed at']) ? 'Broken down' : 'Breakdown started') + (who ? ' by ' + who : '') + (at ? ' at ' + coAtSay(at) : '') }; };
+  /* One lug's row. act: with the v214 answers (today's close-out); without, a plain line. On the board
+     list a row says the hunter's last name. */
+  function coRowHtml(r, act, mgr) {
+    const head = '<div class="nm"><b>' + (r.lug ? 'Lug ' + lugTxt([r.lug]) : 'No lug on record') + '</b> · band ' + esc(r.band) + ' · ' + esc(r.board ? r.last : (r.hunter || r.last)) +
+      '<div class="status" style="margin:2px 0 0" data-codid>' + esc(r.did) + '</div></div>';
+    if (!act || !r.lug) return '<div ' + (r.lug ? 'data-cblug="' + r.lug + '"' : 'data-cbnolug') + ' data-cbheld="' + esc(r.band) + '" style="border-top:1px solid var(--line);padding:6px 0">' + head + '</div>';
+    return '<div data-colug="' + r.lug + '" data-coband="' + esc(r.band) + '"' + (r.board ? ' data-coboard' : '') + ' style="border-top:1px solid var(--line);padding:6px 0">' + head +
         '<div class="seg" style="flex-wrap:wrap;gap:6px;margin:6px 0 0"><button type="button" data-coa="meat" class="good">Still has meat in it</button>' +
         (r.proc ? '<button type="button" data-coa="finish" class="na">Packaged: finish it now</button>' : '') +
         (mgr ? '<button type="button" data-coa="empty" class="bad">Empty: free it</button>' : '') + '</div>' +
         (mgr ? '' : '<p class="status" style="margin:4px 0 0" data-cohint>Empty? Only a manager can free a lug: get one.</p>') +
         '<div data-cofree hidden style="margin-top:6px"><input type="text" data-cowhy placeholder="Why is it empty? It goes on the corrective action." maxlength="200">' +
         '<button type="button" class="btn" data-cofreego style="margin-top:6px">Free lug ' + lugTxt([r.lug]) + '</button> <button type="button" class="btn ghost" data-cofreex>Cancel</button>' +
-        '<div class="err" data-coferr></div></div></div>').join('') +
-      g.map(x => '<div data-cogone="' + x.lug + '" style="border-top:1px solid var(--line);padding:6px 0"><b>Lug ' + lugTxt([x.lug]) + '</b> · band ' + esc(x.band) + (x.hunter ? ' · ' + esc(x.hunter) : '') +
-        ' · <b style="color:var(--ok, #2e7d32)">' + (x.ans === 'finish' ? 'Finished now' : 'Freed as empty') + '</b></div>').join('') +
+        '<div class="err" data-coferr></div></div></div>';
+  }
+  const coGoneHtml = x => '<div data-cogone="' + x.lug + '" style="border-top:1px solid var(--line);padding:6px 0"><b>Lug ' + lugTxt([x.lug]) + '</b> · band ' + esc(x.band) + (x.hunter ? ' · ' + esc(x.hunter) : '') +
+    ' · <b style="color:var(--ok, #2e7d32)">' + (x.ans === 'finish' ? 'Finished now' : 'Freed as empty') + '</b></div>';
+  // The v214 panel on its own: only when the close-out has no board check (CLOSE_BOARD off).
+  function coLugHtml() {
+    const L = coLugRows(), g = (coLug && coLug.gone) || [], mgr = isMgr();
+    if (!L.length && !g.length) return '';
+    return '<div class="part" id="colugs"><h3>Lugs the app still has in use</h3>' +
+      '<p class="why">Before the lugs go to the sink, answer for every one. A lug the app still has in use blocks the next crew from starting a deer.</p>' +
+      L.map(r => coRowHtml(r, true, mgr)).join('') + g.map(coGoneHtml).join('') +
       '<div class="err" id="colugerr"></div></div>';
+  }
+  // v216: deer packaged today in MHU-2: off the board, and not part of the check.
+  function cbPacked(forDate) {
+    if (forDate) return [];
+    const day = bpDayOf(), fin = coLug ? coLug.gone.filter(g => g.ans === 'finish').map(g => g.band) : [];
+    return deerList().filter(d => { const b = band(d.Band); if (!b) return false; if (fin.indexOf(b) >= 0) return true;
+        const t = parse(d['Processing finished']);
+        return !!t && ['Processing', 'Voided', 'Discarded'].indexOf(d.Status) < 0 && bpDayOf(t.getTime()) === day && bpUnitOf(d) === BOARD_U; })
+      .map(d => { const t = parse(d['Processing finished']);
+        return { band: band(d.Band), last: coLast(d), at: t ? bpWhen(t.getTime()) : '', by: crewNames(d['Packaging crew']) || first(String(d.Butcher || '')), t: t ? t.getTime() : Date.now() }; })
+      .sort((x, y) => x.t - y.t);
   }
   function coLugPaint() {
     document.querySelectorAll('#colugs [data-colug]').forEach(row => { const v = (coLug && coLug.ans[+row.dataset.colug]) || '';
@@ -9591,29 +9821,52 @@
         : '<tr><td colspan="4">No lug is in use.</td></tr>') + '</tbody></table></div>');
     $app.querySelectorAll('[data-liu]').forEach(r => r.onclick = () => showDeer(r.dataset.liu));
   }
-  function closeBoardHtml(forDate) {
-    const L = lugsInUse();
-    const has = (L.length ? L.length + (L.length === 1 ? ' deer' : ' deer') + ' in lugs: ' + esc(L.map(x => nsLugs(x.lugs) + ' = ' + band(x.d.Band)).join(' · ')) : 'no lug in use');
-    /* v211 (backend 185): today's close-out with a board to photograph shows the day's photo beside
-       the board entries on the Log, and cannot be ticked without a fresh photo. */
-    const s = forDate ? { on: false } : bpState();
-    if (s.on && s.need) {
-      const f = s.fresh, dis = f ? '' : ' disabled';
-      return '<div class="part" id="cboardbox" data-bp="' + (f ? 'fresh' : 'none') + '"' + (f ? ' data-bpid="' + esc(f.id) + '"' : '') + '><h3>' + esc(LUG_BOARD_LINE) + '</h3>' +
-        '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin:6px 0">' +
-        '<div id="cbphoto" style="flex:1 1 220px;min-width:200px">' + (f ? '<p class="status" id="cbpwho" style="margin-top:0">Board photo taken by ' + esc(f.by) + ' at ' + esc(bpWhen(f.ms)) + '.</p>' +
-            '<img id="cbpimg" alt="The ' + BOARD_U + ' dry-erase board" style="width:100%;border-radius:8px" hidden><p class="status" id="cbpload">Loading the photo…</p>'
-          : '<div class="note bad" id="cbpnone" style="margin-top:0"><b>No board photo since the last board entry today.</b> This can’t be ticked without one. Signing without it records “no board photo” and tells Joe and Graham.</div>' +
-            '<label class="btn alt" for="cbpcam" id="cbptake">Take photo</label><input id="cbpcam" class="camin" type="file" accept="image/*" capture="environment"><div class="err" id="cbperr"></div>') + '</div>' +
-        '<div id="cbplog" style="flex:1 1 200px"><b>On the board, from the Log</b>' + bpEntriesHtml(s) + '</div></div>' +
-        '<p class="why">The app has ' + has + '. Check it against the photo of the board.</p>' +
-        '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good"' + dis + '>Yes, they match</button><button type="button" data-lb="No" class="bad"' + dis + '>No</button></div>' +
-        '<input type="text" id="lbnote" placeholder="What doesn’t match?" maxlength="200" hidden></div>';
-    }
-    return '<div class="part" id="cboardbox"><h3>' + esc(LUG_BOARD_LINE) + '</h3><p class="why">The app has ' +
-      has + '. Check it against the dry-erase board.</p>' +
-      '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good">Yes, they match</button><button type="button" data-lb="No" class="bad">No</button></div>' +
+  /* v216 (backend 190, Joe 12/17/2026): the close-out's one list. Only the deer whose meat is still in a
+     lug in MHU-2 are checked against the board: lug, band, hunter's last name, who broke it down, and
+     on today's close-out the v214 answers on each lug (`lugs`, the v214 config). Lugs held for a deer
+     still hanging or broken down elsewhere are answered under it, not matched. Deer packaged today are
+     one collapsed line, outside the match. With no deer in a lug the board should be empty: one tick.
+     v211: a board to photograph shows the photo beside the board entries on the Log, and cannot be
+     ticked without a fresh one. */
+  const cbPhotoHtml = f => f ? '<p class="status" id="cbpwho" style="margin-top:0">Board photo taken by ' + esc(f.by) + ' at ' + esc(bpWhen(f.ms)) + '.</p>' +
+      '<img id="cbpimg" alt="The ' + BOARD_U + ' dry-erase board" style="width:100%;border-radius:8px" hidden><p class="status" id="cbpload">Loading the photo…</p>'
+    : '<div class="note bad" id="cbpnone" style="margin-top:0"><b>No board photo since the last board entry today.</b> This can’t be ticked without one. Signing without it records “no board photo” and tells Joe and Graham.</div>' +
+      '<label class="btn alt" for="cbpcam" id="cbptake">Take photo</label><input id="cbpcam" class="camin" type="file" accept="image/*" capture="environment"><div class="err" id="cbperr"></div>';
+  function closeBoardHtml(forDate, lugs) {
+    const act = !!lugs && !forDate, mgr = isMgr();
+    const R = coLugRows(), onB = R.filter(r => r.board), offB = R.filter(r => !r.board);
+    const rows = onB.concat(bpHeldD().filter(d => !lugsOfD(d).length).map(coHeldRow)), gone = act && coLug ? coLug.gone : [];
+    const pk = cbPacked(forDate), empty = !rows.length;
+    const s = forDate ? { on: false } : bpState(), photo = s.on && !empty, f = photo ? s.fresh : null, dis = photo && !f ? ' disabled' : '';
+    const offH = act && offB.length ? '<div data-cboff style="margin-top:10px"><b>Lugs held, not on this board</b><p class="status" style="margin:2px 0 4px">A deer still hanging, or broken down in another unit: not part of the match. Answer for each before the lugs go to the sink.</p>' +
+      offB.map(r => coRowHtml(r, true, mgr)).join('') + '</div>' : '';
+    const list = act ? '<div id="colugs">' + rows.map(r => coRowHtml(r, true, mgr)).join('') + offH + gone.map(coGoneHtml).join('') + '<div class="err" id="colugerr"></div></div>'
+      : '<div id="cbheld">' + rows.map(r => coRowHtml(r, false, mgr)).join('') + '</div>';
+    const pkH = pk.length ? '<details id="cbpacked" data-n="' + pk.length + '" style="margin:10px 0"><summary style="cursor:pointer"><b>Packaged today (off the board): ' + pk.length + ' deer</b></summary>' +
+      '<p class="status" style="margin:4px 0">Not part of the check: a deer’s line comes off the board once it is packaged.</p>' +
+      pk.map(p => '<div class="ln" data-cbpk="' + esc(p.band) + '">' + esc(p.band) + ' · ' + esc(p.last) + (p.at ? ' · packaged ' + esc(p.at) : '') + (p.by ? ' by ' + esc(p.by) : '') + '</div>').join('') + '</details>' : '';
+    if (empty) return '<div class="part" id="cboardbox" data-cbempty="1"><h3>' + esc(LUG_BOARD_LINE) + '</h3>' +
+      '<div class="note ok" id="cbempty" style="font-size:18px"><b>No lugs in use: the board should be empty.</b></div>' + (act && (offB.length || gone.length) ? list : '') + pkH +
+      '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good" id="cbemptyok">Yes, the board is empty</button></div>' +
+      '<button type="button" class="plain" data-lb="No" id="cbnotempty" style="padding:0">It isn’t empty</button>' +
+      '<input type="text" id="lbnote" placeholder="What is still on the board?" maxlength="200" hidden></div>';
+    return '<div class="part" id="cboardbox"' + (photo ? ' data-bp="' + (f ? 'fresh' : 'none') + '"' + (f ? ' data-bpid="' + esc(f.id) + '"' : '') : '') + '><h3>' + esc(LUG_BOARD_LINE) + '</h3>' +
+      '<p class="why" id="cbwhy">' + (rows.length === 1 ? 'This deer still has' : 'These ' + rows.length + ' deer still have') + ' meat in a lug. Check ' + (rows.length === 1 ? 'it' : 'each') +
+        ' against the dry-erase board' + (photo ? ' and its photo' : '') + '.' + (act ? ' Before the lugs go to the sink, answer for every lug.' : '') + '</p>' +
+      list + pkH +
+      (photo ? '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin:6px 0"><div id="cbphoto" style="flex:1 1 220px;min-width:200px">' + cbPhotoHtml(f) + '</div>' +
+        '<div id="cbplog" style="flex:1 1 200px"><b>On the board, from the Log</b>' + bpEntriesHtml(s) + '</div></div>' : '') +
+      '<p class="why" style="margin-top:8px"><b>Do the lugs above match the board?</b></p>' +
+      '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good"' + dis + '>Yes, they match</button><button type="button" data-lb="No" class="bad"' + dis + '>No</button></div>' +
       '<input type="text" id="lbnote" placeholder="What doesn’t match?" maxlength="200" hidden></div>';
+  }
+  // v216: a photo taken on the close-out fills the photo column and opens Yes / No; the list and its answers stay.
+  function cbPhotoNow() {
+    const box = document.getElementById('cboardbox'), f = bpState().fresh; if (!box || !f) return;
+    box.dataset.bp = 'fresh'; box.dataset.bpid = f.id;
+    const ph = document.getElementById('cbphoto'); if (ph) ph.innerHTML = cbPhotoHtml(f);
+    box.querySelectorAll('[data-lb]').forEach(b => { b.disabled = false; });
+    bpBoxWire();
   }
   function closeLeaveHtml() {
     const h = st.home || {}, me = st.staff.number, on = (h.onSite || []).slice();
@@ -9637,14 +9890,16 @@
     const asked = !!$app.querySelector('#cboardbox');   // v208: MHU-1's close-out does not ask it
     const lb = $app.querySelector('[data-lb].on'), note = ((document.getElementById('lbnote') || {}).value || '').trim();
     const bp = asked ? ($app.querySelector('#cboardbox').dataset.bp || '') : '', bpid = asked ? ($app.querySelector('#cboardbox').dataset.bpid || '') : '';   // v211
-    if (asked && bp !== 'none' && !lb) return { err: 'Say whether the lugs in use in the app match the dry-erase board.' };
-    if (asked && bp !== 'none' && lb.dataset.lb === 'No' && !note) return { err: 'Say what doesn’t match the dry-erase board.' };
+    const empty = asked && !!$app.querySelector('#cboardbox').dataset.cbempty, pk = asked ? Number(((($app.querySelector('#cbpacked') || {}).dataset) || {}).n || 0) : 0;   // v216
+    if (asked && bp !== 'none' && !lb) return { err: empty ? 'Tick that the dry-erase board is empty: no lugs are in use.' : 'Say whether the lugs in use in the app match the dry-erase board.' };
+    if (asked && bp !== 'none' && lb.dataset.lb === 'No' && !note) return { err: empty ? 'Say what is still on the dry-erase board.' : 'Say what doesn’t match the dry-erase board.' };
     const rows = Array.prototype.slice.call($app.querySelectorAll('[data-lvrow]')).filter(r => !only || only.indexOf(r.dataset.lvrow) >= 0);   // v196: a unit's close-out asks only about its crew
     const open = rows.filter(r => !r.querySelector('[data-lv].on'));
     if (open.length) return { err: 'Say for everybody still clocked in whether they are leaving now: ' + open.map(r => r.querySelector('.nm').textContent).join(', ') + '.' };
     const leaving = rows.filter(r => r.querySelector('[data-lv].on').dataset.v === 'go').map(r => r.dataset.lvrow);
     // v211: no fresh board photo: "nophoto" (the backend records it and tells Joe and Graham); with one, its id.
-    const board = !asked ? null : bp === 'none' ? { status: 'nophoto' } : Object.assign({ status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' }, bpid ? { photo: bpid } : {});
+    const board = !asked ? null : Object.assign(bp === 'none' ? { status: 'nophoto' } : Object.assign({ status: lb.dataset.lb, note: lb.dataset.lb === 'No' ? note : '' }, bpid ? { photo: bpid } : {}),
+      empty ? { empty: true } : {}, pk ? { packaged: pk } : {});   // v216 (backend 190): no lugs in use, and how many were packaged today
     return { f: Object.assign(board ? { board: board } : {}, rows.length ? { leaving: leaving } : {}) };
   }
   // Clocked out on this phone straight away; the server does it when the close-out lands.
@@ -14539,6 +14794,7 @@
     weightreviews: () => showWeightReviews(),   // v180
     payqs: () => showPayQs(),   // v186
     paybreak: () => showPayBreak(),   // v190
+    thisdevice: () => { if (redrawing && current === 'thisdevice') return; showThisDevice(); },   // v216
     nolug: () => showNoLug(),   // v181
     missedtexts: () => showMissedTexts(),   // v207
     inprocess: () => showInProcess(),   // v183
@@ -14645,11 +14901,15 @@
     const groupOf = cfg.group || (() => '');
     items.forEach(it => { state[it] = { status: '', note: '' }; FIXES.forEach(f => { state[it][f[0]] = false; }); });
     const lugLine = cfg.lugs ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';   // v214: the panel goes under it
+    // v216: the board check and the lugs in use are one list (closeBoardHtml), where the v214 panel was.
+    const boardOn = !!cfg.crew && CFG.CLOSE_BOARD !== false && normU(cfg.unit) !== 'MHU-1';
+    const lugBox = () => boardOn ? closeBoardHtml(cfg.forDate, cfg.lugs) : cfg.lugs ? cfg.lugs.html() : '';
+    const boxLine = (cfg.lugs || boardOn) ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';
     const row = (it, i) => (groupOf(it) && groupOf(it) !== (i ? groupOf(items[i - 1]) : null)
         ? '<div class="grp" style="margin-top:' + (i ? '18px' : '2px') + '">' + esc(groupOf(it)) + '</div>' : '') +
       '<div class="line" data-q data-it="' + esc(it) + '"><div class="nm">' + esc(label(it)) + '</div>' +
       '<div class="seg">' + cfg.choices.map(ch => '<button type="button" data-set="' + ch[0] + '" class="' + ch[2] + '">' + esc(ch[1]) + '</button>').join('') + '</div></div>' +
-      '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>' + (lugLine && it === lugLine ? cfg.lugs.html() : '');
+      '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>' + (boxLine && it === boxLine ? lugBox() : '');   // v216
     frame(cfg.name, '', (cfg.top || '') +   // v187: the close-out's day
       '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(cfg.closeDay ? usDate(cfg.closeDay) : cfg.forDate ? usDate(cfg.forDate) : stamp().split(' ')[0]) + '" readonly></div>' +
       '<div><label for="stm">Time</label><input id="stm" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
@@ -14659,10 +14919,10 @@
       '<p class="status" style="margin-top:8px">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
-      (cfg.lugs && !lugLine ? cfg.lugs.html() : '') +   // v214: no line names the lugs, so the panel comes before the crew
+      ((cfg.lugs || boardOn) && !boxLine ? lugBox() : '') +   // v214: no line names the lugs, so the panel comes before the crew; v216: the board list
       (cfg.crew ? closeCrewHtml(cfg.forDate, cfg.unit) : '') +
       (cfg.pcrew ? '<div class="part" id="pcrewbox"><h3>Who did the ' + esc(cfg.unit || '') + ' pre-op?</h3><p class="why">You are ticked. Tick anybody who did it with you.</p>' + crewPick('pcrew', '', '', {}) + '</div>' : '') +   // v196
-      (cfg.crew && CFG.CLOSE_BOARD !== false ? (normU(cfg.unit) === 'MHU-1' ? '' : closeBoardHtml(cfg.forDate)) + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161); v208: no board for MHU-1
+      (cfg.crew && CFG.CLOSE_BOARD !== false ? (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161); v208: no board for MHU-1; v216: the board is the lug list above
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
     wireCrew($app);
@@ -14757,6 +15017,7 @@
         st.home.closeSigned = (st.home.closeSigned || []).filter(x => !(x.iso === day && (x.unit || '') === u)).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number, unit: u }); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.
       if (cfg.name === 'closeout') celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' });   // v201
+      if (cfg.name === 'closeout') sharedAfter('closeout');   // v216: a shared device signs out after a close-out
       cfg.done(bad.map(label), held.map(label));
     };
   }
