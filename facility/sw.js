@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v212';
+const VERSION = 'hg-facility-v213';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
@@ -79,11 +79,15 @@ self.addEventListener('fetch', e => {
 
 /* v199 (backend 174, Joe 12/14/2026): the pushes that matter, by tag. The backlog pushes are gone,
    and these are made to stand out: "IMPORTANT: " on the title, kept on screen, a long buzz. */
-const IMPORTANT = /^(drop-|hunter-(?:msg|wait|take)-|deer-msg-|drop-msg-|stop-|stopok-|clockdue-|payq-|hold-|boardphoto-|picover-|bohchk-|cold-)/;   // v211: the MHU-2 board photo; v212: the person-in-charge override, scheduled checks, a cold chain reading over its limit
+const IMPORTANT = /^(drop-|hunter-(?:msg|wait|take)-|deer-msg-|drop-msg-|stop-|stopok-|clockdue-|payq-|hold-|boardphoto-|picover-|bohchk-|cold-|ts-over-|temp-|lone-late-|late-)/;
+/* v213 (backend 187): what is left of the managers' pushes is what needs somebody now, so each is
+   marked: a space over its limit, a temperature in the Daily log over its limit, somebody alone past
+   their finish time, NOT SAVED, and a safety or injury report (known by its title). */
+const IMPORTANT_TITLE = /^Safety or injury reported/;   // v211: the MHU-2 board photo; v212: the person-in-charge override, scheduled checks, a cold chain reading over its limit
 self.addEventListener('push', e => {
   let p = {};
   try { p = e.data ? e.data.json() : {}; } catch (err) { /* not JSON */ }
-  const d = p.data || {}, n = p.notification || {}, imp = IMPORTANT.test(d.tag || '');
+  const d = p.data || {}, n = p.notification || {}, imp = IMPORTANT.test(d.tag || '') || IMPORTANT_TITLE.test(d.title || '');
   /* v143: an open app is told a notification has just arrived, so the message counts at the top of
      its screen are fetched now and not at the next minute. Nothing of the message is passed but
      its tag, which says what kind it is (v144), so a print station knows a band is waiting. */
