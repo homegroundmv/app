@@ -337,7 +337,7 @@
   const LIVE = ['drops'];
   const CACHE_TTL = 6 * 36e5;
   // Some of these are asked per deer, per channel or per day, so the key has to carry that.
-  const cacheKey = b => b.action + '|' + [b.band, b.channel, b.date, b.days, b.kind].map(x => x == null ? '' : x).join('|') +
+  const cacheKey = b => b.action + '|' + [b.band, b.channel, b.date, b.days, b.kind].map(x => x == null ? '' : x).join('|') + (b.week ? '|w' + b.week : '') +   // v219
     (b.box || b.cat ? '|' + (b.box || '') + '|' + (b.cat || '') : '');   // v203: each hunter list is saved on its own
   const cacheGet = b => {
     const c = (st.screens || {})[cacheKey(b)];
@@ -788,6 +788,7 @@
          goes up here, so it does for every caller: a form, a button, the outbox sending later. */
       if (out.ask) e.ask = out.ask;
       if (out.already) e.already = out.already;   // v175 (backend 152): a deer already being processed: who has it
+      if (out.undoNow) e.undoNow = out.undoNow;   // v219 (backend 193): an undo asked from an out-of-date screen: what the deer is now
       if (out.late) e.late = out.late;   // v184 (backend 161): refused when it arrived, long after the tap
       if (out.superseded) e.superseded = out.superseded;   // v187 (backend 164): done since by something else
       if (out.again) e.again = true;   // v187: refused before, and not run again unasked
@@ -1144,6 +1145,7 @@
           if (it.action === 'start') startedLocal(it.fields || {}, it.at);   // v175: it stays Processing on this phone until Home says so too
           if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);   // v176: and in lugs, ready to grind
           doneLocal(it);   // v194: the card shows the next step, never the same button again
+          undoAfter(it, out);   // v219 (backend 193): and its Undo is the server's last step
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0; failed = 0;
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
@@ -2144,7 +2146,7 @@
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
     else if (/^lugsfull-/.test(tag)) showLugs();   // v214 (backend 188): no lug free, a processor asked
-    else if (/^payq-/.test(tag)) { if (isMgr()) showPayQs(); else showNumbers(); }   // v186 (backend 163): a pay question
+    else if (/^payq-/.test(tag)) showPayQs();   // v186 (backend 163): a pay question; v219: a non-manager's own list
     else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground (no longer sent from backend 174)
     else if ((m = tag.match(/^hold-(.+)$/))) showDeer(m[1]);   // v199 (backend 174): a deer past the maximum hold, managers only
     // v184 (backend 161): the clock-out reminder; a manager's question about a shift; clocked out at the close-out.
@@ -2969,7 +2971,10 @@
       big('status', 'Facility status', 'Temperatures, who\'s here, the oldest deer', 'view') +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
       big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ', Team numbers' : '') + ' and In process', 'view') +
-      big('closeouts', 'Close-outs', 'Who signed each one, the crew and each share of the pool', 'view') + '</div>';   // v217
+      big('closeouts', 'Close-outs', 'Who signed each one, the crew and each share of the pool', 'view') +   // v217
+      // v219 (backend 193, Joe 12/17/2026): everyone on staff, their own pay only. Managers have both under Managers.
+      (!isMgr() && !isViewer() ? big('paybreak', 'Piece Pay Breakdown', 'How your pay works out: the rates, every deer and share, hours, top-up and overtime, any week', 'view') +
+        big('payqs', 'Pay questions', 'What you asked about your pay, and what a manager decided', 'view') : '') + '</div>';
 
     const isIntake = /intake/i.test((st.staff && st.staff.role) || '');
     /* v155 (Joe, 28 November): one Managers section, closed until it is tapped, and for
@@ -3463,37 +3468,51 @@
      The heavy ones (finish, release) say what will NOT be reversed too \u2014 a release that took
      $300 does not hand the money back, and somebody has to know that before they tap it. */
   function askUndo(d, box, after) {
-    const u = d.undo;
-    if (!u || !u.step) return;
+    /* v219: the phone's freshest copy of the deer, not the one the card was drawn from. */
+    const live = deerList().find(x => band(x.Band) === band(d.Band));
+    const u = live && live.undo !== undefined ? live.undo : d.undo;
+    if (!u || !u.step) { toast('There is nothing to undo on ' + band(d.Band) + ' now.', false); return; }
     if (!u.allowed) { toast(u.why, false); return; }
     const host = box;
     if (!host) return;
+    const what = x => '<div class="note' + (x.heavy ? ' warn' : '') + '">This ' + esc(x.undoes) + '.' +
+      (x.step === 'release' ? ' <b>It does not refund anything that was paid.</b>' : '') +
+      (x.step === 'finish' ? ' <b>The first package number is kept</b>, so labels already written still match.' : '') + '</div>';
     host.innerHTML = '<div class="card"><b>Undo: ' + esc(undoName(u.step)) + '</b>' +
-      '<div class="status">' + esc(u.label) + '</div>' +
-      '<div class="note' + (u.heavy ? ' warn' : '') + '">This ' + esc(u.undoes) + '.' +
-      (u.step === 'release' ? ' <b>It does not refund anything that was paid.</b>' : '') +
-      (u.step === 'finish' ? ' <b>The first package number is kept</b>, so labels already written still match.' : '') +
-      '</div>' +
+      '<div class="status">' + esc(u.label) + '</div>' + what(u) +
       '<label for="uwhy">Why <span class="hint">goes on the deer and in the log</span></label>' +
       chips('undo', 'uwhy') +
       '<input id="uwhy" type="text" autocomplete="off" placeholder="Or type what happened">' +
       '<div class="err" id="uerr"></div>' +
       '<button class="submit" id="uok">Undo it</button> <button class="btn ghost" id="ux">Keep it as it is</button></div>';
     elOr('ux').onclick = () => { host.innerHTML = ''; };
-    elOr('uok').onclick = async () => {
+    const done = out => { host.innerHTML = ''; toast((out && out.note) || 'Undone.', true); if (after) after(); else showBoard(); refresh(true); };
+    /* v219 (backend 193): refused because the screen was out of date. The deer is what the server
+       says now; when that step is yours (or you are a manager) and can be undone, one tap undoes
+       it, with the reason already typed. Nobody is pushed, and no stop card comes up. */
+    const send = async (step, why, b, err) => {
+      b.disabled = true; b.textContent = 'Undoing\u2026';
+      try { done(await call({ action: 'undo', fields: { band: d.Band, step: step, reason: why } })); }
+      catch (e) {
+        const now = e.undoNow;
+        if (now) undoLocal(d.Band, now);
+        if (now && now.offer && now.step && now.step !== step) {
+          host.innerHTML = '<div class="card" id="undonow"><b>That deer is now: ' + esc(now.label) + '. Undo that instead?</b>' +
+            '<div class="status" data-undosaid>' + esc(e.message) + '</div>' + what(now) +
+            '<div class="status">Why: “' + esc(why) + '”</div><div class="err" id="uerr2"></div>' +
+            '<button class="submit" id="uinstead">Undo ' + esc(undoName(now.step)) + '</button> <button class="btn ghost" id="ux2">Keep it as it is</button></div>';
+          elOr('ux2').onclick = () => { host.innerHTML = ''; };
+          elOr('uinstead').onclick = () => send(now.step, why, document.getElementById('uinstead'), document.getElementById('uerr2'));
+          return;
+        }
+        b.disabled = false; b.textContent = b.id === 'uinstead' ? 'Undo ' + undoName(step) : 'Undo it';
+        if (err) err.textContent = e.offline ? 'Needs signal to undo.' : e.message;
+      }
+    };
+    elOr('uok').onclick = () => {
       const why = document.getElementById('uwhy').value.trim();
       if (!why) { document.getElementById('uerr').textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
-      const b = document.getElementById('uok'); b.disabled = true; b.textContent = 'Undoing\u2026';
-      try {
-        const out = await call({ action: 'undo', fields: { band: d.Band, step: u.step, reason: why } });
-        host.innerHTML = '';
-        toast((out && out.note) || 'Undone.', true);
-        if (after) after(); else showBoard();
-        refresh(true);
-      } catch (e) {
-        b.disabled = false; b.textContent = 'Undo it';
-        document.getElementById('uerr').textContent = e.offline ? 'Needs signal to undo.' : e.message;
-      }
+      send(u.step, why, document.getElementById('uok'), document.getElementById('uerr'));
     };
   }
 
@@ -9346,6 +9365,16 @@
   }
 
   /* ---------- numbers ---------- */
+  /* v219 (backend 193): a week of the season, from the backend's list. '' is this week. */
+  function weekPickHtml(id, weeks, cur) {
+    if (!(weeks || []).length) return '';
+    return '<div class="card" data-weekbox><label for="' + id + '">Week</label><select id="' + id + '" data-weekpick>' +
+      weeks.map((w, i) => '<option value="' + (i ? esc(w.week) : '') + '"' + ((i ? w.week : '') === (cur || '') ? ' selected' : '') + '>' +
+        esc(w.label + (w.label === 'This week' || w.label === 'Last week' ? ' (' + w.range + ')' : '') + (w.paid ? ' · Paid' : '')) + '</option>').join('') + '</select></div>';
+  }
+  /* A week's state in words: Paid, or Not paid yet, and Pay not final while questions are open. */
+  const weekStateHtml = w => w.paid === undefined ? '' : w.paid ? ' <span class="ok" data-weekpaid style="font-weight:700">Paid</span>'
+    : ' <span data-weeknotpaid style="font-weight:700">Not paid yet</span>' + (w.payOpen ? ' <span class="warn" data-weeknotfinal style="font-weight:700">· Pay not final</span>' : '');
   function weekHtml(w) {
     const s = S();
     const row = (label, val, note, cls) => '<div class="trow' + (cls ? ' ' + cls : '') + '"><div><b>' + esc(label) + '</b>' + (note ? '<div class="status">' + esc(note) + '</div>' : '') + '</div><div class="tval">' + esc(val) + '</div></div>';
@@ -9353,7 +9382,8 @@
     /* v171 (backend 148): piece pay is two stages, each split across its crew, so "deer" is
        credit in tenths and the dollars are to the cent. */
     const shares = (w.breakdownShares || w.packagingShares);
-    return '<div class="card"><b>This week</b> <span class="status">(since ' + esc(dayName(w.since)) + ')</span>' +
+    const head = w.label || 'This week', now = w.current !== false;   // v219: any week
+    return '<div class="card" data-week="' + esc(w.since || '') + '"><b>' + esc(head) + '</b> <span class="status">(' + (now ? 'since ' + esc(dayName(w.since)) : esc(w.range || dayName(w.since))) + ')</span>' + weekStateHtml(w) +
       '<div class="tiles">' + tile(deerTxt(w.deer), 'Deer processed') + tile(w.skinned === undefined ? '—' : w.skinned, 'Deer skinned') +
       tile(fmt(w.hours), 'Hours clocked') + tile(w.hours ? usd(w.perHour) : '—', 'Per hour') + '</div>' +
       row('Processing', usd(w.pay), shares ? 'breakdown shares ' + one(w.breakdownShares) + ' at $' + nz(s.breakdownRate, 75) + ' · packaging shares ' + one(w.packagingShares) + ' at $' + nz(s.packRate, 50) +
@@ -9376,7 +9406,7 @@
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'paid by the week') : '') +
       (!w.pay && w.deer > 0 ? '<div class="status" data-nopiece style="margin:2px 0 6px">No piece or skinning pay is earned on this number (Settings “No piece pay for”).</div>' : '') +   // v176
       (w.adjustPay || (w.adjustments || []).length ? (w.adjustments && w.adjustments.length ? w.adjustments : [{ amount: w.adjustPay, reason: '' }]).map(a => row('Adjustment', usd(a.amount), (a.reason || 'Pay adjustments') + (a.date ? ' · ' + a.date : ''))).join('') : '') +
-      row('This week', usd(total + (w.adjustPay || 0)), '') +
+      row(w.current === false ? 'Week total' : 'This week', usd(total + (w.adjustPay || 0)), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
       (w.uncheckedShifts ? row('Hours not final', w.uncheckedShifts + (w.uncheckedShifts === 1 ? ' shift' : ' shifts'), 'a manager checks ' + (w.uncheckedShifts === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v184
       (w.payOpen ? row('Pay not final', w.payOpen + (w.payOpen === 1 ? ' pay question' : ' pay questions') + ' open', 'a manager settles ' + (w.payOpen === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v186
@@ -10159,14 +10189,20 @@
     if (sb) sb.onclick = () => siteHere(m => { const z = document.getElementById('sitebanmsg'); if (z) z.textContent = m; }, () => setTimeout(() => showHome('Home Ground is set. The away check is on.'), 1200), sb);
   }
 
-  async function showNumbers() {
+  let numWeek = '', teamWeek = '';   // v219: the week picked ('' = this week)
+  async function showNumbers(wk) {
+    if (typeof wk === 'string') numWeek = wk;
     frame('numbers', 'My numbers', numTabs('numbers') + '<div id="nums"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
     const box = document.getElementById('nums');
     let out;
-    try { out = await call({ action: 'stats' }); } catch (e) { out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; } }
-    const m = out.mine, s = S();
+    try { out = await call(Object.assign({ action: 'stats' }, numWeek ? { week: numWeek } : {})); }
+    catch (e) { if (numWeek) { numWeek = ''; return showNumbers(); }
+      out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; } }
+    if (current !== 'numbers') return;
+    const m = out.mine, s = S(), wsun = numWeek && out.week && out.week.weekOf ? out.week.weekOf : '';
     box.innerHTML = '<button class="seasonline" id="mhlink" data-go="myhours"><span><b>My hours</b>: any day this season, each shift and how it ended</span><span class="ch">›</span></button>' +   // v200
-      ydNumHtml() + weekHtml(out.week) +   // v186: Your day, any day this week
+      weekPickHtml('numweek', out.weeks, numWeek) +   // v219
+      ydNumHtml(wsun) + weekHtml(out.week) +   // v186: Your day, any day of the week picked (v219)
       '<div class="card"><b>Season so far</b><div class="tiles">' +
       tile(m.deer, 'Deer processed') + tile(m.skinned === undefined ? '—' : m.skinned, 'Deer skinned') +
       tile(m.checkedIn === undefined ? '—' : m.checkedIn, 'Checked in') + tile(m.turnedAway || 0, 'Turned away') +
@@ -10175,17 +10211,23 @@
       tile(m.groundPackages, s.pkgSize + ' lb packages') + tile(fmt(m.porkFatLb), 'lb pork fat') + tile(fmt(m.intactLb), 'lb intact cuts') + tile(m.avgYield ? m.avgYield + '%' : '—', 'Avg venison yield') +
       '</div><div class="status">Ground venison is calculated: packages × ' + esc(s.pkgSize) + ' lb, less the pork fat (' + esc(s.fatDonated) + '%).' +
       (m.avgMinutes ? ' Average ' + m.avgMinutes + ' minutes a deer.' : '') + '</div></div>';
-    ydNumWire();   // v186
+    ydNumWire(wsun);   // v186
     elOr('mhlink').onclick = () => showMyHours();   // v200
+    const pk = document.getElementById('numweek'); if (pk) pk.onchange = () => showNumbers(pk.value);   // v219
   }
-  async function showTeam() {
+  async function showTeam(wk) {
+    if (typeof wk === 'string') teamWeek = wk;
     frame('team', 'Team numbers', numTabs('team') + '<div id="team"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
     const box = document.getElementById('team');
     try {
-      const out = await call({ action: 'team' }), t = out.totals;
+      const out = await call(Object.assign({ action: 'team' }, teamWeek ? { week: teamWeek } : {})), t = out.totals;   // v219: any week
+      if (current !== 'team') return;
+      const wt = out.week || {};
       // v182 (backend 159): the week's door column only while the door pays, or somebody's week still has intake pay on it.
       const door = Number(nz(S().intakeFee, 10)) > 0 || (out.people || []).some(p => p.week && p.week.intakePay);
-      box.innerHTML = '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
+      box.innerHTML = weekPickHtml('teamweek', out.weeks, teamWeek) +   // v219
+        (wt.label ? '<div class="status" data-teamweek style="margin:0 0 8px">The Week columns are <b>' + esc(wt.label) + '</b> (' + esc(wt.range || '') + ')' + weekStateHtml(wt) + '</div>' : '') +
+        '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
         tile(fmt(t.packagedLb), 'lb packaged') + tile(fmt(t.groundVenisonLb), 'lb ground venison') + '</div><div class="status">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div></div>' +
         '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th>' + (door ? '<th data-teamdoor>Week: door</th>' : '') + '<th>Week: hours</th><th>Week: management h</th><th>Week: processing h</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Minimum-wage top-up (required by law)</th><th>Overtime (required by law)</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
         out.people.map(p => '<tr><td><b>' + esc(p.name) + '</b><br><span class="status">' + esc(p.number) + '</span></td><td>' + p.season.deer + '</td><td>' + (p.season.skinned || 0) + '</td><td>' + (p.season.checkedIn || 0) + '</td><td>' + (p.season.turnedAway || 0) + '</td><td>' + p.season.donated + '</td><td>' + fmt(p.season.packagedLb) +
@@ -10201,7 +10243,8 @@
           '<td' + (p.week.uncheckedHours ? ' class="warn"' : '') + '>' + (p.week.uncheckedHours ? one(p.week.uncheckedHours) : '') + '</td>' +
           '<td' + (p.week.otherTapHours ? ' class="warn"' : '') + '>' + (p.week.otherTapHours ? one(p.week.otherTapHours) : '') + '</td></tr>').join('') +
         '</tbody></table></div><p class="status">Week: pay is processing, skinning' + (door ? ', the door' : '') + ' and the close-out. Nobody is paid by the hour. Minimum-wage top-up (required by law): what\'s owed to bring the week up to minimum wage for every hour clocked. Overtime (required by law): hours over 40. The full split is on the Processor Totals tab.</p>';
-    } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; }
+      const pk = document.getElementById('teamweek'); if (pk) pk.onchange = () => showTeam(pk.value);   // v219
+    } catch (e) { if (teamWeek) { teamWeek = ''; return showTeam(); } box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; }
   }
 
   /* ---------- daily log ---------- */
@@ -11949,7 +11992,7 @@
     try {
       for (const it of items) {
         it.state = 'sending'; if (current === 'startmany') smResults();
-        try { noteAct(); await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; it.board = true; startedLocal(it.fields, it.at); }
+        try { noteAct(); const so = await callRaw({ action: 'start', fields: it.fields, at: it.at, clientId: it.id }); it.state = 'ok'; it.why = ''; it.stop = null; it.board = true; startedLocal(it.fields, it.at); undoAfter({ action: 'start', fields: it.fields }, so); }
         catch (e) {
           // v175 (backend 152): already being processed. Theirs: it is started. Somebody else's: said so, with no stop.
           if (e.already) { alreadyLocal(e.already); it.state = e.already.mine ? 'ok' : 'refused'; it.why = alreadyText(e.already); it.stop = null; it.id = uid(); }
@@ -12483,6 +12526,35 @@
       if (a === 'offrail') d.Location = '';
     });
     save();
+  }
+  /* v219 (backend 193, Joe 12/17/2026): the deer card's Undo is the server's last step, the moment
+     a stage lands. Written onto the phone's copy, and the button on every card of that deer on
+     screen is changed in place (added, or taken away). */
+  const UNDO_AFTER = ['skinbegin', 'skin', 'start', 'lugweights', 'setlugs', 'offrail', 'grind', 'finish', 'release', 'checkout'];
+  const undoOf = u => u && u.step ? { step: u.step, label: u.label, undoes: u.undoes, allowed: !!u.allowed, heavy: !!u.heavy, why: u.why || '' } : null;
+  function undoLocal(b0, u0) {
+    const b = band(b0 || ''), u = undoOf(u0); if (!b) return;
+    if (st.home) { (st.home.deer || []).forEach(d => { if (band(d.Band) === b) d.undo = u; }); save(); }   // null: nothing to undo
+    document.querySelectorAll('[data-band]').forEach(c => {
+      if (band(c.dataset.band) !== b) return;
+      let btn = c.querySelector('button[data-a="undo"]');
+      if (!u || isViewer()) { if (btn) btn.remove(); return; }
+      if (!btn) {
+        const near = c.querySelector('button[data-a="note"], button[data-a="edit"]'); if (!near) return;
+        btn = document.createElement('button'); btn.className = 'btn ghost'; btn.setAttribute('data-a', 'undo');
+        near.parentNode.insertBefore(btn, near.nextSibling); near.parentNode.insertBefore(document.createTextNode(' '), btn);
+        btn.onclick = () => { const d = deerList().find(x => band(x.Band) === b); if (d) askUndo(d, c.querySelector('.form'), current === 'deer' ? () => showDeer(b) : null); };
+      }
+      btn.disabled = !u.allowed; if (u.allowed) btn.removeAttribute('title'); else btn.title = u.why;
+      btn.textContent = 'Undo: ' + undoName(u.step);
+    });
+  }
+  function undoAfter(it, out) {
+    if (!it || UNDO_AFTER.indexOf(it.action) < 0) return;
+    const b = band((out && out.band) || (it.fields || {}).band || ''); if (!b) return;
+    if (out && out.undo !== undefined) return undoLocal(b, out.undo);
+    // A repeat answered from the server's memory, or an older backend: ask, behind the screen.
+    call({ action: 'undostate', band: b, __fresh: true }).then(u => undoLocal(b, u)).catch(() => {});
   }
   /* v194: a step this person already saved on this deer, by the phone's copy: what to say, or ''. */
   function mineDone(kind, d) {
@@ -14353,26 +14425,28 @@
       // with no day in the reply, the card is the person's time and where to find the rest
       noDay: !dy });
   }
-  /* My numbers: the same view, any day this week. */
-  function ydDays() {
-    const now = new Date(), out = [], d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
-    for (; d <= now; d.setDate(d.getDate() + 1)) out.push({ iso: isoDate(d), say: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() });
+  /* My numbers: the same view, any day of the week picked (v219; this week when none). */
+  const isoDay0 = v => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+  function ydDays(wk) {
+    const now = new Date(), out = [], w0 = isoDay0(wk), d = w0 || new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6);
+    for (; d <= now && d <= end; d.setDate(d.getDate() + 1)) out.push({ iso: isoDate(d), say: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() });
     return out;
   }
-  function ydNumHtml() {
-    const days = ydDays(), today = days[days.length - 1].iso;
+  function ydNumHtml(wk) {
+    const days = ydDays(wk), today = days.length ? days[days.length - 1].iso : '';
     return '<div class="card" id="ydnum"><b>Your day</b><div id="yddays" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">' +
       days.map(x => '<button type="button" class="btn' + (x.iso === today ? '' : ' ghost') + '" data-ydday="' + x.iso + '"' + (x.iso === today ? ' aria-current="true"' : '') + '>' + esc(x.say) + '</button>').join('') +
       '</div><button type="button" class="btn alt" data-ydcard style="margin:0 0 8px">Show my day card</button><div id="ydnumbody"></div></div>';
   }
-  function ydNumWire() {
+  function ydNumWire(wk) {
     ydCss();
     const box = document.getElementById('ydnumbody'); if (!box) return;
     document.querySelectorAll('[data-ydday]').forEach(b => b.onclick = () => {
       document.querySelectorAll('[data-ydday]').forEach(x => { x.classList.add('ghost'); x.removeAttribute('aria-current'); });
       b.classList.remove('ghost'); b.setAttribute('aria-current', 'true'); ydLoad(box, b.dataset.ydday);
     });
-    ydLoad(box, ydDays().slice(-1)[0].iso);
+    const last = ydDays(wk).slice(-1)[0]; if (last) ydLoad(box, last.iso);
     // v192: the full-screen card for the day picked
     const cb = document.querySelector('[data-ydcard]');
     if (cb) cb.onclick = () => { const on = document.querySelector('[data-ydday][aria-current]'); ydcUnlock(); ydcClose(); yourDayCard({ date: on ? on.dataset.ydday : isoDate(new Date()) }); };
@@ -14387,7 +14461,7 @@
      as My numbers and Pay History. Nothing is worked out here. */
   const pbMoney = v => { const n = Math.round((Number(v) || 0) * 100) / 100; return '$' + (n % 1 ? n.toFixed(2) : String(n)); };
   const pbAnd = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
-  let pbPick = { who: '', mode: 'week', date: '' };
+  let pbPick = { who: '', week: '', day: '' };   // v219: a week, and a day in it ('' = the whole week)
   function pbCardHtml(c) {
     const li = (k, h) => '<li data-pbrate="' + k + '" style="margin:4px 0">' + h + '</li>';
     const door = !(Number(c.intakeFee) || Number(c.calloutFee) || Number(c.standby));
@@ -14431,6 +14505,7 @@
     const ot = L.overtime ? esc(L.overtime) + ' h over 40 at a ' + usd(L.regularRate) + ' regular rate: ' + usd(L.overtimePay) : 'none';
     return '<div class="card" id="pbres"><b>' + esc(L.name) + '</b> <span class="status">' + esc(L.number) + ' · ' + esc(L.label) + '</span>' + est +
       (L.asPaid ? ' <span class="status" data-pbpaid>· closed week, as paid</span>' : '') +   // v195
+      (L.paid === true ? ' <span class="ok" data-weekpaid style="font-weight:700">Paid</span>' : L.paid === false ? ' <span data-weeknotpaid style="font-weight:700">Not paid yet</span>' : '') +   // v219
       (body || '<p class="status" data-pbempty>No piece pay, skinning or close-out in this period.</p>') + '</div>' +
       '<div class="card" id="pbhours"><b>Hours worked: ' + esc(L.hours) + '</b>' + (day && L.from ? ' <span class="status">' + esc(L.from + ' – ' + L.to) + '</span>' : '') + shifts +
       '<div style="margin-top:8px"><b>' + (day ? 'For the ' + esc(L.weekLabel) : 'The week') + '</b>' + est + '</div>' +
@@ -14441,48 +14516,60 @@
       (day ? 'as on Your day in their My numbers' : 'the same as their My numbers' + (L.estimate ? '' : ' and Pay History')) + '</div></div><div class="tval">' + usd(L.total) + '</div></div>' +
       (!day && L.owed !== L.total ? '<div class="trow" id="pbowed"><div>Due including top-up and overtime</div><div class="tval">' + usd(L.owed) + '</div></div>' : '') +
       (L.payOpen ? '<div class="status warn" data-pbflag>Pay not final: ' + esc(L.payOpen) + ' pay question' + (L.payOpen === 1 ? '' : 's') + ' open.</div>' : '') +
-      '<button class="btn" id="pbcopy" style="margin-top:10px">Copy for text</button><div class="status" id="pbcopied"></div></div>';
+      (L.own ? '</div>' : '<button class="btn" id="pbcopy" style="margin-top:10px">Copy for text</button><div class="status" id="pbcopied"></div></div>');   // v219: not for your own
   }
   async function showPayBreak() {
-    if (!isMgr()) return showHome();
+    if (isViewer()) return showHome();   // v219 (backend 193): every staff member, their own pay only
+    const mgr = isMgr();
     frame('paybreak', 'Piece Pay Breakdown', '<div id="pbcardbox"><p class="status">Loading…</p></div>' +
-      '<div class="card" id="pbpick" hidden><b>Look somebody up</b>' +
-      '<label for="pbwho">Staff member</label><select id="pbwho"></select>' +
-      '<label for="pbmode">Period</label><select id="pbmode"><option value="week">Sun–Sat week</option><option value="day">One day</option></select>' +
-      '<label for="pbdate">Day <span class="hint">for a week, any day in it</span></label><input id="pbdate" type="date"></div><div id="pbout"></div>');
+      '<div class="card" id="pbpick" hidden><b>' + (mgr ? 'Look somebody up' : 'Your pay') + '</b>' +
+      (mgr ? '<label for="pbwho">Staff member</label><select id="pbwho"></select>' : '') +
+      '<label for="pbweek">Week</label><select id="pbweek" data-weekpick></select>' +
+      '<div id="pbdays" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0"></div></div><div id="pbout"></div>');
     let out;
     try { out = await call({ action: 'paybreak' }); }
     catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     if (current !== 'paybreak') return;
     document.getElementById('pbcardbox').innerHTML = pbCardHtml(out.card || {});
-    const who = document.getElementById('pbwho'), mode = document.getElementById('pbmode'), date = document.getElementById('pbdate'), res = document.getElementById('pbout');
+    const who = document.getElementById('pbwho'), wsel = document.getElementById('pbweek'), days = document.getElementById('pbdays'), res = document.getElementById('pbout');
     document.getElementById('pbpick').hidden = false;
-    who.innerHTML = '<option value="">Pick a staff member</option>' + (out.people || []).map(p => '<option value="' + esc(p.number) + '">' + esc(p.name) + ' (' + esc(p.number) + ')</option>').join('');
-    const today = isoDate(easternToday());
-    date.max = today; date.value = pbPick.date || today; mode.value = pbPick.mode || 'week'; who.value = pbPick.who || '';
+    if (who) { who.innerHTML = '<option value="">Pick a staff member</option>' + (out.people || []).map(p => '<option value="' + esc(p.number) + '">' + esc(p.name) + ' (' + esc(p.number) + ')</option>').join('');
+      who.value = pbPick.who || ''; }
+    const weeks = out.weeks && out.weeks.length ? out.weeks : [{ week: isoDate(new Date(Date.now() - new Date().getDay() * 864e5)), label: 'This week', range: '' }];
+    wsel.innerHTML = weeks.map((w, i) => '<option value="' + esc(w.week) + '">' + esc(w.label + (i < 2 && w.range ? ' (' + w.range + ')' : '') + (w.paid ? ' · Paid' : '')) + '</option>').join('');
+    if (weeks.some(w => w.week === pbPick.week)) wsel.value = pbPick.week; else { wsel.value = weeks[0].week; pbPick.day = ''; }
+    const drawDays = () => {
+      days.innerHTML = '<button type="button" class="btn' + (pbPick.day ? ' ghost' : '') + '" data-pbday="">Whole week</button>' +
+        ydDays(wsel.value).map(x => '<button type="button" class="btn' + (pbPick.day === x.iso ? '' : ' ghost') + '" data-pbday="' + x.iso + '">' + esc(x.say) + '</button>').join('');
+      days.querySelectorAll('[data-pbday]').forEach(b => b.onclick = () => { pbPick.day = b.dataset.pbday; drawDays(); run(); });
+    };
     let ask = 0;
     const run = async () => {
-      pbPick = { who: who.value, mode: mode.value, date: date.value };
-      if (!who.value) { res.innerHTML = ''; return; }
+      pbPick.who = who ? who.value : st.staff.number; pbPick.week = wsel.value;
+      if (!pbPick.who) { res.innerHTML = ''; return; }
       const mine = ++ask;
       res.innerHTML = '<p class="status">Working it out…</p>';
       let r;
-      try { r = await call({ action: 'paybreak', staff: who.value, mode: mode.value, date: date.value || today }); }
+      try { r = await call(Object.assign({ action: 'paybreak', mode: pbPick.day ? 'day' : 'week', date: pbPick.day || pbPick.week }, mgr ? { staff: pbPick.who } : {})); }
       catch (e) { if (mine === ask) res.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
       if (mine !== ask || current !== 'paybreak') return;
-      const L = r.look;
+      const L = Object.assign({}, r.look, { own: !!r.own });
       res.innerHTML = pbLookHtml(L);
-      elOr('pbcopy').onclick = async () => {
+      const cp = document.getElementById('pbcopy');
+      if (cp) cp.onclick = async () => {
         const ok = await copyText(L.text), say = document.getElementById('pbcopied');
         if (ok) say.textContent = 'Copied. Paste it into a text to ' + (L.name || '').split(' ')[0] + '.';
         else say.innerHTML = 'Couldn’t copy on this device. Select it and copy:<textarea id="pbtext" readonly style="width:100%;min-height:160px">' + esc(L.text) + '</textarea>';
       };
     };
-    who.onchange = run; mode.onchange = run; date.onchange = run;
-    if (who.value) run();
+    if (who) who.onchange = run;
+    wsel.onchange = () => { pbPick.day = ''; drawDays(); run(); };
+    drawDays();
+    if (!who || who.value) run();
   }
   async function showPayQs(said) {
-    if (!isMgr()) return showHome();
+    if (isViewer()) return showHome();
+    if (!isMgr()) return showMyPayQs(said);   // v219 (backend 193): your own questions
     frame('payqs', 'Pay questions', (said ? '<div class="note ok" id="pqsaid">' + esc(said) + '</div>' : '') + '<div id="pqbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('pqbox');
     let out;
@@ -14520,6 +14607,27 @@
     };
     box.querySelectorAll('[data-pqok]').forEach(b => b.onclick = () => send(b.dataset.pqok, true));
     box.querySelectorAll('[data-pqno]').forEach(b => b.onclick = () => send(b.dataset.pqno, false));
+  }
+
+  /* v219 (backend 193, Joe 12/17/2026): a staff member's own pay questions, open and decided, with
+     the status and the manager's note. Nobody else's name is in the answer. New ones are asked
+     where they always were: Your day, "If any of this is wrong". */
+  async function showMyPayQs(said) {
+    frame('payqs', 'Pay questions', (said ? '<div class="note ok" id="pqsaid">' + esc(said) + '</div>' : '') +
+      '<button class="btn" id="pqask" style="margin:0 0 10px">Ask a new question</button><div id="pqbox"><p class="status">Loading…</p></div>');
+    elOr('pqask').onclick = () => { showNumbers(''); toast('Pick the day, then tap “If any of this is wrong, press here to edit” and the line that is wrong.', true); };
+    const box = document.getElementById('pqbox');
+    let out;
+    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    if (current !== 'payqs') return;
+    const what = q => q.stage === 'closeout' ? 'The close-out of ' + q.day : (q.stageWord || ydStageWord[q.stage] || q.stage || '').replace(/^./, c => c.toUpperCase()) + (q.band ? ' of band ' + q.band : '') + (q.hunter ? ' · ' + q.hunter : '');
+    const card = q => '<div class="card" data-pqmine="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
+      '<div style="margin:6px 0">' + esc(what(q)) + '</div>' + (q.note ? '<div class="status">You wrote: “' + esc(q.note) + '”</div>' : '') +
+      (q.status === 'Open' ? '<div class="status">Waiting for a manager. Pay is not final until it is settled.</div>'
+        : '<div class="status" data-pqdecided>Decided by ' + esc(q.decidedBy || 'a manager') + (q.decidedAt ? ' · ' + esc(q.decidedAt) : '') + '</div>' +
+          (q.decision ? '<div data-pqnote style="margin:4px 0">Manager’s note: “' + esc(q.decision) + '”</div>' : '')) + '</div>';
+    box.innerHTML = ((out.open || []).length ? '<h3>Open</h3>' + out.open.map(card).join('') : '<p class="status" id="pqnone">You have no open pay questions.</p>') +
+      ((out.done || []).length ? '<h3 style="margin-top:18px">Decided</h3>' + out.done.map(card).join('') : '');
   }
 
   /* --- clocking out ---
