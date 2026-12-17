@@ -2152,7 +2152,6 @@
     else if (tag === 'bohrem-hyg') showHygiene();
     else if (tag === 'bohrem-haccp') showHaccp();
     else if (/^(haccp-|pic$|picover-|cold-)/.test(tag)) showHome();
-    else if (/^clockdue-/.test(tag)) { stillAskAt = Date.now(); showHome(); }
     else if (/^(hoursask|closeoutout)-/.test(tag)) showHome();
     else if (/^(late|lugboard)-/.test(tag) && isMgr()) showDay();
     // v200 (backend 175): a missing shift or a correction to answer opens Hours by day on its day; the person's own answer opens My hours.
@@ -2765,20 +2764,12 @@
 
   /* ---------- home ---------- */
   function hoursHung(d) { const t = parse(d.Intake); return t ? Math.max(0, (Date.now() - t) / 36e5) : 0; }
-  /* A finish time for a one-tap clock-in: the end of today's booking, otherwise four hours from now.
-     The lone-worker watchdog needs one, but asking for it on every clock-in was the friction that
-     made people skip the clock (Joe, 7 November). It is shown on the clock card and can be changed. */
-  function finishGuess() {
-    const now = nowMin(), b = st.home && st.home.bookedEnd;
-    const bm = /^\d{1,2}:\d{2}$/.test(String(b || '')) ? Number(String(b).split(':')[0]) * 60 + Number(String(b).split(':')[1]) : 0;
-    return fromHM(bm > now + 15 ? bm : Math.min(23 * 60 + 45, now + 240));
-  }
   let clockPending = '';   // 'in' or 'out' while a tap on the clock card is on its way to the server (v137)
   // Clock in with no questions. Used by the clock card and by the nudge on Skin it / Start processing.
   async function clockInNow() {
-    const out = await call({ action: 'clock', dir: 'in', expected: finishGuess() });
+    const out = await call({ action: 'clock', dir: 'in' });   // v218: no finish time
     st.home.clockedIn = out.clockedIn; st.home.week = out.week;
-    st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
+    st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
     if (out.onSite) st.home.onSite = out.onSite;
     if (out.warn) toast(out.warn);   // v171: 36 hours this week
     save();
@@ -2875,15 +2866,13 @@
     const pend = clockPending ? ' <span class="pill wait" id="clockpend">sending…</span>' : '', pendOff = clockPending ? ' disabled' : '';
     const clockStrip = h.clockedIn
       ? '<div class="card strip"><div class="deer"><div><b>Clocked in' + (isMgr() ? ' · ' + (h.clockKind === 'Other' ? (h.clockReason === 'Management' ? 'management' : 'other: ' + esc(String(h.clockReason || 'no reason given').toLowerCase())) : 'processing') : '') + '</b>' + pend +
-        '<div class="status">Since ' + esc(when(h.clockedIn)) + (h.expectedOut ? ' · finishing by ' + t12(h.expectedOut) : '') +
+        '<div class="status">Since ' + esc(when(h.clockedIn)) +
         (next ? ' · next booking ' + esc(dayName(next.date).split(',')[0]) + ' ' + t12(next.starts) : '') + '</div>' +
         (here.length ? '<div class="status">Also here: ' + esc(here.map(x => x.name).join(', ')) + '</div>' : '') +
         '</div><button class="btn alt" id="clock"' + pendOff + '>Clock out</button></div>' +
         (alone ? '<div class="note warn"><b>You are the only one clocked in.</b> Keep your phone on you.</div>' : '') +
-        /* v184 (backend 161): the reminder, then every hour; and a phone that cannot be reminded. */
-        (h.expectedOut ? '<div class="status" data-remind>If you have not clocked out, the app reminds you ' + esc(s.clockRemind == null ? 15 : s.clockRemind) + ' minutes after ' + t12(h.expectedOut) +
-          ' and every hour after that, and the managers hear at ' + esc(nz(s.mgrGrace, 60)) + ' minutes.</div>' : '') +
-        (h.pushOn === false ? '<div class="note warn" data-pushoff>Notifications are off for you, so the app can’t remind you to clock out. Turn them on.</div>' : '') +
+        /* v218 (backend 192): no finish time, so no reminder line. A phone that takes no notifications is told. */
+        (h.pushOn === false ? '<div class="note warn" data-pushoff>Notifications are off for you, so you won’t get alerts or messages. Turn them on.</div>' : '') +
         /* What you are doing right now, and a tap to change it — managers only (Joe, 7 November).
            A processor's pay is the deer: $125 a deer processed and $25 a deer skinned, read off
            the board, so a processor just clocks in and out. A manager's day is two jobs paid two
@@ -2899,7 +2888,6 @@
           (s.otherReasons || ['Management', 'Opening', 'Intake', 'Records', 'Training', 'Facility repair', 'Close-out']).map(r =>
             '<button type="button" data-kind="Other" data-reason="' + esc(r) + '"' + pendOff + (h.clockKind === 'Other' && h.clockReason === r ? ' class="on"' : '') + '>' + esc(r) + '</button>').join('') +
           '</div>' : '') +
-        '<button class="plain" id="still">Still here: change my finish time</button>' +
         '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>'
       : '<div class="card"><div class="deer"><div><b>' + (clockPending === 'out' ? 'Clocked out' : 'Not clocked in') + '</b>' + pend +
         '<div class="status">Clock in when you start work, including cleaning and training time.</div>' +
@@ -3194,7 +3182,7 @@
     const sendClock = async (b, body, atMs) => {   // v177: atMs is the time picked, when one was
       if (clockPending) return;
       const out_ = body.dir === 'out';
-      st.clockUndo = { clockedIn: st.home.clockedIn || '', expectedOut: st.home.expectedOut || '', clockKind: st.home.clockKind || '' };
+      st.clockUndo = { clockedIn: st.home.clockedIn || '', clockKind: st.home.clockKind || '' };
       clockPending = body.dir;
       if (!out_) { try { celPrime('clockin'); } catch (e) { /* never in the way */ } }   // v209: the audio woken on this tap
       /* v210 (Joe, 12/16/2026): the animation starts on this tap, not when the server answers; the
@@ -3203,13 +3191,13 @@
       if (!out_ && navigator.onLine !== false) celClockIn();
       // v192: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
       if (out_) { try { ydcUnlock(); celPrime('clockout'); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
-      st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined); st.home.expectedOut = out_ ? '' : (body.expected || '');
+      st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined);
       save(); showHome();
       try {
         const out = await call(body);
         clockPending = ''; delete st.clockUndo;
         st.home.clockedIn = out.clockedIn; st.home.week = out.week;
-        st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
+        st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
         if (out.onSite) st.home.onSite = out.onSite;
         if (out.boh) { st.home.boh = out.boh; if (!(out.boh.hyg || {}).need) delete st.hygAck; }   // v212: who is in charge now, and the acknowledgment on the record
         if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
@@ -3220,9 +3208,9 @@
         if (out_) sharedAfter('clockout');   // v216: a shared device signs out after a clock-out
         if (!out_ && !out.clockedIn) celStop('clockin');   // v210: started on the tap; not clocked in after all
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
-        // v184 (Joe, 12/9/2026): at clock-in, a phone that cannot be reminded is told to turn notifications on.
+        // v184 (Joe, 12/9/2026): at clock-in, a phone that takes no notifications is told to turn them on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
-          const pm = 'Turn on notifications so the app can remind you to clock out.'; toast(pm); homeNote = { text: esc(pm), until: Date.now() + 20000 }; }
+          const pm = 'Turn on notifications so you get alerts and messages.'; toast(pm); homeNote = { text: esc(pm), until: Date.now() + 20000 }; }
         if (out.warn) { toast(out.warn); homeNote = { text: esc(out.warn), until: Date.now() + 20000 }; }   // v171: 36 hours this week
         save();
         if (current === 'home') {
@@ -3243,20 +3231,6 @@
         if (!x.offline) refresh(true);
       }
     };
-    // A finish time is asked for on every clock-in: it is the only thing that lets anyone know to check on you.
-    const askFinish = (title, hint, go) => {
-      const guess = (next && next.ends) || h.bookedEnd || fromHM(Math.min(21 * 60, nowMin() + 240));
-      clockErr('<div class="card" style="margin:10px 0 0;text-align:left"><label for="eo">' + esc(title) + '</label>' +
-        '<input id="eo" type="time" value="' + esc(hm2(guess)) + '">' +
-        '<p class="status">' + esc(hint) + '</p><div id="eoerr" class="err"></div>' +
-        '<button class="btn" id="eook">Save</button> <button class="btn ghost" id="eox">Cancel</button></div>');
-      elOr('eox').onclick = () => showHome();
-      elOr('eook').onclick = () => {
-        const t = document.getElementById('eo').value;
-        if (!/^\d{1,2}:\d{2}$/.test(t)) { document.getElementById('eoerr').textContent = 'Give the time you expect to finish.'; return; }
-        go(t, document.getElementById('eook'));
-      };
-    };
     elOr('clock').onclick = e => {
       const b = e.target;
       if (h.clockedIn) {
@@ -3269,10 +3243,10 @@
         return clockTimeAsk('out', h, clockErr, (extra, pick) => mgmtOutAsk(h, clockErr, duties =>
           clockOutAsk(b, h, bpClockSend(sendClock), clockErr, duties ? Object.assign({}, extra, { duties: duties }) : extra, pick)));   // v211: held for the board photo
       }
-      /* v177: Clock in opens the time picker, set to now; tapping straight through is now. The finish
-         time is filled in and shown on the card, with "change my finish time" under it. */
+      /* v177: Clock in opens the time picker, set to now; tapping straight through is now. v218
+         (Joe, 12/17/2026): no finish time is asked, guessed or sent. */
       const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => sendClock(document.getElementById('clock') || b,
-        Object.assign({ action: 'clock', dir: 'in', expected: finishGuess() }, st.hygAck ? { hygieneAck: st.hygAck } : {}, extra), pick ? pick.ms : 0));   // v212: the hygiene program read just now
+        Object.assign({ action: 'clock', dir: 'in' }, st.hygAck ? { hygieneAck: st.hygAck } : {}, extra), pick ? pick.ms : 0));   // v212: the hygiene program read just now
       // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
       const goAsk = () => { if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn); goIn(); };
       // v212 (backend 186): from 12/21/2026 the Employee Hygiene Program is read and acknowledged before the clock-in goes.
@@ -3280,7 +3254,6 @@
       // v200 (backend 175): an earlier day's management work is never asked about.
       goAsk();
     };
-    const still = document.getElementById('still');
     /* Forgetting to clock out is the normal failure, not the rare one, and the honest fix is to
        let people say when they actually left. It is pay data, so nothing is silent: the row keeps
        what the clock recorded, and the managers get told about every correction. */
@@ -3347,12 +3320,6 @@
         } catch (x) { b2.disabled = false; e2(x.offline ? 'Needs signal.' : x.message); }
       };
     };
-    if (still) still.onclick = () => askFinish('New finish time', 'Clears the overdue alert and starts the clock again from the new time.',
-      async (t, bb) => {
-        bb.disabled = true;
-        try { const out = await call({ action: 'extend', expected: t }); st.home.expectedOut = out.expectedOut; save(); showHome('Finish time changed to ' + t12(out.expectedOut) + '.'); }
-        catch (x) { bb.disabled = false; document.getElementById('eoerr').textContent = x.offline ? 'Needs signal.' : x.message; }
-      });
     wireAlerts();
     renderPush();
   }
@@ -9772,7 +9739,6 @@
   }
 
   /* ---------- v184 (backend 161, Joe 12/9/2026): Lugs in use, the door station, the hours cards ---------- */
-  let stillAskAt = 0;   // the reminder was tapped: Home asks "Still working?"
   function lugsInUse() {
     return deerList().filter(d => (d.Status === 'Hanging' || d.Status === 'Processing') && d.Type !== 'Cold storage' && lugsOfD(d).length)
       .map(d => ({ d: d, lugs: lugsOfD(d), stage: d.Status === 'Hanging' ? (d['Skinner'] ? 'Skinned, lug held' : 'Being skinned') : ipPack(d) ? 'Packaging' : readyGrindD(d) ? 'Ready to grind' : 'Breaking down' }))
@@ -10068,7 +10034,7 @@
   // Clocked out on this phone straight away; the server does it when the close-out lands.
   function closeLeftLocal(list, cid) {
     const h = st.home || {};
-    if (list.indexOf(st.staff.number) >= 0) { const was = h.clockedIn; h.clockedIn = ''; h.expectedOut = '';
+    if (list.indexOf(st.staff.number) >= 0) { const was = h.clockedIn; h.clockedIn = '';
       // v192: the clock-out card, "Saving…" until the queued close-out has sent
       if (was) setTimeout(() => { try { yourDayCard({ since: was, pending: true, outbox: cid }); } catch (e) { /* never in the way */ }
         celClockOut('c:' + cid); }, 0); }   // v204: the close-out is queued, so the card follows the lights-out
@@ -10094,7 +10060,7 @@
   }
   function doorDraw(list, box) {
     box.innerHTML = list.length ? list.map(x => '<div class="card" data-doorrow="' + esc(x.number) + '"><div style="font-size:24px;font-weight:800">' + esc(x.name) + '</div>' +
-      '<div class="status">In since ' + esc(t12(hhmm(x.since))) + (x.expected ? ' · finishing by ' + esc(t12(x.expected)) : '') + '</div>' +
+      '<div class="status">In since ' + esc(t12(hhmm(x.since))) + '</div>' +
       '<button class="btn alt" data-doorout="' + esc(x.number) + '" style="width:100%;font-size:22px;padding:18px;margin-top:10px">Clock out</button><div data-doorpad="' + esc(x.number) + '"></div></div>').join('')
       : '<div class="card"><p class="status" style="margin:0">Nobody is clocked in.</p></div>';
     box.querySelectorAll('[data-doorout]').forEach(b => b.onclick = () => {
@@ -10114,7 +10080,7 @@
         celPrime('clockout');   // v204
         try {
           const r = await call({ action: 'doorout', staff: num, doorPin: p });
-          if (num === st.number && st.home) { st.home.clockedIn = ''; st.home.expectedOut = ''; save(); }
+          if (num === st.number && st.home) { st.home.clockedIn = ''; save(); }
           pin.value = ''; host.innerHTML = '';
           showDoor(r.said); refresh(true).catch(() => {});
           try { yourDayDoor(x, r); } catch (e) { /* v192: never in the way */ }
@@ -10156,15 +10122,12 @@
     const l = isMgr() ? (h.noPush || []) : [];
     if (!l.length) return '';
     return '<div class="note warn" id="nopush"><b>No notifications on ' + l.length + (l.length === 1 ? ' person’s phone' : ' people’s phones') + ':</b> ' + esc(l.map(x => x.name).join(', ')) +
-      '. They get no clock-out reminder and no alerts. Ask each of them to open the app and turn notifications on.</div>';
+      '. They get no alerts or messages. Ask each of them to open the app and turn notifications on.</div>';
   }
   function hoursCardsHtml(h) {
     if (isViewer()) return '';
     const q = h.clockQs, fa = h.finishAsk;
-    return (h.clockedIn && stillAskAt && Date.now() - stillAskAt < 3 * 36e5
-      ? '<div class="note bad" id="stillq" style="font-size:18px"><b>Still working?</b> You said you would finish by ' + esc(t12(h.expectedOut || '')) + '.' +
-        '<div style="margin-top:8px"><button class="btn alt" id="stillout">Clock out</button> <button class="btn" id="stillhere">I’m still here (+1 hour)</button></div><div class="err" id="stillerr"></div></div>' : '') +
-      (q && q.clockIn ? '<div class="card" id="cqcard"><b>You were clocked out at ' + esc(t12(q.out)) + ' on ' + esc(q.date) + '</b>' +
+    return (q && q.clockIn ? '<div class="card" id="cqcard"><b>You were clocked out at ' + esc(t12(q.out)) + ' on ' + esc(q.date) + '</b>' +
         '<div class="status">' + esc(q.via || 'Not from this app') + '. Two questions about that shift:</div>' +
         '<label style="margin-top:8px">Did you take part in that day’s close-out?</label><div class="seg" style="margin:4px 0">' +
         '<button type="button" data-cq="yes">Yes</button><button type="button" data-cq="left">No, I left before close-out</button><button type="button" data-cq="notoday">Close-out wasn’t that day</button></div>' +
@@ -10175,21 +10138,6 @@
         ', which ended at ' + esc(t12(fa.out || '')) + '. <button class="btn" id="askans" style="margin-top:6px">Answer</button></div>' : '');
   }
   function hoursCardsWire(h, clockErr) {
-    const so = document.getElementById('stillout');
-    if (so) so.onclick = () => { stillAskAt = 0; const c = document.getElementById('clock'); if (c) c.click(); };
-    const sh = document.getElementById('stillhere');
-    if (sh) sh.onclick = async () => {
-      const now = new Date(), m = /^(\d{1,2}):(\d{2})$/.exec(h.expectedOut || '');
-      let due = 0;
-      if (m) { const t = new Date(now); t.setHours(+m[1], +m[2], 0, 0); due = +t; if (due - now > 12 * 36e5) due -= 864e5; }
-      const nx = new Date(Math.max(+now, due) + 36e5), hm = nx.getHours() + ':' + ('0' + nx.getMinutes()).slice(-2);
-      sh.disabled = true;
-      try {
-        const r = await call({ action: 'extend', expected: hm });
-        stillAskAt = 0; st.home.expectedOut = r.expectedOut || hm; save();
-        showHome('Got it. Your finish time is ' + esc(t12(st.home.expectedOut)) + ' now.');
-      } catch (e) { sh.disabled = false; const z = document.getElementById('stillerr'); if (z) z.textContent = e.offline ? 'This needs signal.' : e.message; }
-    };
     const pick = {};
     $app.querySelectorAll('[data-cq]').forEach(b => b.onclick = () => { pick.close = b.dataset.cq; $app.querySelectorAll('[data-cq]').forEach(x => x.classList.toggle('on', x === b)); });
     $app.querySelectorAll('[data-cqc]').forEach(b => b.onclick = () => { pick.clean = b.dataset.cqc; $app.querySelectorAll('[data-cqc]').forEach(x => x.classList.toggle('on', x === b)); });
@@ -10392,8 +10340,7 @@
       })() +
       '<div class="card"><b>People</b><div class="tiles">' + tile(p.clockedIn.length, 'Clocked in now') + tile(p.onShift ? p.onShift.booked.length + ' of ' + p.max : '—', p.onShift ? 'Booked right now' : 'Nobody booked now') + '</div>' +
       (p.clockedIn.length ? '<div class="status">Clocked in: ' + esc(p.clockedIn.map(w => w.name + ' (since ' + when(w.since).split(' ').slice(-2).join(' ') + ')').join(', ')) + '</div>' : '') +
-      (p.alone ? '<div class="note warn"><b>' + esc(p.alone.name) + ' is on their own.</b>' +
-        (p.alone.expected ? ' Expects to finish by ' + t12(p.alone.expected) + '.' : ' No finish time given.') + '</div>' : '') +
+      (p.alone ? '<div class="note warn"><b>' + esc(p.alone.name) + ' is on their own.</b></div>' : '') +
       (p.onShift && p.onShift.booked.length ? '<div class="status">Booked now: ' + esc(p.onShift.booked.join(', ')) + '</div>' : '') +
       (p.nextShift ? '<div class="status">Next in: ' + esc(p.nextShift.slot) + (p.nextShift.people > 1 ? ' and ' + (p.nextShift.people - 1) + ' more' : '') + ' at ' + t12(p.nextShift.starts) + '</div>' : '') + '</div>' +
       '<div class="card"><b>Today</b><div class="tiles">' + tile(x.today.in, 'Deer in') + tile(x.today.processed, 'Processed') + tile(fmt(x.today.lb), 'lb packaged') + tile(x.today.released, 'Released') + '</div>' +
@@ -14931,7 +14878,7 @@
     try {
       const out = await call({ action: 'clock', dir: 'out', lastTap: Number(st.lastAct) || 0, away: Object.assign({}, a.first, { at: a.first.at, dist: a.first.dist, auto: !!auto }) });   // v188: lastTap
       const t = clockPM(hhmm(stamp(new Date(a.first.at))));
-      st.home.clockedIn = out.clockedIn; st.home.week = out.week; st.home.expectedOut = out.expectedOut || ''; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
+      st.home.clockedIn = out.clockedIn; st.home.week = out.week; st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
       if (out.onSite) st.home.onSite = out.onSite;
       st.home.floorToday = false; delete st.floorDay;
       awayReset();
