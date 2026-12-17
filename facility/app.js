@@ -15003,8 +15003,21 @@
     const h = Number(m[4]), t = (h % 12 || 12) + ':' + m[5] + (h < 12 ? ' AM' : ' PM'), d = new Date();
     return Number(m[1]) === d.getMonth() + 1 && Number(m[2]) === d.getDate() && Number(m[3]) === d.getFullYear() ? t : m[1] + '/' + m[2] + ' ' + t;
   }
+  /* v215 (backend 189): an item that is no longer true is not shown. The backend leaves those out of
+     every Home answer; between answers the phone's own list of who is clocked in decides the two
+     clock items, so a clock-out on this phone takes them off at once. */
+  function eyeLive(x) {
+    const on = (st.home || {}).onSite, t = String((x && x.tag) || '');
+    if (!Array.isArray(on)) return true;
+    const nums = on.map(o => String((o && o.number) || '').toUpperCase());
+    let m = /^lone-late-(.+)$/.exec(t);
+    if (m) return nums.indexOf(m[1].toUpperCase()) >= 0;
+    m = /^lone-(.+)$/.exec(t);
+    if (m) return nums.length === 1 && nums[0] === m[1].toUpperCase();
+    return true;
+  }
   function eyeHtml() {
-    const l = isMgr() && !isViewer() ? ((st.home || {}).eye || []) : [];
+    const l = isMgr() && !isViewer() ? ((st.home || {}).eye || []).filter(eyeLive) : [];
     if (!l.length) return '';
     const show = eyeShowAll ? l : l.slice(0, 6);
     return '<div class="card" id="eyecard"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
