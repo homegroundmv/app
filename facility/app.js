@@ -451,7 +451,8 @@
     'doorlist',   // v184
     'myday', 'payquestions',   // v186
     'paybreak',                // v190
-    'missedtexts'];            // v207
+    'missedtexts',             // v207
+    'closeouts'];              // v217
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -742,18 +743,19 @@
        not refused — we do not know whether it landed, so it stays in the queue and is sent again,
        where the client ID stops it being written twice. */
     const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = ctl ? setTimeout(() => ctl.abort(), 60000) : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), CFG.CALL_MS != null ? Number(CFG.CALL_MS) : 60000) : null;   // v217: CALL_MS only so a suite can shorten it
     const t0 = Date.now();
     try {
       res = await fetch(CFG.BACKEND_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(Object.assign({ number: st.number, pin: st.pin, device: st.device, devKind: devKind() }, body)),   // v216: and its kind
         redirect: 'follow', signal: ctl ? ctl.signal : undefined });
     } catch (e) {
+      if (timer) clearTimeout(timer);
       const timedOut = ctl && ctl.signal.aborted;
       const err = new Error(timedOut ? 'The server took too long to answer. Nothing is lost — it will be sent again.'
         : navigator.onLine ? 'Couldn\'t reach the server.' : 'No signal.');
       err.offline = true; throw err;
-    } finally { if (timer) clearTimeout(timer); }
+    }
     let out;
     /* v117. Three kinds of answer that are not a yes, and they used to be two.
 
@@ -770,8 +772,13 @@
 
        When the backend itself says busy, nothing was read or written, so the same request goes
        once more straight away before anybody is told anything. */
+    /* v217: the time limit holds until the whole answer is read. It stopped when the first bytes
+       came back, so an answer that stalled halfway (signal lost mid-reply, the app put in the
+       background) was waited on for ever, and every save on the phone with it. */
     try { out = await res.json(); }
-    catch (e) { const err = new Error('The server did not answer properly (status ' + res.status + '). Try again in a moment.'); err.busy = true; st.busy = { at: Date.now() }; throw err; }
+    catch (e) { if (ctl && ctl.signal.aborted) { const err = new Error('The server took too long to answer. Nothing is lost — it will be sent again.'); err.offline = true; throw err; }
+      const err = new Error('The server did not answer properly (status ' + res.status + '). Try again in a moment.'); err.busy = true; st.busy = { at: Date.now() }; throw err; }
+    finally { if (timer) clearTimeout(timer); }
     if (!out.ok && out.busy) {
       if (!body.__again) { await new Promise(r => setTimeout(r, 1500)); return call(Object.assign({}, body, { __again: true, __fresh: true, __by: by })); }
       const e = new Error(out.error || 'The server is busy. Try again in a moment.'); e.busy = true; st.busy = { at: Date.now() }; throw e;
@@ -860,6 +867,7 @@
      these client IDs is on the server's Log. No answer counts as not known, never as saved. */
   async function savedOnServer(ids) {
     if (!ids || !ids.length || !st.pin) return false;
+    (st.outbox || []).forEach(x => { if (ids.indexOf(x.clientId) >= 0) x.askedAt = Date.now(); });   // v217: the notice does not ask again straight after
     try { const out = await callRaw({ action: 'cidcheck', ids: ids.slice(0, 20) }); const m = (out && out.saved) || {};
       return ids.every(id => Object.prototype.hasOwnProperty.call(m, id)); }
     catch (e) { return false; }
@@ -881,19 +889,144 @@
     pendT = setTimeout(() => { pendT = null; if (!pendLeft()) { pendN = 0; return; } busyN = 0; flush(); pendKick(); }, PEND_MS * [1, 2, 3, 6][pendN - 1]);
   }
   /* v191: the yellow notice for Finish packaging and the lug weights. It never covers the screen. It
-     stays while the save is on its way, and says so if the server refused it, with the reason. */
-  function pendDraw() {
-    const mine = (st.outbox || []).filter(x => x.quiet && x.pendSay && (!x.by || x.by === st.number));
+     stays while the save is on its way, and says so if the server refused it, with the reason.
+     v217 (Joe, 12/17/2026: Graham's phone said "Band 1204202607: lug weights not saved yet,
+     retrying" with the weights saved at 10:47, and nothing cleared it). The notice asks the server
+     before it goes up or is drawn again, at most every PEND_ASK_MS, and every 30 seconds while it
+     is up: what the server has goes, with the green line. Each line opens with a tap: when it was
+     tapped, the tries and the real error, Try again, Check if it saved, and for a manager Remove
+     from this phone. It opens by itself after three tries that failed. */
+  const PEND_ASK_MS = CFG.PEND_ASK_MS != null ? Number(CFG.PEND_ASK_MS) : 20000;
+  const PEND_ASK_WAIT = CFG.PEND_ASK_WAIT != null ? Number(CFG.PEND_ASK_WAIT) : 10000;
+  const pendOpen = {}, pendMsg = {}, pendWhy = {}, pendRm = {};
+  let pendAsking = false, pendTick = null;
+  const pendAt = ms => { const d = new Date(ms); return t12(d.getHours() + ':' + pad(d.getMinutes())); };
+  const pendMine = () => (st.outbox || []).filter(x => x.quiet && x.pendSay && (!x.by || x.by === st.number));
+  const pendKeep = x => x.action === 'lugweights' ? 'Keep the lug tag with the lug.' : 'Keep the lug tag with the packages.';
+  const pendIsOpen = x => pendOpen[x.clientId] !== undefined ? pendOpen[x.clientId] : (x.tries || 0) >= 3;
+  const pendForget = id => { delete pendOpen[id]; delete pendMsg[id]; delete pendWhy[id]; delete pendRm[id]; };
+  function pendLine(x) {
+    const id = esc(x.clientId), open = pendIsOpen(x), btn = (act, label) => '<button type="button" data-pact="' + act + '" data-id="' + id + '">' + label + '</button>';
+    const head = x.error ? 'Not saved: ' + esc(x.label || x.action) + '. ' + esc(x.error) + ' ' + pendKeep(x) + ' It is at the top of the screen to put right.' : esc(x.pendSay);
+    const what = (x.at ? 'Tapped at ' + t12(hhmm(x.at)) + '. ' : '') +
+      (x.error ? 'The server refused it: ' + x.error
+        : x.tries ? 'Tried ' + x.tries + ' time' + (x.tries === 1 ? '' : 's') + (x.lastTry ? ', the last at ' + pendAt(x.lastTry) : '') + ': ' + (x.lastErr || 'no answer') + '.'
+        : 'Sent, and no answer has come back yet.') + (x.askSaid ? ' ' + x.askSaid : '');
+    return '<div class="pendit" data-pend="' + id + '"' + (x.error ? ' data-pendbad' : '') + (open ? ' data-pendopen' : '') + '>' +
+      '<div class="pendhd" role="button" tabindex="0" aria-expanded="' + open + '" data-pact="tap" data-id="' + id + '">' + head +
+      ' <span class="pendmore">' + (open ? 'Hide' : 'Tap for details') + '</span></div>' +
+      (open ? '<div class="pendcard"><div data-pendwhat>' + esc(what) + '</div>' +
+        '<div class="pendbtns">' + btn('retry', 'Try again') + btn('check', 'Check if it saved') +
+          (isMgr() && !pendRm[x.clientId] ? btn('rmopen', 'Remove from this phone') : '') + '</div>' +
+        (isMgr() && pendRm[x.clientId] ? '<div data-pendrmbox><p>Only if it is saved, or has been entered again another way. It is not sent. Your name, the reason and what it was go on the Log.</p>' +
+          '<textarea data-pendwhy="' + id + '" maxlength="200" rows="2" placeholder="Why is it being removed?" aria-label="Why is it being removed?">' + esc(pendWhy[x.clientId] || '') + '</textarea>' +
+          '<div class="pendbtns">' + btn('rm', 'Remove it from this phone') + btn('rmno', 'Cancel') + '</div></div>' : '') +
+        '<div class="pendsay" data-pendsay="' + id + '" role="status">' + esc(pendMsg[x.clientId] || '') + '</div></div>' : '') + '</div>';
+  }
+  function pendDraw(noAsk) {
+    if (!document.body) return;
+    const mine = pendMine();
     let w = document.getElementById('pendnote');
     if (!mine.length) { if (w) w.remove(); document.body.style.paddingBottom = ''; return; }
+    if (mine.some(x => !x.error)) pendKick();   // after a reload too, it keeps trying by itself
+    if (!noAsk && !pendAsking && st.pin && navigator.onLine !== false) {
+      const due = mine.filter(x => !x.error && Date.now() - (x.askedAt || 0) >= PEND_ASK_MS);
+      if (due.length) {
+        pendAsking = true;
+        outboxAsk(due).then(() => {}, () => {}).then(() => { pendAsking = false; pendDraw(true); });
+        if (!w) return;   // asked first: the notice goes up with the answer (outboxAsk gives up after PEND_ASK_WAIT)
+      }
+    }
+    if (!pendTick) pendTick = setInterval(() => { if (document.getElementById('pendnote')) pendDraw(); else { clearInterval(pendTick); pendTick = null; } }, 30000);
     if (!document.getElementById('pendcss')) { const c = document.createElement('style'); c.id = 'pendcss';
-      c.textContent = '.hgpend{position:fixed;left:8px;right:8px;bottom:8px;z-index:940;background:#FFF4CE;color:#3d3000;border:2px solid #E0B000;border-radius:12px;padding:10px 12px;font-size:16px;font-weight:600;line-height:1.3;box-shadow:0 4px 16px rgba(0,0,0,.2)}.hgpend div+div{margin-top:6px}';
+      c.textContent = '.hgpend{position:fixed;left:8px;right:8px;bottom:8px;z-index:940;background:#FFF4CE;color:#3d3000;border:2px solid #E0B000;border-radius:12px;padding:10px 12px;font-size:16px;font-weight:600;line-height:1.3;box-shadow:0 4px 16px rgba(0,0,0,.2);max-height:70vh;overflow:auto}.hgpend .pendit+.pendit{margin-top:8px;padding-top:8px;border-top:1px solid #E0B000}' +
+        '.hgpend .pendhd{cursor:pointer}.hgpend .pendmore{text-decoration:underline;font-weight:800;white-space:nowrap}.hgpend .pendcard{margin-top:8px;font-weight:500}.hgpend .pendcard p{margin:8px 0 4px}' +
+        '.hgpend button{font:inherit;font-size:16px;font-weight:800;padding:10px 12px;border-radius:10px;border:2px solid #8a6d00;background:#fff;color:#3d3000;margin:8px 8px 0 0;cursor:pointer}' +
+        '.hgpend textarea{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:16px;margin-top:4px;padding:8px;border-radius:8px;border:2px solid #8a6d00}.hgpend .pendsay{margin-top:6px;font-weight:700}';
       document.head.appendChild(c); }
-    if (!w) { w = document.createElement('div'); w.id = 'pendnote'; w.className = 'hgpend'; w.setAttribute('role', 'status'); document.body.appendChild(w); }
-    w.innerHTML = mine.map(x => '<div data-pend="' + esc(x.clientId) + '"' + (x.error ? ' data-pendbad' : '') + '>' +
-      (x.error ? 'Not saved: ' + esc(x.label || x.action) + '. ' + esc(x.error) + ' Keep the lug tag with the packages. It is at the top of the screen to put right.' : esc(x.pendSay)) + '</div>').join('');
+    if (!w) { w = document.createElement('div'); w.id = 'pendnote'; w.className = 'hgpend'; w.setAttribute('role', 'status'); document.body.appendChild(w);
+      w.addEventListener('click', e => { const b = e.target.closest ? e.target.closest('[data-pact]') : null; if (b) pendTap(b); });
+      w.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-pact="tap"]')) { e.preventDefault(); pendTap(e.target); } });
+      w.addEventListener('input', e => { const t = e.target; if (t.matches && t.matches('[data-pendwhy]')) pendWhy[t.dataset.pendwhy] = t.value; }); }
+    // A reason being typed is not wiped by a redraw of the same lines.
+    const ids = mine.map(x => x.clientId).join(' '), ae = document.activeElement;
+    if (w.dataset.ids === ids && ae && w.contains(ae) && ae.tagName === 'TEXTAREA') return;
+    w.dataset.ids = ids;
+    w.innerHTML = mine.map(pendLine).join('');
     // v194: room under the page for the notice, so it never covers the last buttons (Scan next's bar used to make it)
     document.body.style.paddingBottom = (w.offsetHeight + 16) + 'px';
+  }
+  async function pendTap(b) {
+    const act = b.dataset.pact, id = b.dataset.id, it = st.outbox.find(x => x.clientId === id);
+    if (!it) return pendDraw(true);
+    if (act === 'tap') { pendOpen[id] = !pendIsOpen(it); return pendDraw(true); }
+    if (act === 'retry') {
+      pendMsg[id] = 'Trying again…';
+      if (it.error) { it.error = ''; it.retry = true; }   // as the strip's Try again: the person asked, so the server runs it again
+      busyN = 0; pendN = 0; save(); pendDraw(true); flush();
+      setTimeout(() => { if (pendMsg[id] === 'Trying again…' && st.outbox.some(x => x.clientId === id)) { pendMsg[id] = 'No answer yet. It keeps trying by itself; tap Check if it saved.'; pendDraw(true); } }, 20000);
+      return;
+    }
+    if (act === 'check') {
+      pendMsg[id] = 'Asking the server…'; pendDraw(true);
+      const r = await outboxAsk([it]);
+      if (!st.outbox.some(x => x.clientId === id)) return;   // it was there: gone, with the green line
+      pendMsg[id] = r.err ? 'Couldn’t ask the server: ' + r.err : 'Not on the server yet (asked at ' + pendAt(Date.now()) + '). It keeps trying by itself.';
+      return pendDraw(true);
+    }
+    if (act === 'rmopen') { pendRm[id] = true; pendDraw(true); const t = document.querySelector('[data-pendwhy="' + CSS.escape(id) + '"]'); if (t) t.focus(); return; }
+    if (act === 'rmno') { pendRm[id] = false; return pendDraw(true); }
+    if (act === 'rm') {
+      if (!isMgr()) return;
+      const why = String(pendWhy[id] || '').trim();
+      if (!why) { pendMsg[id] = 'Say why it is being removed. The reason is the record.'; return pendDraw(true); }
+      outboxRemove(it, why);
+    }
+  }
+  /* v217: a manager takes a save off this phone without sending it: logged (backend 191
+     `outboxremove`) with who, why, what it was, who queued it, the last error, and whether the
+     server had it. */
+  function outboxRemove(it, why) {
+    const f = it.fields || {}, by = it.by ? it.by + ' ' + (it.by === st.number && st.staff ? st.staff.name : staffName(it.by)) : '';
+    st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); landedIds.add(it.clientId); pendForget(it.clientId);
+    if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; const e = new Error('Removed from this phone.'); e.fatal = true; w.rej(e); }
+    nsClose(it.clientId);
+    queue('outboxremove', { id: it.clientId, band: f.band || '', label: it.label || it.action, what: it.action, queued: it.at || '', by: by,
+      err: it.error || it.lastErr || '', reason: why }, 'Removed from this phone: ' + (it.label || it.action));
+    toast('Removed from this phone: ' + (it.label || it.action) + '. It was not sent. Your name and the reason are on the Log.', true);
+    save(); saveOutbox(); status(); pendDraw(true);
+  }
+  /* v217 (backend 191): asked before anything is sent a third time, before the notice goes up or
+     is drawn again, and from "Check if it saved". The server answers by client ID (`saved`) and by
+     whether that step is already on the deer (`done`). Either: out of the queue, the green line,
+     never an error. No answer is not known, and the item stays. */
+  async function outboxAsk(items) {
+    items = (items || []).filter(x => st.outbox.indexOf(x) >= 0).slice(0, 20);
+    if (!items.length || !st.pin) return { gone: [] };
+    const at = Date.now(); items.forEach(x => { x.askedAt = at; });
+    let out;
+    try {
+      out = await Promise.race([
+        callRaw({ action: 'cidcheck', ids: items.map(x => x.clientId), items: items.map(x => ({ clientId: x.clientId, action: x.action, fields: x.fields, at: x.at })) }),
+        new Promise((res, rej) => setTimeout(() => rej(new Error('no answer in ' + Math.round(PEND_ASK_WAIT / 1000) + ' seconds')), PEND_ASK_WAIT))]);
+    } catch (e) { items.forEach(x => { x.askSaid = 'Couldn’t ask the server at ' + pendAt(at) + ': ' + e.message + '.'; }); save(); return { gone: [], err: e.message }; }
+    const has = (m, k) => !!m && Object.prototype.hasOwnProperty.call(m, k);
+    const saved = (out && out.saved) || {}, done = (out && out.done) || {}, gone = [];
+    items.forEach(x => {
+      if (st.outbox.indexOf(x) < 0) return;   // landed while the server was asked
+      if (has(saved, x.clientId) || has(done, x.clientId)) { gone.push(x); askSettled(x, has(saved, x.clientId) ? '' : String(done[x.clientId] || 'already done')); }
+      else x.askSaid = 'The server was asked at ' + pendAt(at) + ' and does not have it yet.';
+    });
+    save(); saveOutbox(); if (gone.length) status();
+    return { gone };
+  }
+  function askSettled(it, doneSay) {
+    st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); landedIds.add(it.clientId); pendForget(it.clientId);
+    try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
+    if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res({ ok: true, confirmed: true }); return; }
+    if (doneSay) { nsClose(it.clientId); toast('Saved: ' + (it.label || it.action) + ' is already on the record (' + doneSay + '). Nothing more to do.', true); }
+    else if (it.saidOk) landedLate(it);
+    else toast('Saved: ' + (it.label || it.action) + '.', true);
   }
   /* v187 (backend 164, Joe 12/10/2026): a refused item that something later did is superseded:
      cleared, and said so in green at the top until somebody taps OK. */
@@ -980,16 +1113,29 @@
     busyN = Math.min(busyN + 1, 5);
     busyT = setTimeout(() => { busyT = null; flush(); }, [8000, 15000, 30000, 60000, 60000][busyN - 1]);
   }
-  let flushing = false;
+  /* v217: a pass that has not moved for FLUSH_STUCK_MS (an answer that never finished arriving) is
+     given up, so a new one can start. It used to hold `flushing` for ever, and nothing on the phone
+     was sent again until the app was closed. */
+  let flushing = false, flushAt = 0, flushGen = 0;
+  const FLUSH_STUCK_MS = CFG.FLUSH_STUCK_MS != null ? Number(CFG.FLUSH_STUCK_MS) : 150000;
   async function flush() {
-    if (flushing || !st.pin) return;
-    flushing = true;
-    let broke = false, drawAfter = false; const tried = {};
+    if (!st.pin) return;
+    if (flushing && Date.now() - flushAt < FLUSH_STUCK_MS) return;
+    flushing = true; flushAt = Date.now(); const gen = ++flushGen;
+    let broke = false, drawAfter = false, failed = 0; const tried = {}, held = {};
     try {
+      /* v217: anything sent twice with no answer is asked about before it goes again. */
+      const ask = st.outbox.filter(x => !x.error && (!x.by || x.by === st.number) && (x.tries || 0) >= 2 && Date.now() - (x.askedAt || 0) >= PEND_ASK_MS);
+      if (ask.length && navigator.onLine !== false) await outboxAsk(ask);
       for (const it of st.outbox.slice()) {
+        if (gen !== flushGen) break;   // given up as stuck: a newer pass has the queue
+        flushAt = Date.now();
         tried[it.clientId] = 1;
         if (it.error) continue;
+        if (st.outbox.indexOf(it) < 0) continue;   // v217: settled while this pass was running
         if (it.by && it.by !== st.number) continue;   // someone else's entry (or demo vs real): it waits for them to sign in here again
+        const hk = band((it.fields || {}).band) || it.action;
+        if (held[hk]) continue;   // v217: something earlier for the same deer did not get through: this waits behind it, nothing else does
         { const kept = storedItem(it.clientId); if (kept && kept.error && !it.retry) { it.error = kept.error; continue; } }   // v187: refused in another window
         try {
           const mv = it.action === 'intake' ? null : rebandFor((it.fields || {}).band, it.created);
@@ -999,7 +1145,7 @@
           if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);   // v176: and in lugs, ready to grind
           doneLocal(it);   // v194: the card shows the next step, never the same button again
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
-          busyN = 0;
+          busyN = 0; failed = 0;
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
           else if (it.saidOk && !landedIds.has(it.clientId)) landedLate(it);   // v184: confirmed after the form had moved on; v191: not twice
         } catch (e) {
@@ -1019,7 +1165,18 @@
                scrolled, so a check-in could sit refused with nobody the wiser. */
             toast((it.label || it.action) + ' was not accepted: ' + e.message + ' It is at the top of the screen to put right.');
             if (it.saidOk || e.late) refusedLate(it, e);   // v184: the red card, never only a line at the top
-          } else { if (e.busy) busyAgain(); if (waiters[it.clientId] && waiters[it.clientId].onHeld) waiters[it.clientId].onHeld(); broke = true; break; }
+          } else {
+            /* v217 (Joe, 12/17/2026): one save that does not get through no longer holds every save
+               behind it. It is counted, its error kept for the notice, and the pass goes on; two in a
+               row, or no signal at all, and the pass stops, as before. */
+            it.tries = (it.tries || 0) + 1; it.lastErr = e.message; it.lastTry = Date.now(); held[hk] = 1;
+            if (pendMsg[it.clientId]) pendMsg[it.clientId] = 'Tried again at ' + pendAt(it.lastTry) + ': ' + e.message;
+            if (e.busy) busyAgain();
+            if (waiters[it.clientId] && waiters[it.clientId].onHeld) waiters[it.clientId].onHeld();
+            save();
+            if (++failed >= 2 || navigator.onLine === false) { broke = true; break; }
+            continue;
+          }
         }
         save();
       }
@@ -1028,10 +1185,12 @@
          whole Home request had come back, and its button said "Saving" for all of it. */
       if (!st.outbox.some(x => !x.error && (!x.by || x.by === st.number))) drawAfter = true;
     } finally {
-      flushing = false; status(); pendDraw(); setTimeout(flushPhotos, 0); setTimeout(checkRefused, 0);   // v187; v191: the yellow notice
-      if (drawAfter) refresh(true);
-      // v149: something queued while this pass was running was not in it. Send it now, not at the next poll.
-      if (!broke && st.outbox.some(x => !x.error && !tried[x.clientId] && (!x.by || x.by === st.number))) setTimeout(flush, 0);
+      if (gen === flushGen) {   // v217: a pass given up as stuck leaves the rest to the newer one
+        flushing = false; status(); pendDraw(); setTimeout(flushPhotos, 0); setTimeout(checkRefused, 0);   // v187; v191: the yellow notice
+        if (drawAfter) refresh(true);
+        // v149: something queued while this pass was running was not in it. Send it now, not at the next poll.
+        if (!broke && st.outbox.some(x => !x.error && !tried[x.clientId] && (!x.by || x.by === st.number))) setTimeout(flush, 0);
+      }
     }
   }
 
@@ -2042,6 +2201,7 @@
     navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgTap) tapOpen(e.data.tag); });
 
   function status() {
+    pendDraw(true);   // v217: whatever took an item out of the queue, the notice follows
     paintMsgIcons();
     const el = document.getElementById('sync');
     if (!el) return;
@@ -2820,7 +2980,8 @@
       '<div id="numbox"' + (st.numOpen ? '' : ' hidden') + '>' +
       big('status', 'Facility status', 'Temperatures, who\'s here, the oldest deer', 'view') +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
-      big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ', Team numbers' : '') + ' and In process', 'view') + '</div>';
+      big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ', Team numbers' : '') + ' and In process', 'view') +
+      big('closeouts', 'Close-outs', 'Who signed each one, the crew and each share of the pool', 'view') + '</div>';   // v217
 
     const isIntake = /intake/i.test((st.staff && st.staff.role) || '');
     /* v155 (Joe, 28 November): one Managers section, closed until it is tapped, and for
@@ -4160,9 +4321,11 @@
     dayAt = date || dayAt || today;
     if (dayAt > today) dayAt = today;
     const held = redrawing && dayData && dayData.date === dayAt;
-    frame('day', 'Day', '<div id="daycal">' + dayCal(dayData && dayData.date.slice(0, 7) === dayAt.slice(0, 7) ? dayData.month : {}, dayAt, today) + '</div>' +
+    frame('day', 'Day', '<button type="button" class="seasonline" id="daycolook"><span><b>Close-outs</b>: search by dates, unit and person; change a crew</span><span class="ch">›</span></button>' +   // v217
+      '<div id="daycal">' + dayCal(dayData && dayData.date.slice(0, 7) === dayAt.slice(0, 7) ? dayData.month : {}, dayAt, today) + '</div>' +
       '<div id="daybox"><p class="status">Loading ' + esc(dayName(dayAt)) + '…</p></div>', false, dayAt);
     wireDayCal();
+    { const cl = document.getElementById('daycolook'); if (cl) cl.onclick = () => showCloseouts({ from: dayAt, to: dayAt, unit: '', person: '' }); }   // v217: that day's close-outs
     if (held) return drawDay();
     const asked = dayAt;
     try { const out = await call({ action: 'day', date: asked }); if (current !== 'day' || dayAt !== asked) return; dayData = out; drawDay(); }
@@ -14470,14 +14633,15 @@
     const miss = forDate ? ((h.closeMissing || []).find(x => x.iso === forDate) || {}) : null;
     const said = (forDate ? (miss.said || []) : ((h.closeDay || {}).said || [])).map(x => x.number);
     const here = forDate ? [] : (h.onSite || []).map(x => x.number);
-    const list = [me].concat(said, here).filter((x, i, a) => a.indexOf(x) === i).map(k => staff.find(x => x.number === k)).filter(Boolean);
+    // v217: only who said Yes and who is still here; anybody else, the signer too, is under Add somebody else
+    const list = said.concat(here).filter((x, i, a) => a.indexOf(x) === i).map(k => staff.find(x => x.number === k)).filter(Boolean);
     const rest = staff.filter(x => list.indexOf(x) < 0);
     const packed = forDate ? (miss.deer || 0) : ((h.closeDay || {}).packed || 0);
     const pool = s.poolPerDeer === undefined ? 'They share the close-out fee evenly.'
       : 'The pool is $' + esc(s.poolPerDeer) + ' for every deer packaged ' + (forDate ? 'that day' : 'today') + ' (' + packed + (forDate ? '' : ' so far') + ') plus $' + esc(s.poolBase) +
         ', split evenly among everybody ticked.';   // Joe, 5 December: a helper who worked no deer shares it too
     return '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Nobody is ticked for you. Tick who actually helped, yourself too if you did. Listed: ' +
-      (said.length ? 'who answered Yes at clock-out' + (here.length ? ', and who is still clocked in' : '') : 'who is still clocked in') + '. ' + pool + '</p>' +
+      (said.length ? 'who answered Yes at clock-out' + (here.length ? ', and who is still clocked in' : '') : here.length ? 'who is still clocked in' : 'nobody: add who helped below') + '. ' + pool + '</p>' +
       '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
       list.map(x => { const row = crewRow('ccrew', x, false, false, {});
         return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
@@ -14491,16 +14655,23 @@
     const info = forDate ? (miss.unit === unit ? miss : {}) : (((h.closeDay || {}).units || {})[unit] || {});
     const worked = (info.worked || []).slice(), said = (forDate ? (miss.said || []) : ((h.closeDay || {}).said || [])).map(x => x.number);
     const here = forDate ? [] : (h.onSite || []).map(x => x.number);
-    const list = worked.concat([me], said, here).filter((x, i, a) => a.indexOf(x) === i).map(k => staff.find(x => x.number === k)).filter(Boolean);
+    /* v217 (Joe, 12/17/2026): listed, who worked in the unit that day, who is still clocked in and who
+       said Yes at clock-out; nobody else, the signer included (Add somebody else). Ticked for you, who
+       worked there, apart from anybody who clocked out saying they were leaving before close-out. */
+    const left = (forDate ? (miss.left || []) : ((h.closeDay || {}).left || [])).map(x => x.number);
+    const tick = k => worked.indexOf(k) >= 0 && left.indexOf(k) < 0, anyLeft = worked.some(k => left.indexOf(k) >= 0);
+    const list = worked.concat(said, here).filter((x, i, a) => a.indexOf(x) === i).map(k => staff.find(x => x.number === k)).filter(Boolean);
     const rest = staff.filter(x => list.indexOf(x) < 0);
     const pool = info.how ? unit + '’s pool ' + (forDate ? 'that day' : 'so far today') + ': ' + esc(info.how) + ', split evenly among everybody ticked.' : 'The pool is ' + esc(unit) + '’s, split evenly among everybody ticked.';
     return '<div class="part" id="ccrewbox" data-cunit="' + esc(unit) + '"><h3>Who did the ' + esc(unit) + ' close-out?</h3><p class="why">' +
-      (worked.length ? 'Ticked for you: who did skinning, breakdown or packaging in ' + esc(unit) + (forDate ? ' that day' : ' today') + '. Untick anybody who did not help close it out, and tick anybody else who did.'
+      (worked.length ? 'Ticked for you: who did skinning, breakdown or packaging in ' + esc(unit) + (forDate ? ' that day' : ' today') + (anyLeft ? ', apart from anybody who said at clock-out they were leaving before close-out' : '') +
+        '. Untick anybody who did not help close it out: it is saved exactly as ticked. Somebody who helped and is not listed: Add somebody else.'
         : 'Nobody did skinning, breakdown or packaging in ' + esc(unit) + (forDate ? ' that day' : ' today') + ' on the record, so nobody is ticked. Tick who helped close it out.') +
       ' Somebody can be on both units’ crews. ' + pool + '</p>' +
       '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
-      list.map(x => { let row = crewRow('ccrew', x, worked.indexOf(x.number) >= 0, false, {});
+      list.map(x => { let row = crewRow('ccrew', x, tick(x.number), false, {});
         if (worked.indexOf(x.number) >= 0) row = row.replace('</span></label>', ' <span class="hint" data-workedin>worked in ' + esc(unit) + '</span></span></label>');
+        if (left.indexOf(x.number) >= 0) row = row.replace('</span></label>', ' <span class="hint" data-leftco>said at clock-out they were leaving before close-out</span></span></label>');
         return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
       (rest.length ? '<select data-crewadd="ccrew" data-opt aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
@@ -14785,7 +14956,8 @@
     places: () => showPlaces(), tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
-    closeout: () => showCloseOut(),
+    closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
+    closeouts: () => { if (redrawing && current === 'closeouts') return; showCloseouts(); },   // v217
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohchecks: () => showChecks(), bohplan: () => showBohPlan(), boh: () => showBoh(),   // v212
     mgmtlog: () => showMgmtLog(),   // v179
@@ -14970,6 +15142,10 @@
     const readDraft = () => ({ state: JSON.parse(JSON.stringify(state)), initials: (document.getElementById('sin') || {}).value || '', time: (document.getElementById('stm') || {}).value || '',
       crew: crewRead('ccrew'), lb: ((($app.querySelector('[data-lb].on') || {}).dataset) || {}).lb || '', lbnote: (document.getElementById('lbnote') || {}).value || '',
       lv: Array.from($app.querySelectorAll('[data-lv].on')).map(b => [b.dataset.lv, b.dataset.v]) });
+    // v217: a close-out is kept as it is filled in, for a rebuild or a reload to put back (coDraftSave).
+    if (cfg.name === 'closeout') { const tm0 = elOr('stm').value;
+      coLive = { key: coKey(cfg.closeDay, cfg.unit), read: () => { const d = readDraft(); if (d.time === tm0) d.time = ''; return d; } }; }
+    else coLive = null;
     if (cfg.draft) { const dr = cfg.draft;
       items.forEach(it => { if (dr.state && dr.state[it]) Object.assign(state[it], dr.state[it]);
         const fx = box.querySelector('[data-fix="' + CSS.escape(it) + '"]'); if (!fx) return;
@@ -14979,7 +15155,9 @@
       if (lugLine && state[lugLine].status === cfg.goodValue && cfg.lugs.open().length) state[lugLine].status = '';
       if (dr.initials) elOr('sin').value = dr.initials;
       if (dr.time) elOr('stm').value = dr.time;
-      if (dr.crew) $app.querySelectorAll('input[data-crew="ccrew"]').forEach(x => { if (x.checked !== (dr.crew.indexOf(x.value) >= 0)) { x.checked = !x.checked; x.dispatchEvent(new Event('change', { bubbles: true })); } });
+      if (dr.crew) { const addSel = () => $app.querySelector('select[data-crewadd="ccrew"]');   // v217: somebody added from the list comes back too
+        dr.crew.forEach(k => { const sl = addSel(); if (!$app.querySelector('input[data-crew="ccrew"][value="' + CSS.escape(k) + '"]') && sl && sl.querySelector('option[value="' + CSS.escape(k) + '"]')) { sl.value = k; sl.onchange(); } });
+        $app.querySelectorAll('input[data-crew="ccrew"]').forEach(x => { if (x.checked !== (dr.crew.indexOf(x.value) >= 0)) { x.checked = !x.checked; x.dispatchEvent(new Event('change', { bubbles: true })); } }); }
       if (dr.lb) { const b = $app.querySelector('[data-lb="' + dr.lb + '"]'); if (b && !b.disabled) b.click(); const nn = document.getElementById('lbnote'); if (nn && dr.lbnote) nn.value = dr.lbnote; }
       (dr.lv || []).forEach(p => { const b = $app.querySelector('[data-lv="' + CSS.escape(p[0]) + '"][data-v="' + p[1] + '"]'); if (b) b.click(); });
     }
@@ -14987,6 +15165,7 @@
     items.forEach(paint);
     elOr('ssave').onclick = () => {
       const err = m => { document.getElementById('serr').textContent = m; };
+      const crewNow = cfg.crew ? crewRead('ccrew') : [];   // v217: named on the confirmation
       const initials = document.getElementById('sin').value.trim().toUpperCase();
       if (!initials) return err('Put your initials on the record.');
       const blank = items.filter(it => !state[it].status);
@@ -15017,8 +15196,8 @@
         st.home.closeSigned = (st.home.closeSigned || []).filter(x => !(x.iso === day && (x.unit || '') === u)).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number, unit: u }); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.
       if (cfg.name === 'closeout') celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' });   // v201
-      if (cfg.name === 'closeout') sharedAfter('closeout');   // v216: a shared device signs out after a close-out
-      cfg.done(bad.map(label), held.map(label));
+      if (cfg.name === 'closeout') { sharedAfter('closeout'); coDraftClear(); }   // v216: a shared device signs out after a close-out; v217: signed, so no draft
+      cfg.done(bad.map(label), held.map(label), crewNow);
     };
   }
 
@@ -15073,6 +15252,114 @@
      because this is a list of jobs rather than a judgement of conditions, and a line marked No has
      to say why: waste or a drain left overnight is the thing the pest control program exists to
      prevent, so "no" on its own is not a record of anything. */
+  /* v217 (Joe, 12/17/2026): the close-out as filled in so far, kept on the device for that day, unit
+     and signer, so a redraw or a reload (an iPhone can reload the app after the camera) puts it back
+     as it was. A redraw used to build the form again with everybody who worked in the unit ticked,
+     so somebody unticked was back on the crew and the signer's own tick was gone (the 12/16 MHU-2
+     close-out). Cleared when it is signed. A redraw also keeps the day and unit the form is for. */
+  const CO_DRAFT = 'hg-co-draft';
+  let coLive = null, coArgs = null, coMem = null;
+  const coKey = (day, unit) => [day || '', unit || '', st.number || ''].join('|');
+  function coDraftFor(day, unit) {
+    let o = null; try { o = JSON.parse(localStorage.getItem(CO_DRAFT) || 'null'); } catch (e) { o = null; }
+    o = o || coMem;
+    return o && o.key === coKey(day, unit) && Date.now() - (o.at || 0) < 18 * 36e5 ? o.draft : null;
+  }
+  function coDraftSave() {
+    if (!coLive || current !== 'closeout' || !document.getElementById('ssave')) return;
+    coMem = { key: coLive.key, at: Date.now(), draft: coLive.read() };
+    try { localStorage.setItem(CO_DRAFT, JSON.stringify(coMem)); } catch (e) { /* kept in memory only */ }
+  }
+  function coDraftClear() { coLive = null; coMem = null; try { localStorage.removeItem(CO_DRAFT); } catch (e) { /* nothing kept */ } }
+  ['input', 'change', 'click'].forEach(t => document.addEventListener(t, () => { if (coLive) setTimeout(coDraftSave, 0); }, true));
+  const coCrewSay = (crew, unit) => (crew || []).length ? ' <span data-cocrew>' + esc((unit ? unit + ' crew' : 'Crew') + ' saved: ' + crew.map(staffName).join(', ') + '.') + '</span>' : '';
+  /* v217 (backend 191, Joe 12/17/2026): Close-outs. Search by dates, unit and person; each close-out
+     with who signed it and when, the crew by name, the pool and each share, the crew as signed and
+     every change. A manager changes a crew on any close-out with a reason: the original is kept,
+     the change logged, the day's split and the week's pay worked out again. Everybody else reads it
+     only. Sent at once, not queued: the screen shows what the server worked out. */
+  let coQ = null, coData = null, coEdit = '', coSaid = null;
+  const coMoney = x => '$' + (Number(x) || 0).toFixed(2);
+  async function showCloseouts(q) {
+    if (q) { coQ = Object.assign({}, coQ || {}, q); coData = null; }
+    coEdit = '';
+    frame('closeouts', 'Close-outs', '<div id="cobox"><p class="status">Loading the close-outs…</p></div>');
+    try {
+      const out = await call(Object.assign({ action: 'closeouts' }, coQ || {}));
+      if (current !== 'closeouts') return;
+      coData = out; coQ = { from: out.from, to: out.to, unit: out.unit || '', person: out.person || '' };
+      drawCloseouts();
+    } catch (e) {
+      if (current !== 'closeouts') return;
+      const box = document.getElementById('cobox');
+      if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Close-outs need signal.' : e.message) + '</div>';
+    }
+  }
+  function coEditHtml(c) {
+    const mgrMe = st.number, onIt = c.crew.map(x => x.number), was = (c.original || []).map(x => x.number);
+    const listed = onIt.concat(was.filter(k => onIt.indexOf(k) < 0)), nameOf = k => { const p = c.crew.concat(c.original || []).find(x => x.number === k); return p ? p.name : staffName(k); };
+    // Whoever signs a close-out ticks himself; another manager adds a manager who did not sign it (backend 155).
+    const add = (st.home.staff || []).filter(x => listed.indexOf(x.number) < 0 && (x.number !== mgrMe || c.signer.number === mgrMe));
+    return '<div class="form" data-keep data-coform="' + esc(c.form) + '" style="margin-top:10px">' +
+      '<p class="why">Tick who was on this close-out. The crew as signed stays on the record, the change is logged with your name and the reason, and the split and the week’s pay are worked out again.</p>' +
+      '<div class="crew" data-cocrewbox>' + listed.map(k => '<label class="choice"><input type="checkbox" data-coc value="' + esc(k) + '"' + (onIt.indexOf(k) >= 0 ? ' checked' : '') + '> <span>' + esc(nameOf(k) + ' (' + k + ')') +
+        (onIt.indexOf(k) < 0 ? ' <span class="hint">on it as signed</span>' : '') + '</span></label>').join('') + '</div>' +
+      (add.length ? '<select data-coadd aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
+        add.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') +
+      '<label for="cowhy">Why is the crew changing? (required)</label><textarea id="cowhy" data-cowhy maxlength="200" rows="2"></textarea>' +
+      (c.weekPaid ? '<p class="status" data-copaidwarn>That week is marked paid' + (coData.paidThrough ? ' (Paid through ' + esc(usDate(coData.paidThrough)) + ')' : '') + '. The change shows in Pay History for that week.</p>' : '') +
+      '<div class="err" data-coerr></div>' +
+      '<button type="button" class="btn" data-cosave="' + esc(c.form) + '">Save the new crew</button> <button type="button" class="btn ghost" data-cocancel>Cancel</button></div>';
+  }
+  function drawCloseouts() {
+    const box = document.getElementById('cobox'), o = coData;
+    if (!box || !o) return;
+    const mgr = isMgr(), q = coQ || {};
+    const people = (o.people || []).slice(), staffList = (st.home.staff || []).filter(x => !people.some(p => p.number === x.number)).map(x => ({ number: x.number, name: x.name }));
+    const opts = people.concat(staffList).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const filt = '<div class="card form" data-keep id="cofilter">' +
+      '<div style="display:flex;gap:10px"><div style="flex:1"><label for="cofrom">From</label><input id="cofrom" type="date" value="' + esc(q.from || '') + '"></div>' +
+      '<div style="flex:1"><label for="coto">To</label><input id="coto" type="date" value="' + esc(q.to || '') + '"></div></div>' +
+      '<label for="counitf">Unit</label><select id="counitf"><option value="">Both units</option>' + (o.units || []).map(u => '<option' + (u === q.unit ? ' selected' : '') + '>' + esc(u) + '</option>').join('') + '</select>' +
+      '<label for="coperson">Person</label><select id="coperson"><option value="">Anybody</option>' + opts.map(p => '<option value="' + esc(p.number) + '"' + (p.number === q.person ? ' selected' : '') + '>' + esc(p.name + ' (' + p.number + ')') + '</option>').join('') + '</select>' +
+      '<button type="button" class="btn" id="cogo" style="margin-top:10px">Search</button>' +
+      '<p class="status" id="cocount" style="margin:8px 0 0">' + o.closeouts.length + ' close-out' + (o.closeouts.length === 1 ? '' : 's') + ', ' + esc(usDate(o.from)) + (o.to !== o.from ? ' to ' + esc(usDate(o.to)) : '') +
+        (o.unit ? ', ' + esc(o.unit) : '') + (o.person ? ', with ' + esc((opts.find(p => p.number === o.person) || { name: o.person }).name) : '') + '.' + (mgr ? '' : ' Only a manager changes a crew.') + '</p></div>';
+    const one = c => '<div class="card" data-coentry="' + esc(c.form) + '" data-coiso="' + esc(c.iso) + '" data-counit="' + esc(c.unit) + '">' +
+      '<b style="font-size:18px">' + esc(c.date) + (c.unit ? ' · ' + esc(c.unit) : '') + '</b>' +
+      '<div class="status" data-cosigned>Signed by ' + esc(c.signer.name) + ' at ' + esc(c.atSay) + '</div>' +
+      '<div data-cocrewlist style="margin-top:6px">Crew (' + c.crew.length + '): ' + c.crew.map(x => '<span data-cop="' + esc(x.number) + '"><b>' + esc(x.name) + '</b>' + (c.pool ? ' ' + coMoney(x.share) : '') + '</span>').join(' · ') + '</div>' +
+      '<div class="status" data-copool>' + (c.pool ? 'Pool ' + coMoney(c.pool) + ': ' + esc(c.how) + '. ' + coMoney(c.share) + ' each.' : 'Pool: ' + esc(c.how) + '.') + '</div>' +
+      (c.original ? '<div class="status" data-coorig>As signed: ' + esc(c.original.map(x => x.name).join(', ')) + '</div>' : '') +
+      (c.changes || []).map(x => '<div class="status" data-cochange>Changed ' + esc(x.when) + ' by ' + esc(x.by) + ': ' + esc(x.was.join(', ')) + ' → ' + esc(x.now.join(', ')) + '. Why: ' + esc(x.reason) + '</div>').join('') +
+      (coSaid && coSaid.form === c.form ? '<div class="note" data-cosaved>' + esc(coSaid.text) + '</div>' : '') +
+      (mgr ? (coEdit === c.form ? coEditHtml(c) : '<button type="button" class="btn ghost" data-coedit="' + esc(c.form) + '" style="margin-top:8px">Change the crew</button>') : '') + '</div>';
+    box.innerHTML = filt + (o.closeouts.length ? o.closeouts.map(one).join('') : '<p class="status" id="conone">No close-out signed in those days' + (o.unit ? ' for ' + esc(o.unit) : '') + (o.person ? ' with that person on it' : '') + '.</p>');
+    elOr('cogo').onclick = () => showCloseouts({ from: elOr('cofrom').value, to: elOr('coto').value, unit: elOr('counitf').value, person: elOr('coperson').value });
+    box.querySelectorAll('[data-coedit]').forEach(b => b.onclick = () => { coEdit = b.dataset.coedit; coSaid = null; drawCloseouts(); });
+    box.querySelectorAll('[data-cocancel]').forEach(b => b.onclick = () => { coEdit = ''; drawCloseouts(); });
+    box.querySelectorAll('[data-coform]').forEach(f => {
+      const c = o.closeouts.find(x => x.form === f.dataset.coform), sel = f.querySelector('[data-coadd]');
+      if (sel) sel.onchange = () => { const k = sel.value; if (!k) return; const p = (st.home.staff || []).find(x => x.number === k); const l = document.createElement('label'); l.className = 'choice';
+        l.innerHTML = '<input type="checkbox" data-coc value="' + esc(k) + '" checked> <span>' + esc((p ? p.name : k) + ' (' + k + ')') + '</span>'; f.querySelector('[data-cocrewbox]').appendChild(l);
+        const op = sel.querySelector('option[value="' + CSS.escape(k) + '"]'); if (op) op.remove(); sel.value = ''; };
+      qsOr(f, '[data-cosave]').onclick = async e => {
+        const b = e.currentTarget, er = f.querySelector('[data-coerr]'), crew = Array.from(f.querySelectorAll('input[data-coc]')).filter(x => x.checked).map(x => x.value);
+        const why = String(f.querySelector('[data-cowhy]').value || '').trim();
+        if (!crew.length) { er.textContent = 'Tick at least one person.'; return; }
+        if (!why) { er.textContent = 'Say why the crew is changing. The reason is the record.'; return; }
+        b.disabled = true; er.textContent = '';
+        try {
+          await call({ action: 'closecrew', fields: { date: c.iso, unit: c.unit, crew: crew, reason: why }, at: stamp() });
+          coSaid = { form: c.form, text: 'Saved: ' + crew.map(k => staffName(k)).join(', ') + '. The split and the week’s pay are worked out again.' };
+          coEdit = '';
+          const out = await call(Object.assign({ action: 'closeouts', __fresh: true }, coQ || {}));
+          if (current !== 'closeouts') return;
+          coData = out; drawCloseouts();
+        } catch (x) { b.disabled = false; er.textContent = x.offline ? 'No signal: nothing was changed. Try again with signal.' : x.message; }
+      };
+    });
+  }
   function showCloseOut(forDate, unit) {
     setTimeout(() => { try { celPreload('closeout'); } catch (e) { /* later, then */ } }, 0);   // v210: its celebration made ready
     forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
@@ -15083,10 +15370,11 @@
     const def = closeDefaultIso(), day = forDate || def, byU = unitDay(day), U = byU ? (normU(unit) || devUnit() || '') : '';
     const done = ((st.home || {}).closeSigned || []).filter(x => x.iso === day && (!byU || (x.unit || '') === U)).pop();
     forDate = day < def ? day : '';
+    coArgs = { day: day, unit: U };   // v217
     if (byU && !U) { ssopCss(); frame('closeout', '', closeDayHtml(day, def, null) + unitSelHtml('counit', '')); closeDayWire(); return; }   // v197: the unit first
     const lugCfg = coLugOn(U, forDate) ? coLugCfg(day, U) : null, lugDraft = lugCfg && coLug ? (coLug.draft || (current === 'closeout' && coLug.read ? coLug.read() : null)) : null;   // v214
     if (coLug) coLug.draft = null;
-    lineRecord({ lugs: lugCfg, draft: lugDraft, closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U) : ''), wire: closeDayWire, unit: U, unitReq: byU,
+    lineRecord({ lugs: lugCfg, draft: lugDraft || coDraftFor(day, U), closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U) : ''), wire: closeDayWire, unit: U, unitReq: byU,
       name: 'closeout', title: (forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out') + (U ? ' · ' + U : ''), formTitle: 'End-of-Shift Close-Out Record' + (U ? ', ' + U : '') + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
@@ -15101,8 +15389,8 @@
         const why = items.filter(it => state[it].status === 'No' && !String(state[it].note || '').trim());
         return why.length ? 'Say why it was not done: ' + why.map(label).join(', ') + '.' : '';
       },
-      done: bad => showHome(!bad.length ? 'Closed out. Everything done \u2014 thank you.'
-        : 'Close-out saved. <b>' + bad.length + ' not done: ' + esc(bad.join(', ')) + '.</b> The managers have been told. Fill in a corrective action record if waste or a drain was left.'),
+      done: (bad, held, crew) => showHome((!bad.length ? 'Closed out. Everything done \u2014 thank you.'
+        : 'Close-out saved. <b>' + bad.length + ' not done: ' + esc(bad.join(', ')) + '.</b> The managers have been told. Fill in a corrective action record if waste or a drain was left.') + coCrewSay(crew, U)),   // v217: the crew, by name
     });
   }
 
