@@ -1976,6 +1976,7 @@
       else if (ht.unanswered === 1 && ht.band) showDropTexts(ht.band, '', () => showHome());
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
+    else if (/^lugsfull-/.test(tag)) showLugs();   // v214 (backend 188): no lug free, a processor asked
     else if (/^payq-/.test(tag)) { if (isMgr()) showPayQs(); else showNumbers(); }   // v186 (backend 163): a pay question
     else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground (no longer sent from backend 174)
     else if ((m = tag.match(/^hold-(.+)$/))) showDeer(m[1]);   // v199 (backend 174): a deer past the maximum hold, managers only
@@ -4493,14 +4494,16 @@
        "7, 12" for anyone who would rather type. */
     const lugPick = (id, label) => {
       const max = Number(s.lugs) || 35, mine = lugsOfD(d);
-      let chips = '';
+      let chips = '', free = 0;
       for (let k = 1; k <= max; k++) {
         const h = lugHolderD(k, d.Band), on = mine.indexOf(k) >= 0;
+        if (!h && !on) free++;   // v214
         chips += '<button type="button" class="lugchip' + (on ? ' on' : '') + (h ? ' used' : '') + '" data-lugpick="' + id + '" data-lug="' + k + '"' +
           (h ? ' data-lugby="' + esc(lugBusyText(k, h)) + '" aria-disabled="true"' : '') + '>' + ('0' + k).slice(-2) + '</button>';
       }
       return '<label for="' + id + '">' + label + ' <span class="hint">tap each lug the meat is in; crossed out is another deer\u2019s</span></label>' +
         '<div class="lugchips" data-lugfor="' + id + '">' + chips + '</div>' +
+        (free ? '' : lugsFullHtml(d)) +   // v214: none free: who holds them, and ask a manager
         '<input id="' + id + '" type="text" inputmode="text" autocomplete="off" value="' + esc(lugTxt(mine)) + '" placeholder="e.g. 7 or 7, 12 (1 to ' + max + ')">';
     };
     /* v183 (Joe, 12/9/2026): nothing is written on a lug. The deer goes on the dry-erase board
@@ -4946,6 +4949,7 @@
       try { calc(); } catch (e) { /* a sum that will not add up must not strand the form */ }
     }
     /* v165: a lug chip adds its number to the box, or takes it out; one holding another deer says whose. */
+    lugsFullWire(box, d);   // v214
     box.querySelectorAll('[data-lugpick]').forEach(c => c.onclick = () => {
       const inp = document.getElementById(c.dataset.lugpick), fe = document.getElementById('ferr');
       // v174: another deer's lug is a stop. (Max could not enter lug 1 and picked another: that is the deer that was lost.)
@@ -7069,7 +7073,7 @@
        saved, under the green Saved line at the foot of the deer, outlined, and deaf for a second. */
     const after0 = lastSaved && lastSaved.band === b && scanSeen.some(x => x.band === b) && Date.now() - lastSaved.at < 30 * 60e3;
     if (after0 && !lastSaved.shown) lastSaved.shown = Date.now();
-    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
+    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + coBackHtml(b) + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
       (after0 ? '<div id="scanafter" style="margin-top:12px"><div class="note ok" id="savedok">' + esc(lastSaved.msg) + '</div>' +
         '<button class="btn ghost" id="ds" style="width:100%;margin:6px 0 0">Scan next</button></div>' : '') + seenHtml(band(d.Band)), false, band(d.Band));
     const c = $app.querySelector('[data-band]');
@@ -7077,6 +7081,7 @@
     c.querySelectorAll('[data-nolugopen]').forEach(x => x.onclick = () => showNoLug());   // v181
     if (after0) scanArm(document.getElementById('ds'), lastSaved.shown);   // v194
     startedWire(d, b);   // v175
+    coBackWire();        // v214
     nextUpWire();        // v176
     wireSeen();
     /* A checklist button opens the fix on the card below and brings it into view. One the person
@@ -7525,6 +7530,7 @@
       st.home.packs = { next: st.home.packs && st.home.packs.next, grinder: { band: band(out.band), first: out.first } };
       save(); (after || showBoard)();
       toast('Label packages from ' + out.first + ', in order.' + (crew && crew.length ? ' · Crew: ' + crewSay(crew) : ''), true);   // v186
+      sinkShow(d);   // v214: Finish packaging before the sink
     } catch (e) {
       /* v191: no answer (slow signal, the server busy) is not a failure yet. The server gives back the
          numbers it already drew, so asking again never draws a second set. */
@@ -9403,6 +9409,173 @@
     return deerList().filter(d => (d.Status === 'Hanging' || d.Status === 'Processing') && d.Type !== 'Cold storage' && lugsOfD(d).length)
       .map(d => ({ d: d, lugs: lugsOfD(d), stage: d.Status === 'Hanging' ? (d['Skinner'] ? 'Skinned, lug held' : 'Being skinned') : ipPack(d) ? 'Packaging' : readyGrindD(d) ? 'Ready to grind' : 'Breaking down' }))
       .sort((a, b) => Math.min.apply(null, a.lugs) - Math.min.apply(null, b.lugs));
+  }
+  /* ---------- v214 (backend 188, Joe 12/16/2026): no lug goes to the sink while the app still holds a deer ----------
+     On 12/16 a crew packaged about 30 deer without tapping Finish packaging, then washed the lugs: the
+     app still had every lug in use and the next crew could not start a deer. The MHU-2 close-out lists
+     every lug the app still has in use under the lugs line, and each is answered before that line is
+     ticked or the close-out signed. */
+  const LUG_LINE_RE = /\blugs?\b/i;
+  let coLug = null;   // { key, day, unit, ans: { lug: 'meat' }, gone: [{ lug, band, hunter, ans, reason }], draft, going }
+  const coAtSay = v => { const t = parse(v); return t ? clockPM(t.getHours() + ':' + pad(t.getMinutes())) + (isoDate(t) === isoDate(new Date()) ? '' : ' on ' + (t.getMonth() + 1) + '/' + t.getDate()) : ''; };
+  const coLugOn = (unit, forDate) => CFG.CLOSE_LUGS !== false && !forDate && !isViewer() && (!unit || normU(unit) === 'MHU-2');
+  function coLugRows() {
+    const out = [];
+    lugsInUse().forEach(x => {
+      const d = x.d, proc = d.Status === 'Processing';
+      const who = proc ? (crewNames(d['Breakdown crew']) || first(String(d.Butcher || ''))) : '';
+      const at = proc ? (d['Breakdown finished'] || d['Lugs weighed at'] || d['Processing started'] || '') : '';
+      const did = proc ? ((d['Breakdown finished'] || d['Lugs weighed at']) ? 'Broken down' : 'Breakdown started') + (who ? ' by ' + who : '') + (at ? ' at ' + coAtSay(at) : '')
+        : d['Skinner'] ? 'Skinned, not broken down' : 'Being skinned, not broken down';
+      // A lug answered for here (finished now, freed) stays off the list even while the phone's copy
+      // of the deer still holds it; the same lug on another deer is listed again.
+      x.lugs.forEach(k => { if (coLug && coLug.gone.some(g => g.lug === k && g.band === band(d.Band))) return;
+        out.push({ lug: k, band: band(d.Band), hunter: d['Hunter name'] || boardName(d) || '', did: did, proc: proc }); });
+    });
+    return out.sort((a, b) => a.lug - b.lug);
+  }
+  const coLugOpen = () => coLugRows().filter(r => !(coLug && coLug.ans[r.lug])).map(r => r.lug);
+  function coLugSend() {
+    return coLugRows().filter(r => coLug.ans[r.lug]).map(r => ({ lug: r.lug, band: r.band, hunter: r.hunter, ans: coLug.ans[r.lug] }))
+      .concat((coLug.gone || []).map(x => ({ lug: x.lug, band: x.band, hunter: x.hunter, ans: x.ans, reason: x.reason || '' })));
+  }
+  function coLugHtml() {
+    const L = coLugRows(), g = (coLug && coLug.gone) || [], mgr = isMgr();
+    if (!L.length && !g.length) return '';
+    return '<div class="part" id="colugs"><h3>Lugs the app still has in use</h3>' +
+      '<p class="why">Before the lugs go to the sink, answer for every one. A lug the app still has in use blocks the next crew from starting a deer.</p>' +
+      L.map(r => '<div data-colug="' + r.lug + '" data-coband="' + esc(r.band) + '" style="border-top:1px solid var(--line);padding:6px 0">' +
+        '<div class="nm"><b>Lug ' + lugTxt([r.lug]) + '</b> · band ' + esc(r.band) + (r.hunter ? ' · ' + esc(r.hunter) : '') +
+        '<div class="status" style="margin:2px 0 0" data-codid>' + esc(r.did) + '</div></div>' +
+        '<div class="seg" style="flex-wrap:wrap;gap:6px;margin:6px 0 0"><button type="button" data-coa="meat" class="good">Still has meat in it</button>' +
+        (r.proc ? '<button type="button" data-coa="finish" class="na">Packaged: finish it now</button>' : '') +
+        (mgr ? '<button type="button" data-coa="empty" class="bad">Empty: free it</button>' : '') + '</div>' +
+        (mgr ? '' : '<p class="status" style="margin:4px 0 0" data-cohint>Empty? Only a manager can free a lug: get one.</p>') +
+        '<div data-cofree hidden style="margin-top:6px"><input type="text" data-cowhy placeholder="Why is it empty? It goes on the corrective action." maxlength="200">' +
+        '<button type="button" class="btn" data-cofreego style="margin-top:6px">Free lug ' + lugTxt([r.lug]) + '</button> <button type="button" class="btn ghost" data-cofreex>Cancel</button>' +
+        '<div class="err" data-coferr></div></div></div>').join('') +
+      g.map(x => '<div data-cogone="' + x.lug + '" style="border-top:1px solid var(--line);padding:6px 0"><b>Lug ' + lugTxt([x.lug]) + '</b> · band ' + esc(x.band) + (x.hunter ? ' · ' + esc(x.hunter) : '') +
+        ' · <b style="color:var(--ok, #2e7d32)">' + (x.ans === 'finish' ? 'Finished now' : 'Freed as empty') + '</b></div>').join('') +
+      '<div class="err" id="colugerr"></div></div>';
+  }
+  function coLugPaint() {
+    document.querySelectorAll('#colugs [data-colug]').forEach(row => { const v = (coLug && coLug.ans[+row.dataset.colug]) || '';
+      if (v) row.dataset.coans = v; else delete row.dataset.coans;
+      row.querySelectorAll('[data-coa]').forEach(b => b.classList.toggle('on', b.dataset.coa === v)); });
+    const e = document.getElementById('colugerr'); if (e && !coLugOpen().length) e.textContent = '';
+  }
+  function coLugWire(back) {
+    const box = document.getElementById('colugs'); if (!box) return;
+    box.querySelectorAll('[data-colug]').forEach(row => {
+      const k = +row.dataset.colug, b = row.dataset.coband, fr = row.querySelector('[data-cofree]');
+      row.querySelectorAll('[data-coa]').forEach(btn => btn.onclick = () => {
+        const v = btn.dataset.coa;
+        if (v === 'meat') { if (coLug.ans[k] === 'meat') delete coLug.ans[k]; else coLug.ans[k] = 'meat'; fr.hidden = true; coLugPaint(); return; }
+        if (v === 'finish') return coLugFinish(b, back);
+        delete coLug.ans[k]; coLugPaint(); fr.hidden = false; const w = fr.querySelector('[data-cowhy]'); if (w) w.focus();
+      });
+      const x = row.querySelector('[data-cofreex]'); if (x) x.onclick = () => { fr.hidden = true; };
+      const go = row.querySelector('[data-cofreego]'); if (go) go.onclick = () => coLugFree(k, b, row, back);
+    });
+    coLugPaint();
+  }
+  /* "Packaged: finish it now": the deer, with a way back, and Finish packaging open on it. Saved, back
+     to the close-out as it was. */
+  function coLugFinish(b, back) {
+    const d = deerList().filter(x => band(x.Band) === b).pop(); if (!d) return;
+    back.save(); coLug.going = b;
+    const had = lugsOfD(d), hunter = d['Hunter name'] || '';
+    showDeer(b);
+    const c = $app.querySelector('[data-band]'); if (!c) return;
+    // act() calls this only once the finish is saved or queued (a refusal stays on the form), and the
+    // phone's copy can still say Processing until Home answers: so it counts as finished here.
+    act('finish', d, c.querySelector('.form'), () => {
+      if (coLug) {
+        coLug.going = '';
+        had.forEach(k => { delete coLug.ans[k]; coLug.gone = coLug.gone.filter(y => y.lug !== k).concat({ lug: k, band: b, hunter: hunter, ans: 'finish' }); });
+        return back.open();
+      }
+      showDeer(b);
+    });
+  }
+  const coBackHtml = b => coLug && coLug.going === b ? '<div class="note warn" id="coback" style="font-size:17px"><b>From the close-out.</b> Finish packaging for this deer; once it is saved you go back to the close-out. ' +
+    '<button type="button" class="btn ghost" id="cobackgo" style="display:block;margin-top:6px">Back to the close-out</button></div>' : '';
+  function coBackWire() { const b = document.getElementById('cobackgo'); if (b) b.onclick = () => { const k = coLug; if (!k) return showHome(); k.going = ''; showCloseOut(k.day, k.unit); }; }
+  /* "Empty: free it": a manager, a reason, straight to the server (backend 188 writes the corrective action). */
+  async function coLugFree(k, b, row, back) {
+    const why = String((row.querySelector('[data-cowhy]') || {}).value || '').trim(), e = row.querySelector('[data-coferr]');
+    if (why.length < 3) { e.textContent = 'Say why lug ' + lugTxt([k]) + ' is empty. The reason goes on the corrective action.'; return; }
+    try {
+      const out = await call({ action: 'freelug', lug: k, meat: 'empty', reason: why, closeout: { day: coLug.day, unit: coLug.unit } });
+      const d = deerList().filter(x => band(x.Band) === b).pop(), hunter = d ? (d['Hunter name'] || '') : '';
+      ((st.home || {}).deer || []).forEach(x => { if (band(x.Band) === b && lugOpenD(x)) { const left = lugsOfD(x).filter(y => y !== k); x.Lugs = lugTxt(left); x.Lug = left.length ? lugTxt([left[0]]) : ''; } });
+      save();
+      delete coLug.ans[k]; coLug.gone = coLug.gone.filter(x => x.lug !== k).concat({ lug: k, band: b, hunter: hunter, ans: 'empty', reason: why });
+      toast('Lug ' + lugTxt([k]) + ' freed.' + (out && out.noLug ? ' Band ' + b + ' has no lug now: it is on Deer without a lug.' : '') + ' Corrective action logged.', true);
+      back.redraw();
+    } catch (err) { e.textContent = err.offline ? 'Freeing a lug needs signal. Try again in a moment.' : err.message; }
+  }
+  function coLugCfg(day, unit) {
+    const key = day + '|' + (unit || '');
+    if (!coLug || coLug.key !== key) coLug = { key: key, day: day, unit: unit || '', ans: {}, gone: [], draft: null, read: null, going: '' };
+    const now = coLugRows().map(r => r.lug);
+    Object.keys(coLug.ans).forEach(k => { if (now.indexOf(+k) < 0) delete coLug.ans[k]; });   // finished or freed elsewhere: no longer listed
+    if (!now.length && !coLug.gone.length) return null;
+    return {
+      html: coLugHtml, open: coLugOpen, send: coLugSend,
+      block: all => { const e = document.getElementById('colugerr'), o = coLugOpen(); if (!e || !o.length) return;
+        e.textContent = (all ? 'Every other line is marked Done. ' : '') + 'Answer for every lug the app still has in use before the lugs line is ticked: lug' + (o.length > 1 ? 's ' : ' ') + lugTxt(o) + '.';
+        try { e.scrollIntoView({ block: 'center' }); } catch (x) { /* only a nicety */ } },
+      wire: readDraft => { coLug.read = readDraft; coLugWire({ open: () => showCloseOut(day, unit), save: () => { coLug.draft = readDraft(); },
+        redraw: () => { coLug.draft = readDraft(); showCloseOut(day, unit); } }); },
+      done: () => { coLug = null; },
+    };
+  }
+  /* At the grinder: no lug free. Which deer hold them and since when, and one push to the manager on site. */
+  function lugsFullHeld(board, d) {
+    const me = band((d && d.Band) || '');
+    const L = board && board.lugs ? board.lugs.filter(x => !x.empty && band(x.band) !== me).map(x => ({ lug: x.lug, band: band(x.band), hunter: x.hunter || '', since: x.since || '' }))
+      : [].concat.apply([], deerList().filter(x => lugOpenD(x) && band(x.Band) !== me).map(x => lugsOfD(x).map(k => ({ lug: k, band: band(x.Band), hunter: x['Hunter name'] || '',
+        since: x['Processing started'] || x['Skinning started'] || x.Intake || '' }))));
+    return L.sort((a, b) => ((parse(a.since) || 0) - (parse(b.since) || 0)) || a.lug - b.lug);
+  }
+  const lugsFullList = held => '<ul style="margin:6px 0 8px;padding-left:20px">' + held.map(x => '<li data-nfheld="' + x.lug + '"><b>Lug ' + lugTxt([x.lug]) + '</b>: band ' + esc(x.band) +
+    (x.hunter ? ' (' + esc(x.hunter) + ')' : '') + (x.since ? ', since ' + esc(coAtSay(x.since)) : '') + '</li>').join('') + '</ul>';
+  const lugsFullHtml = d => '<div class="note bad" id="nofreelugs" style="margin:8px 0"><b>No lug is free.</b> Every lug holds a deer that isn\u2019t finished, longest first:' +
+    '<div id="nflist">' + lugsFullList(lugsFullHeld(null, d)) + '</div>' +
+    (isMgr() ? '<button type="button" class="btn alt" id="nflugs">Open the Lugs board to free them</button>'
+      : '<button type="button" class="btn alt" id="nflask">Ask a manager to free lugs</button><div class="status" id="nflsaid" style="margin-top:6px"></div>') + '</div>';
+  function lugsFullWire(box, d) {
+    const nf = box.querySelector('#nofreelugs'); if (!nf) return;
+    const ml = nf.querySelector('#nflugs'); if (ml) ml.onclick = () => showLugs();
+    const ask = nf.querySelector('#nflask'), said = nf.querySelector('#nflsaid');
+    if (ask) ask.onclick = async () => {
+      try {
+        const out = await call({ action: 'lugask' });
+        if (out.held) { const l = nf.querySelector('#nflist'); if (l) l.innerHTML = lugsFullList(lugsFullHeld({ lugs: out.held }, d)); }
+        said.textContent = out.free && out.free.length ? 'Lug' + (out.free.length > 1 ? 's ' : ' ') + lugTxt(out.free) + (out.free.length > 1 ? ' are' : ' is') + ' free now. Reload the deer to pick it.'
+          : out.none ? 'There is no manager to ask right now. Tell the person in charge.'
+          : out.again ? out.told + ' has already been asked and will free the lugs that are empty.'
+          : out.told + (out.how === 'not clocked in' ? ' (not clocked in)' : '') + ' has been asked to free lugs.';
+        if (!out.none) ask.remove();   // asked: once is enough (a disabled button is put back by the press helper)
+      } catch (e) { said.textContent = e.offline ? 'Asking a manager needs signal. Try again in a moment.' : e.message; }
+    };
+    if (navigator.onLine !== false) call({ action: 'lugs' }).then(bd => { const l = nf.isConnected && nf.querySelector('#nflist'); if (l && bd && bd.lugs) l.innerHTML = lugsFullList(lugsFullHeld(bd, d)); }, () => {});
+  }
+  /* Start packaging saved: once, before anything else, the reminder that sent 30 deer to the sink unfinished. */
+  function sinkShow(d) {
+    if (!st.pin || !st.staff || isViewer() || CFG.SINK_CARD === false) return;
+    boardCss();
+    const old = document.getElementById('hgsink'); if (old) old.remove();
+    const L = lugsOfD(d);
+    const w = document.createElement('div'); w.className = 'hgboard'; w.id = 'hgsink';
+    w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Before this lug goes to the sink');
+    w.innerHTML = '<div class="hgboardin" style="background:#7A1F12"><div class="bdh">BEFORE THE SINK</div>' +
+      '<div class="bdone"><div class="bdname" id="sinktxt">Tap Finish packaging before this lug goes to the sink.</div>' +
+      '<div class="bdband" style="margin-top:8px">Band ' + esc(band(d.Band)) + '</div>' + (L.length ? '<div class="bdlug">Lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L)) + '</div>' : '') + '</div>' +
+      '<button class="bdbtn" id="sinkok" style="color:#7A1F12">Got it</button></div>';
+    document.body.appendChild(w);
+    elOr('sinkok').onclick = () => w.remove();
   }
   function lugsInUseTile() {
     if (isViewer()) return '';
@@ -14471,11 +14644,12 @@
     const label = cfg.label || (it => it);
     const groupOf = cfg.group || (() => '');
     items.forEach(it => { state[it] = { status: '', note: '' }; FIXES.forEach(f => { state[it][f[0]] = false; }); });
+    const lugLine = cfg.lugs ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';   // v214: the panel goes under it
     const row = (it, i) => (groupOf(it) && groupOf(it) !== (i ? groupOf(items[i - 1]) : null)
         ? '<div class="grp" style="margin-top:' + (i ? '18px' : '2px') + '">' + esc(groupOf(it)) + '</div>' : '') +
       '<div class="line" data-q data-it="' + esc(it) + '"><div class="nm">' + esc(label(it)) + '</div>' +
       '<div class="seg">' + cfg.choices.map(ch => '<button type="button" data-set="' + ch[0] + '" class="' + ch[2] + '">' + esc(ch[1]) + '</button>').join('') + '</div></div>' +
-      '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>';
+      '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>' + (lugLine && it === lugLine ? cfg.lugs.html() : '');
     frame(cfg.name, '', (cfg.top || '') +   // v187: the close-out's day
       '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(cfg.closeDay ? usDate(cfg.closeDay) : cfg.forDate ? usDate(cfg.forDate) : stamp().split(' ')[0]) + '" readonly></div>' +
       '<div><label for="stm">Time</label><input id="stm" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
@@ -14485,6 +14659,7 @@
       '<p class="status" style="margin-top:8px">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
       '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
+      (cfg.lugs && !lugLine ? cfg.lugs.html() : '') +   // v214: no line names the lugs, so the panel comes before the crew
       (cfg.crew ? closeCrewHtml(cfg.forDate, cfg.unit) : '') +
       (cfg.pcrew ? '<div class="part" id="pcrewbox"><h3>Who did the ' + esc(cfg.unit || '') + ' pre-op?</h3><p class="why">You are ticked. Tick anybody who did it with you.</p>' + crewPick('pcrew', '', '', {}) + '</div>' : '') +   // v196
       (cfg.crew && CFG.CLOSE_BOARD !== false ? (normU(cfg.unit) === 'MHU-1' ? '' : closeBoardHtml(cfg.forDate)) + (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161); v208: no board for MHU-1
@@ -14514,7 +14689,9 @@
     };
     items.forEach(it => {
       box.querySelector('[data-it="' + CSS.escape(it) + '"]').querySelectorAll('[data-set]').forEach(b => {
-        b.onclick = () => { state[it].status = state[it].status === b.dataset.set ? '' : b.dataset.set; paint(it); };
+        b.onclick = () => {
+          if (lugLine && it === lugLine && b.dataset.set === cfg.goodValue && state[it].status !== b.dataset.set && cfg.lugs.open().length) return cfg.lugs.block();   // v214
+          state[it].status = state[it].status === b.dataset.set ? '' : b.dataset.set; paint(it); };
       });
       const fx = box.querySelector('[data-fix="' + CSS.escape(it) + '"]');
       if (!fx) return;
@@ -14525,8 +14702,28 @@
       if (dn) dn.oninput = () => { state[it].done = dn.value; };
     });
     elOr('allgood').onclick = () => {
-      items.forEach(it => { if (!state[it].status) { state[it].status = cfg.goodValue; paint(it); } });
+      const wait = !!(lugLine && cfg.lugs.open().length);   // v214: not the lugs line while a lug is unanswered
+      items.forEach(it => { if (!state[it].status && !(wait && it === lugLine)) { state[it].status = cfg.goodValue; paint(it); } });
+      if (wait && !state[lugLine].status) cfg.lugs.block(true);
     };
+    /* v214: the form as it was before "Packaged: finish it now" or "Empty: free it". */
+    const readDraft = () => ({ state: JSON.parse(JSON.stringify(state)), initials: (document.getElementById('sin') || {}).value || '', time: (document.getElementById('stm') || {}).value || '',
+      crew: crewRead('ccrew'), lb: ((($app.querySelector('[data-lb].on') || {}).dataset) || {}).lb || '', lbnote: (document.getElementById('lbnote') || {}).value || '',
+      lv: Array.from($app.querySelectorAll('[data-lv].on')).map(b => [b.dataset.lv, b.dataset.v]) });
+    if (cfg.draft) { const dr = cfg.draft;
+      items.forEach(it => { if (dr.state && dr.state[it]) Object.assign(state[it], dr.state[it]);
+        const fx = box.querySelector('[data-fix="' + CSS.escape(it) + '"]'); if (!fx) return;
+        fx.querySelectorAll('[data-f]').forEach(cb => { cb.checked = !!state[it][cb.dataset.f]; });
+        const nt = fx.querySelector('[data-note]'); if (nt) nt.value = state[it].note || '';
+        const dn = fx.querySelector('[data-do]'); if (dn) dn.value = state[it].done || ''; });
+      if (lugLine && state[lugLine].status === cfg.goodValue && cfg.lugs.open().length) state[lugLine].status = '';
+      if (dr.initials) elOr('sin').value = dr.initials;
+      if (dr.time) elOr('stm').value = dr.time;
+      if (dr.crew) $app.querySelectorAll('input[data-crew="ccrew"]').forEach(x => { if (x.checked !== (dr.crew.indexOf(x.value) >= 0)) { x.checked = !x.checked; x.dispatchEvent(new Event('change', { bubbles: true })); } });
+      if (dr.lb) { const b = $app.querySelector('[data-lb="' + dr.lb + '"]'); if (b && !b.disabled) b.click(); const nn = document.getElementById('lbnote'); if (nn && dr.lbnote) nn.value = dr.lbnote; }
+      (dr.lv || []).forEach(p => { const b = $app.querySelector('[data-lv="' + CSS.escape(p[0]) + '"][data-v="' + p[1] + '"]'); if (b) b.click(); });
+    }
+    if (cfg.lugs) cfg.lugs.wire(readDraft);
     items.forEach(paint);
     elOr('ssave').onclick = () => {
       const err = m => { document.getElementById('serr').textContent = m; };
@@ -14543,10 +14740,12 @@
       if (extra) return err(extra);
       if (cfg.unitReq && !cfg.unit) return err('Say which unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for, at the top.');   // v196
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
+      if (cfg.lugs) { const o = cfg.lugs.open(); if (o.length) { cfg.lugs.block(); return err('Answer for every lug the app still has in use: lug' + (o.length > 1 ? 's ' : ' ') + lugTxt(o) + '.'); } }   // v214
       let ext = {};
       if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(cfg.unit ? crewRead('ccrew') : null); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
       const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
-        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext), cfg.title);
+        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}), cfg.title);   // v214: lugs
+      if (cfg.lugs) cfg.lugs.done();   // v214: answered and signed
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
       if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '' }); } catch (e) { /* never in the way */ } }, 0);
@@ -14624,7 +14823,9 @@
     const done = ((st.home || {}).closeSigned || []).filter(x => x.iso === day && (!byU || (x.unit || '') === U)).pop();
     forDate = day < def ? day : '';
     if (byU && !U) { ssopCss(); frame('closeout', '', closeDayHtml(day, def, null) + unitSelHtml('counit', '')); closeDayWire(); return; }   // v197: the unit first
-    lineRecord({ closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U) : ''), wire: closeDayWire, unit: U, unitReq: byU,
+    const lugCfg = coLugOn(U, forDate) ? coLugCfg(day, U) : null, lugDraft = lugCfg && coLug ? (coLug.draft || (current === 'closeout' && coLug.read ? coLug.read() : null)) : null;   // v214
+    if (coLug) coLug.draft = null;
+    lineRecord({ lugs: lugCfg, draft: lugDraft, closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U) : ''), wire: closeDayWire, unit: U, unitReq: byU,
       name: 'closeout', title: (forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out') + (U ? ' · ' + U : ''), formTitle: 'End-of-Shift Close-Out Record' + (U ? ', ' + U : '') + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
