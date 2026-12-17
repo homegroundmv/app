@@ -2006,6 +2006,20 @@
     else if (/^day-\d{4}-\d\d-\d\d$/.test(tag) && isMgr()) showDay();
     else if (/^boardphoto-/.test(tag)) bpCard('push');   // v211 (backend 185): the last deer in MHU-2: photograph the board
     else if (/^boardmiss-/.test(tag) && isMgr()) showRecords();   // v211: a board erased before its photo, or a close-out with none
+    /* v213 (backend 187): the day's summary opens the list; the tags Needs your eye carries open their screens. */
+    else if (/^eyesum-/.test(tag)) { showHome(); setTimeout(() => { const c = document.getElementById('eyecard'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'start' }); }, 50); }
+    else if (tag === 'lone-you') showHome();
+    else if (/^(entered|lone|proccap)-/.test(tag) && isMgr()) showHoursFlags();
+    else if (/^supply-/.test(tag)) showSupplies();
+    else if (/^ts-/.test(tag) && isMgr()) showSensors();
+    else if (/^issue-/.test(tag)) showIssues();
+    else if (/^corr-/.test(tag)) showCorrective();
+    else if (/^skull-/.test(tag)) showSkulls();
+    else if (tag === 'private' && isMgr()) showPrivPause();
+    else if (/^(preop|opssop|opsduty|close)-/.test(tag) && isMgr()) showRecords();
+    else if (/^(cash|complaint)-/.test(tag)) showDaily();
+    else if (/^other-digest-/.test(tag)) showHunterInbox('other');
+    else if ((m = tag.match(/(?:^|-)(\d{10})(?:-|$)/)) && isMgr()) showDeer(m[1]);
     else return false;
     return true;
   }
@@ -2701,7 +2715,7 @@
       payqBanHtml() +   // v186: pay questions open, so pay is not final
       procCapHtml() +   // v179: a manager on a weekly wage, near or past the week's processing hours
       closeMissHtml() +   // v175: a day with a deer packaged and no close-out signed
-      issuesHtml() + tasksHtml() +
+      issuesHtml() + tasksHtml() + eyeHtml() +   // v213 (backend 187): Needs your eye
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
         '. Donated deer and cold storage are open as usual.</div>' : '') +
       (lead ? leadCard(lead) : '') + hoursCardsHtml(h) + clockStrip +   // v184
@@ -14778,6 +14792,39 @@
       '<div style="font-size:14px">Since ' + esc(x.started) + (x.by ? ' · logged by ' + esc(x.by) : '') + ' · tap to see it or mark it fixed</div></button>').join('');
   }
   /* Home, managers: the outside parties somebody has to tell. The app tells nobody outside. */
+  /* ---------- v213 (backend 187; Joe, 12/16/2026): Needs your eye ----------
+     What a manager used to be pushed about and need not be right now: newest first, a tap opens what
+     it is about, Done clears it for every manager. One summary push a day says how many are waiting. */
+  let eyeShowAll = false;
+  function eyeWhen(at) {
+    const m = String(at || '').match(/^(\d+)\/(\d+)\/(\d{4}) (\d+):(\d\d)/);
+    if (!m) return '';
+    const h = Number(m[4]), t = (h % 12 || 12) + ':' + m[5] + (h < 12 ? ' AM' : ' PM'), d = new Date();
+    return Number(m[1]) === d.getMonth() + 1 && Number(m[2]) === d.getDate() && Number(m[3]) === d.getFullYear() ? t : m[1] + '/' + m[2] + ' ' + t;
+  }
+  function eyeHtml() {
+    const l = isMgr() && !isViewer() ? ((st.home || {}).eye || []) : [];
+    if (!l.length) return '';
+    const show = eyeShowAll ? l : l.slice(0, 6);
+    return '<div class="card" id="eyecard"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+      '<b>Needs your eye (' + l.length + ')</b>' + (l.length > 3 ? '<button class="btn ghost" id="eyeall" style="flex:0 0 auto">All done</button>' : '') + '</div>' +
+      '<div class="status">Nothing here needed you at once. A tap opens it; Done clears it for every manager.</div>' +
+      show.map(x => '<div data-eye="' + esc(x.id) + '" style="display:flex;gap:8px;align-items:flex-start;border-top:1px solid #e6e0d6;padding-top:8px;margin-top:8px">' +
+        '<div data-eyeopen="' + esc(x.id) + '" role="button" tabindex="0" style="flex:1;cursor:pointer;min-width:0"><b>' + esc(x.title) + '</b>' + (x.n > 1 ? ' <span class="status">×' + x.n + '</span>' : '') +
+        '<div class="status">' + esc(x.cat) + (eyeWhen(x.at) ? ' · ' + esc(eyeWhen(x.at)) : '') + (x.body ? ' · ' + esc(x.body) : '') + '</div></div>' +
+        '<button class="btn" data-eyedone="' + esc(x.id) + '" style="flex:0 0 auto">Done</button></div>').join('') +
+      (l.length > show.length ? '<button class="btn ghost" id="eyemore" style="width:100%;margin-top:8px">Show all ' + l.length + '</button>' : '') + '</div>';
+  }
+  function eyeOpen(id) {
+    const x = (((st.home || {}).eye) || []).find(y => y.id === id);
+    if (!x) return;
+    if (x.tag && openFromTag(x.tag)) return;
+    if (x.band) showDeer(x.band); else showDay();
+  }
+  async function eyeDone(id) {
+    try { const out = await call({ action: 'eyedone', id: id }); st.home.eye = out.eye || []; save(); showHome(id === 'all' ? 'All cleared.' : 'Done.'); }
+    catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+  }
   function tasksHtml() {
     const l = isMgr() ? ((st.home || {}).tasks || []) : [];
     return l.map(x => '<div class="card alert amber" data-task="' + esc(x.id) + '"><b>' + esc(x.task) + '</b><div class="status">' + esc(x.about) + (x.by ? ' · raised by ' + esc(x.by) : '') + '</div>' +
@@ -15172,6 +15219,11 @@
 
   function wireHomeExtras() {
     $app.querySelectorAll('[data-issue]').forEach(b => b.onclick = () => showIssues());
+    // v213 (backend 187): Needs your eye.
+    $app.querySelectorAll('[data-eyeopen]').forEach(b => { b.onclick = () => eyeOpen(b.dataset.eyeopen); b.onkeydown = e => { if (e.key === 'Enter') eyeOpen(b.dataset.eyeopen); }; });
+    $app.querySelectorAll('[data-eyedone]').forEach(b => b.onclick = () => eyeDone(b.dataset.eyedone));
+    const em = document.getElementById('eyemore'); if (em) em.onclick = () => { eyeShowAll = true; showHome(); };
+    const ea = document.getElementById('eyeall'); if (ea) ea.onclick = () => { if (confirm('Mark everything on Needs your eye done?')) eyeDone('all'); };
     $app.querySelectorAll('[data-taskdone]').forEach(b => b.onclick = async () => {
       try { const out = await call({ action: 'taskdone', id: b.dataset.taskdone }); st.home.tasks = out.tasks || []; save(); showHome('Marked done.'); }
       catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
