@@ -215,7 +215,7 @@ footer a{color:var(--orange)}
       <h1>Deer Drop-Off</h1>
       <p class="tag"><b>Donate · Process it for me · Cold storage</b><br>Pre-register your deer from the truck. Show your code at the counter.</p>
       <div class="status">
-        <span class="st" id="openSt"><i id="openDot"></i><span id="openTxt">Open 8 am – 8 pm daily</span></span>
+        <span class="st" id="openSt"><i id="openDot"></i><span id="openTxt">Open 8 am – 6 pm daily</span></span>
         <span class="st" id="coolSt" hidden><i id="coolDot"></i><span id="coolTxt">Room in the cooler</span></span>
       </div>
     </div>
@@ -234,7 +234,7 @@ footer a{color:var(--orange)}
   <div class="quick">
     <a class="qa" href="sms:+15086876255"><b>(508) 687-6255</b><span>Text us before you come</span></a>
     <a class="qa" href="https://www.google.com/maps/dir/?api=1&amp;destination=41.394750%2C-70.680694" target="_blank" rel="noopener"><b>Directions</b><span>MV Ag Society, West Tisbury</span></a>
-    <div class="qa"><b>8 am – 8 pm</b><span>Drop-off, every day</span></div>
+    <div class="qa"><b id="hoursTile">8 am – 6 pm</b><span>Drop-off, every day</span></div>
   </div>
 
   <details class="before" id="before" open>
@@ -523,16 +523,38 @@ function phTidy(){ var el = $("ph"); if (el && el.value) el.value = phShow(el.va
 function esc(s){ return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){ return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]; }); }
 function money(n){ return "$" + Number(n || 0).toLocaleString("en-US"); }
 
-/* ---------- open now? (Eastern time, 8 am to 8 pm) ---------- */
-function nyHour(){
-  try { return +new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false }).format(new Date()) % 24; }
-  catch (e) { return new Date().getHours(); }
+/* ---------- open now? (Eastern time) ----------
+   v19 (Joe, 17 December 2026): the hours are the Facility Log's Settings "Drop-off windows"
+   (08:00-18:00; several windows separated by ";"), read from ?scoreboard=1 (services.dropHours) and
+   the pre-check reply (hours). They were typed in here as 8 am to 8 pm in four places. 8 am – 6 pm
+   when neither can be read. */
+var HOURS = { windows: [{ start: "08:00", end: "18:00" }], text: "8 am – 6 pm" };
+function mins(hm){ var p = String(hm).split(":"); return (+p[0]) * 60 + (+p[1] || 0); }
+function hm12(hm){ var h = Math.floor(mins(hm) / 60) % 24, m = mins(hm) % 60, ap = h >= 12 ? "pm" : "am", hh = h % 12 || 12; return hh + (m ? ":" + (m < 10 ? "0" : "") + m : "") + " " + ap; }
+function setHours(o){
+  var ok = (o && o.windows && o.windows.length ? o.windows : []).filter(function(w){
+    return w && /^\d{1,2}:\d{2}$/.test(w.start) && /^\d{1,2}:\d{2}$/.test(w.end) && mins(w.end) > mins(w.start); });
+  if (!ok.length) return;
+  HOURS = { windows: ok, text: ok.map(function(w){ return hm12(w.start) + " – " + hm12(w.end); }).join(", ") };
+  drawOpen();
 }
-function isOpen(){ var h = nyHour(); return h >= 8 && h < 20; }
+function nyMin(){
+  try { var h = 0, m = 0;
+    new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "numeric", hour12: false }).formatToParts(new Date()).forEach(function(x){
+      if (x.type === "hour") h = +x.value % 24; if (x.type === "minute") m = +x.value; });
+    return h * 60 + m; }
+  catch (e) { var d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+}
+function openWin(){ var m = nyMin(); for (var i = 0; i < HOURS.windows.length; i++) { var w = HOURS.windows[i]; if (m >= mins(w.start) && m < mins(w.end)) return w; } return null; }
+function isOpen(){ return !!openWin(); }
+function nextOpen(){ var m = nyMin(), ws = HOURS.windows.slice().sort(function(a, b){ return mins(a.start) - mins(b.start); });
+  for (var i = 0; i < ws.length; i++) if (mins(ws[i].start) > m) return ws[i];
+  return ws[0]; }
 function drawOpen(){
-  var open = isOpen();
-  $("openTxt").textContent = open ? "Open now · drop-off until 8 pm" : "Closed now · opens 8 am";
-  $("openDot").style.background = open ? "#7BC86C" : "#E7B04A";
+  var w = openWin();
+  $("openTxt").textContent = w ? "Open now · drop-off until " + hm12(w.end) : "Closed now · opens " + hm12(nextOpen().start);
+  $("openDot").style.background = w ? "#7BC86C" : "#E7B04A";
+  $("hoursTile").textContent = HOURS.text;
 }
 
 /* ---------- cooler and prices ---------- */
@@ -557,6 +579,7 @@ function loadLive(){
   fetch(BACKEND + "?scoreboard=1", { cache: "no-store" }).then(function(r){ return r.json(); }).then(function(j){
     if (!j || !j.ok) return;
     if (j.cooler) { COOLER = j.cooler; drawCooler(); }
+    if (j.services && j.services.dropHours) setHours(j.services.dropHours);   // v19
     if (j.services) { SVC.privatePrice = +j.services.privatePrice || SVC.privatePrice; SVC.porkAddOn = +j.services.porkAddOn || SVC.porkAddOn; SVC.porkInStock = j.services.porkInStock !== false;
       SVC.privateOpen = j.services.privateOpen !== false; SVC.privateNote = j.services.privateNote || ""; drawPrices(); drawPrivate();
       SVC.shotgun = j.services.shotgun || null; drawPy(); syncDeer(); }
@@ -889,7 +912,8 @@ $("f").addEventListener("submit", function(e){
     remember();
     $("code").textContent = j.ref;
     var t = pick("type");
-    $("doneMsg").textContent = (j.inHours === false ? "We’re closed right now (open 8 am to 8 pm). Text (508) 687-6255 to arrange drop-off. " : "") + "Show this code at the counter.";
+    if (j.hours) setHours(j.hours);   // v19
+    $("doneMsg").textContent = (j.inHours === false ? "We’re closed right now (open " + HOURS.text + "). Text (508) 687-6255 to arrange drop-off. " : "") + "Show this code at the counter.";
     $("doneLast").textContent = t === "Private" ? "Sign your cut sheet. We’ll call when your meat is ready." : t === "Donated" ? "Take a copy of your record. Tick Free MV mails your check." : "Pick it up within 7 days.";
     /* v15 (Joe, 27 November): no confirmation number yet, on a deer we would skin or process. Said
        here, with his code, so he has it in writing before he reaches the door. */
