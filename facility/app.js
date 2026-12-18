@@ -883,6 +883,8 @@
     document.head.appendChild(c);
   }
   function nsShow(o) {
+    const cw = document.getElementById('hgcel');   // v222: a close-out or clock-out celebration is never cut short: the card comes at its end
+    if (cw && CEL_SEQ[cw.dataset.kind] && !o.__waited) { celAfter('ns:' + (o.ids || []).join(',') + ':' + o.head, () => nsShow(Object.assign({}, o, { __waited: 1 }))); return; }
     celStop();   // v210: the NOT SAVED card is never under a celebration
     nsCss(); nsClose(); nsIds = (o.ids || []).slice();
     const w = document.createElement('div'); w.className = 'hgns'; w.id = 'notsaved';
@@ -1184,6 +1186,7 @@
           undoAfter(it, out);   // v219 (backend 193): and its Undo is the server's last step
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0; failed = 0;
+          try { if (it.action === 'closeout') ydcSent(it.clientId, out); } catch (x) { /* the card's own */ }   // v222: the day card, at once
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
           else if (it.saidOk && !landedIds.has(it.clientId)) landedLate(it);   // v184: confirmed after the form had moved on; v191: not twice
         } catch (e) {
@@ -13722,7 +13725,8 @@
     const dy = c.dy, L = (dy && dy.lines || []).filter(l => l.stage !== 'old' || ydcPayOf(l));
     if (c.noDay) return '<p class="status" data-ydnoday>Your full day, every deer and what it paid, is in My numbers on your own phone.</p>' + ydcFootHtml(c);
     if (!dy && c.err) return '<div class="note bad" data-yderr>' + esc(c.err.offline ? 'Your numbers need signal. They are in My numbers any time this week.' : c.err.message) + '</div>' + ydcFootHtml(c);
-    if (!dy) return '<p class="status" data-ydworking>' + esc(c.pending && !navigator.onLine ? 'Your numbers show here when this phone has signal. They are in My numbers any time this week.' : 'Working out your numbers…') + '</p>';
+    if (!dy) return c.pending && !navigator.onLine ? '<p class="status" data-ydworking>Your numbers show here when this phone has signal. They are in My numbers any time this week.</p>'
+      : '<div class="ydthanks" data-ydthanks>' + esc(c.closeSay || 'Thanks for coming in today') + '</div><p class="status" style="text-align:center" data-ydcoming>Your numbers are on their way.</p>' + ydcFootHtml(c);   // v222: never an empty screen
     const groups = [], at = {};
     L.forEach(l => { const k = band(l.band || '') || '~' + groups.length; if (!at[k]) { at[k] = []; groups.push(at[k]); } at[k].push(l); });
     const teams = ydcTeams(dy), tot = ydcTotal(dy), cel = ydcCelebrates(dy);
@@ -13790,6 +13794,9 @@
   // v210: a save that fails after its celebration started: the celebration goes, so the error shows as it always has.
   function celStop(kind) {
     const w = document.getElementById('hgcel'); if (!w || (kind && w.dataset.kind !== kind)) return;
+    /* v222 (Joe, 12/17/2026): the close-out and clock-out celebrations always play out, whatever the
+       server says and whatever an earlier attempt did. What would have ended one waits for its end. */
+    if (CEL_SEQ[w.dataset.kind]) { (window.__hgCelStops = window.__hgCelStops || []).push({ kind: w.dataset.kind, at: Date.now(), kept: true }); return; }
     (window.__hgCelStops = window.__hgCelStops || []).push({ kind: w.dataset.kind, at: Date.now() });
     delete celLast[w.dataset.kind];   // one that was ended for an error does not make the next one the short version
     celEnd();
@@ -14040,15 +14047,16 @@
   /* Play one. info: skin { band }; breakdown { lugs }; packaging { n, lb, donated }; closeout { crew, unit }. */
   function celPlay(kind, info) {
     try {
-      if (!celOn(kind)) return;
-      if (kind !== 'clockout' && stationOn()) return;   // v208: never on a print station
+      if (!celOn(kind)) return 'off';
+      if (kind !== 'clockout' && kind !== 'closeout' && stationOn()) return 'station';   // v208: never on a print station; v222: but a close-out signed there is celebrated
+      if (celSeq && !celUp()) { celSeq = ''; celQ = null; }   // v222: a sequence whose element is gone never blocks the next one
       info = info || {};
       // v204: the lights-out and the clock-out card are never cut by another celebration; the
       // clock-out card waits for the lights-out to end on its own.
-      if (celSeq && kind !== 'clockout') return;
-      if (celSeq === 'closeout' && kind === 'clockout') { celQ = info; return; }
-      if (celSeq === 'clockout') return;
-      if (kind === 'clockin' && (CFG.CEL_MEDIA === false || celReduced() || info.art)) return;   // v209: Joe's animation or nothing
+      if (celSeq && kind !== 'clockout') return 'busy: ' + celSeq;
+      if (celSeq === 'closeout' && kind === 'clockout') { celQ = info; return 'after the close-out'; }
+      if (celSeq === 'clockout') return 'busy: clockout';
+      if (kind === 'clockin' && (CFG.CEL_MEDIA === false || celReduced() || info.art)) return 'none';   // v209: Joe's animation or nothing
       const now = Date.now(), short = !info.art && kind !== 'clockin' && !CEL_SEQ[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
       celLast[kind] = now;
       const lugs = (info.lugs || []).map(celP2);
@@ -14064,10 +14072,10 @@
       const sound = !still && celSoundOn() && !(kind === 'clockout' && info.door && ydcSetting() !== 'on');   // v204: the door station's own row
       celEnd(); celCss();
       if (sound && celCtx()) { celBus = celAC.createGain(); celBus.gain.value = 1; celBus.connect(celAC.destination); }
-      if (kind === 'clockout') { celLuv(still, sound, now); return; }   // v204
+      if (kind === 'clockout') { celLuv(still, sound, now); return 'played'; }   // v204
       // v208: Joe's animation, unless it is the short one, the still one, the lights-out after it, or its fallback
       const md = CFG.CEL_MEDIA !== false && CEL_MEDIA[kind] && !short && !still && !info.night && !info.art ? CEL_MEDIA[kind] : null;
-      if (md) { celMedia(kind, info, md, sound, now); return; }
+      if (md) { celMedia(kind, info, md, sound, now); return 'played'; }
       const segs = kind === 'breakdown' && !short && !still ? Math.max(1, lugs.length) : 1;
       const seg = segs > 1 ? Math.max(1000, Math.round(3000 / segs)) : 3000;
       const ms = still ? 1500 : short ? 1000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 6000 : 3000;   // v204: the lights-out is 6 seconds
@@ -14106,7 +14114,8 @@
           if (el) el.textContent = '+' + Math.round(meals * f) + ' meals'; if (f >= 1) clearInterval(iv); }, 60); celTimers.push(iv); }
       }
       if (kind === 'closeout') { if (sound) { celSound('click', 1.0); celSound('lullaby', 1.6); } }   // v204
-    } catch (e) { celEnd(); }   // a celebration never gets in the way of the work
+      return still ? 'played (still)' : 'played';
+    } catch (e) { celEnd(); return 'error: ' + String(e && e.message || e).slice(0, 40); }   // a celebration never gets in the way of the work
   }
   // v204: a celebration's own end. The clock-out card waiting behind the lights-out starts now.
   // v208: after the close-out's animation, a clock-out waiting behind it gets the lights-out first, then the card.
@@ -14442,20 +14451,36 @@
 
   /* Right after a clock-out on this phone. `since` is the clock-in. Shown on the tap, "Saving…"
      until the clock-out lands; yourDayLanded() takes it from there. */
+  /* v222 (Joe, 12/17/2026): the day is fetched while the close-out form is open, so the card has real
+     numbers the moment it opens ("Saving… numbers may update"), and the close-out's own answer
+     carries the final ones (backend 196). */
+  let ydcWarmAt = 0;
+  function ydcWarm() {
+    if (CFG.YOUR_DAY === false || !st.staff || !st.pin || isViewer() || Date.now() - ydcWarmAt < 60000) return;
+    ydcWarmAt = Date.now();
+    callRaw({ action: 'myday' }).then(out => { if (out && out.day) { ydcKeep(st.number, out.day); if (ydc && ydc.who === st.number && !ydc.dy) ydcGot(ydc, out.day, false); } }).catch(() => { ydcWarmAt = 0; });
+  }
   function yourDayCard(o) {
     o = o || {};
     if (!st.staff || ydc && ydc.who === st.number && !o.date) return ydc;
-    const c = ydcOpen({ clockout: !!o.pending, who: st.number, name: st.staff.name, since: o.since || '', pending: !!o.pending, outbox: o.outbox || '', dy: !o.date || o.date === isoDate(new Date()) ? ydcCached(st.number) : null, date: o.date || '' });
+    const c = ydcOpen({ clockout: !!o.pending, who: st.number, name: st.staff.name, since: o.since || '', pending: !!o.pending, outbox: o.outbox || '', dy: !o.date || o.date === isoDate(new Date()) ? ydcCached(st.number) : null, date: o.date || '', closeSay: o.closeSay || '' });
     if (!c) return null;
     if (!o.pending) ydcFetch(c);
-    if (c.outbox) {   // a queued close-out: "Saving…" until it has sent, then the day is asked for
+    if (c.outbox) {   // a queued close-out: "Saving…" until it has sent. v222: flush() hands its answer over at once (ydcSent); this is only the backstop
       c.poll = setInterval(() => {
         if (ydc !== c) return clearInterval(c.poll);
         if ((st.outbox || []).some(x => x.clientId === c.outbox)) return;
-        clearInterval(c.poll); ydcFetch(c);
-      }, 2000);
+        clearInterval(c.poll); c.outbox = ''; ydcFetch(c);
+      }, 5000);
+      if (!c.dy) ydcWarm();
     }
     return c;
+  }
+  // v222: the queued close-out the card is waiting on has been saved: its answer carries the day (backend 196); without one it is asked for.
+  function ydcSent(id, out) {
+    const c = ydc; if (!c || !id || c.outbox !== id) return;
+    clearInterval(c.poll); c.outbox = '';
+    if (out && out.day) ydcGot(c, out.day, true); else ydcFetch(c);
   }
   // The clock-out is saved. The reply carries the day when the backend sends it (`day`); if not, it is asked for.
   function yourDayLanded(out) {
@@ -15307,12 +15332,14 @@
       if (cfg.lugs) { const o = cfg.lugs.open(); if (o.length) { cfg.lugs.block(); return err('Answer for every lug the app still has in use: lug' + (o.length > 1 ? 's ' : ' ') + lugTxt(o) + '.'); } }   // v214
       let ext = {};
       if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(cfg.unit ? crewRead('ccrew') : null); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
+      // v222 (Joe, 12/17/2026): the celebration first, on the tap, before anything is sent; what it did goes on the record.
+      const celWhy = cfg.name === 'closeout' ? (celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' }) || 'not played') : '';
       const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
-        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}), cfg.title);   // v214: lugs
+        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}, celWhy ? { cel: celWhy } : {}), cfg.title);   // v214: lug; v222: the celebrations
       if (cfg.lugs) cfg.lugs.done();   // v214: answered and signed
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
-      if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '' }); } catch (e) { /* never in the way */ } }, 0);
+      if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '', closeSay: 'Close-out signed' + (cfg.unit ? ': ' + cfg.unit : '') }); } catch (e) { /* never in the way */ } }, 0);
       if (cfg.unit && (cfg.name === 'preop' || (cfg.name === 'closeout' && !cfg.forDate))) setDevUnit(cfg.unit);   // v197: the device's unit for the rest of today
       // v175: signed, so that day is no longer flagged on Home.
       if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()), u = cfg.unit || '', same = x => x.iso === day && (!u || !x.unit || x.unit === u);   // v196: that unit's only
@@ -15320,7 +15347,6 @@
         // v187: and closed out, so opening the form again for that day says so
         st.home.closeSigned = (st.home.closeSigned || []).filter(x => !(x.iso === day && (x.unit || '') === u)).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number, unit: u }); save(); }
       // The callback writes a message a person reads, so it gets names rather than keys.
-      if (cfg.name === 'closeout') celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' });   // v201
       if (cfg.name === 'closeout') { sharedAfter('closeout'); coDraftClear(); }   // v216: a shared device signs out after a close-out; v217: signed, so no draft
       unitOk = {};   // v221: signed, so the next form asks for its unit again
       cfg.done(bad.map(label), held.map(label), crewNow, items.length);   // v221: and how many lines were answered
@@ -15494,6 +15520,7 @@
   }
   function showCloseOut(forDate, unit) {
     setTimeout(() => { try { celPreload('closeout'); } catch (e) { /* later, then */ } }, 0);   // v210: its celebration made ready
+    setTimeout(() => { try { if (ydcOwnerMe()) ydcWarm(); } catch (e) { /* later, then */ } }, 0);   // v222: and the day card's numbers
     forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
     /* v187 (backend 164, Joe 12/10/2026): before 6:00 am it is the night before's close-out. The day
        is said at the top and can be changed; a day already closed out is replaced, and says so. A
