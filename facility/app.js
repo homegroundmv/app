@@ -442,6 +442,7 @@
     'records', 'finddeer', 'tagimg', 'boardimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
+    'contacts',             // v224 (backend 198)
     'devlist',              // v216
     'mgmtlog', 'mgmtnow',   // v179
     'myhours', 'hoursday', 'hoursweek',   // v200
@@ -859,7 +860,7 @@
        which changes the unread counts other screens show. */
     else if (body && body.action && (READS.indexOf(body.action) < 0 || OPENS_THREAD.indexOf(body.action) >= 0) && PRINT_ACTIONS.indexOf(body.action) < 0 && SESSION_ACTIONS.indexOf(body.action) < 0) wrote();   // v216
     // v169 (backend 146): a conversation's answer carries the counts after it was read; up at once.
-    if (out && out.counts) { const c = out.counts; setTimeout(() => applyCounts(c), 0); }
+    if (out && out.counts) { const c = out.counts, c0 = t0; setTimeout(() => applyCounts(c, c0), 0); }
     return out;
   }
 
@@ -1631,6 +1632,7 @@
   function askHome() {
     if (homeAsk && homeAsk.wrote === wroteN) return homeAsk.p;
     const mine = { wrote: wroteN, p: homeCall() };
+    mine.p.t0 = Date.now();   // v224: when the counts in its answer were asked for
     homeAsk = mine;
     const clear = () => { if (homeAsk === mine) homeAsk = null; };
     mine.p.then(clear, clear);
@@ -1647,7 +1649,7 @@
   }
   async function refreshNow(run) {
     try {
-      const out = await askHome();
+      const pr = askHome(), out = await pr;
       const quiet = !run.loud;
       if (run.n < homeShownN) return;   // a later request has already been drawn
       homeShownN = run.n;
@@ -1659,7 +1661,9 @@
       const same = sig === homeSig;
       homeSig = sig;
       st.home = out; st.synced = stamp(); save();
+      cntAt = pr.t0 || cntAt;   // v224
       if (!(quiet && same)) redraw(quiet);
+      setTimeout(schedMorning, 0);   // v224
       notifyNewAlerts();
     } catch (e) {
       if (e.fatal && /PIN|switched off/.test(e.message)) { signOut(e.message); return; }
@@ -2000,7 +2004,7 @@
   // v130: the banner is redrawn with the status strip, so its tap is caught here, once.
   document.addEventListener('click', e => {
     if (!(e.target && e.target.closest && e.target.closest('#htban'))) return;
-    const ht = (st.home || {}).hunterTexts || {};
+    const ht = htAdj() || {};   // v224
     if (ht.unanswered === 1 && ht.phone) showDropTexts(ht.phone, '', null, true);
     // v135 (backend 123): a processor's own conversation is opened by its drop-off or its deer, never a number.
     else if (ht.unanswered === 1 && ht.drop) showDropTexts(ht.drop);
@@ -2063,18 +2067,59 @@
       '.mico:active{background:rgba(0,0,0,.06)}';
     document.head.appendChild(c);
   }
+  /* v224 (Joe, 12/18/2026: "a read, handled, answered or moved notification disappears at once").
+     Each change made here is held in `optim` and taken off what the server last said, so the icons,
+     the app's badge and the red banner change on the tap. A conversation's own answer carries the
+     server's counts (backend 146), which replace the change; with none, a count from a request sent
+     after the change was settled does (`cntAt` is when the request behind st.home's counts went).
+     Refused, or no signal: the change is dropped and the count goes back. Kinds: hunter, inquiry
+     (unread), team (unread), wait (waiting on a reply: the banner), inqwait (the inquiries in it). */
+  const optim = [];
+  let cntAt = 0;
+  function optimLess(k) {
+    const now = Date.now();
+    for (let i = optim.length - 1; i >= 0; i--) { const e = optim[i]; if ((e.done && cntAt >= e.done) || now - e.t > (e.done ? 45000 : 120000)) optim.splice(i, 1); }
+    return optim.filter(e => e.k === k).reduce((a, e) => a + e.n, 0);
+  }
+  function optimRepaint() { paintMsgIcons(); try { status(); } catch (x) { /* before the strip is drawn */ } }
+  function optimAdd(k, n) { const e = { k: k, n: n == null ? 1 : n, t: Date.now(), done: 0 }; optim.push(e); optimRepaint(); return e; }
+  function optimDone(e, out) {
+    if (!e) return;
+    if (out && out.counts) { const i = optim.indexOf(e); if (i >= 0) optim.splice(i, 1); applyCounts(out.counts); }
+    else e.done = Date.now();
+  }
+  function optimDrop(e) { const i = e ? optim.indexOf(e) : -1; if (i >= 0) { optim.splice(i, 1); optimRepaint(); } }
+  const htAdj = () => {
+    const ht = (st.home || {}).hunterTexts; if (!ht) return null;
+    const less = (v, k) => v == null ? v : Math.max(0, (Number(v) || 0) - optimLess(k));
+    return Object.assign({}, ht, { unread: less(ht.unread, 'hunter'), inquiryUnread: less(ht.inquiryUnread, 'inquiry'), unanswered: less(ht.unanswered, 'wait'), inquiry: less(ht.inquiry, 'inqwait') });
+  };
+  const teamN = () => Math.max(0, Math.round(Number((st.home || {}).unread) || 0) - optimLess('team'));
+  /* The rows saved on this phone for the hunters' lists and Messages: a conversation opened comes
+     off them at once ("N new" and "needs a reply"), and goes back if the server refuses. */
+  const INBOX_ASKS = [{ action: 'hunterinbox', cat: 'dropoff' }, { action: 'hunterinbox', cat: 'inquiry' }, { action: 'hunterinbox', box: 'other' }];
+  function inboxRow(by) {
+    const scr = st.screens || {}, dig = v => String(v || '').replace(/\D/g, '').slice(-10);
+    for (let i = 0; i < INBOX_ASKS.length; i++) {
+      const k = scr[cacheKey(INBOX_ASKS[i])], l = k && k.d && k.d.threads; if (!l) continue;
+      const r = l.find(t => (by.phone && dig(t.phone) && dig(t.phone) === dig(by.phone)) || (by.band && t.band && String(t.band) === String(by.band)) || (by.drop && t.drop && String(t.drop) === String(by.drop)));
+      if (r) return r;
+    }
+    return null;
+  }
+  function teamRow(ch) { const k = (st.screens || {})[cacheKey({ action: 'threads' })], l = k && k.d && k.d.threads; return l ? l.find(t => t.channel === ch) || null : null; }
   /** What each icon counts for the person signed in; null when that icon is not theirs to see. */
   const msgCounts = () => {
-    const h = st.home || {}, ht = h.hunterTexts || null, n = v => Math.max(0, Math.round(Number(v) || 0));
+    const h = st.home || {}, ht = htAdj(), n = v => Math.max(0, Math.round(Number(v) || 0));
     if (!st.staff || isViewer()) return { team: null, hunter: null, inquiry: null };
     const see = atDoor() || (ht && ht.mine);
     /* v169 (backend 146): what this person has not opened. Until v169 Hunters and Inquiry counted
        the conversations waiting on a reply (and Inquiry the numbers to approve too), which reading
        never changes: Joe, "unread message counts don't clear after the messages are read". The
        waiting ones are the red banner; the numbers to approve are Home's tile. */
-    if (ht && ht.unread != null) return { team: n(h.unread), hunter: see ? n(ht.unread) : null, inquiry: see ? n(ht.inquiryUnread) : null, word: 'unread' };
+    if (ht && ht.unread != null) return { team: teamN(), hunter: see ? n(ht.unread) : null, inquiry: see ? n(ht.inquiryUnread) : null, word: 'unread' };
     const q = Math.min(n(ht && ht.inquiry), n(ht && ht.unanswered));   // a backend before 146
-    return { team: n(h.unread), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q : null, word: 'waiting on a reply' };
+    return { team: teamN(), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q : null, word: 'waiting on a reply' };
   };
   function msgIconsHtml() {
     micoCss();
@@ -2119,9 +2164,9 @@
     try {
       if (current === 'home' || current === 'board') { if (!flushing) await refresh(true); }
       else {
-        const out = await askHome();   // v150: shared with a refresh already in flight
+        const pr = askHome(), out = await pr;   // v150: shared with a refresh already in flight
         // v169: the whole answer, so the alerts are fresh too when Home is next drawn.
-        if (st.staff && st.home) { st.home = out; st.synced = stamp(); save(); }
+        if (st.staff && st.home) { st.home = out; st.synced = stamp(); save(); cntAt = pr.t0 || cntAt; }
       }
       status();
     } catch (e) { /* the next one will try again */ }
@@ -2129,8 +2174,9 @@
   }
   window.__hgCounts = freshCounts;   // so a test can fire it without waiting a minute
   /* v169: the counts that come with a conversation (backend 146), put up at once. */
-  function applyCounts(c) {
+  function applyCounts(c, t0) {
     if (!c || !st.staff || !st.home) return;
+    if (t0) cntAt = t0;   // v224
     if (c.unread != null) st.home.unread = c.unread;
     if (c.hunterTexts) st.home.hunterTexts = c.hunterTexts;
     save(); paintMsgIcons(); try { status(); } catch (e) {}
@@ -2178,6 +2224,7 @@
     const ht = (st.home || {}).hunterTexts || {}, sees = atDoor() || !!ht.mine;
     let m;
     if ((m = tag.match(/^msg-(.+)$/))) showThread(m[1]);
+    else if ((m = tag.match(/^book-(\d{4}-\d\d-\d\d)$/))) { bookDay = m[1]; bookPick = null; showShifts(null, null, 'Processing'); }   // v224 (backend 198): the 7 pm reminder
     else if (/^(confq|conf-overdue)/.test(tag)) showConfOwed();
     else if ((m = tag.match(/^deer-msg-(.+)$/))) showDropTexts(m[1], '', () => showHome());
     else if ((m = tag.match(/^drop-msg-(.+)$/))) showDropTexts(m[1]);
@@ -2276,7 +2323,7 @@
     /* v130 (Joe, 21 November): "the notification at the top of our screens, 'unanswered message
        from a hunter', so we know". On every screen, for the people who can answer, until somebody
        replies or says no reply is needed. Not on the conversation it is about. */
-    const ht = (st.home || {}).hunterTexts;
+    const ht = htAdj();   // v224: what was answered here is off it at once
     const htBan = ht && ht.unanswered > 0 && current !== 'huntertexts' &&
       !(ht.unanswered === 1 && !ht.phone && (current === 'droptexts' || current === 'deertexts'))
       ? '<button class="htban" id="htban"><b>Unanswered message from a hunter</b><span>' + esc(ht.who || 'A hunter') +
@@ -2885,6 +2932,7 @@
 
   let homeNote = null;   // a confirmation stays on Home for 20 seconds, through background refreshes
   function showHome(note) {
+    setTimeout(schedMorning, 0);   // v224: today's schedule card, once a day
     if (note) homeNote = { text: note, until: Date.now() + 20000 };
     else if (homeNote && Date.now() < homeNote.until) note = homeNote.text;
     const h = st.home, s = S(), m = h.mine || {}, inC = coolerCount();
@@ -3078,7 +3126,7 @@
        goes wrong, with no warning and nothing counted in advance — which is why the label carries
        it. If this group is ever renamed, the word "help" has to survive the rename. */
     // v130: hunters' texts waiting on an answer (backend 117). Managers and intake are sent the count.
-    const htWait = (h.hunterTexts && h.hunterTexts.unanswered) || 0;
+    const htWait = (htAdj() || {}).unanswered || 0;   // v224
     // v155: the unread counts left this button with the two message tiles; they are on the icons.
     const tellBadge = h.openSupplies ? ' (' + h.openSupplies + ' to order)' : '';
     const tell =
@@ -3239,6 +3287,8 @@
       if (!out_ && navigator.onLine !== false) celClockIn();
       // v192: the card goes up on the tap ("Saving…"), so nothing about it can hold up the clock-out.
       if (out_) { try { ydcUnlock(); celPrime('clockout'); yourDayCard({ since: st.clockUndo.clockedIn, pending: true }); } catch (e) { /* never in the way */ } }
+      // v224: after 5 pm with no close-out signed today, tomorrow's schedule card follows the day card.
+      if (out_) { try { const td = isoDate(new Date()); if (new Date().getHours() >= 17 && !((st.home || {}).closeSigned || []).some(x => x.iso === td)) schedTmrArm(); } catch (e) { /* never in the way */ } }
       st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined);
       save(); showHome();
       try {
@@ -7957,9 +8007,71 @@
   /* v130 (backend 117): every hunter who has texted the line in the last three days, newest
      first, and which of them is waiting on us. Managers and intake. */
   /* v151 (backend 135): what kind of text it is. Drop-off, Hunter inquiry or Not a hunter. */
-  const CAT_WORD = { 'Drop-off': 'Drop-off', 'Hunter inquiry': 'Inquiry', 'Not a hunter': 'Not a hunter' };
+  /* v224 (backend 198): Staff, a number Contacts has as staff. Shown, never moved to (MOVE_CATS). */
+  const CAT_WORD = { 'Drop-off': 'Drop-off', 'Hunter inquiry': 'Inquiry', 'Not a hunter': 'Not a hunter', 'Staff': 'Staff' };
+  const MOVE_CATS = ['Drop-off', 'Hunter inquiry', 'Not a hunter'];
   const catPill = c => !CAT_WORD[c] ? '' : ' <span class="pill' + (c === 'Hunter inquiry' ? ' wait' : '') + '" data-cat="' + esc(c) + '"' +
-    (c === 'Not a hunter' ? ' style="background:#e9e9e6;color:#555"' : '') + '>' + CAT_WORD[c] + '</span>';
+    (c === 'Not a hunter' || c === 'Staff' ? ' style="background:#e9e9e6;color:#555"' : '') + '>' + CAT_WORD[c] + '</span>';
+  /* ---------- v224 (backend 198, Joe 12/18/2026): emoji in every conversation ----------
+     A long press, or the small smiley under a text somebody else sent, offers the six quick
+     reactions (Settings "Emoji quick reactions", `settings.reactions`). One tap sends it at once as
+     its own reply and puts it on that text as a badge. Every reply box has the grid (emPickHtml); a
+     tap puts the emoji where the cursor is. Hand and person emoji are medium-light (U+1F3FC); the
+     only face is the yellow face with tears of joy and the only heart the red one. In order:
+     thumbs up, thumbs down, OK hand, victory, crossed fingers, waving, raised hands, clapping,
+     folded hands, flexed biceps, handshake, raised hand, fist, heart hands, call me, pointing right,
+     index up, man and woman raising a hand, man and woman shrugging, tears of joy, red heart, check,
+     cross, alarm clock, calendar, pin, phone, deer, meat, knife, ice, truck, bow, tree, target. */
+  const EMOJI_SET = ['\u{1F44D}\u{1F3FC}', '\u{1F44E}\u{1F3FC}', '\u{1F44C}\u{1F3FC}', '\u{270C}\u{1F3FC}', '\u{1F91E}\u{1F3FC}', '\u{1F44B}\u{1F3FC}', '\u{1F64C}\u{1F3FC}', '\u{1F44F}\u{1F3FC}', '\u{1F64F}\u{1F3FC}', '\u{1F4AA}\u{1F3FC}', '\u{1F91D}\u{1F3FC}', '\u{270B}\u{1F3FC}', '\u{1F44A}\u{1F3FC}', '\u{1FAF6}\u{1F3FC}', '\u{1F919}\u{1F3FC}', '\u{1F449}\u{1F3FC}', '\u{261D}\u{1F3FC}', '\u{1F64B}\u{1F3FC}\u{200D}\u{2642}\u{FE0F}', '\u{1F64B}\u{1F3FC}\u{200D}\u{2640}\u{FE0F}', '\u{1F937}\u{1F3FC}\u{200D}\u{2642}\u{FE0F}', '\u{1F937}\u{1F3FC}\u{200D}\u{2640}\u{FE0F}', '\u{1F602}', '\u{2764}\u{FE0F}', '\u{2705}', '\u{274C}', '\u{23F0}', '\u{1F4C5}', '\u{1F4CD}', '\u{1F4DE}', '\u{1F98C}', '\u{1F969}', '\u{1F52A}', '\u{1F9CA}', '\u{1F69A}', '\u{1F3F9}', '\u{1F332}', '\u{1F3AF}'];
+  const EMOJI_QUICK = ['\u{1F44D}\u{1F3FC}', '\u{2764}\u{FE0F}', '\u{1F602}', '\u{1F64F}\u{1F3FC}', '\u{1F44F}\u{1F3FC}', '\u{1F4AA}\u{1F3FC}'];
+  const reactSet = () => { const r = (S() || {}).reactions; return Array.isArray(r) && r.length ? r.slice(0, 6) : EMOJI_QUICK; };
+  function rxCss() {
+    if (document.getElementById('rx-css')) return;
+    const c = document.createElement('style'); c.id = 'rx-css';
+    c.textContent = '.rxopen{font-size:16px;line-height:1;padding:2px 4px;margin-left:6px;text-decoration:none;min-height:0;vertical-align:middle}' +
+      '.rxbar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.rxbar button{font-size:24px;line-height:1;min-width:46px;min-height:46px;border:1px solid var(--line);border-radius:23px;background:#fff;cursor:pointer;padding:0}' +
+      '.rxbadges{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0 2px}.rxbadge{display:inline-flex;align-items:center;gap:4px;font-size:16px;line-height:1.3;background:#fff;color:#222;border:1px solid var(--line);border-radius:12px;padding:1px 8px}' +
+      '.rxbadge small{font-size:12px;color:#666}[data-rxkey]{-webkit-touch-callout:none}' +
+      '.empick{margin:4px 0 6px}.emopen{font-size:15px;padding:4px 0;text-decoration:none}' +
+      '.emgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:4px;margin:6px 0;max-height:224px;overflow:auto}' +
+      '.emgrid button{font-size:24px;line-height:1;min-height:44px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0;cursor:pointer}';
+    document.head.appendChild(c);
+  }
+  const rxOpenBtn = key => '<button type="button" class="plain rxopen" data-rxopen="' + esc(key) + '" aria-label="React with an emoji">\u{1F642}</button>';
+  const rxBarHtml = key => '<div class="rxbar" data-rxbar="' + esc(key) + '">' + reactSet().map(e => '<button type="button" data-rx="' + esc(e) + '" data-rxfor="' + esc(key) + '" aria-label="Send ' + esc(e) + '">' + esc(e) + '</button>').join('') + '</div>';
+  const rxBadgesHtml = l => l && l.length ? '<div class="rxbadges">' + l.map(x => '<span class="rxbadge" data-rxbadge="' + esc(x.e) + '"' + (x.pend ? ' data-rxpend="1"' : '') + '>' + esc(x.e) +
+    (x.who ? ' <small>' + esc(x.who) + (x.pend ? ' · sending…' : '') + '</small>' : '') + '</span>').join('') + '</div>' : '';
+  const emPickHtml = forId => '<div class="empick"><button type="button" class="plain emopen" data-emopen="' + forId + '" aria-label="Add an emoji">\u{1F642} Emoji</button>' +
+    '<div class="emgrid" data-emgrid="' + forId + '" hidden>' + EMOJI_SET.map(e => '<button type="button" data-em="' + esc(e) + '" data-emfor="' + forId + '" aria-label="' + esc(e) + '">' + esc(e) + '</button>').join('') + '</div></div>';
+  function emInsert(ta, e) {
+    const a = typeof ta.selectionStart === 'number' ? ta.selectionStart : ta.value.length, b = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : a;
+    const max = Number(ta.getAttribute('maxlength')) || 0, v = ta.value.slice(0, a) + e + ta.value.slice(b);
+    if (max && v.length > max) return;
+    ta.value = v; const p = a + e.length;
+    try { ta.focus(); ta.setSelectionRange(p, p); } catch (x) { /* a phone that will not */ }
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  document.addEventListener('mousedown', e => { if (e.target && e.target.closest && e.target.closest('[data-em]')) e.preventDefault(); });   // the cursor stays in the box
+  document.addEventListener('click', e => {
+    const o = e.target && e.target.closest && e.target.closest('[data-emopen]');
+    if (o) { const g = document.querySelector('[data-emgrid="' + o.dataset.emopen + '"]'); if (g) g.hidden = !g.hidden; return; }
+    const b = e.target && e.target.closest && e.target.closest('[data-em]');
+    if (b) { const ta = document.getElementById(b.dataset.emfor); if (ta) emInsert(ta, b.dataset.em); }
+  });
+  /* Half a second's press on a text that takes a reaction opens them. */
+  function rxPress(box, open) {
+    let tm = 0, x0 = 0, y0 = 0;
+    const keyOf = e => { const el = e.target && e.target.closest && e.target.closest('[data-rxkey]'); return el ? el.dataset.rxkey : ''; };
+    const stop = () => { clearTimeout(tm); tm = 0; };
+    box.addEventListener('pointerdown', e => {
+      const k = keyOf(e); if (!k || e.target.closest('button,a,input,textarea')) return;
+      x0 = e.clientX; y0 = e.clientY; stop();
+      tm = setTimeout(() => { tm = 0; open(k); try { if (navigator.vibrate) navigator.vibrate(15); } catch (x) { /* none */ } }, 500);
+    });
+    box.addEventListener('pointerup', stop); box.addEventListener('pointercancel', stop); box.addEventListener('pointerleave', stop);
+    box.addEventListener('pointermove', e => { if (tm && (Math.abs(e.clientX - x0) > 10 || Math.abs(e.clientY - y0) > 10)) stop(); });
+    box.addEventListener('contextmenu', e => { const k = keyOf(e); if (k) { e.preventDefault(); stop(); open(k); } });
+  }
   async function showHunterInbox(which) {
     /* v152: three lists, no tabs. Hunters (the icon) is every conversation the line sorted as
        a drop-off. Inquiry (its own icon) is the hunters' questions. Other messages is what the
@@ -8042,8 +8154,10 @@
   async function showMessages() {
     frame('messages', 'Messages',
       '<p class="status">Messages stay on the facility record. Keep them about the work.</p><p class="status" id="thupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="threads"><div class="card"><span class="status">Loading…</span></div></div>' +
-      (isMgr() ? '<button class="btn ghost" id="grpman" style="width:100%">Make or change groups</button>' : ''));
+      (isMgr() ? '<button class="btn ghost" id="grpman" style="width:100%">Make or change groups</button>' : '') +
+      (atDoor() ? '<button class="btn ghost" id="ctopen" style="width:100%;margin-top:8px">Contacts</button>' : ''));   // v224 (backend 198)
     const gm = document.getElementById('grpman'); if (gm) gm.onclick = () => showGroups();
+    { const co = document.getElementById('ctopen'); if (co) co.onclick = () => showContacts(); }
     const box = document.getElementById('threads');
     // v203 (backend 178): the saved list at once under "Updating…", then the fresh one; fifty at a time.
     const ask = { action: 'threads' };
@@ -8132,9 +8246,93 @@
     };
     draw();
   }
+  /* ---------- v224 (backend 198, Joe 12/18/2026): Contacts, managers and intake ----------
+     Hunters: every number on a deer (newest deer first, deer this season) and Contacts rows typed
+     hunter, one entry a number. Non-hunters: Contacts rows typed non-hunter, then staff and blocked.
+     A tap opens the conversation (a hunter's by his newest deer, anyone else's by number), never a
+     deer card. Add a contact; Edit changes the name or the type. Each save is a Contacts row (Phone,
+     Name, Type, Set by, Date) and the last one for a number wins. */
+  const CT_TYPES = [['hunter', 'Hunter'], ['non-hunter', 'Not a hunter'], ['staff', 'Staff'], ['blocked', 'Blocked']];
+  const ctWord = t => (CT_TYPES.find(x => x[0] === t) || [t, t])[1];
+  let ctTab = 'hunters', ctQ = '';
+  async function showContacts(tab, said) {
+    if (tab) ctTab = tab === 'others' ? 'others' : 'hunters';
+    frame('contacts', 'Contacts', (said ? '<div class="note ok" id="ctsaid">' + esc(said) + '</div>' : '') +
+      '<div class="tabs" id="cttabs"><button data-ct="hunters"' + (ctTab === 'hunters' ? ' class="on"' : '') + '>Hunters</button><button data-ct="others"' + (ctTab === 'others' ? ' class="on"' : '') + '>Non-hunters</button></div>' +
+      '<input id="ctq" type="search" placeholder="Search by name or number" autocomplete="off" value="' + esc(ctQ) + '" style="margin:8px 0">' +
+      '<button class="btn alt" id="ctadd" style="width:100%;margin:0 0 8px">Add a contact</button><div id="ctform"></div>' +
+      '<p class="status" id="ctupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="ctlist" class="card"><span class="status">Loading…</span></div>' +
+      '<button class="btn ghost" id="ctback" style="width:100%;margin-top:8px">Back to messages</button>');
+    elOr('ctback').onclick = () => showMessages();
+    const ask = { action: 'contacts' }, dig = v => String(v || '').replace(/\D/g, '').slice(-10);
+    let got = null;
+    const pick = () => {
+      if (!got) return [];
+      const l = ctTab === 'others' ? (got.others || []) : (got.hunters || []), q = ctQ.trim().toLowerCase(), qd = q.replace(/\D/g, '');
+      return !q ? l : l.filter(x => String(x.name || '').toLowerCase().indexOf(q) >= 0 || (qd.length >= 3 && dig(x.phone).indexOf(qd) >= 0));
+    };
+    const back = () => showContacts();
+    const openC = x => { if (!x) return; if (x.type === 'hunter' && x.band) showDropTexts(x.band, '', back); else showDropTexts(x.phone, '', null, back); };
+    const rowHtml = (x, i) => '<div class="trow" data-ctrow="' + esc(dig(x.phone)) + '"' + (i ? ' style="border-top:1px solid var(--line)"' : '') + '>' +
+      '<button class="plain row-btn" data-ctopen="' + i + '" style="text-decoration:none;text-align:left;flex:1">' +
+      '<b>' + esc(x.name || x.phone) + '</b>' + (x.name ? ' <span class="status">' + esc(x.phone) + '</span>' : '') +
+      (x.type !== 'hunter' ? ' <span class="pill" data-cttype="' + esc(x.type) + '" style="background:#e9e9e6;color:#555">' + esc(ctWord(x.type)) + '</span>' : '') +
+      '<br><span class="status">' + (x.type === 'hunter' ? (x.total ? esc(x.deer) + ' deer this season' + (x.last ? ' · newest ' + esc(x.last) : '') : 'No deer on file')
+        : (x.by ? 'set by ' + esc(x.by) + (x.date ? ' on ' + esc(x.date) : '') : '')) + '</span></button>' +
+      '<button class="btn ghost" data-ctedit="' + i + '" style="width:auto;flex:none;padding:8px 12px">Edit</button></div>';
+    const paint = () => {
+      const b = document.getElementById('ctlist'); if (!b || !got) return;
+      const l = pick();
+      b.innerHTML = l.length ? l.map(rowHtml).join('') : '<span class="status">' + (ctQ.trim() ? 'Nobody matches “' + esc(ctQ.trim()) + '”.'
+        : ctTab === 'others' ? 'No number is saved as not a hunter, staff or blocked yet.' : 'No hunter with a phone number yet.') + '</span>';
+      b.querySelectorAll('[data-ctopen]').forEach(x => x.onclick = () => openC(l[+x.dataset.ctopen]));
+      b.querySelectorAll('[data-ctedit]').forEach(x => x.onclick = () => form(l[+x.dataset.ctedit]));
+    };
+    const form = x => {
+      const f = document.getElementById('ctform'); if (!f) return;
+      const ty0 = x ? x.type : (ctTab === 'others' ? 'non-hunter' : 'hunter');
+      f.innerHTML = '<div class="card" data-keep id="ctedit"><b>' + (x ? 'Change ' + esc(x.name || x.phone) : 'Add a contact') + '</b>' +
+        (x ? '<div class="status">' + esc(x.phone) + '</div>' : '<label for="ctphone">Phone</label><input id="ctphone" type="tel" inputmode="tel" autocomplete="off" placeholder="508 555 0123">') +
+        '<label for="ctname">Name</label><input id="ctname" type="text" maxlength="80" autocomplete="off" value="' + esc(x ? x.name || '' : '') + '">' +
+        '<label>Type</label><div style="display:flex;flex-wrap:wrap;gap:6px">' + CT_TYPES.map(t => '<label class="choice" style="margin:0"><input type="radio" name="cttype" value="' + t[0] + '"' +
+          (ty0 === t[0] ? ' checked' : '') + '> <span>' + t[1] + '</span></label>').join('') + '</div>' +
+        '<div class="err" id="cterr"></div><button class="btn" id="ctsave" style="margin-top:8px">Save</button> <button class="btn ghost" id="ctcancel">Cancel</button></div>';
+      elOr('ctcancel').onclick = () => { f.innerHTML = ''; };
+      elOr('ctsave').onclick = async () => {
+        const er = m => { document.getElementById('cterr').textContent = m; };
+        let d = String(x ? x.phone : (document.getElementById('ctphone').value || '')).replace(/\D/g, '');
+        if (d.length === 11 && d[0] === '1') d = d.slice(1);
+        if (d.length !== 10) return er('Type the 10-digit phone number.');
+        const name = document.getElementById('ctname').value.trim(), ty = ((document.querySelector('input[name="cttype"]:checked') || {}).value) || '';
+        if (!x && !name) return er('Give the contact a name.');
+        if (!ty) return er('Choose what this number is.');
+        try {
+          await call({ action: 'contactset', phone: d, name: name, type: ty });
+          showContacts(ty === 'hunter' ? 'hunters' : 'others', (name || (x && x.phone) || d) + ' saved as ' + ctWord(ty).toLowerCase() + '.');
+        } catch (e) { er(e.offline ? 'Saving a contact needs signal.' : e.message); }
+      };
+      const fo = document.getElementById(x ? 'ctname' : 'ctphone'); if (fo) fo.focus();
+    };
+    document.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { ctTab = b.dataset.ct; document.querySelectorAll('[data-ct]').forEach(y => y.classList.toggle('on', y === b)); paint(); });
+    { const q = document.getElementById('ctq'); q.oninput = () => { ctQ = q.value; paint(); }; }
+    elOr('ctadd').onclick = () => form(null);
+    const kept = (st.screens || {})[cacheKey(ask)];
+    if (kept && kept.d) { got = kept.d; paint(); updMsg('ctupd', 'Updating…'); }
+    try {
+      const out = await call(ask);
+      cachePut(ask, out, Date.now());
+      if (!document.getElementById('ctlist')) return;
+      updMsg('ctupd', '');
+      got = out; paint();
+    } catch (e) {
+      if (got && document.getElementById('ctlist')) { updMsg('ctupd', e.offline ? 'No signal: this is the list saved on this phone.' : 'Could not update: ' + e.message); return; }
+      const b = document.getElementById('ctlist'); if (b) b.innerHTML = '<span class="status">' + esc(e.offline ? 'Contacts need signal.' : e.message) + '</span>';
+    }
+  }
   async function showThread(ch) {
+    rxCss();   // v224
     frame('thread', '<span id="th-title">Messages</span>', '<p class="status" id="th-who"></p><p class="status" id="th-upd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="msgs" class="card msgs"><span class="status">Loading…</span></div>' +
-      '<textarea id="msg-text" maxlength="1000" placeholder="Write a message"></textarea>' +
+      '<textarea id="msg-text" maxlength="1000" placeholder="Write a message"></textarea>' + emPickHtml('msg-text') +   // v224
       '<label class="choice" style="margin-top:8px"><input type="checkbox" id="needsreply"> <span><b>Needs a reply</b><div class="hint">Anybody who has not tapped Got it after a while gets one reminder, and you get a list of who has not.</div></span></label>' +
       '<div id="err" class="err"></div><button class="submit" id="send">Send</button>' +
       '<p class="center"><button class="plain" id="back">Back to messages</button></p>');
@@ -8147,6 +8345,12 @@
     let pending = [], lastHtml = '', chain = Promise.resolve(), failed = null, lastOut = null;
     let olderDone = false;   // v207: read whole once, on "Load older messages"
     const ckey = 'thread|' + ch;
+    /* v224: reactions being sent ({ id, e, cid }), the message whose reactions are open, and what
+       this conversation had unread, taken off the Team icon and the saved list at once. */
+    let pendRx = [], rxOpenKey = '';
+    const trow = teamRow(ch), trWas = trow ? Number(trow.unread) || 0 : 0;
+    let tEnt = trWas > 0 ? optimAdd('team', trWas) : null;
+    if (trWas) { trow.unread = 0; save(); }
     let have = ((convGet(ckey) || {}).list || []).slice();   // v203: the messages this phone has, oldest first
     /* v160: what a message's receipts say, and whose eyes they are for. The backend sends
        `receipt` to a recipient and `status` to the sender or a manager; a message from before
@@ -8182,7 +8386,14 @@
       c.textContent = '.rcpt{margin:-4px 0 10px;font-size:14px}.rcpt.mine{text-align:right}.stlist{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:4px;text-align:left}.stlist div{margin:2px 0}';
       document.head.appendChild(c); }
     // Got it and the status list, wired once on the box: the box is redrawn under them every ten seconds.
+    const keepScroll = () => { const b = document.getElementById('msgs'), y = b ? b.scrollTop : 0; lastHtml = ''; if (lastOut) render(lastOut); if (b) b.scrollTop = y; };   // v224
+    rxPress(document.getElementById('msgs'), k => { rxOpenKey = k; keepScroll(); });
     document.getElementById('msgs').addEventListener('click', async e => {
+      // v224: the smiley opens the six; one of them is sent.
+      const ro = e.target.closest && e.target.closest('[data-rxopen]');
+      if (ro) { rxOpenKey = rxOpenKey === ro.dataset.rxopen ? '' : ro.dataset.rxopen; keepScroll(); return; }
+      const rb = e.target.closest && e.target.closest('[data-rx]');
+      if (rb) { sendRx(rb.dataset.rxfor, rb.dataset.rx); return; }
       const g2 = e.target.closest && e.target.closest('[data-got]');
       if (g2) {
         try { await call({ action: 'gotit', id: g2.dataset.got }); await draw(false, true); }   // v203: the whole conversation, so the receipt is the server's
@@ -8206,8 +8417,8 @@
           const out = await call({ action: 'thread', channel: ch, older: true });
           olderDone = true;
           have = (out.messages || []).slice(-MSG_KEEP);
-          convPut(ckey, { out: { label: out.label, kind: out.kind, members: out.members || [] }, list: have });
-          lastHtml = ''; render({ label: out.label, kind: out.kind, members: out.members || [] });
+          convPut(ckey, { out: { label: out.label, kind: out.kind, members: out.members || [], rx: out.rx || {} }, list: have });
+          lastHtml = ''; render({ label: out.label, kind: out.kind, members: out.members || [], rx: out.rx || {} });
           const b3 = document.getElementById('msgs'); if (b3) b3.scrollTop = 0;
         } catch (e) { ob.disabled = false; ob.textContent = 'Load older messages'; toast(e.offline ? 'Older messages need signal.' : e.message); }
       };
@@ -8230,9 +8441,13 @@
         if (el) el.textContent = who.length ? (out.kind === 'person' ? 'Just you and ' + who[0] + '.' : 'Sends to ' + who.length + (who.length === 1 ? ' person: ' : ' people: ') + who.join(', ') + '.') : ''; }
       lastOut = out;
       const was = lastHtml;
+      // v224 (backend 198): reactions as badges (`rx`, by message ID), and the smiley on a message somebody else sent.
+      const rx = out.rx || {}, rxOk = m => !m.mine && !m.system && !!m.id;
+      const rxList = m => (rx[m.id] || []).map(x => ({ e: x.e, who: x.mine ? 'You' : x.by })).concat(pendRx.filter(p => p.id === m.id).map(p => ({ e: p.e, who: 'You', pend: true })));
       lastHtml = have.map(m => m.system ? '<p class="status center">' + esc(m.text) + '</p>'
-        : '<div class="bubble ' + (m.mine ? 'mine' : 'theirs') + '" data-mid="' + esc(m.id || '') + '">' + esc(m.text) +
-          '<div class="meta">' + (m.needsReply ? '<b>Needs a reply</b> · ' : '') + (m.mine ? 'You' : esc(m.from)) + ' · ' + esc(when(m.at)) + '</div></div>' + receiptHtml(m, out.kind)).join('');
+        : '<div class="bubble ' + (m.mine ? 'mine' : 'theirs') + '" data-mid="' + esc(m.id || '') + '"' + (rxOk(m) ? ' data-rxkey="' + esc(m.id) + '"' : '') + '>' + esc(m.text) + rxBadgesHtml(rxList(m)) +
+          '<div class="meta">' + (m.needsReply ? '<b>Needs a reply</b> · ' : '') + (m.mine ? 'You' : esc(m.from)) + ' · ' + esc(when(m.at)) + (rxOk(m) ? rxOpenBtn(m.id) : '') + '</div>' +
+          (rxOk(m) && rxOpenKey === m.id ? rxBarHtml(m.id) : '') + '</div>' + receiptHtml(m, out.kind)).join('');
       if (!(quiet && lastHtml === was)) paint();
     };
     const draw = async (quiet, full) => {
@@ -8241,6 +8456,7 @@
       try {
         const lastId = !full && have.length ? String(have[have.length - 1].id || '') : '';
         const out = await call(lastId ? { action: 'thread', channel: ch, after: lastId } : { action: 'thread', channel: ch });
+        if (tEnt) { optimDone(tEnt, out); tEnt = null; }   // v224: read, by the server's own count
         if (!document.getElementById('msgs')) return stopThread();
         const before = JSON.stringify(have);
         if (lastId && out.after === lastId) {
@@ -8248,16 +8464,31 @@
           const seen = {}; have.forEach(m => { if (m.id) seen[m.id] = 1; });
           have = have.concat((out.messages || []).filter(m => !m.id || !seen[m.id])).slice(-MSG_KEEP);
         } else have = (out.messages || []).slice(-MSG_KEEP);
-        const meta = { label: out.label, kind: out.kind, members: out.members || [], older: !!out.older };   // v207: older
+        const meta = { label: out.label, kind: out.kind, members: out.members || [], older: !!out.older, rx: out.rx || {} };   // v207: older; v224: reactions
         if (JSON.stringify(have) !== before || JSON.stringify(meta) !== JSON.stringify((convGet(ckey) || {}).out || null)) convPut(ckey, { out: meta, list: have });
         updMsg('th-upd', '');
         render(meta, quiet);
       } catch (e) {
+        if (tEnt) { optimDrop(tEnt); tEnt = null; if (trow) { trow.unread = trWas; save(); } }   // v224: not read after all: the count goes back
         if (pending.length) return;
         if (have.length && document.getElementById('msgs')) { updMsg('th-upd', e.offline ? 'No signal: these are the messages saved on this phone.' : 'Could not update: ' + e.message); return; }
         const box = document.getElementById('msgs'); if (box) box.innerHTML = '<span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span>';
       }
       finally { rereading = false; }
+    };
+    /* v224: a quick reaction goes at once, in the queue with the messages, and shows as a badge
+       ("sending…") until the server's own list has it. Not sent: the badge goes and it says so. */
+    const sendRx = (mid, e) => {
+      rxOpenKey = '';
+      if (pendRx.some(p => p.id === mid && p.e === e)) { keepScroll(); return; }
+      const p = { id: mid, e: e, cid: uid() };
+      pendRx.push(p); keepScroll();
+      lastTap = { el: null, at: 0 };
+      chain = chain.then(async () => {
+        try { await call({ action: 'send', channel: ch, text: e, clientId: p.cid, react: mid }); await draw(); }
+        catch (x) { toast('Your ' + e + ' was NOT sent. ' + (x.offline ? 'No signal.' : x.message)); }
+        pendRx = pendRx.filter(y => y !== p); if (document.getElementById('msgs')) keepScroll();
+      });
     };
     const send = document.getElementById('send');
     send.onclick = () => {
@@ -8432,6 +8663,7 @@
      ten seconds while it is open. "His reply text wasn't showing until I hit Home then went back
      to Text hunter." */
   async function showDropTexts(id, note, deerBack, byPhone) {
+    rxCss();   // v224
     // v207: byPhone may be where Back goes (Missed texts).
     const back = () => (byPhone ? (typeof byPhone === 'function' ? byPhone() : showHunterInbox(byPhone === true ? undefined : byPhone)) : deerBack ? deerBack() : showHome());
     /* v203 (backend 178): the conversation saved on this phone is drawn at once; a read asks only
@@ -8458,13 +8690,24 @@
       tHave = convGet(tkey) || next;
       return out;
     };
+    let lastRaw = null;   // v224: the answer as sent, with the server's counts
     const ask = async () => {
       const l = (tHave && tHave.list) || [], m = l[l.length - 1];
       const b0 = byPhone ? { action: 'hunterthread', phone: id } : deerBack ? { action: 'deerthread', band: id } : { action: 'dropthread', id: id };
       if (m && m.id) b0.after = { id: m.id, at: m.at };
-      return merge(await call(b0));
+      const raw = await call(b0); lastRaw = raw;
+      return merge(raw);
     };
-    frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? 'Message from a hunter' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status" id="dtupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
+    /* v224: opened, so read: off the Hunters or Inquiry icon and its list at once, by the row this
+       phone has saved for it; back if the server refuses. A text not from a hunter is counted on
+       neither, so nothing is taken off. */
+    const row0 = inboxRow(byPhone ? { phone: id } : deerBack ? { band: id } : { drop: id }), rowCat = row0 ? row0.cat || '' : '';
+    const readWas = row0 ? Number(row0.fresh) || 0 : 0;
+    let readEnt = readWas > 0 && rowCat !== 'Not a hunter' && rowCat !== 'Staff' ? optimAdd(rowCat === 'Hunter inquiry' ? 'inquiry' : 'hunter') : null;
+    if (readWas) { row0.fresh = 0; save(); }
+    /* v224 (backend 198): titled by the saved name, else what kind of number it is. */
+    const title0 = byPhone ? ((tHave && tHave.out && tHave.out.title) || 'Message from a hunter') : '';
+    frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? '<span id="dttitle">' + esc(title0) + '</span>' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status" id="dtupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
     const box = document.getElementById('dtx');
     let t = null;   // v203: fetched below, after the saved copy is drawn
     /* v207 (backend 182): what has been tapped and not yet answered, drawn under the conversation
@@ -8472,7 +8715,7 @@
     const pend = PENDING[tkey] = PENDING[tkey] || [];
     let cur = null, lastQueued = 0;
     const outBody = b => (/^home ground\b/i.test(b) ? b : 'Home Ground: ' + b);
-    const inList = (tt, p) => (tt.texts || []).some(m => m.dir === 'out' && m.body === (p.quick ? p.body : outBody(p.body)));
+    const inList = (tt, p) => (tt.texts || []).some(m => m.dir === 'out' && (p.react ? m.react === p.react && m.body === p.body : m.body === (p.quick ? p.body : outBody(p.body))));   // v224: a reaction
     const pendHtml = tt => {
       // Gone once the server's own bubble has it, or a minute after it was answered.
       for (let i = pend.length - 1; i >= 0; i--) {
@@ -8480,7 +8723,7 @@
         if (p.elsewhere && p.state === 'sending' && inList(tt, p)) { p.state = 'sent'; p.doneAt = Date.now(); }
         if (p.state === 'sent' && (inList(tt, p) || Date.now() - p.doneAt > 60000)) pend.splice(i, 1);
       }
-      return pend.map(p => '<div class="dtmsg dtpend" data-dir="out" data-pend="' + esc(p.cid) + '" data-state="' + p.state + '" style="margin:8px 0;display:flex;justify-content:flex-end">' +
+      return pend.filter(p => !p.react).map(p => '<div class="dtmsg dtpend" data-dir="out" data-pend="' + esc(p.cid) + '" data-state="' + p.state + '" style="margin:8px 0;display:flex;justify-content:flex-end">' +
         '<div style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px ' + (p.state === 'failed' ? 'solid var(--bad)' : 'dashed var(--line)') + ';background:var(--paper)' + (p.state === 'sending' ? ';opacity:.7' : '') + '">' +
         '<div style="white-space:pre-wrap;word-break:break-word">' + esc(p.quick ? p.body : outBody(p.body)) + '</div>' +
         (p.state === 'failed'
@@ -8493,27 +8736,78 @@
     const moveRow = (t, m) => m.dir !== 'in' || !CAT_WORD[m.cat] ? '' :
       '<div class="dtcat" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">' + catPill(m.cat) +
       (m.movedBy ? '<span class="status">moved by ' + esc(m.movedBy) + '</span>' : '') +
-      (t.canMove && m.ref ? '<span class="status">Move to:</span>' + Object.keys(CAT_WORD).filter(c => c !== m.cat).map(c =>
+      (t.canMove && m.ref ? '<span class="status">Move to:</span>' + MOVE_CATS.filter(c => c !== m.cat).map(c =>   // v224: never to Staff
         '<button type="button" class="btn ghost" data-mv="' + esc(c) + '" data-ref="' + esc(m.ref) + '" data-was="' + esc(m.cat) + '" ' +
         'style="padding:6px 12px;min-height:38px;font-size:14px;width:auto">' + CAT_WORD[c] + '</button>').join('') : '') + '</div>';
-    const listHtml = t => (t.texts.length ? t.texts.map(m =>
+    /* v224 (backend 198): reactions. A hunter's iPhone reaction ("Liked “…”", `tap`) and our own
+       quick reactions (`react`: the ref of the text) are badges on the text they are about, not
+       texts. One whose text is not in the list is drawn as it came. */
+    let rxOpenKey = '';
+    const rxPlan = t => {
+      const texts = t.texts || [], badges = {}, hide = {}, byRef = {}, who = t.hunter ? first(t.hunter) : 'Hunter';
+      const add = (k, b) => { (badges[k] = badges[k] || []).push(b); };
+      texts.forEach(m => { if (m.dir === 'in' && m.ref && !m.tap) byRef[m.ref] = m.id; });
+      texts.forEach(m => {
+        if (m.dir === 'in' && m.tap && m.tap.target) {
+          hide[m.id] = 1;
+          if (m.tap.e) add(m.tap.target, { e: m.tap.e, who: who });
+          else { const l = badges[m.tap.target] || []; for (let i = l.length - 1; i >= 0; i--) if (l[i].who === who) { l.splice(i, 1); break; } }   // "Removed a like from …"
+        } else if (m.dir === 'out' && m.react && byRef[m.react]) { hide[m.id] = 1; add(byRef[m.react], { e: m.body, who: m.by || 'You' }); }
+      });
+      pend.forEach(p => { if (p.react && byRef[p.react] && p.state === 'sending') add(byRef[p.react], { e: p.body, who: 'You', pend: true }); });
+      return { badges: badges, hide: hide };
+    };
+    const canRx = (t, m) => !!t.canReply && m.dir === 'in' && !!m.ref && !m.tap;
+    const listHtml = t => {
+      const rp = rxPlan(t), texts = (t.texts || []).filter(m => !rp.hide[m.id]);
+      return (texts.length ? texts.map(m =>
       '<div class="dtmsg" data-dir="' + m.dir + '" style="margin:8px 0;display:flex;justify-content:' + (m.dir === 'out' ? 'flex-end' : 'flex-start') + '">' +
-      '<div style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:' + (m.dir === 'out' ? 'var(--paper)' : '#fff') + '">' +
-      '<div style="white-space:pre-wrap;word-break:break-word">' + esc(m.body) + '</div>' +
-      '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : (m.quick ? 'Quick reply sent by ' : 'Sent by ') + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) + '</div>' + moveRow(t, m) + '</div></div>').join('')
-      : pend.length ? '' : '<p class="status">No texts with this hunter in the last ' + (t.days ? esc(t.days) + ' days' : 'three days') + '.</p>') + pendHtml(t);   // v207
+      '<div' + (canRx(t, m) ? ' data-rxkey="' + esc(m.ref) + '"' : '') + ' style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:' + (m.dir === 'out' ? 'var(--paper)' : '#fff') + '">' +
+      '<div style="white-space:pre-wrap;word-break:break-word">' + esc(m.body) + '</div>' + rxBadgesHtml(rp.badges[m.id]) +
+      '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : (m.quick ? 'Quick reply sent by ' : 'Sent by ') + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) +
+      (canRx(t, m) ? rxOpenBtn(m.ref) : '') + '</div>' + (canRx(t, m) && rxOpenKey === m.ref ? rxBarHtml(m.ref) : '') + moveRow(t, m) + '</div></div>').join('')
+      : pend.some(p => !p.react) ? '' : '<p class="status">No texts with this hunter in the last ' + (t.days ? esc(t.days) + ' days' : 'three days') + '.</p>') + pendHtml(t);   // v207
+    };
     const sig = t => (t.texts || []).length + '|' + (((t.texts || []).slice(-1)[0] || {}).at || '') + '|' + (((t.texts || []).slice(-1)[0] || {}).body || '') +
       '|' + (t.texts || []).map(m => m.cat || '').join(',') +   // v151: a text moved on another phone redraws the list
       '|' + pend.map(p => p.cid + ':' + p.state).join(',');   // v207
     let remOpen = false, remHint = '';
     const REM = [['hunter', 'Hunter'], ['non-hunter', 'Not a hunter'], ['blocked', 'Blocked'], ['staff', 'Staff']];
     const lastRef = t => (((t.texts || []).filter(m => m.dir === 'in' && m.ref).pop()) || {}).ref || '';
+    // v224 (backend 198): with a name, shown wherever this number shows.
     const remHtml = t => !t.canMove || !lastRef(t) ? '' : remOpen
       ? '<div class="card" id="dtrem"><b>Remember this number as…</b><div class="status">The next text from it is sorted by this. ' +
-        'Not a hunter and Blocked never raise a drop-off.</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' +
+        'Not a hunter and Blocked never raise a drop-off.</div>' +
+        '<label for="dtremname">Name <span class="hint">shown wherever this number shows</span></label><input id="dtremname" type="text" maxlength="80" autocomplete="off" value="' +
+        esc((t.contact && t.contact.name) || '') + '" placeholder="' + esc(t.hunter || 'Name') + '">' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' +
         REM.map(x => '<button type="button" class="btn ' + (x[0] === remHint ? 'alt' : 'ghost') + '" data-rem="' + x[0] + '" style="padding:8px 12px;min-height:40px;width:auto">' + x[1] + '</button>').join('') +
         '<button type="button" class="plain" id="dtremno">Not now</button></div></div>'
       : '<button class="btn ghost" id="dtremopen" style="width:100%;margin:0 0 8px">Remember this number as…</button>';
+    /* v224: a number with no name at all gets "Save name". The type stays what Contacts has; with no
+       row yet it is what its last text was sorted as. */
+    let nameOpen = false;
+    const guessType = t => { const c = (((t.texts || []).filter(m => m.dir === 'in' && !m.tap).pop()) || {}).cat; return c === 'Not a hunter' ? 'non-hunter' : c === 'Staff' ? 'staff' : 'hunter'; };
+    const nameHtml = t => !t.canMove || !lastRef(t) || t.hunter || (t.contact && t.contact.name) || remOpen ? '' : nameOpen
+      ? '<div class="card" id="dtnamebox"><label for="dtname">Name for ' + esc(t.phone || 'this number') + '</label><input id="dtname" type="text" maxlength="80" autocomplete="off">' +
+        '<div class="err" id="dtnameerr"></div><button class="btn" id="dtnamesave" style="width:100%;margin-top:6px">Save name</button> <button type="button" class="plain" id="dtnameno">Not now</button></div>'
+      : '<button class="btn ghost" id="dtnameopen" style="width:100%;margin:0 0 8px">Save name</button>';
+    /* v224: what was waiting on a reply comes off the banner at once when it is answered or marked
+       handled; back if that does not go through. */
+    let waitEnt = null;
+    const convCat = t => (((t.texts || []).filter(m => m.dir === 'in' && !m.tap).pop()) || {}).cat || rowCat;
+    const waitOff = () => {
+      if (waitEnt || !cur || cur.unanswered !== true) return null;
+      const c = convCat(cur); if (c === 'Not a hunter' || c === 'Staff') return null;
+      waitEnt = optimAdd('wait'); if (c === 'Hunter inquiry') waitEnt.q = optimAdd('inqwait');
+      if (row0) { waitEnt.row = row0.unanswered; row0.unanswered = false; save(); }
+      return waitEnt;
+    };
+    const waitSettle = (ok, out) => {
+      const e = waitEnt; if (!e) return; waitEnt = null;
+      if (ok) { optimDone(e, out); optimDone(e.q, out); return; }
+      optimDrop(e); optimDrop(e.q); if (row0 && 'row' in e) { row0.unanswered = e.row; save(); }
+    };
     let shown = '', marked = false;
     const quickId = { dropoff: uid(), pickup: uid() };   // v183: one id a tap, so a retry of a lost answer texts him once
     /* Is "Message received" worth offering: the people who answer hunters, a number to mark, and
@@ -8530,18 +8824,22 @@
       shown = sig(cur); l.innerHTML = listHtml(cur);
       if (l.lastElementChild) l.lastElementChild.scrollIntoView({ block: 'nearest' });
     };
+    const relistStill = () => { const l = document.getElementById('dtlist'); if (l && cur) { shown = sig(cur); l.innerHTML = listHtml(cur); } };   // v224: no jump
     /* v207 (Joe, 12/15/2026: "show the message in the conversation right away as 'Sending…', then
        'Sent' or 'Failed – tap to retry' ... Never let a double tap send it twice."). Sent and sent
        again under the client ID it was given when it was tapped. */
     const fire = async p => {
-      p.state = 'sending'; p.err = ''; relist();
+      p.state = 'sending'; p.err = ''; if (p.react) relistStill(); else relist();   // v224: a reaction keeps the place
       const b0 = p.quick ? Object.assign({ action: 'quickreply', kind: p.quick, clientId: p.cid }, ref())
         : byPhone ? { action: 'hunterreply', phone: id, text: p.body, clientId: p.cid }
         : deerBack ? { action: 'deerreply', band: id, text: p.body, clientId: p.cid }
         : { action: 'dropreply', id: id, text: p.body, clientId: p.cid };
+      if (p.react) b0.react = p.react;   // v224 (backend 198): the emoji alone, on that text
       lastTap = { el: null, at: 0 };   // the bubble says what is happening; the Send button stays free for the next text
+      waitOff();   // v224: answered, so off the banner now
       try {
         const out = await call(b0);
+        waitSettle(true, out);
         if (out && out.sending) p.elsewhere = true;   // another copy of the same tap is on its way: shown as sent when the list has it
         else {
           p.state = 'sent'; p.doneAt = Date.now();
@@ -8555,23 +8853,37 @@
         }
         refresh(true);
       } catch (e) {
+        waitSettle(false);
         p.state = 'failed';
         p.err = e.offline ? 'No signal: the text has NOT gone.' : e.message;
+        if (p.react) {   // v224: a reaction that did not go comes off, and says so
+          const i = pend.indexOf(p); if (i >= 0) pend.splice(i, 1);
+          if (box.isConnected && document.getElementById('dtlist')) relistStill();
+          toast('Your ' + p.body + ' was NOT sent. ' + p.err); return;
+        }
         if (box.isConnected && document.getElementById('dtlist')) relist();
         else toast('Your text to the hunter was NOT sent: "' + p.body.slice(0, 50) + (p.body.length > 50 ? '…' : '') + '". Open the conversation to send it again.');
       }
     };
     const retry = cid => { const p = pend.find(x => x.cid === cid); if (p && p.state === 'failed') fire(p); };
+    // v224: one of the six, sent at once as its own reply.
+    const reactTo = (ref, e) => {
+      rxOpenKey = '';
+      if (pend.some(p => p.react === ref && p.body === e && p.state === 'sending')) { relistStill(); return; }
+      const p = { cid: 'rx-' + uid(), body: e, react: ref, state: 'sending', at: Date.now() };
+      pend.push(p); fire(p);
+    };
     const draw = (t, said) => {
       const who = t.hunter || t.phone || 'the hunter';
       cur = t;   // v207
+      if (byPhone) { const tt = document.getElementById('dttitle'); if (tt) tt.textContent = t.title || t.hunter || 'Message from a hunter'; }   // v224
       shown = sig(t);
       box.innerHTML = '<div class="card"><b>' + esc(who) + '</b>' + (deerBack ? ' <span class="status">· band ' + esc(t.band || id) + '</span>' : '') + (t.hunter && t.phone ? ' · <a href="tel:' + esc(t.phone.replace(/[^\d+]/g, '')) + '">' + esc(t.phone) + '</a>' : '') +
         /* v135 (Joe, 22 November): a conversation belongs to whoever started it. Said here, so
            nobody wonders why his texts are not reaching everyone. */
         (t.owner ? '<div class="status" id="dtowner">' + (t.mine ? 'This conversation is yours. Their texts come to you alone.'
           : esc(t.owner) + ' has this conversation. Their texts go to ' + esc(t.owner) + ' alone.') + '</div>' : '') +
-        (t.contact ? '<div class="status" id="dtcontact">Contacts has this number as <b>' + esc(t.contact.type) + '</b>' + (t.contact.by ? ', set by ' + esc(t.contact.by) : '') + '.</div>' : '') +
+        (t.contact ? '<div class="status" id="dtcontact">Contacts has this number as <b>' + (t.contact.name ? esc(t.contact.name) + ', ' : '') + esc(t.contact.type) + '</b>' + (t.contact.by ? ', set by ' + esc(t.contact.by) : '') + '.</div>' : '') +
         '<div id="dtlist" style="margin-top:10px">' + listHtml(t) + '</div>' +
         '<div class="status" id="dtlive">New texts show here by themselves.</div></div>' +
         (said ? '<div class="note ok" id="dtsaid">' + esc(said) + '</div>' : '') +
@@ -8579,7 +8891,7 @@
            that says his text was read and needs no answer: nothing is sent, and the banner goes.
            It was a faint "No reply needed" on one of the three ways into this screen; it is a
            full button now, on all three, whenever his is the last word. */
-        remHtml(t) +
+        remHtml(t) + nameHtml(t) +
         (received(t) ? '<button class="btn alt" id="dtnone" style="width:100%;margin:0 0 8px">Mark handled<small style="display:block;font-weight:400">Conversation over. Nothing is sent to the hunter</small></button>' : '') +
         (t.canTake ? '<button class="btn alt" id="dttake" style="width:100%;margin:0 0 8px">Take over<small style="display:block;font-weight:400">Their texts come to you from now on. ' +
           esc(t.owner || 'The owner') + ' is told</small></button>' : '') +
@@ -8591,7 +8903,7 @@
           : t.quick && t.quick.why && t.canReply ? '<div class="status" id="dtquickwhy" style="margin:0 0 8px">Quick replies: ' + esc(t.quick.why) + '</div>' : '') +
         (t.canReply
           ? '<div class="card"><label for="dtbody">' + (deerBack ? 'Your message' : 'Your reply') + ' <span class="hint">goes out as a text from ' + esc(t.line || 'the Home Ground line') + ', signed Home Ground. Your own number is never shown</span></label>' +
-            '<textarea id="dtbody" maxlength="' + esc(t.max || 300) + '" rows="3" autocapitalize="sentences"></textarea>' +
+            '<textarea id="dtbody" maxlength="' + esc(t.max || 300) + '" rows="3" autocapitalize="sentences"></textarea>' + emPickHtml('dtbody') +   // v224
             // v182: characters and texts, live; past 480 characters a warning, never a block.
             '<div class="status" id="dtcount">' + esc(textCount('', t.max || 300).say) + '</div><div class="note warn" id="dtwarn" hidden></div><div class="err" id="dterr"></div>' +
             '<button class="btn" id="dtsend" style="width:100%">Send text</button></div>'
@@ -8602,21 +8914,35 @@
       const rn = document.getElementById('dtremno'); if (rn) rn.onclick = () => { remOpen = false; draw(t, ''); };
       box.querySelectorAll('[data-rem]').forEach(b => b.onclick = async () => {
         try {
-          await call({ action: 'contactset', ref: lastRef(t), type: b.dataset.rem });
+          await call({ action: 'contactset', ref: lastRef(t), type: b.dataset.rem, name: ((document.getElementById('dtremname') || {}).value || '').trim() });   // v224: and the name
           remOpen = false;
           draw(await ask(), 'Remembered as ' + b.textContent.toLowerCase() + '. The next text from this number is sorted by that.');
         } catch (e) { toast(e.offline ? 'Remembering a number needs signal.' : e.message); }
       });
+      { const no = document.getElementById('dtnameopen'); if (no) no.onclick = () => { nameOpen = true; draw(t, ''); const f = document.getElementById('dtname'); if (f) f.focus(); }; }   // v224
+      { const nn = document.getElementById('dtnameno'); if (nn) nn.onclick = () => { nameOpen = false; draw(t, ''); }; }
+      { const ns = document.getElementById('dtnamesave');
+        if (ns) ns.onclick = async () => {
+          const nm = (document.getElementById('dtname').value || '').trim();
+          if (!nm) { document.getElementById('dtnameerr').textContent = 'Type the name first.'; return; }
+          try {
+            await call({ action: 'contactset', ref: lastRef(t), name: nm, type: t.contact ? '' : guessType(t) });
+            nameOpen = false;
+            draw(await ask(), 'Saved: ' + nm + '. The name shows wherever this number does.');
+          } catch (e) { document.getElementById('dtnameerr').textContent = e.offline ? 'Saving a name needs signal.' : e.message; }
+        }; }
       const none = document.getElementById('dtnone');
       if (none) none.onclick = async () => {
         none.disabled = true;
+        waitOff();   // v224: off the banner now
         try {
           // v135: named the way this screen was opened, and answered with the same conversation.
           const out = await call(Object.assign({ action: 'hunterhandled' }, ref()));
+          waitSettle(true, out);
           marked = true;
           draw(out && out.texts ? merge(out) : t, 'Marked handled. Nothing was sent.'); refresh(true);
         }
-        catch (e) { none.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+        catch (e) { waitSettle(false); none.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
       };
       const take = document.getElementById('dttake');
       if (take) take.onclick = async () => {
@@ -8655,6 +8981,7 @@
       if (kept) { t = kept; draw(t, note || ''); updMsg('dtupd', 'Updating…'); }   // v203: at once
       try {
         const fresh = await ask();
+        if (readEnt) { optimDone(readEnt, lastRaw); readEnt = null; }   // v224: read, by the server's own count
         if (!box.isConnected) return;
         updMsg('dtupd', '');
         // A reply already being typed into the saved copy is left alone: only the list is redrawn.
@@ -8663,6 +8990,7 @@
         if (kept && ta0 && ta0.value && l0) { cur = t; shown = sig(t); l0.innerHTML = listHtml(t); }   // v207: cur
         else draw(t, note || '');
       } catch (e) {
+        if (readEnt) { optimDrop(readEnt); readEnt = null; if (row0) { row0.fresh = readWas; save(); } }   // v224: not read after all
         if (!box.isConnected) return;
         if (t) updMsg('dtupd', e.offline ? 'No signal: this is the conversation saved on this phone. A reply needs signal.' : 'Could not update: ' + e.message);
         else { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The conversation needs signal.' : e.message) + '</div>' +
@@ -8672,24 +9000,37 @@
     /* v151: Move to. One listener on the screen, because the list of texts is drawn again every
        ten seconds. call() gives the button its "Saving…" and refuses a second tap; after the
        confirm the tap is handed back to it, since it only takes one from the last 600 ms. */
+    rxPress(box, k => { rxOpenKey = k; relistStill(); });   // v224
     box.onclick = async e => {
       // v207: a text that did not go, sent again under its own id.
       const rb = e.target && e.target.closest ? e.target.closest('[data-retry]') : null;
       if (rb) { retry(rb.dataset.retry); return; }
+      // v224: the smiley opens the six; one of them is sent.
+      const xo = e.target && e.target.closest ? e.target.closest('[data-rxopen]') : null;
+      if (xo) { rxOpenKey = rxOpenKey === xo.dataset.rxopen ? '' : xo.dataset.rxopen; relistStill(); return; }
+      const xb = e.target && e.target.closest ? e.target.closest('[data-rx]') : null;
+      if (xb) { reactTo(xb.dataset.rxfor, xb.dataset.rx); return; }
       const b = e.target && e.target.closest ? e.target.closest('[data-mv]') : null;
       if (!b || b.dataset.pressing) return;
       const to = b.dataset.mv, was = b.dataset.was;
       if (was === 'Drop-off' && !confirm('Move this text out of Drop-off?\n\nIts open drop-off is released: closed as cancelled, with a note saying why. ' +
         'Nothing is deleted, and nothing is texted to the sender.')) return;
       lastTap = { el: b, at: Date.now() };
+      /* v224: a waiting conversation moved off the hunters' lists, or between Drop-off and Inquiry,
+         changes the banner and the Inquiry count at once; back if the move is refused. */
+      const mv = [], wt = !!(cur && cur.unanswered === true), cnt = c => c === 'Drop-off' || c === 'Hunter inquiry';
+      if (wt && cnt(was) && !cnt(to)) { mv.push(optimAdd('wait')); if (was === 'Hunter inquiry') mv.push(optimAdd('inqwait')); }
+      else if (wt && was === 'Drop-off' && to === 'Hunter inquiry') mv.push(optimAdd('inqwait', -1));
+      else if (wt && was === 'Hunter inquiry' && to === 'Drop-off') mv.push(optimAdd('inqwait'));
       try {
         const out = await call({ action: 'textmove', ref: b.dataset.ref, to: to });
+        mv.forEach(x => optimDone(x));
         remOpen = true; remHint = to === 'Not a hunter' ? 'non-hunter' : 'hunter';
         draw(await ask(), 'Moved to ' + CAT_WORD[to] + '. ' + (to === 'Drop-off'
           ? (out.raised ? 'A drop-off is raised and the team is told.' : 'This number already has an open drop-off.')
           : out.released ? 'Its drop-off was released. Nothing was deleted.' : 'Nothing else changed.'));
         refresh(true);
-      } catch (x) { toast(x.offline ? 'Moving a text needs signal.' : x.message); }
+      } catch (x) { mv.forEach(optimDrop); toast(x.offline ? 'Moving a text needs signal.' : x.message); }
     };
     /* Read it again every ten seconds while it is open. Only the list of texts is replaced, so a
        reply half typed is left alone. frame() stops this when the screen is left. */
@@ -14435,6 +14776,7 @@
     const c = ydc; ydc = null;
     if (c) { clearTimeout(c.timer); clearInterval(c.poll); ydcStageEnd(c); ydcAudioStop(c); }
     const w = document.getElementById('hgyd'); if (w) w.remove();
+    if (schedTmrWant) setTimeout(schedTmrMaybe, 300);   // v224: tomorrow's card comes right after the day card
   }
   function ydcKeep(who, dy) {
     if (!dy || who !== st.number || dy.today === false || (dy.date && dy.date !== isoDate(new Date()))) return;
@@ -14503,6 +14845,106 @@
     return ydcOpen({ clockout: true, who: x.number, name: x.name, since: x.since || '', door: true, dy: dy, till: r && r.at ? parse(r.at) : new Date(),
       // with no day in the reply, the card is the person's time and where to find the rest
       noDay: !dy });
+  }
+  /* ---------- v224 (backend 198, Joe 12/18/2026): the schedule cards ----------
+     For the people on Settings "Schedule card" (P-001, P-006: `home.sched` comes only to them).
+     Today's: full page, the first time Home is shown each day after 4 am. Tomorrow's: right after
+     the day card when they sign a close-out, or clock out after 5 pm with no close-out signed that
+     day; once an evening. Both are drawn from what this phone already has (`home.sched` holds
+     today and tomorrow, so yesterday's tomorrow serves this morning until Home answers). */
+  const SCHED_OFF = { today: 0, tomorrow: 1 };
+  function schedPlan(which) {
+    const s = (st.home || {}).sched; if (!s) return null;
+    const d = new Date(); d.setDate(d.getDate() + SCHED_OFF[which]);
+    const want = isoDate(d);
+    return [s.today, s.tomorrow].filter(p => p && p.date === want)[0] || null;
+  }
+  const schedSeen = k => { try { return localStorage.getItem('hg-sched-' + k + ':' + st.number) === isoDate(new Date()); } catch (e) { return false; } };
+  const schedMark = k => { try { localStorage.setItem('hg-sched-' + k + ':' + st.number, isoDate(new Date())); } catch (e) { /* private mode */ } };
+  function schedCss() {
+    if (document.getElementById('sched-css')) return;
+    const c = document.createElement('style'); c.id = 'sched-css';
+    c.textContent = '.hgsched{position:fixed;inset:0;z-index:9990;background:var(--paper,#faf7f0);overflow:auto;-webkit-overflow-scrolling:touch}' +
+      '.hgschedin{max-width:560px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top,0px)) 18px calc(24px + env(safe-area-inset-bottom,0px))}' +
+      '.hgsched h1{font-size:26px;line-height:1.2;margin:6px 0 14px}.hgsched h2{font-size:17px;margin:18px 0 6px}.hgsched p{font-size:17px;margin:4px 0}' +
+      '.schcard{background:#fff;border:1px solid var(--line);border-radius:12px;padding:2px 14px}' +
+      '.schrow{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}.schrow:first-child{border-top:0}' +
+      '.schrow b{flex:1 1 150px;font-size:18px}.schrow span{font-size:17px}' +
+      '.schnone{font-size:32px !important;font-weight:800;text-align:center;line-height:1.2;margin:40px 0 !important}' +
+      '.schbtn{display:block;width:100%;margin-top:12px;padding:16px;font-size:18px;font-weight:700;border-radius:12px;border:0;background:var(--brown);color:var(--on-brown,#2A1803);cursor:pointer}' +
+      '.schbtn.alt{background:#fff;color:var(--green-dark,#363C17);border:2px solid var(--green-dark,#363C17)}';
+    document.head.appendChild(c);
+  }
+  function schedOpen(which, p) {
+    schedCss(); rxCss();
+    const old = document.getElementById('hgsched'); if (old) old.remove();
+    const today = which === 'today', me = String(st.number || '').toUpperCase(), shifts = p.shifts || [];
+    const crew = [], crewNames = [];
+    shifts.forEach(x => { const k = String(x.number || '').toUpperCase(); if (k && k !== me && crew.indexOf(k) < 0) { crew.push(k); crewNames.push(first(x.name || k)); } });
+    const nm = x => esc(x.name || x.number || '');
+    const w = document.createElement('div'); w.className = 'hgsched'; w.id = 'hgsched'; w.dataset.sched = which; w.dataset.sig = JSON.stringify(p);
+    w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', today ? 'Today' : 'Tomorrow');
+    w.innerHTML = '<div class="hgschedin"><h1 data-schedtitle>' + (today ? 'Today' : 'Tomorrow') + ', ' + esc(p.words || p.date) + '</h1>' +
+      (shifts.length ? '<div class="schcard" data-schedshifts>' + shifts.map(x => '<div class="schrow" data-schshift="' + esc(x.number) + '"><b>' + nm(x) + '</b><span>' +
+          esc(x.slot || ((x.starts || '') + '–' + (x.ends || ''))) + '</span><span class="status">' + esc(x.kind || '') + '</span></div>').join('') + '</div>'
+        : '<p class="schnone" data-schednone>Nobody is booked ' + (today ? 'today' : 'tomorrow') + '</p>') +
+      (today && p.clockedIn ? '<h2>Clocked in now</h2><p data-schedin>' + (p.clockedIn.length ? p.clockedIn.map(x => nm(x) + (x.other ? ' <span class="status">(Other time)</span>' : '')).join(', ') : 'Nobody') + '</p>' : '') +
+      '<h2>Drop-off window not covered</h2>' + ((p.gaps || []).length ? '<p data-schedgaps="' + p.gaps.length + '">' + p.gaps.map(g => esc(g.slot || '')).join(', ') + '</p>' : '<p data-schedgaps="0">Covered from open to close.</p>') +
+      (today && p.waiting ? '<h2>Deer waiting</h2><p data-schedwait>In the cooler: <b>' + esc(p.waiting.cooler) + '</b> · Skinned: <b>' + esc(p.waiting.skinned) + '</b> · In lugs: <b>' + esc(p.waiting.lugs) + '</b></p>' : '') +
+      (crew.length ? '<div id="schedcompose" hidden style="margin-top:16px"><label for="schedtext">To the ' + crew.length + ' booked ' + (today ? 'today' : 'tomorrow') + ': ' + esc(crewNames.join(', ')) +
+        ' <span class="hint">each gets it as a direct message</span></label><textarea id="schedtext" maxlength="1000" rows="3"></textarea>' + emPickHtml('schedtext') +
+        '<div class="err" id="schederr"></div><button class="schbtn" id="schedsend">Send</button></div><div class="status" id="schedsaid" style="margin-top:8px"></div>' +
+        '<button class="schbtn alt" id="schedmsg">Message the crew</button>' : '') +
+      '<button class="schbtn" id="schedgot">Got it</button></div>';
+    document.body.appendChild(w);
+    elOr('schedgot').onclick = () => { schedMark(today ? 'am' : 'pm'); w.remove(); };
+    const mb = document.getElementById('schedmsg');
+    if (mb) mb.onclick = () => { const c = document.getElementById('schedcompose'); c.hidden = false; mb.hidden = true; document.getElementById('schedtext').focus(); };
+    const sb = document.getElementById('schedsend');
+    if (sb) sb.onclick = async () => {
+      const ta = document.getElementById('schedtext'), er = document.getElementById('schederr'), said = document.getElementById('schedsaid'), text = ta.value.trim();
+      if (!text) { er.textContent = 'Type the message first.'; return; }
+      er.textContent = ''; ta.value = ''; document.getElementById('schedcompose').hidden = true;
+      said.textContent = 'Sending to ' + crew.length + '…';   // at once
+      lastTap = { el: null, at: 0 };
+      const res = await Promise.all(crew.map((k, i) => call({ action: 'send', channel: [me, k].sort().join('|'), text: text, clientId: uid() })
+        .then(() => null, e => crewNames[i] + ' (' + (e.offline ? 'no signal' : e.message) + ')')));
+      const bad = res.filter(Boolean);
+      if (!document.getElementById('hgsched')) { if (bad.length) toast('Not sent to ' + bad.join(', ') + '.'); return; }
+      said.textContent = bad.length ? 'Sent to ' + (crew.length - bad.length) + ' of ' + crew.length + '. Not sent to ' + bad.join(', ') + '. Your words are back in the box.' : 'Sent to ' + crew.length + '.';
+      if (bad.length) { ta.value = text; document.getElementById('schedcompose').hidden = false; }
+    };
+  }
+  /* A card open from the saved copy is drawn again when Home answers with something newer, unless
+     a message to the crew is being written in it. */
+  function schedFresh() {
+    const w = document.getElementById('hgsched'); if (!w) return false;
+    const c = document.getElementById('schedcompose');
+    if (c && !c.hidden) return true;
+    const p = schedPlan(w.dataset.sched);
+    if (p && JSON.stringify(p) !== w.dataset.sig) schedOpen(w.dataset.sched, p);
+    return true;
+  }
+  function schedMorning() {
+    try {
+      if (schedFresh()) return;
+      if (!st.staff || !st.pin || isViewer() || current !== 'home' || !(st.home || {}).sched) return;
+      if (new Date().getHours() < 4 || schedSeen('am') || document.getElementById('hgsched') || ydc || document.getElementById('hgcel')) return;
+      const p = schedPlan('today'); if (p) schedOpen('today', p);
+    } catch (e) { /* never in the way */ }
+  }
+  let schedTmrWant = false, schedTmrTries = 0;
+  function schedTmrArm() { if (!(st.home || {}).sched || schedSeen('pm')) return; schedTmrWant = true; schedTmrTries = 0; setTimeout(schedTmrMaybe, 400); }
+  function schedTmrMaybe() {
+    if (!schedTmrWant) return;
+    if (ydc || document.getElementById('hgyd') || document.getElementById('hgcel') || document.getElementById('hgsched')) {
+      if (++schedTmrTries < 180) setTimeout(schedTmrMaybe, 1000); else schedTmrWant = false;
+      return;
+    }
+    schedTmrWant = false;
+    if (schedSeen('pm')) return;
+    const p = schedPlan('tomorrow'); if (!p) return;
+    schedMark('pm'); schedOpen('tomorrow', p);
   }
   /* My numbers: the same view, any day of the week picked (v219; this week when none). */
   const isoDay0 = v => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
@@ -15108,7 +15550,7 @@
   window.__hgAway = { check: w => awayCheck(w), state: () => st.away || null };   // so a suite can take a reading without waiting five minutes
 
   const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showStop(); },   // v174
-    places: () => showPlaces(), tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+    places: () => showPlaces(), tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
@@ -15345,6 +15787,7 @@
       if (cfg.lugs) cfg.lugs.done();   // v214: answered and signed
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
+      if (cfg.name === 'closeout') { try { schedTmrArm(); } catch (e) { /* never in the way */ } }   // v224: tomorrow's card after the day card
       if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '', closeSay: 'Close-out signed' + (cfg.unit ? ': ' + cfg.unit : '') }); } catch (e) { /* never in the way */ } }, 0);
       if (cfg.unit && (cfg.name === 'preop' || (cfg.name === 'closeout' && !cfg.forDate))) setDevUnit(cfg.unit);   // v197: the device's unit for the rest of today
       // v175: signed, so that day is no longer flagged on Home.
