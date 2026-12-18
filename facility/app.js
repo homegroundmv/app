@@ -569,6 +569,14 @@
     if (!scope || !scope.isConnected) return null;
     const q = openQ(scope), t = q ? q.el : o.step === false ? null : nextStep(scope);
     if (!t) return null;
+    if (t.matches('[data-ufirst]')) {   // v221: the unit card, at the top of the screen and highlighted
+      try { t.scrollIntoView({ block: 'start' }); } catch (e) { t.scrollIntoView(); }
+      clearOfBars(t); t.classList.remove('uflash'); void t.offsetWidth; t.classList.add('uflash'); setTimeout(() => t.classList.remove('uflash'), 1600);
+      const b = t.querySelector('button.upre') || t.querySelector('button');
+      if (b && o.focus !== false) { try { b.focus({ preventScroll: true }); autoFocus = b; } catch (e) { /* not focusable */ } }
+      window.__hgNext = { at: Date.now(), id: t.id, q: true, unit: 1 };
+      return t;
+    }
     centerOn(t, sheet);
     if (q && q.f && o.focus !== false && !(o.focus === 'nokbd' && kbdQ(q.f)) && document.activeElement !== q.f) { try { q.f.focus({ preventScroll: true }); autoFocus = q.f; } catch (e) { /* not focusable */ } }
     window.__hgNext = { at: Date.now(), id: t.id || (q && q.f && q.f.id) || '', q: !!q };   // for the tests
@@ -2522,6 +2530,7 @@
     setTimeout(boardResume, 0);   // v183: a board card not yet tapped
     const key = name + (ident == null ? '' : '|' + ident);
     const sameScreen = key === frameKey;
+    if (name === 'home') unitOk = {};   // v221: a pre-filled unit is confirmed again on each visit to the form (Home, a signed form, sign-out and 20 minutes end one)
     frameN++;   // v194: a screen drawn again is not where a pending "next control" belongs
     if (name === 'home') navTrail = [];
     else if (!sameScreen && !navBacking && navHere && navHere.key !== key) { navTrail.push(navHere); if (navTrail.length > 30) navTrail.shift(); }
@@ -2577,7 +2586,7 @@
   /* v169: "Signing out must clear all saved data for that person": Home, the saved screens, the
      hunter list, the alerts already seen and the camera. The queue of unsent work stays: it is
      records waiting for signal, each marked with who entered it, and losing it loses deer. */
-  function signOut(msg) { leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
+  function signOut(msg) { unitOk = {}; leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
     st.hunters = { at: 0, list: [] }; st.synced = ''; qd = null; scanSeen = []; try { stopScan(); } catch (e) {} try { localStorage.removeItem('hg-fac-seen'); } catch (e) {}
     homeSig = ''; save(); showLogin(msg);
     badgeShown = 0; appBadge(0); }   // v143: nobody is signed in, so the app's icon carries no number
@@ -10231,6 +10240,7 @@
     box.innerHTML = '<button class="seasonline" id="mhlink" data-go="myhours"><span><b>My hours</b>: any day this season, each shift and how it ended</span><span class="ch">›</span></button>' +   // v200
       weekPickHtml('numweek', out.weeks, numWeek) +   // v219
       ydNumHtml(wsun) + weekHtml(out.week) +   // v186: Your day, any day of the week picked (v219)
+      coFailsHtml(out.coFails) +   // v221 (backend 195): own close-out fails
       '<div class="card"><b>Season so far</b><div class="tiles">' +
       tile(m.deer, 'Deer processed') + tile(m.skinned === undefined ? '—' : m.skinned, 'Deer skinned') +
       tile(m.checkedIn === undefined ? '—' : m.checkedIn, 'Checked in') + tile(m.turnedAway || 0, 'Turned away') +
@@ -10242,6 +10252,16 @@
     ydNumWire(wsun);   // v186
     elOr('mhlink').onclick = () => showMyHours();   // v200
     const pk = document.getElementById('numweek'); if (pk) pk.onchange = () => showNumbers(pk.value);   // v219
+  }
+  /* v221 (backend 195): a person's own failing close-outs and any corrective action, on My numbers. */
+  function coFailsHtml(cf) {
+    if (!cf || (!cf.fails.length && !cf.actions.length)) return '';
+    const s = S().preopMove || {};
+    return '<div class="card" data-cofails><b>Close-outs that failed the pre-op</b>' +
+      cf.fails.map(f => '<div data-cofail style="border-top:1px solid var(--line);padding:6px 0">' + esc(f.unit + ' close-out ' + String(f.date).replace(/\/\d{4}$/, '')) + ': <b>' + f.score + '%</b>' +
+        (f.preopBy ? ' <span class="status">pre-op by ' + esc(f.preopBy) + '</span>' : '') + (f.lines ? '<div class="status">' + esc(f.lines) + '</div>' : '') + '</div>').join('') +
+      cf.actions.map(a => '<div class="note ' + (a.open ? 'warn' : 'ok') + '" data-coca style="margin-top:6px">Corrective action ' + (a.open ? '<b>open</b>: a manager will talk with you about it.' : 'closed: ' + esc(a.outcome) + '.') + '</div>').join('') +
+      (s.failAt != null ? '<div class="status" style="margin-top:4px">A close-out fails when the next pre-op scores it ' + esc(s.failAt) + '% or less.</div>' : '') + '</div>';
   }
   async function showTeam(wk) {
     if (typeof wk === 'string') teamWeek = wk;
@@ -14759,13 +14779,34 @@
       (rest.length ? '<select data-crewadd="ccrew" data-opt aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
         rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div></div>';
   }
+  /* v221 (backend 195): the pre-op's score, lines acceptable / lines answered, on its confirmation.
+     It grades this unit's last close-out; at or below "Close-out fail at or below (%)" it fails. */
+  function preopScoreHtml(U, total, bad) {
+    const pm = S().preopMove;
+    if (!U || !pm || !total) return '';
+    const r = 100 * (total - bad) / total, pct = Math.round(r), fail = r <= pm.failAt + 1e-9;
+    return '<b data-preopscore="' + pct + '">Pre-op score ' + pct + '% (' + (total - bad) + ' of ' + total + ' acceptable): ' + (fail ? 'a FAIL' : 'a pass') + ' for the last ' + esc(U) + ' close-out' +
+      (fail ? '. Its pool goes to this pre-op crew and the fail is recorded against its crew' : '') + '.</b> ';
+  }
   /* v197: the first step of the pre-op and the close-out, always shown: two buttons, today's choice on
      this device pre-filled. The value is in the hidden input, for the save and the day picker. */
-  const unitSelHtml = (id, unit) => '<div class="card" id="' + id + 'box"' + (unit ? '' : ' data-q') + '><b style="font-size:18px">Which unit is this for?</b>' +
-    '<div style="display:flex;gap:10px;margin:10px 0 2px">' + UNITS_ALL.map(u => '<button type="button" class="btn' + (u === unit ? '' : ' alt') + '" data-uask="' + id + '" data-u="' + u + '" aria-pressed="' + (u === unit) + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div>' +
+  /* v221 (Joe, 12/17/2026): the unit decides what the whole form is about, so the card is ALWAYS the
+     first stop, pre-filled or not. A pre-filled unit needs one confirming tap (`unitOk`, kept while
+     the screen stays the same one). Until then the card is an open question (data-q) inside its own
+     [data-seq], so the screen opens on it, and goNext puts it at the top, focused, highlighted. */
+  let unitOk = {}, unitOkAt = 0;
+  const unitIsOk = (id, unit) => !!unit && unitOk[id] === unit && Date.now() - unitOkAt < 20 * 60000;
+  const unitSelHtml = (id, unit) => { const ok = unitIsOk(id, unit);
+    return '<div data-seq data-ufirstbox><div class="card" id="' + id + 'box" data-ufirst' + (ok ? '' : ' data-q') + '><b style="font-size:18px">Which unit is this for?</b>' +
+    '<div style="display:flex;gap:10px;margin:10px 0 2px">' + UNITS_ALL.map(u => '<button type="button" class="btn' + (u === unit ? (ok ? '' : ' upre') : ' alt') + '" data-uask="' + id + '" data-u="' + u + '" aria-pressed="' + (ok && u === unit) + '" style="flex:1;font-size:20px;margin:0">' + u + (ok && u === unit ? ' ✓' : '') + '</button>').join('') + '</div>' +
     '<input type="hidden" id="' + id + '" value="' + esc(unit || '') + '">' +
     (!unit ? '<p class="status" data-unone style="margin:6px 0 0">Pick the unit to open the form.</p>'
-      : unit === devUnit() ? '<p class="status" data-uprefill style="margin:6px 0 0">This device’s unit today. Tap the other one if this form is for it.</p>' : '') + '</div>';
+      : !ok ? '<p class="status" data-uprefill style="margin:6px 0 0"><b>' + esc(unit) + (unit === devUnit() ? ': this device’s unit today.' : '.') + '</b> Tap to confirm or pick the other.</p>'
+      : '<p class="status" data-uok style="margin:6px 0 0">' + esc(unit) + ' confirmed. Tap the other one if this form is for it.</p>') + '</div></div>'; };
+  /* The first look at a pre-op or close-out: the unit card at the top, focused and highlighted. */
+  function unitLand(id) {
+    setTimeout(() => { const c = document.getElementById(id + 'box'); if (c && c.matches('[data-q]') && !document.getElementById('hgsheet')) goNext(c.closest('[data-seq]')); }, 0);
+  }
   /* v187 (backend 164): the close-out's day. Before 6:00 am, the day before. */
   const CLOSE_DAY_HOUR = 6;
   function closeDefaultIso() { const d = new Date(); if (d.getHours() < CLOSE_DAY_HOUR) d.setDate(d.getDate() - 1); return isoDate(d); }
@@ -14784,7 +14825,7 @@
   }
   function closeDayWire() { const sel = document.getElementById('codaysel'), us = document.getElementById('counit'), uv = () => us ? us.value : '';
     if (sel) sel.onchange = () => showCloseOut(sel.value, uv());
-    $app.querySelectorAll('[data-uask="counit"]').forEach(b => b.onclick = () => showCloseOut(sel ? sel.value : '', b.dataset.u)); }   // v196: and the unit; v197: buttons
+    $app.querySelectorAll('[data-uask="counit"]').forEach(b => b.onclick = () => { unitOk.counit = b.dataset.u; unitOkAt = Date.now(); showCloseOut(sel ? sel.value : '', b.dataset.u); }); }   // v196: and the unit; v197: buttons; v221: the tap confirms
   /* Home: every day with a deer packaged and no close-out signed, until somebody signs it. */
   function closeMissHtml() {
     const m = (st.home || {}).closeMissing || [];
@@ -15261,6 +15302,7 @@
       const extra = cfg.extraCheck ? cfg.extraCheck(items, state, label) : '';
       if (extra) return err(extra);
       if (cfg.unitReq && !cfg.unit) return err('Say which unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for, at the top.');   // v196
+      if (cfg.unitReq && !unitIsOk(cfg.crew ? 'counit' : 'pounit', cfg.unit)) { unitLand(cfg.crew ? 'counit' : 'pounit'); return err('Tap ' + cfg.unit + ' at the top to confirm the unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for.'); }   // v221
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
       if (cfg.lugs) { const o = cfg.lugs.open(); if (o.length) { cfg.lugs.block(); return err('Answer for every lug the app still has in use: lug' + (o.length > 1 ? 's ' : ' ') + lugTxt(o) + '.'); } }   // v214
       let ext = {};
@@ -15280,19 +15322,23 @@
       // The callback writes a message a person reads, so it gets names rather than keys.
       if (cfg.name === 'closeout') celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' });   // v201
       if (cfg.name === 'closeout') { sharedAfter('closeout'); coDraftClear(); }   // v216: a shared device signs out after a close-out; v217: signed, so no draft
-      cfg.done(bad.map(label), held.map(label), crewNow);
+      unitOk = {};   // v221: signed, so the next form asks for its unit again
+      cfg.done(bad.map(label), held.map(label), crewNow, items.length);   // v221: and how many lines were answered
     };
+    if (cfg.unitReq && cfg.landUnit) unitLand(cfg.crew ? 'counit' : 'pounit');   // v221
   }
 
   function showPreop(unit) {
     /* v196 (backend 172): each unit has its own pre-op: the shared lines and that unit's own, its crew
        and its sign-off. The unit is this device's unless changed at the top. */
     const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || '') : '';
-    const poWire = () => { $app.querySelectorAll('[data-uask="pounit"]').forEach(b => b.onclick = () => showPreop(b.dataset.u));
+    const poWire = () => { $app.querySelectorAll('[data-uask="pounit"]').forEach(b => b.onclick = () => { unitOk.pounit = b.dataset.u; unitOkAt = Date.now(); showPreop(b.dataset.u); });   // v221: the tap confirms
       $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess()); };   // v199
-    if (byU && !U) { ssopCss(); frame('preop', '', backlogCard() + unitSelHtml('pounit', '')); poWire(); return; }   // v197: the unit first; v199: the backlog above it
-    lineRecord({ unit: U, pcrew: byU, unitReq: byU, boh: true,   // v212: the hand sink line
-      top: backlogCard() + (byU ? unitSelHtml('pounit', U) : ''), wire: poWire,   // v199: the backlog at the top
+    const land = byU && !unitIsOk('pounit', U) && (current !== 'preop' || !$app.querySelector('#pounitbox'));   // v221: the first draw, not a background one
+    if (byU && !U) { ssopCss(); frame('preop', '', unitSelHtml('pounit', '') + backlogCard());   // v221: the unit card first, above the backlog
+      poWire(); if (land) unitLand('pounit'); return; }   // v197: the unit first; v199: the backlog above it
+    lineRecord({ unit: U, pcrew: byU, unitReq: byU, boh: true, landUnit: land,   // v212: the hand sink line; v221: land on the unit
+      top: (byU ? unitSelHtml('pounit', U) : '') + backlogCard(), wire: poWire,   // v199: the backlog at the top; v221: under the unit card
       name: 'preop', title: 'Pre-op sanitation', formTitle: 'Pre-Operational Sanitation Record' + (U ? ', ' + U : ''), action: 'preop',
       items: () => preopKeys().filter(k => !U || preopGroup(k) === 'Both units' || preopGroup(k) === PRE_UNIT[U]), label: preopLabel, group: preopGroup,
       choices: [['A', 'A', 'good'], ['U', 'U', 'bad']],
@@ -15304,10 +15350,10 @@
       fixHtml: () => '<b>Actions for rejected equipment</b><div class="fl">' +
         FIXES.map(f => '<label><input type="checkbox" data-f="' + f[0] + '"> ' + f[1] + '</label>').join('') + '</div>' +
         '<input type="text" data-note placeholder="What was wrong?" maxlength="200">',
-      done: (bad, held) => showHome(!bad.length ? (U ? U + ' p' : 'P') + 're-op record signed. Nothing unacceptable.'
+      done: (bad, held, crew, total) => showHome(preopScoreHtml(U, total, bad.length) + (!bad.length ? (U ? U + ' p' : 'P') + 're-op record signed. Nothing unacceptable.'
         : held.length ? 'Record saved. <b>' + held.length + ' line' + (held.length === 1 ? '' : 's') + ' not released yet: ' + esc(held.join(', ')) +
           '.</b> Do not use it until it is recleaned, resanitized, reinspected and released, and fill in a corrective action record.' + corrBtn('Pre-op: ' + held.join(', '))
-        : 'Record saved. ' + bad.length + ' line' + (bad.length === 1 ? '' : 's') + ' recleaned and released. Fill in a corrective action record for it.' + corrBtn('Pre-op: ' + bad.join(', '))),
+        : 'Record saved. ' + bad.length + ' line' + (bad.length === 1 ? '' : 's') + ' recleaned and released. Fill in a corrective action record for it.' + corrBtn('Pre-op: ' + bad.join(', ')))),
     });
   }
 
@@ -15412,7 +15458,10 @@
       '<b style="font-size:18px">' + esc(c.date) + (c.unit ? ' · ' + esc(c.unit) : '') + '</b>' +
       '<div class="status" data-cosigned>Signed by ' + esc(c.signer.name) + ' at ' + esc(c.atSay) + '</div>' +
       '<div data-cocrewlist style="margin-top:6px">Crew (' + c.crew.length + '): ' + c.crew.map(x => '<span data-cop="' + esc(x.number) + '"><b>' + esc(x.name) + '</b>' + (c.pool ? ' ' + coMoney(x.share) : '') + '</span>').join(' · ') + '</div>' +
-      '<div class="status" data-copool>' + (c.pool ? 'Pool ' + coMoney(c.pool) + ': ' + esc(c.how) + '. ' + coMoney(c.share) + ' each.' : 'Pool: ' + esc(c.how) + '.') + '</div>' +
+      '<div class="status" data-copool>' + (c.pool ? 'Pool ' + coMoney(c.pool) + ': ' + esc(c.how) + '. ' + (c.moved ? '' : coMoney(c.share) + ' each.') : 'Pool: ' + esc(c.how) + '.') + '</div>' +
+      (c.grade ? '<div data-cograde="' + (c.grade.fail ? 'fail' : 'pass') + '" style="margin-top:4px"><b' + (c.grade.fail ? ' style="color:var(--bad, #b3261e)"' : '') + '>' + esc(c.grade.say) + '</b>' +
+        ' <span class="status">pre-op ' + esc(c.grade.preopDay) + (c.grade.by ? ' by ' + esc(c.grade.by) : '') + '</span></div>' : '') +   // v221 (backend 195)
+      (c.moved ? '<div class="note warn" data-comoved style="margin-top:4px">' + esc(c.moved.say) + ' ' + c.moved.crew.map(x => esc(x.name) + ' ' + coMoney(x.share)).join(' · ') + '</div>' : '') +
       (c.original ? '<div class="status" data-coorig>As signed: ' + esc(c.original.map(x => x.name).join(', ')) + '</div>' : '') +
       (c.changes || []).map(x => '<div class="status" data-cochange>Changed ' + esc(x.when) + ' by ' + esc(x.by) + ': ' + esc(x.was.join(', ')) + ' → ' + esc(x.now.join(', ')) + '. Why: ' + esc(x.reason) + '</div>').join('') +
       (coSaid && coSaid.form === c.form ? '<div class="note" data-cosaved>' + esc(coSaid.text) + '</div>' : '') +
@@ -15454,10 +15503,12 @@
     const done = ((st.home || {}).closeSigned || []).filter(x => x.iso === day && (!byU || (x.unit || '') === U)).pop();
     forDate = day < def ? day : '';
     coArgs = { day: day, unit: U };   // v217
-    if (byU && !U) { ssopCss(); frame('closeout', '', closeDayHtml(day, def, null) + unitSelHtml('counit', '')); closeDayWire(); return; }   // v197: the unit first
+    const land = byU && !unitIsOk('counit', U) && (current !== 'closeout' || !$app.querySelector('#counitbox'));   // v221
+    if (byU && !U) { ssopCss(); frame('closeout', '', unitSelHtml('counit', '') + closeDayHtml(day, def, null));   // v221: the unit card first
+      closeDayWire(); if (land) unitLand('counit'); return; }   // v197: the unit first
     const lugCfg = coLugOn(U, forDate) ? coLugCfg(day, U) : null, lugDraft = lugCfg && coLug ? (coLug.draft || (current === 'closeout' && coLug.read ? coLug.read() : null)) : null;   // v214
     if (coLug) coLug.draft = null;
-    lineRecord({ lugs: lugCfg, draft: lugDraft || coDraftFor(day, U), closeDay: day, top: closeDayHtml(day, def, done) + (byU ? unitSelHtml('counit', U) : ''), wire: closeDayWire, unit: U, unitReq: byU,
+    lineRecord({ lugs: lugCfg, draft: lugDraft || coDraftFor(day, U), closeDay: day, top: (byU ? unitSelHtml('counit', U) : '') + closeDayHtml(day, def, done), wire: closeDayWire,   /* v221: the unit card first */ unit: U, unitReq: byU, landUnit: land,
       name: 'closeout', title: (forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out') + (U ? ' · ' + U : ''), formTitle: 'End-of-Shift Close-Out Record' + (U ? ', ' + U : '') + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
       items: closeItems,
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
@@ -15658,7 +15709,9 @@
       show.map(x => '<div data-eye="' + esc(x.id) + '" style="display:flex;gap:8px;align-items:flex-start;border-top:1px solid #e6e0d6;padding-top:8px;margin-top:8px">' +
         '<div data-eyeopen="' + esc(x.id) + '" role="button" tabindex="0" style="flex:1;cursor:pointer;min-width:0"><b>' + esc(x.title) + '</b>' + (x.n > 1 ? ' <span class="status">×' + x.n + '</span>' : '') +
         '<div class="status">' + esc(x.cat) + (eyeWhen(x.at) ? ' · ' + esc(eyeWhen(x.at)) : '') + (x.body ? ' · ' + esc(x.body) : '') + '</div></div>' +
-        '<button class="btn" data-eyedone="' + esc(x.id) + '" style="flex:0 0 auto">Done</button></div>').join('') +
+        (/^cofailca-/.test(x.tag || '') ? '<div data-cofailca="' + esc(x.tag.slice(9)) + '" style="flex:0 0 auto;display:flex;flex-direction:column;gap:4px">' +   // v221: record what was done; never Done
+          ['Retraining', 'Written warning', 'Final warning', 'Termination'].map(o => '<button class="btn ghost" data-cofo="' + o + '" style="margin:0;padding:6px 8px;font-size:14px">' + o + '</button>').join('') + '</div>'
+          : '<button class="btn" data-eyedone="' + esc(x.id) + '" style="flex:0 0 auto">Done</button>') + '</div>').join('') +
       (l.length > show.length ? '<button class="btn ghost" id="eyemore" style="width:100%;margin-top:8px">Show all ' + l.length + '</button>' : '') + '</div>';
   }
   function eyeOpen(id) {
@@ -15666,6 +15719,15 @@
     if (!x) return;
     if (x.tag && openFromTag(x.tag)) return;
     if (x.band) showDeer(x.band); else showDay();
+  }
+  /* v221 (backend 195): a manager records what was done about a person's repeated failing close-outs.
+     The app never terminates anybody: it records the manager's decision. */
+  async function coFailDo(id, outcome) {
+    const note = prompt(outcome + ': a few words for the record (optional).', '');
+    if (note === null) return;
+    if (outcome === 'Termination' && !confirm('Record that a manager decided on termination? The app only records the decision.')) return;
+    try { const out = await call({ action: 'cofaildone', id: id, outcome: outcome, note: note }); if (out.eye) { st.home.eye = out.eye; save(); } showHome('Recorded: ' + outcome + '.'); }
+    catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
   }
   async function eyeDone(id) {
     try { const out = await call({ action: 'eyedone', id: id }); st.home.eye = out.eye || []; save(); showHome(id === 'all' ? 'All cleared.' : 'Done.'); }
@@ -16068,6 +16130,7 @@
     // v213 (backend 187): Needs your eye.
     $app.querySelectorAll('[data-eyeopen]').forEach(b => { b.onclick = () => eyeOpen(b.dataset.eyeopen); b.onkeydown = e => { if (e.key === 'Enter') eyeOpen(b.dataset.eyeopen); }; });
     $app.querySelectorAll('[data-eyedone]').forEach(b => b.onclick = () => eyeDone(b.dataset.eyedone));
+    $app.querySelectorAll('[data-cofailca] [data-cofo]').forEach(b => b.onclick = () => coFailDo(b.closest('[data-cofailca]').dataset.cofailca, b.dataset.cofo));   // v221
     const em = document.getElementById('eyemore'); if (em) em.onclick = () => { eyeShowAll = true; showHome(); };
     const ea = document.getElementById('eyeall'); if (ea) ea.onclick = () => { if (confirm('Mark everything on Needs your eye done?')) eyeDone('all'); };
     $app.querySelectorAll('[data-taskdone]').forEach(b => b.onclick = async () => {
