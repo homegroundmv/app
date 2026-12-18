@@ -643,11 +643,39 @@
       setTimeout(() => mo.disconnect(), 1500);
     }
   });
+  /* v220 (Joe, 12/17/2026: ticking a name in "Who did the close-out?" scrolled to the top every time,
+     on the MHU-2 close-out). A tick in a list of tick boxes (a close-out or pre-op crew, a pre-op
+     line's actions) is not a question answered: it used to send goNext to the first unmarked line
+     of the whole form, far up the page. Now the page stays where it is and the focus goes to the
+     next box in the same list, scrolled only as far as needed to show it. After the last box of a
+     crew: the first unmarked line of the form. After the last action of a line: the next unmarked
+     line below it. Nothing is drawn again. */
+  const TICK_LIST = '[data-crewbox], .fix .fl';
+  const inView = t => { const r = t.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; };
+  function tickNext(el) {
+    const list = el.closest(TICK_LIST);
+    if (!list) return false;
+    const boxes = [...list.querySelectorAll('input[type=checkbox]')].filter(qOk), scope = el.closest(Q_SCOPE) || $app;
+    let t = boxes[boxes.indexOf(el) + 1] || null, line = null;
+    if (!t) {
+      const lines = [...scope.querySelectorAll('.line[data-q]')].filter(l => qOk(l) && !l.querySelector('.on'));
+      line = list.matches('[data-crewbox]') ? lines[0] : lines.find(l => list.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING);
+      t = line ? line.querySelector('button:not([disabled])') : null;
+    }
+    if (!t) return true;   // nothing after it: the focus and the page stay put
+    try { t.focus({ preventScroll: true }); autoFocus = t; } catch (e) { /* not focusable */ }
+    const show = line || t.closest('label') || t;
+    if (!inView(show)) { try { show.scrollIntoView({ block: line ? 'center' : 'nearest' }); } catch (e) { show.scrollIntoView(); } clearOfBars(show); }
+    window.__hgNext = { at: Date.now(), id: t.value || t.id || '', q: !!line, tick: 1 };   // for the tests
+    return true;
+  }
+  window.__hgTickNext = tickNext;
   /* v202: an answer given (a tick, a choice, the keyboard put away): the next question. */
   document.addEventListener('change', e => {
     const el = e.target;
     if (!el || !el.matches || !el.matches('input, select, textarea') || el.type === 'file' || el.closest('[data-nq], #camtip')) return;
     if (!(el.isConnected ? $app.contains(el) || el.closest('#hgsheet') : lastDown.inApp)) return;
+    if (el.type === 'checkbox' && el.isConnected && el.closest(TICK_LIST)) { tickNext(el); return; }   // v220
     const ae = document.activeElement;
     if (ae && ae !== el && ae.matches && ae.matches('input, select, textarea')) return;   // they went to another field themselves
     const d0 = lastDown.el;
