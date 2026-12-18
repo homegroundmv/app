@@ -1,6 +1,6 @@
 /* Home Ground Facility app (v2): processors' phones and the intake laptop.
  * Sign in with your staff number (P-001) and PIN.
- * Screens: Home (help alerts, clock in/out, your numbers), Cooler board, Check in a deer, Book your time
+ * Screens: Home (help alerts, clock in/out, your numbers), Cooler board, Check in a deer, Book a shift
  * (processing or skinning), Messages (team chat and direct), Need help, My numbers, Team numbers (managers),
  * Log book, Donation report, and the three Friesla sanitation records:
  * Pre-op SSOP, Operational SSOP and Sanitation corrective action.
@@ -833,6 +833,7 @@
       if (out.superseded) e.superseded = out.superseded;   // v187 (backend 164): done since by something else
       if (out.again) e.again = true;   // v187: refused before, and not run again unasked
       if (out.signedOut) { e.signedOut = true; remoteOut(out.error); }   // v216 (backend 190): signed out from another device
+      if (out.needShift) { e.needShift = true; setTimeout(() => bookBlockShow(out.error), 0); }   // v225 (backend 199): no approved shift: Book a shift
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
       throw e; }
     st.busy = null;
@@ -2005,7 +2006,8 @@
   document.addEventListener('click', e => {
     if (!(e.target && e.target.closest && e.target.closest('#htban'))) return;
     const ht = htAdj() || {};   // v224
-    if (ht.unanswered === 1 && ht.phone) showDropTexts(ht.phone, '', null, true);
+    if (ht.other && ht.phone) showDropTexts(ht.phone, '', null, 'other');   // v225 (backend 199): a non-hunter's text that answers you
+    else if (ht.unanswered === 1 && ht.phone) showDropTexts(ht.phone, '', null, true);
     // v135 (backend 123): a processor's own conversation is opened by its drop-off or its deer, never a number.
     else if (ht.unanswered === 1 && ht.drop) showDropTexts(ht.drop);
     else if (ht.unanswered === 1 && ht.band) showDropTexts(ht.band, '', () => showHome());
@@ -2117,7 +2119,7 @@
        the conversations waiting on a reply (and Inquiry the numbers to approve too), which reading
        never changes: Joe, "unread message counts don't clear after the messages are read". The
        waiting ones are the red banner; the numbers to approve are Home's tile. */
-    if (ht && ht.unread != null) return { team: teamN(), hunter: see ? n(ht.unread) : null, inquiry: see ? n(ht.inquiryUnread) : null, word: 'unread' };
+    if (ht && ht.unread != null) return { team: teamN() + n(ht.otherUnread), hunter: see ? n(ht.unread) : null, inquiry: see ? n(ht.inquiryUnread) : null, word: 'unread' };   // v225: and the non-hunters
     const q = Math.min(n(ht && ht.inquiry), n(ht && ht.unanswered));   // a backend before 146
     return { team: teamN(), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q : null, word: 'waiting on a reply' };
   };
@@ -2225,12 +2227,17 @@
     let m;
     if ((m = tag.match(/^msg-(.+)$/))) showThread(m[1]);
     else if ((m = tag.match(/^book-(\d{4}-\d\d-\d\d)$/))) { bookDay = m[1]; bookPick = null; showShifts(null, null, 'Processing'); }   // v224 (backend 198): the 7 pm reminder
+    else if (/^shiftask-/.test(tag) && (isMgr() || ownerMe())) showApprove();   // v225 (backend 199): a booking to approve
+    else if (/^shiftok-/.test(tag)) showShifts(null, null, 'Processing');   // v225: approved or declined
+    else if ((m = tag.match(/^other-msg-(\d{10})$/))) showDropTexts(m[1], '', null, 'other');   // v225: a non-hunter's text: her conversation, Back to Non-hunters
+    else if (tag === 'other-msg') showHunterInbox('other');
     else if (/^(confq|conf-overdue)/.test(tag)) showConfOwed();
     else if ((m = tag.match(/^deer-msg-(.+)$/))) showDropTexts(m[1], '', () => showHome());
     else if ((m = tag.match(/^drop-msg-(.+)$/))) showDropTexts(m[1]);
     else if ((m = tag.match(/^hunter-(?:msg|wait|take)-(\d{10})$/)) && atDoor()) showDropTexts(m[1], '', null, true);
     else if (/^hunter-/.test(tag) && sees) {
-      if (ht.unanswered === 1 && ht.drop) showDropTexts(ht.drop);
+      if (ht.other && ht.phone) showDropTexts(ht.phone, '', null, 'other');   // v225
+      else if (ht.unanswered === 1 && ht.drop) showDropTexts(ht.drop);
       else if (ht.unanswered === 1 && ht.band) showDropTexts(ht.band, '', () => showHome());
       else showHunterInbox(ht.inquiry && ht.inquiry >= ht.unanswered ? 'inquiry' : undefined);
     }
@@ -2287,6 +2294,13 @@
     return openFromTag(tag);
   }
   window.__hgTap = tapOpen;   // so a test can tap a notification
+  /* v225: opened cold from a notification, the address carries the tag without its number; sw.js kept
+     the whole tag on the phone (cache hg-factap). Taken if it is that tag and under five minutes old. */
+  function tapWhole(t) {
+    if (!/^(hunter-(?:msg|wait|take)|other-msg|confq)$/.test(String(t || '')) || typeof caches === 'undefined') return Promise.resolve(t);
+    return caches.open('hg-factap').then(c => c.match('tap').then(r => r ? r.json() : null).then(o => { c.delete('tap').catch(() => {});
+      return o && o.tag && String(o.tag).indexOf(t + '-') === 0 && Date.now() - Number(o.at || 0) < 5 * 6e4 ? String(o.tag) : t; })).catch(() => t);
+  }
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener)
     navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgTap) tapOpen(e.data.tag); });
 
@@ -2326,7 +2340,7 @@
     const ht = htAdj();   // v224: what was answered here is off it at once
     const htBan = ht && ht.unanswered > 0 && current !== 'huntertexts' &&
       !(ht.unanswered === 1 && !ht.phone && (current === 'droptexts' || current === 'deertexts'))
-      ? '<button class="htban" id="htban"><b>Unanswered message from a hunter</b><span>' + esc(ht.who || 'A hunter') +
+      ? '<button class="htban" id="htban"><b>' + (ht.other ? 'Unanswered message' : 'Unanswered message from a hunter') + '</b><span>' + esc(ht.who || 'A hunter') +
         (ht.unanswered > 1 ? ' and ' + (ht.unanswered - 1) + ' more' : '') + ' · tap to read and reply</span></button>' : '';
     setTimeout(() => { const u = document.getElementById('updnow'); if (u) u.onclick = () => { u.disabled = true; u.innerHTML = '<span class="status">Updating…</span>'; refresh(false).then(() => status(), () => status()); }; }, 0);
     /* v194: the line coming or going above where the person is reading must not move the page. */
@@ -2847,7 +2861,7 @@
         const me = first.me; delete first.me;
         const out = me ? { staff: me } : await call({ action: 'login' });
         primeHome(first);
-        st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); tapNote(true); setTimeout(alsoSignedIn, 0); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } else if (pendingTap) { const t = pendingTap; pendingTap = null; openFromTag(t); } }); flush(); }
+        st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); tapNote(true); setTimeout(alsoSignedIn, 0); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } else if (pendingTap) { const t = pendingTap; pendingTap = null; tapWhole(t).then(openFromTag); } }); flush(); }
       catch (e) { st.pin = ''; save(); showLogin(e.offline ? 'No signal. Sign-in needs a connection.' : e.message); }
     };
     elOr('go').onclick = go;
@@ -3047,13 +3061,13 @@
       (bandColour(new Date()) ? ' · today’s band: ' + bandColour(new Date()) : ''), 'alt');
     const colorsTile = big('bandcolors', 'Band colors', 'Today ' + (bandDay(0).name || '?') + ' · tomorrow ' + (bandDay(1).name || '?') + ' · the past and next week', 'view');
 
-    /* v155: this box is "Booking". Book skinning time went (Book your time has a Skinning tab),
+    /* v155: this box is "Booking". Book skinning time went (Book a shift has a Skinning tab),
        Speed test went, and the two print screens are one, under Managers.
        v157 (Joe: "Split them"): it holds booking and nothing else. Facility status, Today's
        records and My numbers have a closed section of their own; Team numbers and Sensors,
        managers-only already, are under Managers. */
     const more =
-      big('shifts', 'Book your time', 'Processing or skinning · up to ' + s.maxAtOnce + ' processors at once' +
+      big('shifts', 'Book a shift', 'Processing or skinning · every booking is approved by Joe or Graham' +
         (h.skinRoom ? ' · hanging space to skin ' + h.skinRoom.room + ' more' : '')) +
       big('oncall', 'On call', (h.drops && h.drops.onCall ? first(h.drops.onCall.name) + ' today' : 'Nobody on call today') + ' · who covers an unclaimed drop-off', (h.drops && h.drops.onCall) ? 'view' : 'red');
     const numbers =
@@ -3178,6 +3192,7 @@
          way, because a hunter may text or ring anyone, so that takes the tile's place. */
       // v162: from 3 PM, tomorrow's band; and Band colors right under the Front desk.
       tomorrowLine() +
+      bookNeedTile() + approveTile() +   // v225 (backend 199)
       (doorFirst ? deskTile + colorsTile + boardTile
         : boardTile + (seesCounter() ? deskTile
           : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt')) + colorsTile) +
@@ -3342,6 +3357,7 @@
         return clockTimeAsk('out', h, clockErr, (extra, pick) => mgmtOutAsk(h, clockErr, duties =>
           clockOutAsk(b, h, bpClockSend(sendClock), clockErr, duties ? Object.assign({}, extra, { duties: duties }) : extra, pick)));   // v211: held for the board photo
       }
+      if (bookStop()) return;   // v225 (backend 199): an approved shift for today first
       /* v177: Clock in opens the time picker, set to now; tapping straight through is now. v218
          (Joe, 12/17/2026): no finish time is asked, guessed or sent. */
       const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => sendClock(document.getElementById('clock') || b,
@@ -4118,7 +4134,7 @@
   const crewSay = list => crewNames((list || []).join(', '));
   function crewPick(id, label, had, o) {
     o = o || {};
-    const me = st.staff.number, all = (st.home.staff || []).slice();
+    const me = st.staff.number, all = (st.home.staff || []).slice().filter(x => !o.shiftDay || crewShiftOk(x.number, o.shiftDay));   // v225: an approved shift that day
     if (!all.some(x => x.number === me)) all.unshift({ number: me, name: st.staff.name });
     const hadList = String(had || '').split(/[,;\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
     const here = (st.home.onSite || []).map(x => x.number), oth = otherNums();
@@ -4773,6 +4789,7 @@
   }
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
+    if (FLOOR_KINDS.indexOf(kind) >= 0 && !isViewer() && bookStop()) return;   // v225 (backend 199): an approved shift covering now
     { const pk = { skindone: 'skin', weigh: 'breakdown', finish: 'packaging' }[kind]; if (pk) setTimeout(() => { try { celPreload(pk); } catch (e) { /* later, then */ } }, 0); }   // v210: this stage's celebration made ready
     // v194 (Joe, 12/12/2026): the same step this person already saved on this deer: Saved, nothing sent.
     { const al = mineDone(kind, d); if (al) { toast('Already saved: ' + al + '.', true); if (after) after(); return; } }
@@ -5990,6 +6007,7 @@
      so that card closes whoever raised or claimed it (backend 116). */
   let intakeDrop = null, intakeFin = null;
   function showIntake(fromDrop, fin) {
+    if (bookStop()) return;   // v225 (backend 199)
     intakeDrop = fromDrop || null;
     intakeFin = fin || null;   // v163: finishing a quick check-in
     const s = S(), now = new Date();
@@ -7801,7 +7819,7 @@
     bookCss();
     if (kind) bookKind = kind === 'Skinning' ? 'Skinning' : 'Processing';
     const skinning = bookKind === 'Skinning';
-    frame('shifts', 'Book your time', '<div id="sched"><p class="status">Loading…</p></div>');
+    frame('shifts', 'Book a shift', '<div id="sched"><p class="status">Loading…</p></div>');
     const box = document.getElementById('sched');
     try { if (!data) data = await call({ action: 'shifts', kind: bookKind }); }
     catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Booking needs signal.' : e.message) + '</div>'; return; }
@@ -7842,13 +7860,13 @@
           : 'Hanging space: <b>' + room.hanging + ' of ' + room.cap + '</b> used' +
             (room.mhu2 === undefined ? '' : ' (MHU-2 ' + room.mhu2 + ', MHU-1 ' + room.mhu1 + ')') +
             ' · room for ' + room.room + ' more.') + '</div>' : '') +
-      '<div class="card"><b>Your bookings</b>' + (mine.length ? mine.map(x => '<div class="who"><div>' + esc(dayName(x.date)) + ' · ' + t12(x.starts) + '–' + t12(x.ends) +
-        (x.kind === 'Skinning' ? ' <span class="tag">SKINNING</span>' : '') + '</div>' +
+      '<div class="card"><b>Your bookings</b>' + (mine.length ? mine.map(x => '<div class="who" data-myshift="' + esc(x.id) + '"><div>' + esc(dayName(x.date)) + ' · ' + t12(x.starts) + '–' + t12(x.ends) +
+        (x.kind === 'Skinning' ? ' <span class="tag">SKINNING</span>' : '') + shiftPill(x) + '</div>' +
         '<button class="btn ghost" data-cancel="' + esc(x.id) + '">Cancel</button></div>').join('') : '<div class="status">None booked.</div>') +
       '<div class="status" style="margin-top:6px">Pick your own start and end time. First come, first served: no more than ' + max + ' ' +
       (skinning ? 'skinners' : 'processors') + ' booked at the same moment' +
       (skinning ? ', and skinning places are separate from processing places' : '') +
-      '. Cancel any time before you start. Clock in when you arrive.' +
+      '. Cancel any time before you start. ' + (data.autoOk ? 'Yours are approved at once.' : 'Every booking waits for Joe or Graham to approve it; one booked by the end of the day before gets priority. Clock in once it is approved.') +
       (skinning ? ' Skinning is paid at $' + esc(nz(S().skinRate, 25)) + ' a deer skinned.' : '') +
       '</div></div>' +
       '<div class="chips">' + data.days.map(d => {
@@ -7860,12 +7878,13 @@
       '<div class="tl" id="tl">' + day.counts.map((c, i) => '<i style="background:' + shade(c, max, pastIdx(i)) + '" title="' + t12(fromMin(o0 + i * step)) + ': ' + c + ' of ' + max + '"></i>').join('') + '<div class="win" id="win"></div></div>' +
       '<div class="tlx">' + hours.map(t => '<span style="left:' + ((t - o0) / (o1 - o0) * 100) + '%">' + t12(fromMin(t)).replace(':00', '').replace(' ', '') + '</span>').join('') + '</div>' +
       '<div class="key"><span><b style="background:#EEF0E0"></b>open</span><span><b style="background:#8C9652"></b>some booked</span><span><b style="background:#E0A526"></b>1 place left</span><span><b style="background:#C0392B"></b>full</span></div>' +
-      (day.people.length ? day.people.map(p => '<div class="who"><div>' + (p.mine ? '<b>You</b>' : esc(p.name)) + ' · ' + t12(p.starts) + '–' + t12(p.ends) + '</div>' +
+      (day.people.length ? day.people.map(p => '<div class="who"><div>' + (p.mine ? '<b>You</b>' : esc(p.name)) + ' · ' + t12(p.starts) + '–' + t12(p.ends) + (p.status === 'Pending' ? ' <span class="status" data-pwait>waiting for approval</span>' : '') + '</div>' +
         ((p.mine || isMgr()) && !(isToday && toMin(p.starts) <= nowMin) ? '<button class="btn ghost" data-cancel="' + esc(p.id) + '">Cancel</button>' : '') + '</div>').join('')
         : '<div class="status" style="margin-top:8px">Nobody booked yet.</div>') + '</div>' +
       (startOpts.length && !(skinning && room.room <= 0) ? '<div class="card"><b>Book ' + (skinning ? 'skinning time' : 'a time') + ' on ' + esc(dayName(bookDay)) + '</b>' +
         '<div class="pickrow"><label>Start<select id="bk-s">' + opt(startOpts, bookPick.start) + '</select></label><label>End<select id="bk-e">' + opt(endOpts, bookPick.end) + '</select></label></div>' +
-        '<div id="bk-msg"></div><button class="btn wide" id="bk-go" style="width:100%;margin-top:10px">Book</button>' +
+        '<div id="bk-msg"></div>' + (isToday && !data.autoOk ? '<div class="note warn" id="bk-same">' + esc(data.sameDay || SAME_DAY_WORDS) + '</div>' : '') +   // v225 (backend 199)
+        '<button class="btn wide" id="bk-go" style="width:100%;margin-top:10px">' + (isToday && !data.autoOk ? 'Book a same-day shift' : 'Book') + '</button>' +
         (isMgr() ? '<button class="plain" id="bk-cover">Ask for ' + (skinning ? 'skinners' : 'cover') + ' for this time</button>' : '') + '<div id="bk-sugg" class="sugg"></div></div>'
         : skinning && room.room <= 0 ? '<div class="card"><div class="status">Book processing time instead: that is what frees MHU #1 up.</div></div>'
         : '<div class="card"><div class="status">Booking for today has closed. Pick another day above.</div></div>');
@@ -7884,7 +7903,11 @@
         return;
       }
       bookPick = null;
-      showShifts(out, { text: (bookKind === 'Skinning' ? 'Skinning booked: ' : 'Booked: ') + dayName(out.booked.date) + ', ' + t12(out.booked.start) + '–' + t12(out.booked.end) + '.' }, bookKind);
+      const bk = out.booked, slot = dayName(bk.date) + ', ' + t12(bk.start) + '–' + t12(bk.end);   // v225 (backend 199): approved, or waiting for approval
+      if (st.home) { st.home.myShifts = out.myShifts || st.home.myShifts; save(); }
+      showShifts(out, { text: bk.status === 'Pending'
+        ? (bookKind === 'Skinning' ? 'Skinning booked' : 'Booked') + ', waiting for approval: ' + slot + '. Joe or Graham approves it, and you get a notification.' + (bk.priority === 'Same day' ? ' Same-day bookings aren’t guaranteed.' : ' Booked a day ahead, it has priority.')
+        : (bookKind === 'Skinning' ? 'Skinning booked' : 'Booked') + ' and approved: ' + slot + '.' }, bookKind);
     });
     box.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { bookDay = b.dataset.day; showShifts(data, null, bookKind); });
     box.querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => { go(b, { action: 'cancel', id: b.dataset.cancel }, out => showShifts(out, { text: 'Canceled.' }, out.kind)); });
@@ -8072,7 +8095,9 @@
     box.addEventListener('pointermove', e => { if (tm && (Math.abs(e.clientX - x0) > 10 || Math.abs(e.clientY - y0) > 10)) stop(); });
     box.addEventListener('contextmenu', e => { const k = keyOf(e); if (k) { e.preventDefault(); stop(); open(k); } });
   }
+  let hboxWhich;   // v225: the list on screen, so a redraw keeps it
   async function showHunterInbox(which) {
+    hboxWhich = which;
     /* v152: three lists, no tabs. Hunters (the icon) is every conversation the line sorted as
        a drop-off. Inquiry (its own icon) is the hunters' questions. Other messages is what the
        line sorted as not from a hunter: nobody was notified, and it is opened from the bottom
@@ -8080,19 +8105,27 @@
     const other = which === 'other', inq = which === 'inquiry';
     /* v155: Numbers to approve is reached from here by a manager. On top when one is waiting. */
     const nAp = inq && isMgr() ? Math.max(0, Math.round(Number(((st.home || {}).conf || {}).approve) || 0)) : 0;
-    frame('hunterinbox', other ? 'Other messages' : inq ? 'Inquiries' : 'Messages from hunters',
+    /* v225 (backend 199): Drop-offs, Inquiries and Non-hunters side by side. Non-hunters is every
+       thread from a saved non-hunter or staff number and whatever the line sorted as not a hunter,
+       newest first, by saved name; one that answers your own conversation was pushed to you. */
+    const htc = (st.home || {}).hunterTexts || {}, oU = Math.max(0, Math.round(Number(htc.otherUnread) || 0));
+    const tabs = atDoor() ? '<div class="tabs" id="hbtabs"><button data-hbt="dropoff"' + (!other && !inq ? ' class="on"' : '') + '>Drop-offs</button>' +
+      '<button data-hbt="inquiry"' + (inq ? ' class="on"' : '') + '>Inquiries</button>' +
+      '<button data-hbt="other" id="hbt-o"' + (other ? ' class="on"' : '') + '>Non-hunters' + (oU ? ' <span class="pill" data-hbtn="' + oU + '" style="background:#B3261E;color:#fff">' + oU + '</span>' : '') + '</button></div>' : '';
+    frame('hunterinbox', other ? 'Non-hunters' : inq ? 'Inquiries' : 'Messages from hunters', tabs +
       (nAp ? '<button class="btn alt" id="hbox-n" style="width:100%;margin-bottom:10px">Numbers to approve (' + nAp + ')</button>' : '') +
-      '<p class="status">' + (other ? 'Texts the line sorted as not from a hunter: vendors, landowners, press, wrong numbers, spam. Nobody was notified. ' +
-        'Open one to move it if it was sorted wrong.'
+      '<p class="status">' + (other ? 'Texts from people who are not hunters: saved contacts, staff, vendors, landowners, press, wrong numbers. ' +
+        'One that answers a conversation you are in was sent to you and needs a reply. Open one to move it if it was sorted wrong.'
         : (inq ? 'Questions hunters texted to the Home Ground line: hours, pickups, anything that is not a deer on its way. '
           : 'Hunters who texted the Home Ground line about a deer coming in. ') + 'A reply goes out from that number, never from your own. ' +
       'A conversation stays with whoever started it, and the hunter’s texts go to that one person.') + '</p>' +
       '<p class="status" id="hboxupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="hbox" class="card"><span class="status">Loading…</span></div>' +
       (inq && isMgr() && !nAp ? '<button class="plain" id="hbox-n" style="display:block;margin:14px auto 0;padding:10px">Numbers to approve</button>' : '') +
-      (inq && atDoor() ? '<button class="plain" id="hbox-o" style="display:block;margin:14px auto 0;padding:10px">Other messages</button>' : '') +
+      (inq && atDoor() ? '<button class="plain" id="hbox-o" style="display:block;margin:14px auto 0;padding:10px">Non-hunters</button>' : '') +
       (other ? '<button class="btn ghost" id="hbox-back" style="width:100%;margin-top:10px">Back to Inquiry</button>' : ''));
     const ho = document.getElementById('hbox-o'), hb = document.getElementById('hbox-back');
     if (ho) ho.onclick = () => showHunterInbox('other');
+    document.querySelectorAll('[data-hbt]').forEach(b => b.onclick = () => showHunterInbox(b.dataset.hbt === 'dropoff' ? undefined : b.dataset.hbt));   // v225
     { const hn = document.getElementById('hbox-n'); if (hn) hn.onclick = () => showConfOwed(); }
     if (hb) hb.onclick = () => showHunterInbox('inquiry');
     const box = document.getElementById('hbox');
@@ -8103,7 +8136,7 @@
     let got = null;   // the answer on the screen, with every page asked for since
     const paint = out => {
       const b2 = document.getElementById('hbox'); if (!b2) return false;
-      if (ho && document.getElementById('hbox-o') === ho && out.others) ho.textContent = 'Other messages (' + out.others + ')';
+      if (ho && document.getElementById('hbox-o') === ho && out.others) ho.textContent = 'Non-hunters (' + out.others + ')';
       // A backend before 178 sends drop-offs and inquiries together; each list keeps its own.
       const list = other ? (out.threads || []) : (out.threads || []).filter(t => (t.cat === 'Hunter inquiry') === inq);
       b2.innerHTML = (list.length ? list.map((t, i) =>
@@ -8111,7 +8144,7 @@
            sent his conversation's drop-off or deer instead. And whose it is. */
         '<button class="plain row-btn" ' + (t.phone ? 'data-hp="' + esc(t.phone) + '"' : t.drop ? 'data-hd="' + esc(t.drop) + '"' : 'data-hb="' + esc(t.band || '') + '"') +
         ' style="text-decoration:none;text-align:left;width:100%' + (i ? ';border-top:1px solid var(--line)' : '') + '">' +
-        '<b>' + esc(t.hunter || t.phone || (other ? 'Unknown number' : 'A hunter')) + '</b>' + (t.hunter && t.phone ? ' <span class="status">' + esc(t.phone) + '</span>' : '') +
+        '<b>' + esc((other ? t.title : '') || t.hunter || t.phone || (other ? 'Unknown number' : 'A hunter')) + '</b>' + ((t.hunter || (other && t.title)) && t.phone && t.title !== t.phone ? ' <span class="status">' + esc(t.phone) + '</span>' : '') +
         catPill(t.cat) +
         (t.fresh ? ' <span class="pill" data-fresh="' + t.fresh + '" style="background:#B3261E;color:#fff">' + t.fresh + ' new</span>' : '') +   // v169: not opened by you
         (t.unanswered ? ' <span class="pill wait">' + (t.escalated ? 'still waiting' : 'needs a reply') + '</span>' : '') +
@@ -8156,6 +8189,7 @@
       '<p class="status">Messages stay on the facility record. Keep them about the work.</p><p class="status" id="thupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="threads"><div class="card"><span class="status">Loading…</span></div></div>' +
       (isMgr() ? '<button class="btn ghost" id="grpman" style="width:100%">Make or change groups</button>' : '') +
       (atDoor() ? '<button class="btn ghost" id="ctopen" style="width:100%;margin-top:8px">Contacts</button>' : ''));   // v224 (backend 198)
+    nonHunters();   // v225 (backend 199)
     const gm = document.getElementById('grpman'); if (gm) gm.onclick = () => showGroups();
     { const co = document.getElementById('ctopen'); if (co) co.onclick = () => showContacts(); }
     const box = document.getElementById('threads');
@@ -8199,6 +8233,33 @@
       if (kept && kept.d && document.getElementById('threads')) { updMsg('thupd', e.offline ? 'No signal: this is the list saved at ' + clockOf(kept.at) + '.' : 'Could not update: ' + e.message); return; }
       box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span></div>';
     }
+  }
+  /* v225 (backend 199): Messages lists the non-hunters' and staff threads too, newest first, by saved
+     name, with the unread and needs-a-reply badges: a text that raised a notification is always here. */
+  async function nonHunters() {
+    const ht = (st.home || {}).hunterTexts || {};
+    if (!atDoor() && !(Number(ht.otherUnread) || Number(ht.otherWaiting))) return;
+    const host = document.getElementById('threads'); if (!host) return;
+    let sec = document.getElementById('th-nonhunters');
+    if (!sec) { sec = document.createElement('div'); sec.id = 'th-nonhunters'; host.insertAdjacentElement('afterend', sec); }
+    const ask = { action: 'hunterinbox', box: 'other' };
+    const paint = out => {
+      const s2 = document.getElementById('th-nonhunters'); if (!s2 || !out) return;
+      const list = (out.threads || []).slice(0, 8);
+      s2.innerHTML = '<div class="card"><b>Non-hunters</b>' + (list.length ? list.map((t, i) => '<button class="plain row-btn" data-nhp="' + esc(t.phone || '') + '"' + (i ? ' style="border-top:1px solid var(--line)"' : '') + '>' +
+          '<b>' + esc(t.title || t.hunter || t.phone || 'Unknown number') + '</b>' +
+          (t.fresh ? ' <span class="pill" data-fresh="' + t.fresh + '" style="background:#B3261E;color:#fff">' + t.fresh + ' new</span>' : '') +
+          (t.unanswered ? ' <span class="pill wait" data-nhwait>needs a reply</span>' : '') +
+          '<br><span class="status">' + esc(t.last || '') + ' · ' + esc(t.minsAgo < 2 ? 'just now' : t.minsAgo < 90 ? t.minsAgo + ' min ago' : when(t.at)) + '</span></button>').join('')
+        : '<div class="status">No texts from non-hunters lately.</div>') +
+        ((out.threads || []).length > 8 || atDoor() ? '<button class="btn ghost" id="nhall" style="width:100%;margin-top:8px">All non-hunters</button>' : '') + '</div>';
+      s2.querySelectorAll('[data-nhp]').forEach(b => b.onclick = () => { if (b.dataset.nhp) showDropTexts(b.dataset.nhp, '', null, () => showMessages()); });
+      const al = document.getElementById('nhall'); if (al) al.onclick = () => showHunterInbox('other');
+    };
+    const kept = (st.screens || {})[cacheKey(ask)];
+    if (kept && kept.d) paint(kept.d);
+    try { const out = await call(ask); cachePut(ask, out, Date.now()); if (current === 'messages') paint(out); }
+    catch (e) { if (!(kept && kept.d)) { const s2 = document.getElementById('th-nonhunters'); if (s2) s2.innerHTML = ''; } }
   }
   /* v160: the groups. Built-in ones follow the Staff roles and are not edited here; custom ones
      are a manager's to make, rename, change and delete. */
@@ -11125,6 +11186,7 @@
       (qd.noEmail ? '<div class="note warn" data-qnoemail style="margin-top:6px"><b>No email on file: ask for it.</b><input id="qemail" type="email" inputmode="email" autocapitalize="off" autocomplete="off" placeholder="Hunter email (optional)" value="' + esc(qd.email || '') + '" style="margin-top:6px"></div>' : '') : '';   // v176
   }
   function showQuick() {
+    if (bookStop()) return;   // v225 (backend 199)
     if (!qd) qd = qdNew();
     if (!atDoor()) { showIntake(); return; }   // the same "managers and intake" screen the full form shows
     if (!document.getElementById('qcss')) { const c = document.createElement('style'); c.id = 'qcss';
@@ -12298,6 +12360,7 @@
     if (!sm.rows[b]) { const mine = lugsOfD(d), k = mine.length ? 0 : smNextLug(b); sm.rows[b] = { ok: false, lugs: mine.length ? lugTxt(mine) : (k ? two(k) : '') }; }
   }
   function showStartMany(said) {
+    if (bookStop()) return;   // v225 (backend 199)
     if (isViewer()) return showHome();
     lugCss(); v173Css(); pauseScan();
     if (!sm) sm = smNew();
@@ -14886,7 +14949,8 @@
     w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', today ? 'Today' : 'Tomorrow');
     w.innerHTML = '<div class="hgschedin"><h1 data-schedtitle>' + (today ? 'Today' : 'Tomorrow') + ', ' + esc(p.words || p.date) + '</h1>' +
       (shifts.length ? '<div class="schcard" data-schedshifts>' + shifts.map(x => '<div class="schrow" data-schshift="' + esc(x.number) + '"><b>' + nm(x) + '</b><span>' +
-          esc(x.slot || ((x.starts || '') + '–' + (x.ends || ''))) + '</span><span class="status">' + esc(x.kind || '') + '</span></div>').join('') + '</div>'
+          esc(x.slot || ((x.starts || '') + '–' + (x.ends || ''))) + '</span><span class="status">' + esc(x.kind || '') + '</span>' +
+          (x.status === 'Pending' ? '<span class="pill wait" data-schwait>Waiting for approval</span>' : '') + '</div>').join('') + '</div>'
         : '<p class="schnone" data-schednone>Nobody is booked ' + (today ? 'today' : 'tomorrow') + '</p>') +
       (today && p.clockedIn ? '<h2>Clocked in now</h2><p data-schedin>' + (p.clockedIn.length ? p.clockedIn.map(x => nm(x) + (x.other ? ' <span class="status">(Other time)</span>' : '')).join(', ') : 'Nobody') + '</p>' : '') +
       '<h2>Drop-off window not covered</h2>' + ((p.gaps || []).length ? '<p data-schedgaps="' + p.gaps.length + '">' + p.gaps.map(g => esc(g.slot || '')).join(', ') + '</p>' : '<p data-schedgaps="0">Covered from open to close.</p>') +
@@ -14895,9 +14959,11 @@
         ' <span class="hint">each gets it as a direct message</span></label><textarea id="schedtext" maxlength="1000" rows="3"></textarea>' + emPickHtml('schedtext') +
         '<div class="err" id="schederr"></div><button class="schbtn" id="schedsend">Send</button></div><div class="status" id="schedsaid" style="margin-top:8px"></div>' +
         '<button class="schbtn alt" id="schedmsg">Message the crew</button>' : '') +
+      (p.pending && (isMgr() || ownerMe()) ? '<button class="schbtn alt" id="schedapprove">Approve shifts (' + esc(p.pending) + ')</button>' : '') +   // v225 (backend 199)
       '<button class="schbtn" id="schedgot">Got it</button></div>';
     document.body.appendChild(w);
     elOr('schedgot').onclick = () => { schedMark(today ? 'am' : 'pm'); w.remove(); };
+    { const ab = document.getElementById('schedapprove'); if (ab) ab.onclick = () => { schedMark(today ? 'am' : 'pm'); w.remove(); showApprove(); }; }
     const mb = document.getElementById('schedmsg');
     if (mb) mb.onclick = () => { const c = document.getElementById('schedcompose'); c.hidden = false; mb.hidden = true; document.getElementById('schedtext').focus(); };
     const sb = document.getElementById('schedsend');
@@ -15203,7 +15269,7 @@
      Whoever answered Yes at clock-out and whoever is still clocked in, the person signing first,
      and nobody ticked: the signer ticks who actually helped (as at Start since v174). */
   function closeCrewHtml(forDate, unit) {
-    const h = st.home || {}, s = S(), me = st.staff.number, staff = (h.staff || []).slice();
+    const h = st.home || {}, s = S(), me = st.staff.number, staff = (h.staff || []).slice().filter(x => crewShiftOk(x.number, forDate || isoDate(new Date())));   // v225 (backend 199)
     if (!staff.some(x => x.number === me)) staff.unshift({ number: me, name: st.staff.name });
     if (unit) return closeCrewUnitHtml(forDate, unit, h, me, staff);   // v196
     const miss = forDate ? ((h.closeMissing || []).find(x => x.iso === forDate) || {}) : null;
@@ -15550,7 +15616,8 @@
   window.__hgAway = { check: w => awayCheck(w), state: () => st.away || null };   // so a suite can take a reading without waiting five minutes
 
   const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showStop(); },   // v174
-    places: () => showPlaces(), tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(), shifts: () => showShifts(), messages: showMessages, help: showHelp,
+    approve: () => { if (redrawing && current === 'approve') return; showApprove(); },   // v225 (backend 199)
+    places: () => showPlaces(), tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(hboxWhich), /* v225: a redraw keeps the list */ shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
@@ -15690,7 +15757,7 @@
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
       ((cfg.lugs || boardOn) && !boxLine ? lugBox() : '') +   // v214: no line names the lugs, so the panel comes before the crew; v216: the board list
       (cfg.crew ? closeCrewHtml(cfg.forDate, cfg.unit) : '') +
-      (cfg.pcrew ? '<div class="part" id="pcrewbox"><h3>Who did the ' + esc(cfg.unit || '') + ' pre-op?</h3><p class="why">You are ticked. Tick anybody who did it with you.</p>' + crewPick('pcrew', '', '', {}) + '</div>' : '') +   // v196
+      (cfg.pcrew ? '<div class="part" id="pcrewbox"><h3>Who did the ' + esc(cfg.unit || '') + ' pre-op?</h3><p class="why">You are ticked. Tick anybody who did it with you.</p>' + crewPick('pcrew', '', '', { shiftDay: isoDate(new Date()) }) + '</div>' : '') +   // v196
       (cfg.crew && CFG.CLOSE_BOARD !== false ? (cfg.forDate ? '' : closeLeaveHtml()) : '') +   // v184 (backend 161); v208: no board for MHU-1; v216: the board is the lug list above
       '<div class="tally" id="tally"></div><div class="err" id="serr"></div>' +
       '<button class="submit" id="ssave">' + esc(cfg.saveLabel) + '</button></div>');
@@ -15804,6 +15871,7 @@
   }
 
   function showPreop(unit) {
+    if (bookStop()) return;   // v225 (backend 199)
     /* v196 (backend 172): each unit has its own pre-op: the shared lines and that unit's own, its crew
        and its sign-off. The unit is this device's unless changed at the top. */
     const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || '') : '';
@@ -15833,6 +15901,7 @@
   }
 
   function showOpSsop() {
+    if (bookStop()) return;   // v225 (backend 199)
     lineRecord({
       name: 'opssop', title: 'Operational sanitation', formTitle: 'Processing Operational Sanitation Record', action: 'opssop', boh: true,   // v212
       items: opItems,
@@ -15968,6 +16037,7 @@
     });
   }
   function showCloseOut(forDate, unit) {
+    if (bookStop()) return;   // v225 (backend 199)
     setTimeout(() => { try { celPreload('closeout'); } catch (e) { /* later, then */ } }, 0);   // v210: its celebration made ready
     setTimeout(() => { try { if (ydcOwnerMe()) ydcWarm(); } catch (e) { /* later, then */ } }, 0);   // v222: and the day card's numbers
     forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
@@ -16310,6 +16380,105 @@
       }); };
     const po = document.getElementById('picover');
     if (po && box) po.onclick = () => { box.innerHTML = picOverHtml(); picOverWire(() => showHome()); };
+  }
+  /* ---------- v225 (backend 199, Joe 12/18/2026): a booked and approved shift for floor work ----------
+     From Settings "Booking required from" (home.bookGate.from), anybody but a manager or the owner
+     needs an APPROVED shift today whose window, with the grace either side, covers now before they
+     clock in or do floor work. The backend refuses the same (needShift); this says so first, from
+     the copy on the phone, with a way to book. Viewing, My hours, pay and messages are never stopped. */
+  const BOOK_WORDS = 'You need an approved shift for today before you can start. Book one in Book a shift; Joe or Graham approves it.';
+  const SAME_DAY_WORDS = 'Same-day bookings aren’t guaranteed. Shifts booked a day ahead get priority.';
+  const FLOOR_KINDS = ['skin', 'skindone', 'start', 'grind', 'finish', 'weigh'];
+  const bookGateH = () => (st.home || {}).bookGate || null;
+  const dayAtMs = (iso, hm) => { const d = String(iso).split('-').map(Number), t = String(hm || '0:00').split(':').map(Number); return new Date(d[0], d[1] - 1, d[2], t[0] || 0, t[1] || 0).getTime(); };
+  function myShiftCovers(ms) {
+    const g = bookGateH() || {}, grace = (Number(g.grace) || 0) * 6e4, day = isoDate(new Date(ms));
+    return ((st.home || {}).myShifts || []).some(x => x.date === day && (x.status || 'Approved') === 'Approved' &&
+      dayAtMs(day, x.starts) - grace <= ms && ms <= dayAtMs(day, x.ends) + grace);
+  }
+  function bookNeed() {
+    const g = bookGateH(), now = Date.now();
+    if (!g || !g.from || g.exempt || isMgr() || ownerMe() || isViewer()) return false;
+    if (isoDate(new Date(now)) < g.from) return false;
+    if ((st.home || {}).clockedIn && g.startedBefore) return false;   // clocked in before the rule started: runs on
+    return !myShiftCovers(now);
+  }
+  function bookGateCss() {
+    if (document.getElementById('bookgate-css')) return;
+    const c = document.createElement('style'); c.id = 'bookgate-css';
+    c.textContent = '.hgbook{position:fixed;inset:0;z-index:9995;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:18px}' +
+      '.hgbookin{background:#fff;border-radius:14px;padding:18px;max-width:440px;width:100%}.hgbookin p{font-size:19px;font-weight:700;line-height:1.3;margin:0 0 12px}' +
+      '.hgbookin .btn{width:100%;margin:8px 0 0}';
+    document.head.appendChild(c);
+  }
+  function bookBlockShow(msg) {
+    bookGateCss();
+    const old = document.getElementById('hgbook'); if (old) old.remove();
+    const w = document.createElement('div'); w.id = 'hgbook'; w.className = 'hgbook';
+    w.setAttribute('role', 'alertdialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'An approved shift is needed');
+    const pend = ((st.home || {}).myShifts || []).filter(x => x.date === isoDate(new Date()) && x.status === 'Pending');
+    w.innerHTML = '<div class="hgbookin"><p id="bookwhy">' + esc(msg || bookGateH() && bookGateH().msg || BOOK_WORDS) + '</p>' +
+      (pend.length ? '<div class="status" id="bookpend">Today’s ' + esc(t12(pend[0].starts) + '–' + t12(pend[0].ends)) + ' booking is waiting for approval.</div>' : '') +
+      '<button class="btn wide" id="bookgo">Book a shift</button><button class="btn ghost" id="bookx">Close</button></div>';
+    document.body.appendChild(w);
+    elOr('bookgo').onclick = () => { w.remove(); bookDay = isoDate(new Date()); bookPick = null; showShifts(null, null, 'Processing'); };
+    elOr('bookx').onclick = () => w.remove();
+  }
+  function bookStop() { if (!bookNeed()) return false; bookBlockShow(); return true; }
+  function shiftPill(x) {
+    return x.status === 'Pending' ? ' <span class="pill wait" data-shst="Pending">Waiting for approval</span>' + (x.priority === 'Same day' ? ' <span class="status">same day</span>' : '')
+      : x.status === 'Approved' ? ' <span class="pill" data-shst="Approved">Approved</span>' : '';
+  }
+  function bookNeedTile() { return bookNeed() ? big('shifts', 'Book a shift', 'You need an approved shift for today before you can start', 'red') : ''; }
+  const approveCount = () => ((st.home || {}).toApprove || []).reduce((n, d) => n + ((d.shifts || []).length), 0);
+  function approveTile() {
+    const n = approveCount(); if (!n || !(isMgr() || ownerMe())) return '';
+    const names = []; ((st.home || {}).toApprove || []).forEach(d => (d.shifts || []).forEach(x => { const f = first(x.name || x.number); if (names.indexOf(f) < 0) names.push(f); }));
+    return big('approve', 'Shifts to approve (' + n + ')', names.slice(0, 4).join(', ') + (names.length > 4 ? ' and ' + (names.length - 4) + ' more' : '') + ' · approve or decline each', 'red');
+  }
+  /* Close-out and pre-op crews: only people with an approved shift that day (home.shiftOk), managers and the owner too. */
+  function crewShiftOk(num, day) {
+    const ok = (st.home || {}).shiftOk; if (!ok || !day || !ok[day]) return true;
+    const k = String(num || '').toUpperCase(), x = ((st.home || {}).staff || []).find(y => String(y.number).toUpperCase() === k);
+    if ((x && /manager/i.test(x.role || '')) || (S().owners || []).indexOf(k) >= 0) return true;
+    return ok[day].indexOf(k) >= 0;
+  }
+  /* Shifts to approve (managers and the owner): by day, Advance before Same day, then by when booked,
+     with how many are already approved that day. Approve or Decline each with a note, or the whole day. */
+  async function showApprove() {
+    frame('approve', 'Shifts to approve', '<div id="apmsg"></div><div id="apbox"><div class="card"><span class="status">Loading…</span></div></div>');
+    let data;
+    try { data = await call({ action: 'shiftsapprove' }); }
+    catch (e) { const b = document.getElementById('apbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Approving shifts needs signal.' : e.message) + '</div>'; return; }
+    approveDraw(data.toApprove || []);
+  }
+  function approveDraw(days) {
+    const box = document.getElementById('apbox'); if (!box) return;
+    if (st.home) { st.home.toApprove = days; save(); }
+    if (!days.length) { box.innerHTML = '<div class="card"><span class="status" id="apnone">Nothing is waiting for approval.</span></div>'; return; }
+    const ap = d => { const o = d.approved || {}; return 'Already approved: ' + (o.Processing || 0) + ' processing' + (o.Skinning ? ', ' + o.Skinning + ' skinning' : ''); };
+    box.innerHTML = days.map(d => '<div class="card" data-apday="' + esc(d.date) + '"><b>' + esc(d.words || dayName(d.date)) + '</b>' +
+      '<div class="status" data-apcount>' + esc(ap(d)) + '</div>' +
+      (d.shifts || []).map(x => '<div class="aprow" data-apid="' + esc(x.id) + '" data-keep style="border-top:1px solid var(--line);padding:10px 0;margin-top:8px">' +
+        '<div><b>' + esc(x.name || x.number) + '</b> · ' + esc(t12(x.starts) + '–' + t12(x.ends)) + (x.kind === 'Skinning' ? ' <span class="tag">SKINNING</span>' : '') +
+        ' <span class="pill' + (x.priority === 'Advance' ? '' : ' wait') + '" data-appri>' + esc(x.priority || '') + '</span></div>' +
+        '<div class="status">Booked ' + esc(x.booked ? (when(x.booked) || x.booked) : '') + '</div>' +
+        '<input type="text" maxlength="300" data-apnote="' + esc(x.id) + '" placeholder="Note (optional)" style="margin-top:6px">' +
+        '<div style="display:flex;gap:8px;margin-top:6px"><button class="btn" data-apok="' + esc(x.id) + '" style="flex:1;margin:0">Approve</button>' +
+        '<button class="btn ghost" data-apno="' + esc(x.id) + '" style="flex:1;margin:0">Decline</button></div></div>').join('') +
+      '<button class="btn alt" data-apall="' + esc(d.date) + '" style="width:100%;margin-top:10px">Approve all for ' + esc(String(d.words || dayName(d.date)).split(',')[0]) + '</button></div>').join('');
+    const note = id => { const i = box.querySelector('[data-apnote="' + id + '"]'); return i ? i.value.trim() : ''; };
+    const go = async (b, body, word) => {
+      b.disabled = true;
+      try {
+        const out = await call(Object.assign({ action: 'shiftdecide' }, body));
+        const m = document.getElementById('apmsg'); if (m) m.innerHTML = '<div class="note ok" id="apsaid">' + esc(word(out.decided || 0)) + '</div>';
+        approveDraw(out.toApprove || []);
+      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+    };
+    box.querySelectorAll('[data-apok]').forEach(b => b.onclick = () => go(b, { id: b.dataset.apok, decision: 'Approved', note: note(b.dataset.apok) }, () => 'Approved. They have been told.'));
+    box.querySelectorAll('[data-apno]').forEach(b => b.onclick = () => go(b, { id: b.dataset.apno, decision: 'Declined', note: note(b.dataset.apno) }, () => 'Declined. They have been told.'));
+    box.querySelectorAll('[data-apall]').forEach(b => b.onclick = () => go(b, { date: b.dataset.apall, decision: 'Approved' }, n => n + ' approved. Each has been told.'));
   }
   /* The gate at the bench, from 12/21/2026. The backend refuses the same things (backend 186); this
      says so before the form opens, and pushes the trainers once. */
@@ -16869,7 +17038,7 @@
   if (st.pin && st.staff) {
     if (sqBack) { showDesk(); refresh(true); setTimeout(() => squareFinish(sqBack), 400); }
     else if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); refresh(true); }
-    else { showHome(); refresh(true); if (pendingTap) { const t = pendingTap; pendingTap = null; openFromTag(t); } }
+    else { showHome(); refresh(true); if (pendingTap) { const t = pendingTap; pendingTap = null; tapWhole(t).then(openFromTag); } }
     flush();
   } else showLogin(pendingBand ? 'Sign in to see band ' + pendingBand + '.' : '');
   window.addEventListener('hashchange', () => { const m = location.hash.match(/[#&]d=([^&]+)/); if (m && st.staff) { rackView = /[#&]r=1/.test(location.hash) ? band(decodeURIComponent(m[1])) : null; history.replaceState(null, '', location.pathname); showDeer(decodeURIComponent(m[1])); } });

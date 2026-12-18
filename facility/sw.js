@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v224';
+const VERSION = 'hg-facility-v225';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
@@ -20,6 +20,7 @@ const fresh = u => new Request(u, { cache: 'reload' });
    for a phone that cannot play WebM) the first time it is used. A file that fails is fetched when
    it is played. Change MEDIA when an animation changes. */
 const MEDIA = 'hg-facmedia-1';
+const TAP = 'hg-factap';   // v225: the last notification tapped with the app closed (its whole tag)
 const MEDIA_FILES = ['cel-skinned.webm', 'cel-processed.webm', 'cel-packaged.webm', 'cel-closeout.webm', 'cel-clockin.webm'];   // v209: and the clock-in
 /* v210: and the five as MP4 (H.264), for the phones that cannot play VP9 (iPhones and iPads), saved at
    install with the WebMs (about 690 KB), so nothing is fetched when one plays. */
@@ -79,7 +80,7 @@ self.addEventListener('fetch', e => {
 
 /* v199 (backend 174, Joe 12/14/2026): the pushes that matter, by tag. The backlog pushes are gone,
    and these are made to stand out: "IMPORTANT: " on the title, kept on screen, a long buzz. */
-const IMPORTANT = /^(drop-|hunter-(?:msg|wait|take)-|deer-msg-|drop-msg-|stop-|stopok-|payq-|hold-|boardphoto-|picover-|bohchk-|cold-|ts-over-|temp-|late-|lugsfull-)/;   // v214: lugsfull-, no lug free
+const IMPORTANT = /^(drop-|hunter-(?:msg|wait|take)-|other-msg-|deer-msg-|drop-msg-|stop-|stopok-|payq-|hold-|boardphoto-|picover-|bohchk-|cold-|ts-over-|temp-|late-|lugsfull-)/;   // v214: lugsfull-, no lug free
 /* v213 (backend 187): what is left of the managers' pushes is what needs somebody now, so each is
    marked: a space over its limit, a temperature in the Daily log over its limit,
    NOT SAVED, and a safety or injury report (known by its title). */
@@ -106,10 +107,13 @@ self.addEventListener('notificationclick', e => {
   /* v155: the app is told which notification was tapped, by its tag alone, and opens what it is
      about. Opened cold, the tag rides in the address; a hunter's number is taken off it first. */
   const tag = e.notification.tag || '';
-  const safe = tag.replace(/^(hunter-(?:msg|wait|take)|confq)-.*$/, '$1');
+  const safe = tag.replace(/^(hunter-(?:msg|wait|take)|other-msg|confq)-.*$/, '$1');   // v225: other-msg, a non-hunter's text
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const open = list.find(w => w.url.indexOf(self.registration.scope) === 0);
     if (open) { try { open.postMessage({ hgTap: 1, tag: tag }); } catch (err) { /* a closing window */ } return open.focus(); }
-    return self.clients.openWindow(safe && url.indexOf('#') < 0 ? url + '#n=' + encodeURIComponent(safe) : url);
+    /* v225 (backend 199): opened cold, the whole tag (number and all) is kept on the phone for the
+       app to pick up, never put in the address: a tap opens that very conversation. */
+    const keep = safe !== tag ? caches.open(TAP).then(c => c.put('tap', new Response(JSON.stringify({ tag: tag, at: Date.now() }), { headers: { 'Content-Type': 'application/json' } }))).catch(() => {}) : Promise.resolve();
+    return keep.then(() => self.clients.openWindow(safe && url.indexOf('#') < 0 ? url + '#n=' + encodeURIComponent(safe) : url));
   }));
 });
