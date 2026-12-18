@@ -109,7 +109,8 @@
   .dot { display: inline-block; width: 18px; height: 18px; border-radius: 50%; vertical-align: -3px; border: 1px solid #0003; margin-right: 6px; }
   .actions button { margin: 8px 8px 0 0; }
   .btn { border: 0; border-radius: 12px; padding: 14px 18px; font-size: 17px; font-weight: 700; background: var(--green); color: var(--on-green); cursor: pointer; }
-  .btn.alt { background: var(--brown); color: var(--on-brown); } .btn.ghost { background: #fff; color: var(--green-dark); border: 1px solid var(--green); }
+  .btn.alt { background: var(--brown); color: var(--on-brown); } .btn.upre { background: #fff; color: var(--green-dark); border: 3px dashed var(--green); }   /* v221: pre-filled, not yet confirmed */
+  @keyframes uflash { 0%, 100% { box-shadow: 0 0 0 0 rgba(221,125,20,0); } 30%, 70% { box-shadow: 0 0 0 6px rgba(221,125,20,.85); } } .card.uflash { animation: uflash 1.5s ease-in-out; }   /* v221: the unit card, highlighted when the form opens on it */ .btn.ghost { background: #fff; color: var(--green-dark); border: 1px solid var(--green); }
   /* A button given a red background in place (Need help, Pause, the red Send) keeps white text. */
   .btn[style*="--bad"], .submit[style*="--bad"], .big[style*="--bad"] { color: #fff; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
