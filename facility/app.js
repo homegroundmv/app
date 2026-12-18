@@ -258,6 +258,9 @@
      shows 25; this shows the 0, and falls back only when the server sent nothing. */
   const nz = (v, d) => (v == null || v === '' || !isFinite(Number(v)) ? d : v);
   const isMgr = () => !!(st.staff && st.staff.manager);
+  /* v223 (backend 197, Joe 12/17/2026): the owner (Settings "Owner") never waits on another manager.
+     The one test the app uses; every "another manager" message and block asks it. */
+  const ownerMe = () => (((st.home && st.home.settings) || {}).owners || []).indexOf(String((st.staff && st.staff.number) || st.number || '').toUpperCase()) >= 0;
   /* v196 (backend 172): the unit this device is in. v197 (Joe, 12/13/2026): for TODAY only, chosen at
      pre-op, close-out or the first stage tap, never asked on open. Stored "MHU-2|2026-12-13"; another
      day, or a v196 value with no day, reads as not chosen. */
@@ -3253,6 +3256,7 @@
         if (out_) sharedAfter('clockout');   // v216: a shared device signs out after a clock-out
         if (!out_ && !out.clockedIn) celStop('clockin');   // v210: started on the tap; not clocked in after all
         if (out.picked && out.picked.flagged) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. A manager approves an entered time before payday.', true);
+        else if (out.picked && out.picked.owner) toast('Saved as ' + clockPM(hhmm(out.picked.at)) + '. Approved (owner).', true);   // v223
         // v184 (Joe, 12/9/2026): at clock-in, a phone that takes no notifications is told to turn them on.
         if (!out_ && st.home.pushOn === false && !out.warn) {
           const pm = 'Turn on notifications so you get alerts and messages.'; toast(pm); homeNote = { text: esc(pm), until: Date.now() + 20000 }; }
@@ -3337,7 +3341,8 @@
         '<div id="cobox"><label for="co">Clock out <span class="hint">leave it if it is right</span></label><input id="co" type="time"></div>' +
         '<p class="status" id="cosay"></p>' +
         '<label for="cwhy">Why <span class="hint">goes on the record beside the change</span></label>' + chips('clock', 'cwhy') + '<input id="cwhy" type="text" maxlength="200" placeholder="Or type what happened">' +
-        '<p class="status">An earlier clock-out is applied at once. Anything else goes to a manager to approve. The time the clock recorded is kept alongside this, and the managers are told.</p>' +
+        '<p class="status">' + (ownerMe() ? 'You are the owner: any change is applied at once, marked approved (owner). The time the clock recorded is kept alongside it.' :
+          'An earlier clock-out is applied at once. Anything else goes to a manager to approve. The time the clock recorded is kept alongside this, and the managers are told.') + '</p>' +
         '<div id="coerr" class="err"></div><button class="btn" id="cook">Save the correction</button> <button class="btn ghost" id="cox">Cancel</button></div></div>');
       const el = id => document.getElementById(id), hmOf = v => (v ? hm2(hhmm(v)) : '');
       const fill = () => { const x = shifts[+el('cs').value] || shifts[0];
@@ -3360,7 +3365,7 @@
         try {
           const out = await call(Object.assign({ action: 'correcttimes', clockIn: pick.clockIn, reason: why }, chIn ? { in: tIn } : {}, chOut ? { out: tOut } : {}));
           if (out.week) { st.home.week = out.week; save(); }
-          showHome(out.waiting ? 'Sent to a manager: ' + esc(out.asked) + '. Your shift keeps its times until one of them approves it.'
+          showHome(out.owner ? 'Changed and approved (owner)' + (out.asked ? ': ' + esc(out.asked) : '') + '.' : out.waiting ? 'Sent to a manager: ' + esc(out.asked) + '. Your shift keeps its times until one of them approves it.'
             : 'Clock-out changed to ' + t12(hhmm(out.clockOut)) + ' — ' + out.hours + ' h.');
         } catch (x) { b2.disabled = false; e2(x.offline ? 'Needs signal.' : x.message); }
       };
@@ -4184,7 +4189,7 @@
         '<div class="card" id="hfover"><b>Clock-ins past ' + esc(out.cap || 40) + ' hours</b>' +
         (over.length ? over.map((x, i) => '<div class="trow" data-over="' + esc(x.number) + '" style="display:block"><b>' + esc(x.name) + '</b> is at <b>' + esc(one(x.hours)) + ' hours</b> this week and asked to clock in at ' + esc(t12(hhmm(x.asked))) + '.' +
           (x.approved ? '<div class="status">Approved by ' + esc(x.approved) + '</div>'
-            : x.own ? '<div class="status">Another manager has to approve your own.</div>'
+            : x.own && !ownerMe() ? '<div class="status">Another manager has to approve your own.</div>'
             : '<label for="ovwhy' + i + '">Why are the extra hours approved? <span class="hint">goes on the Hours row and to the alert list</span></label><input id="ovwhy' + i + '" type="text" maxlength="200" autocomplete="off">' +
               '<button class="btn" data-ovok="' + i + '" style="margin-top:8px">Approve the clock-in</button>') + '</div>').join('')
           : '<p class="status" style="margin:6px 0 0">Nobody is waiting. At ' + esc(out.cap || 40) + ' hours in the Sunday-to-Saturday week a clock-in is stopped until a manager approves it here, with a reason.</p>') + '</div>' +
@@ -4202,10 +4207,10 @@
           (x.away ? '<div class="status" data-shaway>Away check: ' + esc(x.away) + '</div>' : '') +
           (x.why.indexOf('taps') >= 0 ? '<div class="status" style="color:var(--bad)">Other time with ' + esc(x.taps) + ' processing tap' + (x.taps === 1 ? '' : 's') + ' inside it.</div>' : '') +
           (x.note ? '<div class="status">' + esc(x.note) + '</div>' : '') +
-          (x.own ? '<div class="status" data-shown style="margin-top:8px">' + (x.asked ? 'Another manager has to answer a correction you asked for yourself.' : 'Another manager has to approve a time you entered yourself.') + '</div>'
+          (x.own && !ownerMe() ? '<div class="status" data-shown style="margin-top:8px">' + (x.asked ? 'Another manager has to answer a correction you asked for yourself.' : 'Another manager has to approve a time you entered yourself.') + '</div>'
             : x.asked ? '<div style="margin-top:8px"><button class="btn" data-askok="' + i + '">Approve the change</button> <button class="btn ghost" data-askno="' + i + '">Decline</button></div>'
             : '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button>' + (x.open ? '' : ' <button class="btn ghost" data-shfix="' + i + '">Correct</button>' +
-              ' <button class="btn ghost" data-shask="' + i + '">Ask ' + esc(first(x.name)) + '</button>') + '</div>') +   // v184 (backend 161)
+              (x.own ? '' : ' <button class="btn ghost" data-shask="' + i + '">Ask ' + esc(first(x.name)) + '</button>')) + '</div>') +   // v223: never "Ask" yourself   // v184 (backend 161)
           (x.personAsked ? '<div class="status" data-shasked>Asked ' + esc(first(x.name)) + ' ' + esc(x.personAsked) + '. ' + (x.personSaid ? 'Answer: ' + esc(x.personSaid) : 'No answer yet.') + '</div>' : '') +
           '<div data-shform="' + i + '"></div></div>').join('')
           : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, no time was entered by hand, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
@@ -12828,7 +12833,7 @@
       err(r.bad || '');
       s.textContent = r.now ? 'Now. Change it only if you ' + (inn ? 'started' : 'finished') + ' at another time.'
         : r.ms ? (inn ? 'Started ' : 'Finished ') + pickSay(r.ms) + (r.far ? ': ' + agoSay(Math.round((Date.now() - r.ms) / 6e4)) + '.' : '.') +
-          (r.long ? ' That is more than ' + ENTER_BACK_H + ' hours back: it is saved as you give it, and it waits for a manager to approve it.' : '') : '';
+          (r.long ? ' That is more than ' + ENTER_BACK_H + ' hours back: it is saved as you give it' + (ownerMe() ? ', approved (owner).' : ', and it waits for a manager to approve it.') : '') : '';
       if (box) box.hidden = !(r.ms && r.far && !r.bad);
     };
     const touch = () => { touched = true; show(); };
@@ -13061,7 +13066,8 @@
       const x = p.shifts[+b.dataset.mhwrong], wasIn = hbdHm(x.clockIn), wasOut = hbdHm(x.clockOut);
       hbdForm(b.closest('.hbdshift').querySelector('[data-form]'), hbdTime('in', 'Clock in <span class="hint">leave it if it is right</span>', wasIn) +
         hbdTime('out', 'Clock out <span class="hint">leave it if it is right</span>', wasOut) + hbdWhy('What was wrong', 'goes on the record beside the change') +
-        '<p class="status">' + (out.paid ? 'That week is already paid: a manager approves any change, and it is paid as a late correction.' : 'An earlier clock-out is applied at once. Anything else goes to a manager to approve.') + '</p>',
+        '<p class="status">' + (ownerMe() ? 'You are the owner: any change is applied at once, marked approved (owner).' + (out.paid ? ' That week is already paid: it is paid as a late correction.' : '') :
+          out.paid ? 'That week is already paid: a manager approves any change, and it is paid as a late correction.' : 'An earlier clock-out is applied at once. Anything else goes to a manager to approve.') + '</p>',
         async (v, err, btn) => {
           const tIn = v('in'), tOut = v('out'), chIn = !!tIn && tIn !== wasIn, chOut = !!tOut && tOut !== wasOut;
           if (!chIn && !chOut) return err('Change the clock-in, the clock-out, or both.');
@@ -13070,19 +13076,19 @@
           try {
             const r = await call(Object.assign({ action: 'correcttimes', clockIn: x.clockIn, reason: v('why') }, chIn ? { in: tIn } : {}, chOut ? { out: tOut } : {}));
             if (r.week && st.home) { st.home.week = r.week; save(); }
-            showMyHours(out.date, r.waiting ? 'Sent to a manager: ' + r.asked + '. The shift keeps its times until one of them approves it.' : 'Clock-out changed to ' + t12(hhmm(r.clockOut)) + ' (' + r.hours + ' h).');
+            showMyHours(out.date, r.owner ? 'Changed and approved (owner)' + (r.asked ? ': ' + r.asked : '') + '.' : r.waiting ? 'Sent to a manager: ' + r.asked + '. The shift keeps its times until one of them approves it.' : 'Clock-out changed to ' + t12(hhmm(r.clockOut)) + ' (' + r.hours + ' h).');
           } catch (e) { btn.disabled = false; err(hbdErr(e)); }
         });
     });
     elOr('mhadd').onclick = () => hbdForm(document.getElementById('mhaddbox'), hbdTime('in', 'Started', '') + hbdTime('out', 'Finished', '') +
-      hbdKind('Processing', '', hbdReasons()) + hbdWhy('What you were doing') + '<p class="status">It goes to a manager. It is added to your hours when one of them approves it.</p>',
+      hbdKind('Processing', '', hbdReasons()) + hbdWhy('What you were doing') + '<p class="status">' + (ownerMe() ? 'You are the owner: it is added to your hours at once, marked approved (owner).' : 'It goes to a manager. It is added to your hours when one of them approves it.') + '</p>',
       async (v, err, btn) => {
         if (!/^\d{1,2}:\d{2}$/.test(v('in')) || !/^\d{1,2}:\d{2}$/.test(v('out'))) return err('Give the time you started and the time you finished.');
         if (!v('why')) return err('Say what you were doing. A few words is enough.');
         btn.disabled = true;
         try {
           const r = await call({ action: 'correcttimes', add: true, date: out.date, in: v('in'), out: v('out'), kind: v('kind'), otherReason: v('kind') === 'Other' ? v('or') : '', reason: v('why') });
-          showMyHours(out.date, 'Sent to a manager: ' + r.asked + '. It is added to your hours when one of them approves it.');
+          showMyHours(out.date, r.applied ? 'Added and approved (owner): ' + r.asked + '.' : 'Sent to a manager: ' + r.asked + '. It is added to your hours when one of them approves it.');
         } catch (e) { btn.disabled = false; err(hbdErr(e)); }
       });
   }
@@ -13126,7 +13132,7 @@
     if (!box) return;
     const reqs = out.requests || [], people = out.people || [], me = String((st.staff || {}).number || '').toUpperCase();
     const others = (out.waitingDays || []).filter(w => w.date !== out.date);
-    const mine = p => String(p.number).toUpperCase() === me;
+    const mine = p => String(p.number).toUpperCase() === me && !ownerMe();   // v223: the owner changes his own shifts
     box.innerHTML = (said ? '<div class="note ok" id="hdsaid">' + esc(said) + '</div>' : '') + hbdPicker(out, 'hd') +
       (others.length ? '<div class="status" id="hdwaiting" style="margin:0 0 8px">Requests waiting on other days: ' + others.map(w => '<button type="button" class="hbdchip" data-hdgo="' + esc(w.date) + '">' + esc(hbdMd(w.date)) + ' (' + w.n + ')</button>').join('') + '</div>' : '') +
       (reqs.length ? '<div class="card hbdreqs" id="hdreqs"><b>Requests waiting for this day</b>' + reqs.map((r, i) => '<div class="hbdreq" data-hdreq="' + i + '" data-type="' + esc(r.type) + '">' +
@@ -13134,7 +13140,7 @@
           : 'asks to correct the shift of ' + esc(hbdT(r.clockIn)) + ': ' + esc(r.say)) +
         (r.reason ? '<div class="status">' + esc(r.reason) + '</div>' : '') +
         (r.paid ? '<div><span class="hbdlate">Week already paid: approved, it is a late correction in the next open week</span></div>' : '') +
-        (r.own ? '<div class="status" data-ownreq>Your own request: another manager answers it.</div>'
+        (r.own && !ownerMe() ? '<div class="status" data-ownreq>Your own request: another manager answers it.</div>'
           : '<button type="button" class="btn hbdbtn" data-hdok="' + i + '">Approve</button><button type="button" class="btn ghost hbdbtn" data-hdno="' + i + '">Reject</button>') +
         '<div data-form></div></div>').join('') + '</div>' : '') +
       (people.length ? people.map((p, pi) => '<div class="card" data-person="' + esc(p.number) + '"><div class="hbdrow"><b>' + esc(p.name) + '</b><span class="hbdhrs" data-daytotal>' + esc(hbdH(p.total)) + ' h</span></div>' +
@@ -13198,7 +13204,7 @@
         });
     });
     const addForm = (host, num) => hbdForm(host, (num ? '' : '<label>Whose shift</label><select data-f="who"><option value="">Pick…</option>' +
-        (out.staff || []).filter(x => String(x.number).toUpperCase() !== me).map(x => '<option value="' + esc(x.number) + '">' + esc(x.name) + '</option>').join('') + '</select>') +
+        (out.staff || []).filter(x => String(x.number).toUpperCase() !== me || ownerMe()).map(x => '<option value="' + esc(x.number) + '">' + esc(x.name) + '</option>').join('') + '</select>') +
       hbdTime('in', 'Clock in', '') + hbdTime('out', 'Clock out', '') + hbdKind('Processing', '', out.reasons) + hbdWhy('Reason', 'for example: forgot to clock in'),
       async (v, err, btn) => {
         const who = num || v('who');
@@ -14657,7 +14663,7 @@
       ((q.addNames || []).length ? '<div class="status">Add: ' + esc(q.addNames.join(', ')) + '</div>' : '') +
       '<div class="status">Would be: <b>' + esc((q.wantNames || []).join(', ') || 'nobody named yet') + '</b>' + (q.share ? ' (' + esc(q.share) + ')' : '') + '</div>' +
       (q.note ? '<div style="margin:6px 0">“' + esc(q.note) + '”</div>' : '') +
-      (q.byNum === me ? '<p class="status" data-pqown>You asked this one: another manager answers it.</p>'
+      (q.byNum === me && !ownerMe() ? '<p class="status" data-pqown>You asked this one: another manager answers it.</p>'
         : '<details style="margin:6px 0"><summary>Change who is on it before approving</summary>' + staff.map(x => '<label class="choice"><input type="checkbox" data-pqp="' + esc(q.id) + '" value="' + esc(x.number) + '"' +
             ((q.want || []).indexOf(x.number) >= 0 ? ' checked' : '') + '> <span>' + esc(x.name) + '</span></label>').join('') + '</details>' +
           '<label for="pqn-' + esc(q.id) + '">Note <span class="hint">needed to reject; goes to whoever asked</span></label><input id="pqn-' + esc(q.id) + '" type="text" maxlength="300" autocomplete="off">' +
@@ -15454,7 +15460,7 @@
     const mgrMe = st.number, onIt = c.crew.map(x => x.number), was = (c.original || []).map(x => x.number);
     const listed = onIt.concat(was.filter(k => onIt.indexOf(k) < 0)), nameOf = k => { const p = c.crew.concat(c.original || []).find(x => x.number === k); return p ? p.name : staffName(k); };
     // Whoever signs a close-out ticks himself; another manager adds a manager who did not sign it (backend 155).
-    const add = (st.home.staff || []).filter(x => listed.indexOf(x.number) < 0 && (x.number !== mgrMe || c.signer.number === mgrMe));
+    const add = (st.home.staff || []).filter(x => listed.indexOf(x.number) < 0 && (x.number !== mgrMe || c.signer.number === mgrMe || ownerMe()));   // v223: the owner adds himself
     return '<div class="form" data-keep data-coform="' + esc(c.form) + '" style="margin-top:10px">' +
       '<p class="why">Tick who was on this close-out. The crew as signed stays on the record, the change is logged with your name and the reason, and the split and the week’s pay are worked out again.</p>' +
       '<div class="crew" data-cocrewbox>' + listed.map(k => '<label class="choice"><input type="checkbox" data-coc value="' + esc(k) + '"' + (onIt.indexOf(k) >= 0 ? ' checked' : '') + '> <span>' + esc(nameOf(k) + ' (' + k + ')') +
