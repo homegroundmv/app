@@ -452,6 +452,7 @@
     'nolug',                // v181
     'refusalstate', 'refusals',   // v174
     'bohstaff', 'bohrecords', 'coldchainday', 'checkimg',   // v212 (backend 186)
+    'picform',   // v226 (backend 200)
     'doorlist',   // v184
     'myday', 'payquestions',   // v186
     'paybreak',                // v190
@@ -1561,13 +1562,13 @@
       '<label>Photo <span class="hint">optional</span></label>' + camBtn('dncam') +
       '<div id="dnprev"></div><div class="err" id="dnerr"></div>' +
       '<button class="btn" id="dnsave" style="margin-top:10px">Save to this deer</button> <button class="btn ghost" id="dnx">Cancel</button>';
-    const err = m => { document.getElementById('dnerr').textContent = m; };
+    const err = m => { (document.getElementById('dnerr') || {}).textContent = m; };
     elOr('dnx').onclick = () => { box.innerHTML = ''; };
     onCam('dncam', async file => {
       try { photo = await shrinkPhoto(file); err('');
-        document.getElementById('dnprev').innerHTML = '<img class="tagpic" data-keep="1" alt="The photo to be saved" src="' + photo + '">' +
+        (document.getElementById('dnprev') || {}).innerHTML = '<img class="tagpic" data-keep="1" alt="The photo to be saved" src="' + photo + '">' +
           '<button class="plain" id="dnnophoto">Remove this photo</button>';
-        elOr('dnnophoto').onclick = () => { photo = ''; document.getElementById('dnprev').innerHTML = ''; };
+        elOr('dnnophoto').onclick = () => { photo = ''; (document.getElementById('dnprev') || {}).innerHTML = ''; };
       } catch (x) { err(x.message); }
     });
     elOr('dnsave').onclick = async e => {
@@ -2412,7 +2413,7 @@
       const it = st.outbox.find(x => x.clientId === b.dataset.fixw);
       if (!it) return;
       const w = (document.getElementById('fw_' + it.clientId) || {}).value || '';
-      if (!weightOk(w)) { document.getElementById('fwe_' + it.clientId).textContent = 'Enter a weight up to 500 lb, or clear it.'; return; }
+      if (!weightOk(w)) { (document.getElementById('fwe_' + it.clientId) || {}).textContent = 'Enter a weight up to 500 lb, or clear it.'; return; }
       b.disabled = true; b.textContent = 'Sending…';
       it.fields = Object.assign({}, it.fields, { intakeWeight: w });
       it.error = ''; it.retry = true;   // v187: put right, so sent again on purpose
@@ -2947,6 +2948,8 @@
   let homeNote = null;   // a confirmation stays on Home for 20 seconds, through background refreshes
   function showHome(note) {
     setTimeout(schedMorning, 0);   // v224: today's schedule card, once a day
+    setTimeout(picAskShow, 0);   // v226 (backend 200): a designee reads and accepts the person in charge designation
+    setTimeout(weighCardShow, 0);   // v226 (backend 200): lug weights packaging corrected, for whoever weighed them
     if (note) homeNote = { text: note, until: Date.now() + 20000 };
     else if (homeNote && Date.now() < homeNote.until) note = homeNote.text;
     const h = st.home, s = S(), m = h.mine || {}, inC = coolerCount();
@@ -3107,8 +3110,8 @@
         // v190 (backend 167)
         big('paybreak', 'Piece Pay Breakdown', 'How somebody was paid: the rates, every deer and share, hours, top-up and overtime, and a text for them', 'view') +
         // v180 (backend 157)
-        big('weightreviews', 'Weights to review', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' confirmed at the bench. Nothing is waiting on you: look at each when you can'
-          : 'Yields outside the limits that the bench confirmed, and what a manager found', (h.weightReviews || []).length ? 'alt' : 'view') +
+        big('weightreviews', 'Weight Reviews', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' not reviewed yet. Nothing is waiting on you: look at each when you can'
+          : 'Lug weights weighed twice or corrected at packaging, by person', (h.weightReviews || []).length ? 'alt' : 'view') +
         // v181 (backend 158)
         // v207 (backend 182)
         big('missedtexts', 'Missed texts', h.missedTexts ? h.missedTexts + ' turned away while the sheet was busy, not followed up yet'
@@ -3243,10 +3246,10 @@
         if (ob.dataset.armed === '1') { sharedTell('tap', 0); return signOut(); }   // v216: the server is told (the Log's "signed out" row); the second tap already said what is waiting
         ob.dataset.armed = '1'; ob.textContent = 'Tap again to sign out';
         const waiting = st.outbox.length;   // v184: refused ones too: nothing in it is cleared by signing out
-        document.getElementById('outnote').innerHTML = '<div class="note warn">Signing back in needs signal and your PIN.' +
+        (document.getElementById('outnote') || {}).innerHTML = '<div class="note warn">Signing back in needs signal and your PIN.' +
           (waiting ? ' <b>' + waiting + (waiting === 1 ? ' entry has' : ' entries have') + ' not sent yet.</b> Wait for "Everything sent" first. Signing out keeps ' + (waiting === 1 ? 'it' : 'them') + ' on this phone, to send when you sign in here again.' : '') +
           ' <button class="plain" id="outno" style="padding:0">Stay signed in</button></div>';
-        elOr('outno').onclick = () => { ob.dataset.armed = '0'; ob.textContent = 'Sign out'; document.getElementById('outnote').innerHTML = ''; };
+        elOr('outno').onclick = () => { ob.dataset.armed = '0'; ob.textContent = 'Sign out'; (document.getElementById('outnote') || {}).innerHTML = ''; };
         document.getElementById('outnote').scrollIntoView({ block: 'nearest' });
       }; }
 
@@ -3259,19 +3262,19 @@
     const tb = document.getElementById('tellbtn');
     if (tb) tb.onclick = () => { st.tellOpen = !st.tellOpen; save();
       document.getElementById('tellbox').hidden = !st.tellOpen;
-      document.getElementById('tellarrow').textContent = st.tellOpen ? '▾' : '▸'; };
+      (document.getElementById('tellarrow') || {}).textContent = st.tellOpen ? '▾' : '▸'; };
     const gb = document.getElementById('mgrbtn');
     if (gb) gb.onclick = () => { st.mgrOpen = !st.mgrOpen; save();
       document.getElementById('mgrbox').hidden = !st.mgrOpen;
-      document.getElementById('mgrarrow').textContent = st.mgrOpen ? '▾' : '▸'; };
+      (document.getElementById('mgrarrow') || {}).textContent = st.mgrOpen ? '▾' : '▸'; };
     const nb = document.getElementById('numbtn');
     if (nb) nb.onclick = () => { st.numOpen = !st.numOpen; save();
       document.getElementById('numbox').hidden = !st.numOpen;
-      document.getElementById('numarrow').textContent = st.numOpen ? '▾' : '▸'; };
+      (document.getElementById('numarrow') || {}).textContent = st.numOpen ? '▾' : '▸'; };
     const mb = document.getElementById('morebtn') || {};   // v177: guarded
     mb.onclick = () => { st.moreOpen = !st.moreOpen; save();
       document.getElementById('morebox').hidden = !st.moreOpen;
-      document.getElementById('morearrow').textContent = st.moreOpen ? '▾' : '▸'; };
+      (document.getElementById('morearrow') || {}).textContent = st.moreOpen ? '▾' : '▸'; };
 
     if (lead) {
       const card = $app.querySelector('.lead'), box = card.querySelector('.form');
@@ -3578,53 +3581,128 @@
   /* Undo asks for a reason before it does anything, and says plainly what it is about to reverse.
      The heavy ones (finish, release) say what will NOT be reversed too \u2014 a release that took
      $300 does not hand the money back, and somebody has to know that before they tap it. */
+  /* v226: where the person is, so an answer that comes back later redraws only the screen it was
+     asked from, and never pulls somebody back from the deer they have opened since. */
+  const navMark = () => ({ c: current, b: shownBand });
+  const stillOn = m => !!m && current === m.c && (m.c !== 'deer' || shownBand === m.b);
+  function redrawNow() { try { if (current === 'deer' && shownBand) showDeer(shownBand); else if (current === 'board') showBoard(); else if (current === 'home') showHome(); else if (GO[current]) GO[current](); } catch (e) { /* the next redraw */ } }
+  /* What each undo clears on the server (undoStep), done to the phone's copy straight away, so the
+     deer shows its earlier step and Home, the board and In process move it at once. Every other
+     thing on this phone still holding the deer is let go: the packaging it was open for, the
+     grinder note, its queued steps, the saved message and the "started" card. Returns the
+     function that puts all of it back if the server says no. */
+  const UNDO_SETS = {
+    skinbegin: { 'Skinning started': '', 'Skinning by': '', 'Lug': '', 'Lugs': '' },
+    skin: { 'Skinner': '', 'Skinner name': '', 'Skinned at': '', 'Skinned at station': '', 'Antimicrobial spray': '', 'Carcass weight (lb)': '', 'Skinned in': '' },
+    start: { 'Status': 'Hanging', 'Processor number': '', 'Butcher': '', 'Confirmation checked': '', 'Carcass weight (lb)': '', 'Processing started': '', 'Breakdown crew': '', 'Packaging crew': '',
+      'Lug weights (gross lb)': '', 'Net venison (lb)': '', 'Lugs weighed at': '', 'Lugs weighed by': '', 'Breakdown finished': '', 'Breakdown finished by': '', 'Not weighed': '', 'Not weighed reason': '', 'Broken down in': '' },
+    grind: { 'First pack #': '' },
+    finish: { 'Status': 'Processing', 'Processing finished': '', 'Minutes': '', 'Packaged in': '', 'Ground packages': '', 'Ground venison (lb)': '', 'Pork fat (lb)': '',
+      'Intact cut packages': '', 'Intact cuts (lb)': '', 'Pounds packaged': '', 'Packages': '', 'Venison yield (%)': '', 'Lot number': '', 'Last pack #': '' },
+    release: { 'Released': '', 'Released to': '', 'Released by': '', 'Pounds out': '' }
+  };
+  const UNDO_DROPS = ['skinbegin', 'skin', 'start', 'lugweights', 'setlugs', 'setcrew', 'grind', 'finish', 'release', 'checkout', 'offrail'];
+  function undoApply(rawBand, step, back) {
+    const b = band(rawBand), list = (st.home && st.home.deer) || [], i = list.findIndex(x => band(x.Band) === b);
+    const was = { row: i >= 0 ? Object.assign({}, list[i]) : null, packing: st.packing ? Object.assign({}, st.packing) : null,
+      grinder: st.home && st.home.packs ? st.home.packs.grinder : null, outbox: (st.outbox || []).slice(), lastSaved: lastSaved };
+    try {
+      if (i >= 0) {
+        const set = Object.assign({}, UNDO_SETS[step] || {});
+        if (step === 'release') set.Status = back || (list[i]['Processing finished'] ? 'Ready' : 'Hanging');
+        list[i] = Object.assign({}, list[i], set, { undo: { step: '', allowed: false, why: 'Undone: waiting for the server.' } });
+      }
+      if (st.packing && st.packing.band === b && step !== 'release') delete st.packing;
+      if (st.home && st.home.packs && st.home.packs.grinder && band(st.home.packs.grinder.band) === b && /^(grind|finish|start)$/.test(step)) st.home.packs = Object.assign({}, st.home.packs, { grinder: null });
+      st.outbox = (st.outbox || []).filter(x => !(x && x.fields && band(x.fields.band || '') === b && UNDO_DROPS.indexOf(x.action) >= 0));
+      if (lastSaved && lastSaved.band === b) lastSaved = null;
+      startedFor = null; nextUpFor = null;
+      save(); saveOutbox(); status();
+      redrawNow();
+    } catch (e) { console.warn('undo on the phone: ' + e.message); }
+    return why => {
+      try {
+        if (was.row && st.home && st.home.deer) { const j = st.home.deer.findIndex(x => band(x.Band) === b); if (j >= 0) st.home.deer[j] = was.row; }
+        if (was.packing) st.packing = was.packing;
+        if (st.home && st.home.packs && was.grinder) st.home.packs = Object.assign({}, st.home.packs, { grinder: was.grinder });
+        const ids = (st.outbox || []).map(x => x.clientId);
+        st.outbox = (st.outbox || []).concat(was.outbox.filter(x => ids.indexOf(x.clientId) < 0));
+        lastSaved = was.lastSaved;
+        save(); saveOutbox(); status(); redrawNow();
+        if (why) toast(why, false);
+      } catch (e) { /* the next Home answer puts it right */ }
+    };
+  }
   function askUndo(d, box, after) {
     /* v219: the phone's freshest copy of the deer, not the one the card was drawn from. */
     const live = deerList().find(x => band(x.Band) === band(d.Band));
     const u = live && live.undo !== undefined ? live.undo : d.undo;
     if (!u || !u.step) { toast('There is nothing to undo on ' + band(d.Band) + ' now.', false); return; }
     if (!u.allowed) { toast(u.why, false); return; }
-    const host = box;
+    let host = box;
     if (!host) return;
+    /* v226: the undo is shown on the deer at once, which draws its card again, so the form is put
+       back on the card that is on the screen now (by band), never written into one that has gone. */
+    const hostNow = () => (host && host.isConnected) ? host : (document.querySelector('[data-band="' + band(d.Band) + '"] .form') || host);
     const what = x => '<div class="note' + (x.heavy ? ' warn' : '') + '">This ' + esc(x.undoes) + '.' +
       (x.step === 'release' ? ' <b>It does not refund anything that was paid.</b>' : '') +
       (x.step === 'finish' ? ' <b>The first package number is kept</b>, so labels already written still match.' : '') + '</div>';
-    host.innerHTML = '<div class="card"><b>Undo: ' + esc(undoName(u.step)) + '</b>' +
-      '<div class="status">' + esc(u.label) + '</div>' + what(u) +
-      '<label for="uwhy">Why <span class="hint">goes on the deer and in the log</span></label>' +
-      chips('undo', 'uwhy') +
-      '<input id="uwhy" type="text" autocomplete="off" placeholder="Or type what happened">' +
-      '<div class="err" id="uerr"></div>' +
-      '<button class="submit" id="uok">Undo it</button> <button class="btn ghost" id="ux">Keep it as it is</button></div>';
-    elOr('ux').onclick = () => { host.innerHTML = ''; };
-    const done = out => { host.innerHTML = ''; toast((out && out.note) || 'Undone.', true); if (after) after(); else showBoard(); refresh(true); };
+    const form = (x, why0, msg) => {
+      host = hostNow();
+      host.innerHTML = '<div class="card"><b>Undo: ' + esc(undoName(x.step)) + '</b>' +
+        '<div class="status">' + esc(x.label) + '</div>' + what(x) +
+        '<label for="uwhy">Why <span class="hint">goes on the deer and in the log</span></label>' +
+        chips('undo', 'uwhy') +
+        '<input id="uwhy" type="text" autocomplete="off" placeholder="Or type what happened">' +
+        '<div class="err" id="uerr"></div>' +
+        '<button class="submit" id="uok">Undo it</button> <button class="btn ghost" id="ux">Keep it as it is</button></div>';
+      const wi = host.querySelector('#uwhy'), er = host.querySelector('#uerr');
+      if (why0 && wi) wi.value = why0;
+      if (msg && er) er.textContent = msg;
+      qsOr(host, '#ux').onclick = () => { host.innerHTML = ''; };
+      qsOr(host, '#uok').onclick = () => {
+        const why = String(wi.value || '').trim();
+        if (!why) { er.textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
+        send(x.step, why, host.querySelector('#uok'));
+      };
+    };
+    /* v226 (Max and Graham, 18 December 2026): after Undo the deer showed nothing, and the next tap
+       on another deer reopened the undone one. The undo is now shown at once (undoApply), and the
+       answer only redraws the screen it was asked from if that screen is still the one in front:
+       an answer that lands after somebody has opened another deer leaves that deer where it is. */
+    const mk = navMark();
+    const done = out => { host = hostNow(); if (host.isConnected && stillOn(mk)) host.innerHTML = '';
+      if (out && out.step !== undefined) undoLocal(d.Band, out);   // the server's next undo for this deer
+      toast((out && out.note) || 'Undone.', true);
+      if (stillOn(mk)) { if (after) after(); else if (current === 'board') showBoard(); else redrawNow(); }
+      refresh(true); };
     /* v219 (backend 193): refused because the screen was out of date. The deer is what the server
        says now; when that step is yours (or you are a manager) and can be undone, one tap undoes
        it, with the reason already typed. Nobody is pushed, and no stop card comes up. */
-    const send = async (step, why, b, err) => {
+    const send = async (step, why, b) => {
       b.disabled = true; b.textContent = 'Undoing\u2026';
+      const putBack = undoApply(d.Band, step, u.back);   // v226: shown at once
       try { done(await call({ action: 'undo', fields: { band: d.Band, step: step, reason: why } })); }
       catch (e) {
+        const here = stillOn(mk), msg = e.offline ? 'Needs signal to undo.' : e.message;
+        putBack(here ? '' : (e.offline ? 'Needs signal to undo. Nothing was changed.' : 'Band ' + band(d.Band) + ' not undone: ' + e.message));   // v226: as it was, and why
         const now = e.undoNow;
         if (now) undoLocal(d.Band, now);
+        if (!here) return;   // somebody has gone on to another screen: the toast says it
+        host = hostNow(); if (!host || !host.isConnected) { toast('Not undone: ' + msg, false); return; }
         if (now && now.offer && now.step && now.step !== step) {
           host.innerHTML = '<div class="card" id="undonow"><b>That deer is now: ' + esc(now.label) + '. Undo that instead?</b>' +
             '<div class="status" data-undosaid>' + esc(e.message) + '</div>' + what(now) +
             '<div class="status">Why: “' + esc(why) + '”</div><div class="err" id="uerr2"></div>' +
             '<button class="submit" id="uinstead">Undo ' + esc(undoName(now.step)) + '</button> <button class="btn ghost" id="ux2">Keep it as it is</button></div>';
-          elOr('ux2').onclick = () => { host.innerHTML = ''; };
-          elOr('uinstead').onclick = () => send(now.step, why, document.getElementById('uinstead'), document.getElementById('uerr2'));
+          qsOr(host, '#ux2').onclick = () => { host.innerHTML = ''; };
+          qsOr(host, '#uinstead').onclick = () => send(now.step, why, host.querySelector('#uinstead'));
           return;
         }
-        b.disabled = false; b.textContent = b.id === 'uinstead' ? 'Undo ' + undoName(step) : 'Undo it';
-        if (err) err.textContent = e.offline ? 'Needs signal to undo.' : e.message;
+        form(now && now.step ? now : { step: step, label: u.label, undoes: u.undoes, heavy: u.heavy }, why, msg);
       }
     };
-    elOr('uok').onclick = () => {
-      const why = document.getElementById('uwhy').value.trim();
-      if (!why) { document.getElementById('uerr').textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
-      send(u.step, why, document.getElementById('uok'), document.getElementById('uerr'));
-    };
+    form(u, '', '');
   }
 
   /* Where a deer physically is. Until 7 November the board had one "Hanging" list, which lumped
@@ -4230,7 +4308,7 @@
       '<button class="btn" id="ptgo">' + (kind === 'grind' ? 'Start packaging (get package numbers)' : 'Finish packaging') + '</button> <button class="btn ghost" id="pgx">Cancel</button></div>';
     goNext(box);   // v202
     elOr('ptgo').onclick = () => {
-      if (!document.getElementById('pttick').checked) { document.getElementById('pterr').textContent = 'Check the dry-erase board, then tick the box. Nothing goes ahead without it.'; return; }
+      if (!document.getElementById('pttick').checked) { (document.getElementById('pterr') || {}).textContent = 'Check the dry-erase board, then tick the box. Nothing goes ahead without it.'; return; }
       st.packing = { band: b, at: Date.now(), how: 'board checked' }; save();
       // The card says so at once, with its way out, without waiting for a redraw.
       const cardEl = box.closest ? box.closest('[data-band]') : null, ac = cardEl && !cardEl.querySelector('[data-packing]') ? cardEl.querySelector('.actions') : null;
@@ -4304,7 +4382,7 @@
         elOr('shx').onclick = () => { host.innerHTML = ''; };
         elOr('shsave').onclick = async () => {
           const t = document.getElementById('shout'), k = document.getElementById('shkind').value.split('|'), why = (document.getElementById('shwhy').value || '').trim();
-          const e2 = m => { document.getElementById('sherr').textContent = m; };
+          const e2 = m => { (document.getElementById('sherr') || {}).textContent = m; };
           if (!why) return e2('Say why it is being corrected. The reason is the record.');
           const body = { action: 'hourscheck', staff: x.number, clockIn: x.clockIn, reason: why, kind: k[0], otherReason: k[1] || '' };
           if (t.value && t.value !== t.dataset.was) body.out = t.value;
@@ -4323,7 +4401,7 @@
           '<button class="btn" id="asksave">Decline the change</button> <button class="btn ghost" id="askx">Cancel</button></div>';
         elOr('askx').onclick = () => { host.innerHTML = ''; };
         elOr('asksave').onclick = async () => {
-          const why = (document.getElementById('askwhy').value || '').trim(), e2 = m => { document.getElementById('askerr').textContent = m; };
+          const why = (document.getElementById('askwhy').value || '').trim(), e2 = m => { (document.getElementById('askerr') || {}).textContent = m; };
           if (!why) return e2('Say why it is declined. The reason is the record.');
           try { draw(await call({ action: 'hourscheck', staff: x.number, clockIn: x.clockIn, ask: 'decline', reason: why }), 'Declined: ' + x.name + ', ' + x.asked.say + '. Nothing changed on the shift.'); refresh(true); }
           catch (e) { e2(e.offline ? 'This needs signal.' : e.message); }
@@ -4823,10 +4901,11 @@
         '<div class="err" id="cnerr"></div>' +
         '<button class="btn" id="cnin">Clock in and carry on</button> <button class="btn ghost" id="cnskip">Carry on without</button>';
       elOr('cnskip').onclick = () => { clockNudged = true; act(kind, d, box, after); clockNudged = false; };
+      const cnErr = box.querySelector('#cnerr');   // v226: this box's own line (the app error at app.js:4812, v224)
       elOr('cnin').onclick = async e => {
         e.target.disabled = true;
-        try { await clockInNow(); act(kind, d, box, after); }
-        catch (x) { e.target.disabled = false; document.getElementById('cnerr').textContent = x.offline ? 'Clocking in needs signal. Carry on without and tell Joe the time.' : x.message; }
+        try { await clockInNow(); if (box.isConnected) act(kind, d, box, after); }
+        catch (x) { e.target.disabled = false; if (cnErr) cnErr.textContent = x.offline ? 'Clocking in needs signal. Carry on without and tell Joe the time.' : x.message; }
       };
       return;
     }
@@ -5354,14 +5433,14 @@
       const free = e.target.checked;
       document.getElementById('pncbox').hidden = !free;
       ['pm2', 'pa2', 'psq'].forEach(id => { const el = document.getElementById(id); if (el) el.disabled = free; });
-      document.getElementById('fok').textContent = free ? 'Mark it no charge' : 'Record the payment';
-      document.getElementById('ferr').textContent = '';
+      (document.getElementById('fok') || {}).textContent = free ? 'Mark it no charge' : 'Record the payment';
+      (document.getElementById('ferr') || {}).textContent = '';
       if (free) document.getElementById('pncw').focus();
     });
     on('psq', 'onclick', () => {
       const ok = squareStart({ amount: (owe || {}).owing, band: band(d.Band), hunter: d['Hunter name'] || '',
         action: 'paydeer', label: 'Processing payment', fields: { band: band(d.Band) } });
-      if (!ok) document.getElementById('ferr').textContent = 'Square is not set up on this device. Record it by hand instead.';
+      if (!ok) (document.getElementById('ferr') || {}).textContent = 'Square is not set up on this device. Record it by hand instead.';
     });
     const calc = () => {
       const drop = !!(document.getElementById('f7') || {}).checked, fr = drop ? 0 : fat;
@@ -5373,13 +5452,12 @@
       const fpw = drop ? 0 : num((document.getElementById('fpork') || {}).value), pork = fpw > 0 ? r1(Math.min(fpw, groundLb)) : r1(groundLb * fr), ven = r1(groundLb - pork), total = r1(groundLb + il), carcass = num(d['Carcass weight (lb)']);
       // v174: with no pork fat going in there is none to weigh; and the yield the limits are set on is said as it is typed.
       { const fp = document.getElementById('fpork'); if (fp) { fp.disabled = drop; const fb = document.getElementById('fporkbox'); if (fb) fb.hidden = drop; } }
-      const ylim = s.yieldStop || [15, 55], yp = carcass && total > 0 ? r1(total / carcass * 100) : null;
       const el = document.getElementById('calc');
       if (el) el.innerHTML = (byLast ? '<b>' + pk + ' package' + (pk === 1 ? '' : 's') + '</b> · ' : '') +
         'Ground: <b>' + fmt(groundLb) + ' lb</b> (' + fmt(ven) + ' lb venison + ' + fmt(pork) + ' lb pork fat) · Intact: <b>' + fmt(il) + ' lb</b><br>' +
         'Total packaged: <b>' + fmt(total) + ' lb</b>' + (carcass ? ' · Venison yield: <b>' + Math.round((ven + il) / carcass * 100) + '%</b> of ' + fmt(carcass) + ' lb carcass' : '') +
         (d['First pack #'] && pk + num(v('f2')) > 0 ? '<br>Package numbers: <b>' + esc(d['First pack #']) + '–' + ('000' + (firstPack + pk + Math.round(num(v('f2'))) - 1)).slice(-4) + '</b>' : '') +
-        (yp !== null && (yp < ylim[0] || yp > ylim[1]) ? '<br><b style="color:var(--bad)" id="calcyield">' + (yp > ylim[1] ? 'More meat than one deer gives' : 'Much less than one deer gives') + ': ' + fmt(total) + ' lb packaged is ' + yp + '% of the carcass. You will be asked to count again, or to say what you found.</b>' : '');
+        '';   // v226 (backend 200): no yield note for the packager: packages that do not fit the lugs are corrected on the server
       return { pk, il, total };
     };
     if (kind === 'finish') {
@@ -5429,9 +5507,10 @@
     let skinTo = '';   // v173: where the skinned carcass was hung, from the prompt
     let roomSaid = '';   // v177: the place somebody has just confirmed there is room in
     let weighNote = {}, finNote = {};   // v180: the note that confirmed a yield outside the limits, and the figures it was for
-    let weighSure = '', weighFirst = '', finSure = {}, relSure = false;   // v193: relSure, a release a manager confirmed   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
+    let weighSure = '', weighFirst = '', finSure = {}, relSure = false;
+    let rwFirst = null, rwReason = '', rwPhoto = '';   // v226 (backend 200): the first entry outside the range, the reason tapped, the shot damage photo   // v193: relSure, a release a manager confirmed   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
     elOr('fok').onclick = () => {
-      const err = m => { document.getElementById('ferr').textContent = m; };
+      const err = m => { (document.getElementById('ferr') || {}).textContent = m; };
       if (kind === 'edit') {
         const why = v('er').trim();
         if (!why) return err('Say why it is being corrected. The reason goes on the record.');
@@ -5540,6 +5619,7 @@
       /* v149: every action below is queued through q(), which darkens this button and blocks a
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
+      const fmk = navMark();   // v226: where this form was opened
       const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null, celFin = null;   // v201: celFin, the packages and pounds the celebration counts   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
@@ -5612,26 +5692,34 @@
           W[k] = g; net += Math.max(0, g - e);
         }
         net = r1(net);
-        const cw = num(d['Carcass weight (lb)']), pct = cw > 0 ? r1(net / cw * 100) : null, lim = s.yieldStop || [15, 55], ask = s.yieldAsk || [20, 50];
-        const sig = L.map(k => W[k]).join('/'), said1 = L.map(k => ('0' + k).slice(-2) + ': ' + W[k]).join(', ') + ' lb';
-        const inAsk = pct !== null && pct >= lim[0] && pct <= lim[1] && (pct < ask[0] || pct > ask[1]);
-        /* Between the limits it is asked once: re-weigh, or say the weights are right. Both are
-           recorded. v180 (backend 157): outside the limits is no longer a stop. It is asked once
-           too: re-weigh, or say what you found. With the note it saves, and a manager reviews it
-           afterwards. With no carcass weight (a "Not weighed" deer) there is nothing to compare. */
-        const outLim = pct !== null && (pct < lim[0] || pct > lim[1]);
-        if (outLim && weighNote.sig !== sig) {
-          return noteAsk(pct > lim[1] ? 'More meat than one deer gives' : 'Much less than one deer gives',
-            net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. ' + (pct > lim[1] ? 'Were two lugs combined?' : 'Is a lug missing?') + ' Re-weigh the lugs.', 'Re-weigh', 'It came out the same: save',
-            note => { weighNote = { sig: sig, note: note }; const b = document.getElementById('fok'); if (b) b.click(); }, () => { if (!weighFirst) weighFirst = said1; });
+        /* v226 (backend 200, Joe, 18 December 2026): the check is here, at the scale. Net venison
+           outside the normal range for the carcass (S().yieldCheck) is weighed again, typed fresh.
+           The same weight twice (within 0.5 lb a lug) asks why with one tap; a different second
+           weight is the one used, and both go on Weight Reviews against the weigher. */
+        const cw = num(d['Carcass weight (lb)']), pct = cw > 0 ? r1(net / cw * 100) : null, rg = s.yieldCheck || [12, 45];
+        const outR = pct !== null && (pct < rg[0] || pct > rg[1]);
+        const lbLo = r1(cw * rg[0] / 100), lbHi = r1(cw * rg[1] / 100);
+        const fresh = () => { L.forEach(k => { const i = document.getElementById('wl' + k); if (i) i.value = ''; }); const w0 = document.getElementById('wcalc'); if (w0) w0.innerHTML = '';
+          const f0 = document.getElementById('wl' + L[0]); if (f0) { try { f0.focus({ preventScroll: true }); } catch (x) { f0.focus(); } } };
+        const same = !!rwFirst && L.every(k => Math.abs((rwFirst[k] || 0) - W[k]) <= 0.5);
+        if (outR && !rwFirst) {
+          rwFirst = W; rwReason = ''; rwBox(d, 'again', 'This is outside the normal range for a ' + cw + ' lb carcass (' + lbLo + ' to ' + lbHi + ' lb of venison; these lugs give ' + net + ' lb). Put the lug back on the scale and enter the weight again.');
+          err(''); fresh(); return;
         }
-        if (inAsk && weighSure !== sig) {
-          return sureAsk('Are you sure?', net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. Re-weigh the lug.', 'Re-weigh', 'The weights are right',
-            () => { weighSure = sig; const b = document.getElementById('fok'); if (b) b.click(); }, () => { if (!weighFirst) weighFirst = said1; });
+        if (outR && rwFirst && !same) {
+          const was = L.map(k => ('0' + k).slice(-2) + ': ' + rwFirst[k]).join(', ');
+          rwFirst = W; rwReason = ''; rwBox(d, 'again', 'The second weight is not the same as the first (' + was + ' lb), and ' + net + ' lb is still outside the normal range for a ' + cw + ' lb carcass. Put the lug back on the scale and enter the weight again.');
+          err(''); fresh(); return;
+        }
+        if (outR && same && !rwReason) {
+          rwBox(d, 'why', 'The same weight again: ' + net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. Why is it outside the normal range?', (r, ph) => { rwReason = r; rwPhoto = ph || ''; const b = document.getElementById('fok'); if (b) b.click(); });
+          err(''); return;
         }
         bdJust = weighOwedD(d);   // v176: these weights are the end of breakdown
-        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, inAsk ? { sure: true } : {}, outLim ? { yieldNote: weighNote.note, yieldOk: true } : {}, weighFirst && weighFirst !== said1 ? { reweighed: weighFirst } : {}), 'Lug weights ' + d.Band);
-        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.' + (outLim ? ' Saved with your note; a manager will review the weights.' : ''), true);
+        const firstSent = rwFirst && (outR || !same) ? rwFirst : null;
+        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, firstSent ? { first: firstSent } : {}, outR && rwReason ? { reason: rwReason } : {}), 'Lug weights ' + d.Band);
+        if (outR && rwReason === RW_SHOT && rwPhoto) weighPhotoAfter = { band: d.Band, data: rwPhoto };
+        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.' + (outR ? ' Weighed twice: on Weight Reviews.' : ''), true);
       }
       if (kind === 'crewb' || kind === 'crewp') {   // v174
         const stage = kind === 'crewb' ? 'breakdown' : 'packaging', crew = crewRead('ecrew'), why = v('ecwhy').trim();
@@ -5738,34 +5826,21 @@
           const raw = v('fpork').trim(); porkLb = Math.round(num(raw) * 10) / 10;
           if (raw === '' || !(porkLb >= 0)) return err('Weigh the pork fat that went into the grind and enter it.');
         }
-        if (netV > 0) {
-          const through = Math.max(0, netV - c.il) + (porkOn ? porkLb : 0), size = Number(s.pkgSize) || 2, slack = Number(nz(s.pkgSlack, 2));
-          const most = through / size, least = through * (1 - Number(nz(s.grindLoss, 5)) / 100) / size, fb = s.fatBand || [7, 13];
-          const want = Math.round(least) === Math.round(most) ? String(Math.round(most)) : Math.round(least) + ' to ' + Math.round(most);
-          const again = () => { const b = document.getElementById('fok'); if (b) b.click(); };
-          if ((c.pk > most + slack || c.pk < least - slack) && !finSure.count) {
-            return sureAsk('Are you sure of the count?', 'The weighed lugs give about ' + want + ' ground packages; ' + c.pk + ' were entered.', 'Count again', 'The count is right', () => { finSure.count = true; again(); });
+        /* v226 (backend 200): the packaged pounds are the truth. No count or yield question for the
+           packager; packages that do not fit the lugs correct the lug net on the server, against
+           whoever weighed them, and the answer carries a small note. The pork fat is still checked. */
+        if (porkOn && c.total > porkLb) {
+          const fb = s.fatBand || [7, 13], fp = r1(porkLb / Math.max(0.1, c.total - (c.il || 0)) * 100);   // of the grind: ground packaged pounds, pork included
+          if ((fp < fb[0] || fp > fb[1]) && !finSure.pork) {
+            return sureAsk('Are you sure of the pork fat?', porkLb + ' lb is ' + fp + '% of the grind; it should be ' + fb[0] + ' to ' + fb[1] + '%.', 'Weigh it again', 'The weight is right', () => { finSure.pork = true; const b = document.getElementById('fok'); if (b) b.click(); });
           }
-          if (porkOn && through > 0) {
-            const fp = r1(porkLb / through * 100);
-            if ((fp < fb[0] || fp > fb[1]) && !finSure.pork) {
-              return sureAsk('Are you sure of the pork fat?', porkLb + ' lb is ' + fp + '% of the grind; it should be ' + fb[0] + ' to ' + fb[1] + '%.', 'Weigh it again', 'The weight is right', () => { finSure.pork = true; again(); });
-            }
-          }
-        }
-        const cwF = num(d['Carcass weight (lb)']), limF = s.yieldStop || [15, 55], ypF = cwF > 0 && c.total > 0 ? r1(c.total / cwF * 100) : null;
-        const finOut = ypF !== null && (ypF < limF[0] || ypF > limF[1]), sigF = c.total + '/' + cwF;
-        if (finOut && finNote.sig !== sigF) {
-          return noteAsk(ypF > limF[1] ? 'More meat than one deer gives' : 'Much less than one deer gives',
-            c.total + ' lb packaged from a ' + cwF + ' lb carcass is ' + ypF + '%. ' + (ypF > limF[1] ? 'Were two lugs combined?' : 'Is a lug missing?') + ' Count the packages again.', 'Count again', 'It came out the same: save',
-            note => { finNote = { sig: sigF, note: note }; const b = document.getElementById('fok'); if (b) b.click(); });
         }
         if (!crewRead('fcrew').length) return err('Tick who is on the packaging crew. Nobody is ticked.');   // v186
         trCrew = crewRead('fcrew');
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
         celFin = { n: (c.pk || 0) + (ip || 0), lb: num(c.total) };   // v201
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, yieldNote: finOut ? finNote.note : '', yieldOk: finOut ? true : undefined, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -5803,7 +5878,8 @@
       if (kind === 'finish') bpLastDeer(d);   // v211 (backend 185): the last deer in MHU-2 for now: photograph the board
       const msg = said || ({ skindone: 'Skinning finished', start: 'Processing started', finish: 'Processing finished', release: 'Released' }[kind] || 'Saved') + ', band ' + d.Band + '.';
       let moved = false;
-      const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); go();
+      const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false);
+        if (stillOn(fmk)) go(); else if (boardFor) boardShow(boardFor);   // v226: never pulled back to this deer from another
         if (kind !== 'start' && !bdJust) setTimeout(() => stepNext(d.Band), 60); };   // v194: the next step on the card, in view
       /* v184 (backend 161, Joe 12/9/2026): Start processing, the Lugs form, the lug weights and
          Finish packaging count as saved only when the server says so. The last thing queued carries
@@ -5823,7 +5899,7 @@
       const pendWord = kind === 'finish' ? 'Band ' + band(d.Band) + ': packages not saved yet, retrying. Keep the lug tag with the packages.'
         : 'Band ' + band(d.Band) + ': lug weights not saved yet, retrying. Keep the lug tag with the lug.';
       // Off the form, and nothing says it was saved: that comes when it lands. It keeps trying by itself.
-      const offForm = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); (after || showBoard)(); pendKick(); };
+      const offForm = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); if (stillOn(fmk)) (after || showBoard)(); pendKick(); };   // v226
       let tries = 0, checking = false, cycled = false, nsT = null;
       const nsUp = async () => {
         cycled = true;
@@ -5851,12 +5927,15 @@
         H.say('No signal? It will retry.');
         setTimeout(() => { if (!moved) { toast(msg + ' It will send when there is signal.', true); moveOn(); } }, 1500); };   // v210: celebrated on the queue
       H.onStall = held;
-      Promise.all(sent.map(id => whenLanded(id, held))).then(() => {
+      Promise.all(sent.map(id => whenLanded(id, held))).then(outs => {
         if (nsT) clearTimeout(nsT);
         if (moved) return;
         nsClose();
+        // v226 (backend 200): the packager's one small, non-blocking note; and the shot damage photo, sent once the weights are in.
+        const lugNote = (outs || []).map(o => o && o.lugNote).filter(Boolean)[0] || '';
+        if (weighPhotoAfter) { const wp = weighPhotoAfter; weighPhotoAfter = null; call({ action: 'weighphoto', band: wp.band, data: wp.data }).catch(() => toast('The photo did not save. The weights did.')); }
         lastSaved = { band: band(d.Band), msg: TRACE ? okMsg : msg, at: Date.now(), shown: 0 };   // v194: Scan next comes after this
-        H.tick(); toast(TRACE ? okMsg : msg, true);
+        H.tick(); toast((TRACE ? okMsg : msg) + (lugNote ? ' ' + lugNote : ''), true);
         setTimeout(moveOn, TICK_MS);
       }, e => {
         if (nsT) clearTimeout(nsT);
@@ -5866,6 +5945,13 @@
         st.outbox = st.outbox.filter(x => sent.indexOf(x.clientId) < 0); save(); status();
         sent.forEach(id => { delete waiters[id]; });
         pressOff(H, false);
+        weighPhotoAfter = null;
+        // v226 (backend 200): the server's range asked for a re-weigh the phone's did not: weigh again, typed fresh.
+        if (kind === 'weigh' && (e.ask === 'reweigh' || e.ask === 'reweighwhy')) {
+          const L2 = lugsOfD(d), W2 = {}; L2.forEach(k => { W2[k] = Math.round(num(v('wl' + k)) * 10) / 10; });
+          if (e.ask === 'reweigh') { rwFirst = W2; rwReason = ''; rwBox(d, 'again', e.message); L2.forEach(k => { const i = document.getElementById('wl' + k); if (i) i.value = ''; }); err(''); moved = false; return; }
+          rwFirst = rwFirst || W2; rwBox(d, 'why', e.message, (r, ph) => { rwReason = r; rwPhoto = ph || ''; const b = document.getElementById('fok'); if (b) b.click(); }); err(''); moved = false; return;
+        }
         // v175 (backend 152): already being processed. Not an error on a form: who has it, and what to do.
         if (e.already) { alreadyLocal(e.already); return showDeer(d.Band, false, 'already'); }
         err(e.message);
@@ -6355,7 +6441,7 @@
       box.querySelectorAll('[data-pre]').forEach(b => b.onclick = () => {
         const p = list.find(x => x.ref === b.dataset.pre); if (!p) return;
         fillFromPrecheck(p);
-        document.getElementById('prenote').innerHTML = '<div class="note ok">Filled from <b>' + esc(p.firstName + ' ' + p.lastName) +
+        (document.getElementById('prenote') || {}).innerHTML = '<div class="note ok">Filled from <b>' + esc(p.firstName + ' ' + p.lastName) +
           '</b>\u2019s form (code ' + esc(p.ref) + ').' + (p.cuts ? ' His cuts are filled in too: go over them with him.' : '') + ' Check the tag and the deer, then take the tag photo and check it in.</div>';
       });
       box.querySelectorAll('[data-predel]').forEach(b => b.onclick = async () => {
@@ -6388,8 +6474,8 @@
       drawLost();
     };
     const wireCam = (id, prev, set) => onCam(id, async file => {
-      try { const data = await shrinkPhoto(file); set(data); const im = document.getElementById(prev); im.src = data; im.hidden = false; document.getElementById('err').textContent = ''; }
-      catch (x) { document.getElementById('err').textContent = x.message; }
+      try { const data = await shrinkPhoto(file); set(data); const im = document.getElementById(prev); im.src = data; im.hidden = false; (document.getElementById('err') || {}).textContent = ''; }
+      catch (x) { (document.getElementById('err') || {}).textContent = x.message; }
     });
     wireCam('tagcam', 'tagprev', x => { tagShot = x; });
     wireCam('scrcam', 'scrprev', x => { scrShot = x; });
@@ -6404,7 +6490,7 @@
       c.textContent = '.mrow{width:100%;table-layout:fixed;border-collapse:collapse;margin:10px 0;font-size:15px}.mrow th{text-align:left;font-weight:600;font-size:14px;color:var(--muted);padding:7px 8px 7px 0;width:45%;vertical-align:top;white-space:normal}.mrow td{padding:7px 0;border-bottom:1px solid var(--line);text-align:left;white-space:normal;overflow-wrap:anywhere}.mrow th{border-bottom:1px solid var(--line)}';
       document.head.appendChild(c); }
     const iapNow = () => (document.querySelector('input[name=iap]:checked') || {}).value;
-    const showId = () => { document.getElementById('genid').textContent = genId(); };
+    const showId = () => { (document.getElementById('genid') || {}).textContent = genId(); };
 
     /* A hunter the log has already seen fills himself in once his name is typed: customer ID,
        phone, email and mailing address, straight into the fields, no tap.
@@ -6688,7 +6774,7 @@
     }
     ['fn', 'ln', 'lic'].forEach(id => { const el = document.getElementById(id); if (el) el.onblur = () => {
       if (((document.querySelector('input[name=type]:checked') || {}).value) === 'Cold storage') checkFee(); }; });
-    const err = m => { document.getElementById('err').textContent = m; };
+    const err = m => { (document.getElementById('err') || {}).textContent = m; };
     elOr('save').onclick = () => {
       const type = (document.querySelector('input[name=type]:checked') || {}).value;
       const iap = iapNow();
@@ -7023,7 +7109,7 @@
      top of the first and no print window appeared at all (Joe, 16 November). Now the antler band
      is page two of the same job: same roll, straight after the intake band, one dialog. */
   function printPages(pages) {
-    document.getElementById('label').innerHTML = pages.map((h, i) =>
+    (document.getElementById('label') || {}).innerHTML = pages.map((h, i) =>
       '<div class="bp" style="top:' + (i * BAND_H).toFixed(2) + 'in">' + h + '</div>').join('');
     setTimeout(() => window.print(), 80);
   }
@@ -7110,7 +7196,7 @@
      opens and the job waits for it. */
   function stationPrint(pages) {
     return new Promise((ok, no) => {
-      document.getElementById('label').innerHTML = pages.map((h, i) => '<div class="bp" style="top:' + (i * BAND_H).toFixed(2) + 'in">' + h + '</div>').join('');
+      (document.getElementById('label') || {}).innerHTML = pages.map((h, i) => '<div class="bp" style="top:' + (i * BAND_H).toFixed(2) + 'in">' + h + '</div>').join('');
       let fin = false;
       const done = () => { if (fin) return; fin = true; window.removeEventListener('afterprint', done); ok(); };
       window.addEventListener('afterprint', done);
@@ -7989,6 +8075,7 @@
   }
   async function grind(d, box, after, crew, cid, tries) {
     const back = () => act('finish', d, box, after);
+    const gmk = navMark();   // v226
     cid = cid || uid(); tries = tries || 0;   // v191: one client ID for every try
     box.innerHTML = '<p class="status">Getting package numbers…</p>' +
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
@@ -7999,7 +8086,7 @@
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
       st.home.packs = { next: st.home.packs && st.home.packs.next, grinder: { band: band(out.band), first: out.first } };
-      save(); (after || showBoard)();
+      save(); if (box.isConnected || stillOn(gmk)) (after || showBoard)();   // v226: not over a deer opened since
       toast('Label packages from ' + out.first + ', in order.' + (crew && crew.length ? ' · Crew: ' + crewSay(crew) : ''), true);   // v186
       sinkShow(d);   // v214: Finish packaging before the sink
     } catch (e) {
@@ -8284,10 +8371,10 @@
           : '<p class="status">None yet.</p>') +
         (g.canEdit ? '<button class="btn" id="grnew" style="margin-top:8px">New group</button>' : '') + '</div><div id="grf"></div>';
       const open = grp => {
-        document.getElementById('grf').innerHTML = form(grp);
-        elOr('grx').onclick = () => { document.getElementById('grf').innerHTML = ''; };
+        (document.getElementById('grf') || {}).innerHTML = form(grp);
+        elOr('grx').onclick = () => { (document.getElementById('grf') || {}).innerHTML = ''; };
         elOr('grsave').onclick = async () => {
-          const name = document.getElementById('grname').value.trim(), er = m => { document.getElementById('grerr').textContent = m; };
+          const name = document.getElementById('grname').value.trim(), er = m => { (document.getElementById('grerr') || {}).textContent = m; };
           const members = Array.prototype.map.call($app.querySelectorAll('[data-gm]:checked'), c => c.dataset.gm);
           if (!name) return er('Give the group a name.');
           if (!members.length) return er('Choose at least one person.');
@@ -8360,7 +8447,7 @@
         '<div class="err" id="cterr"></div><button class="btn" id="ctsave" style="margin-top:8px">Save</button> <button class="btn ghost" id="ctcancel">Cancel</button></div>';
       elOr('ctcancel').onclick = () => { f.innerHTML = ''; };
       elOr('ctsave').onclick = async () => {
-        const er = m => { document.getElementById('cterr').textContent = m; };
+        const er = m => { (document.getElementById('cterr') || {}).textContent = m; };
         let d = String(x ? x.phone : (document.getElementById('ctphone').value || '')).replace(/\D/g, '');
         if (d.length === 11 && d[0] === '1') d = d.slice(1);
         if (d.length !== 10) return er('Type the 10-digit phone number.');
@@ -8496,7 +8583,7 @@
        has, or `full`) replaces the list. */
     const render = (out, quiet) => {
       const box = document.getElementById('msgs'); if (!box) return;
-      document.getElementById('th-title').textContent = out.label || 'Messages';
+      (document.getElementById('th-title') || {}).textContent = out.label || 'Messages';
       // v160: who a message here reaches, before anything is sent.
       { const who = out.members || [], el = document.getElementById('th-who');
         if (el) el.textContent = who.length ? (out.kind === 'person' ? 'Just you and ' + who[0] + '.' : 'Sends to ' + who.length + (who.length === 1 ? ' person: ' : ' people: ') + who.join(', ') + '.') : ''; }
@@ -8561,7 +8648,7 @@
       const m = { text: text, id: failed && failed.text === text ? failed.id : uid(), needsReply: !!(nr && nr.checked) };
       if (nr) nr.checked = false;
       failed = null;
-      pending.push(m); ta.value = ''; document.getElementById('err').textContent = ''; paint();
+      pending.push(m); ta.value = ''; (document.getElementById('err') || {}).textContent = ''; paint();
       // One at a time and in the order tapped, so two quick messages cannot land the wrong way round.
       chain = chain.then(async () => {
         try {
@@ -8601,7 +8688,7 @@
         refresh(true);
       } catch (e) {
         btn.disabled = false; btn.textContent = 'Send for help';
-        document.getElementById('err').textContent = e.offline ? 'No signal, so it couldn\'t send. Shout, or call Joe at ' + (CFG.OFFICE_PHONE || '') + '.' : e.message;
+        (document.getElementById('err') || {}).textContent = e.offline ? 'No signal, so it couldn\'t send. Shout, or call Joe at ' + (CFG.OFFICE_PHONE || '') + '.' : e.message;
       }
     };
   }
@@ -8985,12 +9072,12 @@
       { const ns = document.getElementById('dtnamesave');
         if (ns) ns.onclick = async () => {
           const nm = (document.getElementById('dtname').value || '').trim();
-          if (!nm) { document.getElementById('dtnameerr').textContent = 'Type the name first.'; return; }
+          if (!nm) { (document.getElementById('dtnameerr') || {}).textContent = 'Type the name first.'; return; }
           try {
             await call({ action: 'contactset', ref: lastRef(t), name: nm, type: t.contact ? '' : guessType(t) });
             nameOpen = false;
             draw(await ask(), 'Saved: ' + nm + '. The name shows wherever this number does.');
-          } catch (e) { document.getElementById('dtnameerr').textContent = e.offline ? 'Saving a name needs signal.' : e.message; }
+          } catch (e) { (document.getElementById('dtnameerr') || {}).textContent = e.offline ? 'Saving a name needs signal.' : e.message; }
         }; }
       const none = document.getElementById('dtnone');
       if (none) none.onclick = async () => {
@@ -9023,7 +9110,7 @@
       const ta = document.getElementById('dtbody'), send = document.getElementById('dtsend');
       if (!ta) return;
       ta.oninput = () => { const c = textCount(ta.value, t.max || 300), w = document.getElementById('dtwarn');
-        document.getElementById('dtcount').textContent = c.say;
+        (document.getElementById('dtcount') || {}).textContent = c.say;
         if (w) { w.hidden = !(ta.value.length > (t.warnAt || 480)); w.textContent = 'This will send as ' + c.parts + ' texts.'; } };
       /* v207: in the conversation at once, and the box emptied for the next one. One id per text
          typed, kept for its retry, so a text that went after all is never sent twice. */
@@ -9134,7 +9221,7 @@
     elOr('taback').onclick = () => showHome();
     elOr('taok').onclick = async e => {
       const why = document.getElementById('tawhy').value, note = document.getElementById('tanote').value.trim();
-      const err = m => { document.getElementById('taerr').textContent = m; };
+      const err = m => { (document.getElementById('taerr') || {}).textContent = m; };
       if (!why) return err('Choose the reason.');
       e.target.disabled = true;
       try {
@@ -9215,13 +9302,13 @@
       const f = { hunter: document.getElementById('dhunter').value.trim(), phone: document.getElementById('dphone').value.trim(),
         comingAt: document.getElementById('dwhen').value.trim(), deer: document.getElementById('ddeer').value.trim(),
         source: document.getElementById('dsrc').value, note: document.getElementById('dnote').value.trim() };
-      if (!f.hunter && !f.phone) { document.getElementById('err').textContent = 'Give their name or their number, so whoever goes knows who to look for.'; return; }
-      if (f.phone && !phoneOk(f.phone)) { document.getElementById('err').textContent = PHONE_BAD + '.'; return; }   // v177
+      if (!f.hunter && !f.phone) { (document.getElementById('err') || {}).textContent = 'Give their name or their number, so whoever goes knows who to look for.'; return; }
+      if (f.phone && !phoneOk(f.phone)) { (document.getElementById('err') || {}).textContent = PHONE_BAD + '.'; return; }   // v177
       b.disabled = true; b.textContent = 'Sending…';
       try { const out = await call({ action: 'raisedrop', fields: f }); st.home.drops = out; save();
         showHome('The team has been told. You\'ll see who takes it.'); refresh(true); }
       catch (e) { b.disabled = false; b.textContent = 'Tell the team';
-        document.getElementById('err').textContent = e.offline ? 'No signal, so nobody was told. Call someone.' : e.message; }
+        (document.getElementById('err') || {}).textContent = e.offline ? 'No signal, so nobody was told. Call someone.' : e.message; }
     };
   }
 
@@ -9256,7 +9343,7 @@
     frame('oncall', 'On call', '<div id="oc"><p class="status">Loading…</p></div>');
     let d;
     try { d = await call({ action: 'oncall' }); }
-    catch (e) { document.getElementById('oc').innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('oc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     const box = document.getElementById('oc');
     const gaps = d.gaps === undefined ? d.days.filter(x => !x.number).length : d.gaps;
     const sb = Number(d.standby) > 0, cf = Number(d.calloutFee) > 0;   // v182 (backend 159): said only while there is a rate
@@ -9402,7 +9489,7 @@
     frame('desk', 'Front desk', '<div id="dk"><p class="status">Loading…</p></div>');
     let d;
     try { d = await call({ action: 'desk' }); }
-    catch (e) { document.getElementById('dk').innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('dk') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     drawDesk(d, d.fromCache || 0);
   }
 
@@ -9611,7 +9698,7 @@
     const u = document.getElementById('ocu');
     if (u) u.onchange = () => { document.getElementById('ocur').hidden = !u.checked; };
 
-    const err = m => { document.getElementById('ocerr').textContent = m; };
+    const err = m => { (document.getElementById('ocerr') || {}).textContent = m; };
     const gather = () => {
       const to = document.getElementById('octo').value.trim();
       if (!to) { err('Say who collected it. The record has to name a person.'); return null; }
@@ -9787,7 +9874,7 @@
     const sp = document.getElementById('sp');
     if (sp) sp.onclick = () => {
       const m = document.getElementById('smeth').value;
-      if (!m) { document.getElementById('serr').textContent = 'Say how they paid.'; return; }
+      if (!m) { (document.getElementById('serr') || {}).textContent = 'Say how they paid.'; return; }
       queue('payfee', { band: band, method: m }, 'Storage charge ' + band);
       done();
     };
@@ -9798,12 +9885,12 @@
     if (ff) ff.onclick = () => {
       if (ff.dataset.armed !== '1') {
         ff.dataset.armed = '1'; ff.textContent = 'Tap again to forfeit ' + band;
-        document.getElementById('serr').innerHTML = '<div class="note warn" id="ffwarn"><b>This takes ' + esc(x.hunter || 'the hunter') +
+        (document.getElementById('serr') || {}).innerHTML = '<div class="note warn" id="ffwarn"><b>This takes ' + esc(x.hunter || 'the hunter') +
           '’s deer.</b> ' + esc(band) + ' becomes a donated deer and goes on MassWildlife’s sheet, and ' +
           (x.waived ? 'the charge is closed' : money(x.owing) + ' owing is written off') +
           '. Tap again only if that is what you mean. <button class="plain" id="ffno" style="padding:0">Don’t forfeit</button></div>';
         const no = document.getElementById('ffno');
-        if (no) no.onclick = () => { ff.dataset.armed = '0'; ff.textContent = 'Forfeit ' + band + ' to donation'; document.getElementById('serr').textContent = ''; };
+        if (no) no.onclick = () => { ff.dataset.armed = '0'; ff.textContent = 'Forfeit ' + band + ' to donation'; (document.getElementById('serr') || {}).textContent = ''; };
         return;
       }
       ff.disabled = true;
@@ -10739,10 +10826,10 @@
       '<label for="ln">Note</label><textarea id="ln"></textarea><div id="err" class="err"></div><button class="submit" id="save">Save to the log</button></div>' +
       '<p class="status">Cleaning and the pre-op check have their own signed records: Home › <b>Pre-op sanitation</b> and <b>Operational sanitation</b>. Cooler, freezer and MHU temperatures are monitored continuously by the sensors.</p>');
     const sel = document.getElementById('lt'), hint = () => {
-      document.getElementById('lh').textContent = (myLogs().find(l => l[0] === sel.value) || [])[1] || '';
+      (document.getElementById('lh') || {}).textContent = (myLogs().find(l => l[0] === sel.value) || [])[1] || '';
       const units = ({ 'Cooler temp (°F)': S().coolers, 'Freezer temp (°F)': S().freezers, 'Facility temp (°F)': S().trailers }[sel.value]) || [];
       document.getElementById('unitbox').hidden = !units.length;
-      document.getElementById('lu').innerHTML = units.map(u => '<option>' + esc(u) + '</option>').join('');
+      (document.getElementById('lu') || {}).innerHTML = units.map(u => '<option>' + esc(u) + '</option>').join('');
     };
     sel.onchange = () => { if (sel.value === ISSUE_LOG) return showIssues(true); hint(); }; hint();
     { const open = (st.home.issues || []).length, lk = document.createElement('button');
@@ -10750,10 +10837,10 @@
       lk.onclick = () => showIssues(); $app.querySelector('.card').appendChild(lk); }
     elOr('save').onclick = () => {
       const type = sel.value, value = document.getElementById('lv').value.trim(), note = document.getElementById('ln').value.trim();
-      if (/deposit/.test(type) && !(Number(value) > 0)) { document.getElementById('err').textContent = 'Enter the amount in dollars.'; return; }
-      if (type === 'Bank deposit' && !isMgr()) { document.getElementById('err').textContent = 'Only a manager takes cash from the safe to the bank.'; return; }
-      if (/temp|Thermometer/.test(type) && !isFinite(Number(value))) { document.getElementById('err').textContent = 'Enter the reading as a number.'; return; }
-      if (!value && !note) { document.getElementById('err').textContent = 'Enter the reading or a note.'; return; }
+      if (/deposit/.test(type) && !(Number(value) > 0)) { (document.getElementById('err') || {}).textContent = 'Enter the amount in dollars.'; return; }
+      if (type === 'Bank deposit' && !isMgr()) { (document.getElementById('err') || {}).textContent = 'Only a manager takes cash from the safe to the bank.'; return; }
+      if (/temp|Thermometer/.test(type) && !isFinite(Number(value))) { (document.getElementById('err') || {}).textContent = 'Enter the reading as a number.'; return; }
+      if (!value && !note) { (document.getElementById('err') || {}).textContent = 'Enter the reading or a note.'; return; }
       const hot = (type === 'Cooler temp (°F)' && Number(value) > 41) || (type === 'Freezer temp (°F)' && Number(value) > 10) || (type === 'Facility temp (°F)' && Number(value) > (S().trailerLimit || 42));
       queue('log', { type, value, note, unit: document.getElementById('unitbox').hidden ? '' : document.getElementById('lu').value }, type);
       showHome(type === 'Cash deposit' ? 'Cash deposit of $' + Number(value).toFixed(2) + ' logged. Make sure the envelope is through the slot.' : hot ? 'Saved. That reading is over the limit: Joe has been alerted. Check the door and the unit now.' : 'Saved to the log.');
@@ -10766,7 +10853,7 @@
     try {
       const out = await call({ action: 'status' });
       st.lastStatus = out.status; save();
-      if (current === 'status') { document.getElementById('fs').innerHTML = statusHtml(out.status); wireStatus(); }
+      if (current === 'status') { (document.getElementById('fs') || {}).innerHTML = statusHtml(out.status); wireStatus(); }
     } catch (e) {
       const box = document.getElementById('fs');
       if (box) box.insertAdjacentHTML('afterbegin', '<div class="note bad">' + esc(e.offline ? 'No signal. Showing the last status you loaded.' : e.message) + '</div>');
@@ -10911,13 +10998,13 @@
       box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { document.getElementById('sitem').value = b.dataset.q; document.getElementById('sitem').focus(); });
       elOr('sgo').onclick = async () => {
         const item = (document.getElementById('sitem').value || '').trim();
-        if (!item) { document.getElementById('serr').textContent = 'Tap one above, or type what we need.'; return; }
+        if (!item) { (document.getElementById('serr') || {}).textContent = 'Tap one above, or type what we need.'; return; }
         const btn = document.getElementById('sgo'); btn.disabled = true;
         try {
           const r = await call({ action: 'raisesupply', fields: { item: item, note: document.getElementById('snote').value.trim(), urgency: document.getElementById('surg').value },
             clientId: 'sup-' + Date.now() });
           showSupplies(r.already ? (r.upgraded ? item + ' was already flagged — now marked as out.' : item + ' is already on the list.') : item + ': the managers know.');
-        } catch (e) { btn.disabled = false; document.getElementById('serr').textContent = e.offline ? 'Needs signal — try again when you have a bar.' : e.message; }
+        } catch (e) { btn.disabled = false; (document.getElementById('serr') || {}).textContent = e.offline ? 'Needs signal — try again when you have a bar.' : e.message; }
       };
       box.querySelectorAll('[data-sup]').forEach(sel => sel.onchange = async () => {
         sel.disabled = true;
@@ -10966,7 +11053,7 @@
         st.home.settings = Object.assign({}, st.home.settings || {}, { privateOpen: out.privateOpen, privateNote: out.privateNote || '' }); save();
         showHome(out.privateOpen ? 'Private processing resumed.' : 'Private processing paused. The public pages show it within a minute.');
       } catch (e) {
-        document.getElementById('pperr').textContent = e.offline ? 'This needs signal. Try again in a moment.' : e.message;
+        (document.getElementById('pperr') || {}).textContent = e.offline ? 'This needs signal. Try again in a moment.' : e.message;
         b.disabled = false; b.textContent = paused ? 'Resume private processing' : 'Pause private processing';
       }
     };
@@ -11306,7 +11393,7 @@
       const last = document.getElementById('qcf' + (qd.deer.length - 1)); if (last) last.focus();
     };
     qsOr(box, '#qfull').onclick = () => showIntake();
-    const err = m => { document.getElementById('qerr').textContent = m; return false; };
+    const err = m => { (document.getElementById('qerr') || {}).textContent = m; return false; };
     // v166: what is missing about the hunter is said beside the hunter's fields too, not only down at the button.
     /* v169 (Joe: "No field should move the cursor on its own"): the mobile box is outlined and the
        reason said beside it, but the cursor stays where it is. Until v169 this focused the mobile
@@ -12148,6 +12235,35 @@
   /* ---------- v174: "Are you sure?" ----------
      A figure the weighed lugs do not support is asked about once. The first button goes back to
      the form; the second sends it, and the confirmation goes on the record. */
+  /* v226 (backend 200): the re-weigh, in the weigh form. 'again': the message, and the boxes are
+     emptied for a fresh entry. 'why': the same weight twice; one tap says why, and "Heavy shot
+     damage / waste" may add a photo. */
+  const RW_SHOT = 'Heavy shot damage / waste';
+  let weighPhotoAfter = null;
+  function rwBox(d, how, text, onWhy) {
+    const form = document.getElementById('fok') && document.getElementById('fok').closest('.form');
+    if (!form) return;
+    let b = form.querySelector('#rwbox');
+    if (!b) { b = document.createElement('div'); b.id = 'rwbox'; b.setAttribute('data-keep', '1'); const at = form.querySelector('#wcalc'); (at && at.parentNode === form ? at : form.firstChild).insertAdjacentElement('afterend', b); }
+    const reasons = S().reweighReasons || [RW_SHOT, 'Small or young deer', 'Weighed again: correct'];
+    b.innerHTML = '<div class="note bad" id="rwsay" style="font-size:17px">' + esc(text) + '</div>' +
+      (how === 'why' ? '<div id="rwwhy">' + reasons.map(r => '<button type="button" class="btn ghost" data-rw="' + esc(r) + '" style="width:100%;margin:6px 0 0">' + esc(r) + '</button>').join('') +
+        '<div id="rwph" hidden><label for="rwphoto">Photo of the shot damage <span class="hint">optional</span></label><input id="rwphoto" type="file" accept="image/*" capture="environment">' +
+        '<button type="button" class="btn" id="rwgo" style="width:100%;margin-top:8px">Save</button></div></div>' : '');
+    if (how !== 'why') return;
+    b.querySelectorAll('[data-rw]').forEach(x => { x.onclick = () => {
+      const r = x.dataset.rw;
+      if (r !== RW_SHOT) return onWhy(r);
+      b.querySelectorAll('[data-rw]').forEach(y => y.classList.toggle('on', y === x));
+      qsOr(b, '#rwph').hidden = false;
+      qsOr(b, '#rwgo').onclick = async () => {
+        const f = (qsOr(b, '#rwphoto').files || [])[0];
+        let ph = '';
+        if (f) { try { ph = await shrinkPhoto(f); } catch (e2) { ph = ''; } }
+        onWhy(r, ph);
+      };
+    }; });
+  }
   function sureAsk(title, text, noWord, yesWord, onYes, onNo) {
     const w = openSheet('<h2 id="suretitle">' + esc(title) + '</h2><p id="suretext" style="font-size:18px;margin:0 0 14px">' + esc(text) + '</p>' +
       '<button class="btn" id="sureno" style="width:100%;margin:0 0 8px">' + esc(noWord) + '</button><button class="btn ghost" id="sureyes" style="width:100%">' + esc(yesWord) + '</button>');
@@ -12177,48 +12293,77 @@
   const wrOpenN = () => (isMgr() ? ((st.home || {}).weightReviews || []).length : 0);
   function wrTile() {
     const k = wrOpenN();
-    return k ? big('weightreviews', 'Weights to review (' + k + ')', 'Confirmed at the bench with a note · nothing is waiting on you', 'alt') : '';
+    return k ? big('weightreviews', 'Weight Reviews (' + k + ')', 'Lug weights weighed twice or corrected at packaging · nothing is waiting on you', 'alt') : '';
+  }
+  /* v226 (backend 200, Joe, 18 December 2026): the person who weighed the lugs is told, not the
+     packager. Shown once on Home at the next sign-in; several together on one card. "Got it" is
+     logged; it never comes back. */
+  let weighCardOpen = false;
+  function weighCardShow() {
+    try {
+      const list = ((st.home || {}).weighCards || []).filter(x => x && x.id);
+      if (!list.length || weighCardOpen || current !== 'home' || isViewer() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
+      weighCardOpen = true;
+      const line = x => 'Your lug weight for deer <b>' + esc(x.band) + '</b>' + (x.lugs ? ' (lug ' + esc(x.lugs) + ')' : '') + ' was <b>' + esc(x.was) + ' lb</b>; packaging showed <b>' + esc(x.now) + ' lb</b>.';
+      const w = openSheet('<h2 id="wcardh">Check the lug scale</h2>' + list.map(x => '<p class="wcard" data-wcard="' + esc(x.id) + '" style="font-size:17px;margin:0 0 10px">' + line(x) + '</p>').join('') +
+        '<p style="font-size:17px;margin:0 0 14px">Please check the scale reading and the empty-lug weight before saving.</p><div class="err" id="wcarderr"></div>' +
+        '<button class="btn" id="wcardok" style="width:100%">Got it</button>');
+      w.dataset.sheet = 'weighcard';
+      const ok = qsOr(w, '#wcardok');
+      ok.onclick = async () => {
+        ok.disabled = true;
+        try {
+          const out = await call({ action: 'weighcardseen', ids: list.map(x => x.id) });
+          if (st.home) { st.home.weighCards = out.weighCards || []; save(); }
+          closeSheet(); weighCardOpen = false;
+        } catch (e) { ok.disabled = false; qsOr(w, '#wcarderr').textContent = e.offline ? 'Needs signal: tap Got it again when you have it.' : errSay(e, 'the card'); }
+      };
+    } catch (e) { weighCardOpen = false; }
   }
   async function showWeightReviews(said) {
     if (!isMgr()) return showHome();
-    frame('weightreviews', 'Weights to review', (said ? '<div class="note ok" id="wrsaid">' + esc(said) + '</div>' : '') + '<div id="wrbox"><p class="status">Loading…</p></div>');
+    frame('weightreviews', 'Weight Reviews', (said ? '<div class="note ok" id="wrsaid">' + esc(said) + '</div>' : '') + '<div id="wrbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('wrbox');
-    let list = [];
-    try { list = (await call({ action: 'weightreviews' })).reviews || []; }
-    catch (e) { if (box && current === 'weightreviews') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Weights to review needs signal.' : errSay(e, 'weights to review')) + '</div>'; return; }
+    let out = null;
+    try { out = await call({ action: 'weightreviews' }); }
+    catch (e) { if (box && current === 'weightreviews') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Weight Reviews needs signal.' : errSay(e, 'Weight Reviews')) + '</div>'; return; }
     if (current !== 'weightreviews' || !box) return;
-    wrDraw(box, list);
+    wrDraw(box, out);
   }
-  function wrDraw(box, list) {
-    const lim = S().yieldStop || [15, 55], open = list.filter(x => !x.reviewedAt), done = list.filter(x => x.reviewedAt);
-    if (st.home) { st.home.weightReviews = open.map(x => ({ id: x.id, band: x.band, stage: x.stage, pct: x.pct, who: first(x.who), when: x.when })); save(); }
-    const figs = x => (x.stage === 'Finish' ? esc(x.packaged) + ' lb packaged' : esc(x.net) + ' lb net in the lugs') + ' from a ' + esc(x.carcass) + ' lb carcass';
+  /* v226 (backend 200): one list, newest first: the deer, the weigher, the weight entered and the
+     weight packaging showed (or the two entries at the weigh-in), the reason, whether the weigher
+     has seen the card, and Reviewed. Above it, a count a person this week and this season. */
+  function wrDraw(box, out) {
+    const list = (out && out.reviews) || [], people = (out && out.people) || [], rg = (out && out.range) || {};
+    if (st.home) { st.home.weightReviews = list.filter(x => !x.reviewedAt).map(x => ({ id: x.id, band: x.band, stage: x.stage, pct: x.pct, who: first(x.who), when: x.when })); save(); }
     const head = x => '<b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + (x.type ? ' · ' + esc(x.type) : '') + (x.status ? ' · ' + esc(String(x.status).toLowerCase()) : '') + '</span>';
-    const where = x => x.stage === 'Finish' ? 'at the finish' : 'at breakdown';
-    box.innerHTML = '<p class="status">A yield under ' + esc(lim[0]) + '% or over ' + esc(lim[1]) + '% of the carcass weight, which the person at the bench checked again and confirmed. ' +
-      'The deer carried on: nothing is waiting on you. Look at each one and say what you found.</p>' +
-      (open.length ? open.map(x => '<div class="card" data-wr="' + esc(x.id) + '">' + head(x) +
-          '<div class="note bad" data-wrfig><b>Yield ' + esc(x.pct) + '%</b> ' + where(x) + ': ' + figs(x) + '. ' + (x.high ? 'More meat than one deer gives.' : 'Much less than one deer gives.') + '</div>' +
-          '<div class="status" data-wrwho>Confirmed by <b>' + esc(x.who) + '</b> · ' + esc(when(x.when)) + '</div>' +
-          '<p style="margin:6px 0;white-space:pre-wrap" data-wrnote>' + esc(x.note) + '</p>' +
-          '<label>What did you find? <span class="hint">optional</span><input type="text" maxlength="300" autocomplete="off" data-wrin></label><div class="err" data-wrerr></div>' +
-          '<button class="btn" data-wrok style="margin-top:8px">Reviewed</button> <button class="btn ghost" data-wropen style="margin-top:8px">Open the deer</button></div>').join('')
-        : '<div class="note ok" id="wrnone"><b>Nothing to review.</b> A yield outside the limits that somebody confirms with a note is listed here.</div>') +
-      (done.length ? '<h2 style="margin-top:22px">Reviewed, last two weeks</h2>' + done.map(x => '<div class="card" data-wrdone="' + esc(x.id) + '">' + head(x) +
-          '<div class="status">Yield ' + esc(x.pct) + '% ' + where(x) + ': ' + figs(x) + ' · confirmed by ' + esc(x.who) + ' ' + esc(when(x.when)) + '</div>' +
-          '<p style="margin:6px 0;white-space:pre-wrap">' + esc(x.note) + '</p>' +
-          '<div class="status"><b>Reviewed</b> by ' + esc(x.reviewedBy) + ' ' + esc(when(x.reviewedAt)) + ': ' + esc(x.reviewNote) + '</div></div>').join('') : '');
-    box.querySelectorAll('[data-wr]').forEach(card => {
-      const id = card.dataset.wr, x = open.find(y => y.id === id), ok = qsOr(card, '[data-wrok]'), er = qsOr(card, '[data-wrerr]');
-      qsOr(card, '[data-wropen]').onclick = () => showDeer(x.band);
+    const what = x => x.stage === 'Packaging'
+      ? 'Lugs weighed <b>' + esc(x.net) + ' lb</b>' + (x.lugs ? ' (lug ' + esc(x.lugs) + ')' : '') + '; packaging showed <b>' + esc(x.corrected) + ' lb</b>' + (x.diff !== null && x.diff !== undefined ? ' (' + (x.diff > 0 ? '+' : '') + esc(x.diff) + ' lb)' : '') + (x.packager ? '. Packaged by ' + esc(x.packager) : '') + '.'
+      : x.stage === 'Weigh-in'
+        ? 'Weighed twice: ' + esc(x.firstEntry || '—') + ' then ' + esc(x.secondEntry || '—') + ' lb · ' + esc(x.net) + ' lb net' + (x.carcass ? ' from a ' + esc(x.carcass) + ' lb carcass (' + esc(x.pct) + '%)' : '') + '.'
+        : 'Yield ' + esc(x.pct) + '% (' + esc(x.stage === 'Finish' ? x.packaged + ' lb packaged' : x.net + ' lb net in the lugs') + ' from a ' + esc(x.carcass) + ' lb carcass), confirmed at the bench.';
+    const card = x => x.stage !== 'Packaging' ? '' : '<div class="status" data-wrcard>' + (x.cardSeen ? (/^not sent/.test(x.cardSeen) ? 'Card: ' + esc(x.cardSeen) : 'Card seen ' + esc(when(x.cardSeen))) : 'Card not seen yet') + '</div>';
+    box.innerHTML = '<p class="status">Lug weights outside the normal range' + (rg.low ? ' (' + esc(rg.low) + ' to ' + esc(rg.high) + '% of the carcass)' : '') + ' that were weighed twice, and lug weights packaging showed were off. ' +
+      'Each is on the person who weighed the lugs. Nothing is waiting on you.</p>' +
+      (people.length ? '<div class="card" id="wrpeople"><b>By person</b>' + people.map(p => '<div class="trow" data-wrp="' + esc(p.number) + '" style="display:flex;justify-content:space-between"><span>' + esc(p.name) + '</span><span>' + esc(p.week) + ' this week · ' + esc(p.season) + ' this season</span></div>').join('') + '</div>' : '') +
+      (list.length ? list.map(x => '<div class="card" data-wr="' + esc(x.id) + '"' + (x.reviewedAt ? ' data-wrdone="1"' : '') + '>' + head(x) +
+          '<div class="status" data-wrwho><b>' + esc(x.who) + '</b> · ' + esc(x.stage === 'Packaging' ? 'packaging' : x.stage === 'Weigh-in' ? 'weigh-in' : String(x.stage || '').toLowerCase()) + ' · ' + esc(when(x.when)) + '</div>' +
+          '<div class="note' + (x.reviewedAt ? '' : ' bad') + '" data-wrfig>' + what(x) + '</div>' +
+          (x.reason ? '<div class="status" data-wrreason>Reason: ' + esc(x.reason) + (x.photo ? ' · photo on the deer' : '') + '</div>' : '') + card(x) +
+          (x.reviewedAt ? '<div class="status" data-wrrev><b>Reviewed</b> by ' + esc(x.reviewedBy) + ' ' + esc(when(x.reviewedAt)) + (x.reviewNote ? ': ' + esc(x.reviewNote) : '') + '</div>'
+            : '<div class="err" data-wrerr></div><button class="btn" data-wrok style="margin-top:8px">Reviewed</button> <button class="btn ghost" data-wropen style="margin-top:8px">Open the deer</button>') + '</div>').join('')
+        : '<div class="note ok" id="wrnone"><b>Nothing to review.</b></div>');
+    box.querySelectorAll('[data-wr]').forEach(c => {
+      const id = c.dataset.wr, x = list.find(y => y.id === id), ok = c.querySelector('[data-wrok]'), er = c.querySelector('[data-wrerr]');
+      const op = c.querySelector('[data-wropen]'); if (op) op.onclick = () => showDeer(x.band);
+      if (!ok) return;
       ok.onclick = async () => {
-        const why = String(qsOr(card, '[data-wrin]').value || '').trim();   // v202: optional
-        ok.disabled = true; er.textContent = '';
+        ok.disabled = true; if (er) er.textContent = '';
         try {
-          const out = await call({ action: 'weightreviewed', id: id, note: why });
+          const o2 = await call({ action: 'weightreviewed', id: id, note: '' });
           if (current !== 'weightreviews') return;
-          wrDraw(box, out.reviews || []); toast('Band ' + x.band + ': reviewed, with your note.', true);
-        } catch (e) { ok.disabled = false; er.textContent = e.offline ? 'Needs signal to save the review.' : errSay(e, 'weight review'); }
+          wrDraw(box, o2); toast('Band ' + x.band + ': reviewed.', true);
+        } catch (e) { ok.disabled = false; if (er) er.textContent = e.offline ? 'Needs signal to save the review.' : errSay(e, 'weight review'); }
       };
     });
   }
@@ -13109,7 +13254,7 @@
     elOr('finno').onclick = () => { document.getElementById('finform').hidden = false; document.getElementById('fint').focus(); };
     elOr('finsave').onclick = e => {
       const v = document.getElementById('fint').value;
-      if (!/^\d{1,2}:\d{2}$/.test(v)) { document.getElementById('finerr').textContent = 'Give the time you finished.'; return; }
+      if (!/^\d{1,2}:\d{2}$/.test(v)) { (document.getElementById('finerr') || {}).textContent = 'Give the time you finished.'; return; }
       send(v < hm2(fa.out || '0:00') ? 'earlier' : 'later', v, e.target);
     };
   }
@@ -15117,7 +15262,7 @@
     try { out = await call({ action: 'paybreak' }); }
     catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     if (current !== 'paybreak') return;
-    document.getElementById('pbcardbox').innerHTML = pbCardHtml(out.card || {});
+    (document.getElementById('pbcardbox') || {}).innerHTML = pbCardHtml(out.card || {});
     const who = document.getElementById('pbwho'), wsel = document.getElementById('pbweek'), days = document.getElementById('pbdays'), res = document.getElementById('pbout');
     document.getElementById('pbpick').hidden = false;
     if (who) { who.innerHTML = '<option value="">Pick a staff member</option>' + (out.people || []).map(p => '<option value="' + esc(p.number) + '">' + esc(p.name) + ' (' + esc(p.number) + ')</option>').join('');
@@ -15623,7 +15768,7 @@
     closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
     closeouts: () => { if (redrawing && current === 'closeouts') return; showCloseouts(); },   // v217
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
-    hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohchecks: () => showChecks(), bohplan: () => showBohPlan(), boh: () => showBoh(),   // v212
+    hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohchecks: () => showChecks(), bohplan: () => showBohPlan(), boh: () => showBoh(), picform: () => showPicForm(),   // v212; v226: picform
     mgmtlog: () => showMgmtLog(),   // v179
     myhours: () => { if (redrawing && current === 'myhours') return; showMyHours(); },   // v200
     hoursday: () => { if (redrawing && current === 'hoursday') return; showHoursDay(); },   // v200
@@ -15772,7 +15917,7 @@
       const done = items.filter(it => state[it].status).length;
       const bad = items.filter(it => state[it].status === cfg.badValue);
       const held = bad.filter(it => cfg.heldTest(state[it]));
-      document.getElementById('tally').innerHTML = done + ' of ' + items.length + ' marked' +
+      (document.getElementById('tally') || {}).innerHTML = done + ' of ' + items.length + ' marked' +
         (bad.length ? ' · <b style="color:var(--bad)">' + bad.length + ' ' + esc(cfg.badWord) + '</b>' : '') +
         (held.length ? ' · <b style="color:var(--bad)">' + held.length + ' ' + esc(cfg.heldWord) + '</b>' : '');
     };
@@ -15828,7 +15973,7 @@
     if (cfg.lugs) cfg.lugs.wire(readDraft);
     items.forEach(paint);
     elOr('ssave').onclick = () => {
-      const err = m => { document.getElementById('serr').textContent = m; };
+      const err = m => { (document.getElementById('serr') || {}).textContent = m; };
       const crewNow = cfg.crew ? crewRead('ccrew') : [];   // v217: named on the confirmation
       const initials = document.getElementById('sin').value.trim().toUpperCase();
       if (!initials) return err('Put your initials on the record.');
@@ -16147,7 +16292,7 @@
     ['I', 'II', 'III'].forEach(k => { document.getElementById('p' + k).onchange = show; });
     show();
     elOr('csave').onclick = () => {
-      const err = m => { document.getElementById('cerr').textContent = m; };
+      const err = m => { (document.getElementById('cerr') || {}).textContent = m; };
       const v = id => (document.getElementById(id).value || '').trim();
       const initials = v('ci').toUpperCase(), kind = kindEl.value;
       if (!initials) return err('Put your initials on the record.');
@@ -16200,7 +16345,7 @@
       f.querySelectorAll('[data-cos]').forEach(x => x.onclick = () => { st2 = x.dataset.cos; f.querySelectorAll('[data-cos]').forEach(y => { y.classList.toggle('on', y === x); y.classList.toggle('good', y === x); }); });
       elOr('cox').onclick = () => { f.innerHTML = ''; };
       elOr('cosave').onclick = async () => {
-        const note = document.getElementById('conote').value.trim(), er = m => { document.getElementById('coerr').textContent = m; };
+        const note = document.getElementById('conote').value.trim(), er = m => { (document.getElementById('coerr') || {}).textContent = m; };
         if (!note) return er('Say what was done since.');
         if (!st2) return er('Say where it stands now.');
         try { await call({ action: 'correctiveupdate', fields: { id: b.dataset.coup, status: st2, note: note } }); correctiveOpenList(st2 === 'Fixed' ? 'Closed.' : 'Updated.'); }
@@ -16321,6 +16466,11 @@
         : 'tick that you were trained, then a trainer confirms it.') + (b.on ? ' Until then you can’t start processing or packaging.' : '') +
         ' <button class="plain" data-go="haccp">Open it</button></div>';
     o += picLineHtml(b);
+    // v226 (backend 200): somebody named who has not accepted is not in charge yet; managers are told.
+    if (isMgr() && (b.picNotYet || []).length) { const nm = b.picNotYet.map(x => first(x.name));
+      o += '<div class="note warn" id="picnotyet">' + esc(nm.join(' and ')) + (nm.length > 1 ? ' are' : ' is') + ' clocked in but ' + (nm.length > 1 ? 'have' : 'has') +
+        ' not accepted the person in charge designation, so ' + (nm.length > 1 ? 'they do' : 'does') + ' not count as person in charge yet. <button class="plain" data-go="picform">Open it</button></div>'; }
+    if (b.picSign) o += big('picform', 'Sign the person in charge designation', b.picSign.status || 'Not signed yet', 'red');
     if ((b.toConfirm || []).length)
       o += '<div class="card" id="haccpconf"><b>HACCP training to confirm</b><p class="status">They ticked that you trained them. Confirm under your own sign-in.</p>' +
         b.toConfirm.map(x => '<div class="deer" style="margin-top:8px"><span>' + esc(x.name) + '</span><button class="btn alt" data-hconf="' + esc(x.number) + '">Confirm</button></div>').join('') + '</div>';
@@ -16355,7 +16505,7 @@
   }
   function picOverWire(done) {
     elOr('pwgo').onclick = async () => {
-      const why = document.getElementById('pwhy').value.trim(), err = m => { document.getElementById('pwerr').textContent = m; };
+      const why = document.getElementById('pwhy').value.trim(), err = m => { (document.getElementById('pwerr') || {}).textContent = m; };
       if (why.length < 3) return err('Say why.');
       try { const out = await call({ action: 'picoverride', reason: why }); if (st.home.boh) st.home.boh.picOver = out.override; save();
         toast('Override recorded. Joe and Graham have been told.', true); done(); }
@@ -16376,7 +16526,7 @@
         .map(x => '<button class="btn alt" data-picto="' + esc(x.number) + '" style="margin:6px 6px 0 0">' + esc(x.name) + '</button>').join('') + '<div class="err" id="picerr"></div></div>';
       box.querySelectorAll('[data-picto]').forEach(t => t.onclick = async () => {
         try { const out = await call({ action: 'pichand', to: t.dataset.picto }); if (st.home.boh) st.home.boh.pic = out.pic; save(); showHome(esc(out.pic.name) + ' is the person in charge.'); }
-        catch (e) { document.getElementById('picerr').textContent = e.offline ? 'This needs signal.' : e.message; }
+        catch (e) { (document.getElementById('picerr') || {}).textContent = e.offline ? 'This needs signal.' : e.message; }
       }); };
     const po = document.getElementById('picover');
     if (po && box) po.onclick = () => { box.innerHTML = picOverHtml(); picOverWire(() => showHome()); };
@@ -16510,7 +16660,7 @@
       '<div class="card">' + bohTick('hygok', 'I have read and will follow the Employee Hygiene Program.') + '<div class="err" id="hygerr"></div>' +
       '<button class="submit" id="hygsave">' + (atClock ? 'Acknowledge and clock in' : 'Acknowledge') + '</button></div>');
     elOr('hygsave').onclick = () => {
-      if (!document.getElementById('hygok').checked) { document.getElementById('hygerr').textContent = 'Tick the box first.'; return; }
+      if (!document.getElementById('hygok').checked) { (document.getElementById('hygerr') || {}).textContent = 'Tick the box first.'; return; }
       if (atClock) {   // sent with the clock-in itself, so it is on the record before the shift
         st.hygAck = v; save(); showHome();
         setTimeout(() => { const c = document.getElementById('clock'); if (c && !st.home.clockedIn) c.click(); }, 0);
@@ -16582,7 +16732,7 @@
       $app.querySelector('[data-ccfix="' + i + '"]').hidden = !over; $app.querySelector('[data-ccu="' + i + '"] [data-ccf]').disabled = x.off; };
     units.forEach((u, i) => { const l = $app.querySelector('[data-ccu="' + i + '"]'); qsOr(l, '[data-ccf]').oninput = () => paint(i); qsOr(l, '[data-ccoff]').onchange = () => paint(i); });
     elOr('ccsave').onclick = () => {
-      const err = m => { document.getElementById('ccerr').textContent = m; }, readings = {}, over = [];
+      const err = m => { (document.getElementById('ccerr') || {}).textContent = m; }, readings = {}, over = [];
       const initials = document.getElementById('ccin').value.trim().toUpperCase();
       for (let i = 0; i < units.length; i++) {
         const u = units[i], x = read(i);
@@ -16685,19 +16835,92 @@
     };
   }
 
+  /* ---------- v226 (backend 200, Joe, 18 December 2026): the person in charge designation ----------
+     Board of Health plan item A3-1, signed in the app instead of on paper. The owner reads it and
+     signs by typing his full name; each designee then reads and accepts it under their own sign-in
+     (a card on Home). A change of designee or wording is a new version: the owner signs again and
+     only a new designee accepts. One printable page, with the electronic signature record in place
+     of signature lines, for posting at the facility and sending to the Board. */
+  const picSigRow = (role, x) => [esc(role), esc(x ? x.name : '—'), x ? esc(x.at) : 'Not yet', x ? esc(x.version) : '', x ? esc(x.device || '') : ''];
+  function picDesigPage(d, made, by) {
+    const rows = [picSigRow('Owner, person in charge (signed)', d.signed)].concat((d.people || []).map(p => p.acc ? picSigRow('Designee (accepted)', Object.assign({}, p.acc, { name: p.name })) : ['Designee', esc(p.name), 'Not accepted yet', '', '']));
+    return '<div class="bp-page"><h1>Home Ground Inc. · Person in charge designation</h1><p>Version ' + esc(d.version) + (made ? ' · printed ' + esc(when(made)) + (by ? ' by ' + esc(by) : '') : '') + '</p>' +
+      '<div style="white-space:pre-wrap;font-size:11pt;line-height:1.4">' + esc(d.text) + '</div>' +
+      '<h2>Electronic signature record</h2><p>Signed and accepted in the Home Ground Facility app, each under the person’s own staff number and PIN. The version is the first 12 characters of the SHA-256 of the exact words above.</p>' +
+      bohTable(['Role', 'Name', 'Date and time (Eastern)', 'Version', 'Device'], rows) + '<p>' + esc(d.status || '') + '</p></div>';
+  }
+  let picSaid = '', picSaidAt = 0;   // what was just done, kept through the redraw a write brings
+  async function showPicForm(said) {
+    if (said) { picSaid = said; picSaidAt = Date.now(); } else if (Date.now() - picSaidAt < 8000) said = picSaid;
+    frame('picform', 'Person in charge designation', (said ? '<div class="note ok" id="picsaid">' + esc(said) + '</div>' : '') + '<div id="picbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('picbox');
+    let d;
+    try { d = await call({ action: 'picform' }); }
+    catch (e) { if (box && current === 'picform') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The designation needs signal.' : errSay(e, 'the designation')) + '</div>'; return; }
+    if (current !== 'picform' || !box) return;
+    const who = (d.people || []).map(p => '<div class="deer" data-picwho="' + esc(p.number) + '" style="border-top:1px solid var(--line);padding:6px 0"><span>' + esc(p.name) + '</span><span class="status">' +
+      (p.accepted ? 'accepted ' + esc(when(p.acc.at)) + (p.acc.version !== d.version ? ' (an earlier version)' : '') : 'not accepted yet') + '</span></div>').join('');
+    box.innerHTML = '<div class="note ' + (d.signed && (d.people || []).every(p => p.accepted) ? 'ok' : 'warn') + '" id="picstatus">' + esc(d.status) + '</div>' +
+      '<div class="card"><div id="pictext" style="white-space:pre-wrap;font-size:16px;line-height:1.45">' + esc(d.text) + '</div><p class="status">Version ' + esc(d.version) + '</p></div>' +
+      '<div class="card"><b>Signatures</b><div class="deer" style="padding:6px 0"><span>' + esc(d.owner.name) + ' (owner)</span><span class="status" id="picsigned">' + (d.signed ? 'signed ' + esc(when(d.signed.at)) : 'not signed yet') + '</span></div>' + who + '</div>' +
+      (d.owner.me && !d.signed ? '<div class="card" id="picsignbox"><label for="picname">Type your full name to sign</label><input id="picname" type="text" autocomplete="name" placeholder="' + esc(d.owner.name) + '">' +
+        '<div class="err" id="picerr"></div><button class="submit" id="picsign">Sign</button></div>' : '') +
+      (d.mine && d.mine.can ? '<div class="card" id="picaccbox"><p>' + esc(first(d.owner.name)) + ' has named you a person in charge designee. Read it above, then accept.</p><div class="err" id="picerr"></div><button class="submit" id="picaccept">Accept</button></div>' : '') +
+      '<button class="btn" id="picprint">Print or save as PDF</button>' +
+      ((d.versions || []).length > 1 ? '<div class="card"><b>Earlier versions</b>' + d.versions.filter(v => !v.current).map(v => '<div class="status">' + esc(v.version) + ': signed ' + esc(when(v.at)) + ' · designees ' + esc(v.designees || 'none') + '</div>').join('') + '</div>' : '');
+    const er = m => { const e = box.querySelector('#picerr'); if (e) e.textContent = m; };
+    const sg = box.querySelector('#picsign');
+    if (sg) sg.onclick = async () => {
+      const nm = String(box.querySelector('#picname').value || '').trim(); if (!nm) return er('Type your full name.');
+      sg.disabled = true;
+      try { await call({ action: 'picsign', name: nm, version: d.version }); if (st.home && st.home.boh) { delete st.home.boh.picSign; save(); }
+        if (current === 'picform') showPicForm('Signed. Each designee is asked to accept at their next sign-in.'); refresh(true); }
+      catch (e) { sg.disabled = false; er(e.offline ? 'Signing needs signal.' : e.message); }
+    };
+    const ac = box.querySelector('#picaccept');
+    if (ac) ac.onclick = async () => {
+      ac.disabled = true;
+      try { await call({ action: 'picaccept', version: d.version }); if (st.home && st.home.boh) { delete st.home.boh.picAsk; save(); } if (current === 'picform') showPicForm('Accepted. You count as person in charge when you clock in.'); refresh(true); }
+      catch (e) { ac.disabled = false; er(e.offline ? 'Accepting needs signal.' : e.message); }
+    };
+    qsOr(box, '#picprint').onclick = () => bohPrint(picDesigPage(d, stamp(), (st.staff || {}).name));
+  }
+  /* The designee's card, at Home: once a session until accepted. */
+  let picAskSeen = '';
+  function picAskShow() {
+    try {
+      const a = ((st.home || {}).boh || {}).picAsk;
+      if (!a || picAskSeen === a.version || current !== 'home' || isViewer() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
+      picAskSeen = a.version;
+      const w = openSheet('<h2 id="picaskh">' + esc(first(a.owner)) + ' has named you a person in charge designee. Read and accept.</h2>' +
+        '<div style="white-space:pre-wrap;font-size:15px;line-height:1.4;max-height:50vh;overflow:auto;border:1px solid var(--line);padding:8px;margin:0 0 10px">' + esc(a.text) + '</div>' +
+        '<div class="err" id="picaskerr"></div><button class="btn" id="picaskok" style="width:100%;margin:0 0 8px">Accept</button><button class="btn ghost" id="picasklater" style="width:100%">Later</button>');
+      w.dataset.sheet = 'picask';
+      qsOr(w, '#picasklater').onclick = () => closeSheet();
+      const ok = qsOr(w, '#picaskok');
+      ok.onclick = async () => {
+        ok.disabled = true;
+        try { await call({ action: 'picaccept', version: a.version }); if (st.home && st.home.boh) { delete st.home.boh.picAsk; save(); } closeSheet(); toast('Accepted: you count as person in charge when you clock in.', true); refresh(true); }
+        catch (e) { ok.disabled = false; qsOr(w, '#picaskerr').textContent = e.offline ? 'Needs signal: tap Accept again when you have it.' : e.message; }
+      };
+    } catch (e) { /* never in the way */ }
+  }
+
   /* The plan checklist, due Monday 12/21/2026. */
   function showBohPlan() {
     const b = bohH() || {}, plan = b.plan || [];
     frame('bohplan', 'Board of Health plan', '<p class="status">The corrective action plan for the West Tisbury Board of Health, due Monday 12/21/2026. Graham owns it; Joe is the backup.</p>' +
       (plan.length ? '' : '<div class="note ok">Every item is done.</div>') +
       plan.map(p => '<div class="card" data-plan="' + esc(p.id) + '"><div class="deer"><div><b>' + (p.done ? '✓ ' : '') + esc(p.item) + '</b><div class="status">' + esc(p.who || p.owner) + ' · due ' + esc(usDate(p.due)) +
-        (p.auto ? ' · ' + (p.done ? 'everyone done' : esc(p.count + ' of ' + p.total + ' still to do: ' + p.left.slice(0, 10).join(', ') + (p.left.length > 10 ? ' …' : ''))) : p.done ? ' · ticked ' + esc(when(p.at)) + ' by ' + esc(bohWho(p.by)) : '') + '</div></div>' +
+        (p.auto ? ' · ' + (p.done ? 'everyone done' : esc(p.count + ' of ' + p.total + ' still to do: ' + p.left.slice(0, 10).join(', ') + (p.left.length > 10 ? ' …' : ''))) : p.done ? ' · ticked ' + esc(when(p.at)) + ' by ' + esc(bohWho(p.by)) : '') + '</div>' +
+        (p.status ? '<div class="status" data-planstatus>' + esc(p.status) + ' <button class="plain" data-go="picform">Open the form</button></div>' : '') + '</div>' +
         (p.auto ? '' : '<button class="btn ' + (p.done ? 'ghost' : 'alt') + '" data-plantick="' + esc(p.id) + '" data-done="' + (p.done ? '0' : '1') + '">' + (p.done ? 'Untick' : 'Done') + '</button>') + '</div></div>').join(''));
     $app.querySelectorAll('[data-plantick]').forEach(x => x.onclick = async () => {
       try { const out = await call({ action: 'bohplan', id: x.dataset.plantick, done: x.dataset.done === '1' }), all = (out.plan || []).every(p => p.done);
         if (st.home.boh) st.home.boh.plan = all ? null : out.plan; save(); all ? showHome('Every item on the Board of Health plan is done.') : showBohPlan(); }
       catch (e) { toast(e.offline ? 'This needs signal.' : e.message); }
     });
+    $app.querySelectorAll('[data-go="picform"]').forEach(x => x.onclick = () => showPicForm());   // v226
   }
 
   /* Managers > Board of Health: who has acknowledged and been trained, and the records to print. */
@@ -16708,6 +16931,7 @@
       '<div class="grid2"><div><label for="brfrom">From</label><input id="brfrom" type="date" value="' + wk + '"></div><div><label for="brto">To</label><input id="brto" type="date" value="' + today + '"></div></div>' +
       '<div class="err" id="brerr"></div><button class="btn" id="brprint">Print the records</button></div>' +
       (b.checks ? checksTile(b.checks) : '') +
+      big('picform', 'Person in charge designation', b.picStatus || 'Signed in the app: the owner, then each designee', 'view') +   // v226 (backend 200)
       '<div class="card" id="bsbox"><b>Hygiene program and HACCP training</b><p class="status">Loading…</p></div>');
     $app.querySelectorAll('[data-go]').forEach(x => x.onclick = () => GO[x.dataset.go]());
     elOr('brprint').onclick = () => printBohRecords(document.getElementById('brfrom').value, document.getElementById('brto').value);
@@ -16754,6 +16978,7 @@
       '<h2>Staff: hygiene program and HACCP training (as of today)</h2>' +
       bohTable(['Staff', 'Hygiene program acknowledged', 'HACCP training confirmed', 'Trainer'], (r.staff || []).map(x => [e(x.number + ' ' + x.name), x.hyg ? e(x.hygAt) : 'No', x.haccp ? e(x.haccpAt) : 'No', e(x.trainer || '')])) +
       '<h2>Acknowledgments and training records</h2>' + cols(r.acks || [], ['When', 'Number', 'Name', 'Document', 'Version', 'Role', 'For'])));
+    if (r.picdesig) out.push(picDesigPage(r.picdesig, r.made, r.by));   // v226 (backend 200)
     out.push(page('Person in charge by shift', cols(r.pic || [], ['When', 'Event', 'Name', 'From', 'To', 'Reason'])));
     const days = {};
     (r.cold || []).forEach(x => { (days[x.date] = days[x.date] || []).push(x); });
@@ -16807,12 +17032,12 @@
     let risk = '';
     $app.querySelectorAll('#iqr [data-v]').forEach(b => b.onclick = () => { risk = b.dataset.v; $app.querySelectorAll('#iqr [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
     onCam('iqcam', async file => {
-      try { photo = await shrinkPhoto(file); document.getElementById('iqprev').innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + photo + '">'; }
-      catch (x) { document.getElementById('iqerr').textContent = x.message; }
+      try { photo = await shrinkPhoto(file); (document.getElementById('iqprev') || {}).innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + photo + '">'; }
+      catch (x) { (document.getElementById('iqerr') || {}).textContent = x.message; }
     });
     const cid = 'iss-' + uid();
     elOr('iqsave').onclick = async () => {
-      const v = id => (document.getElementById(id).value || '').trim(), er = m => { document.getElementById('iqerr').textContent = m; };
+      const v = id => (document.getElementById(id).value || '').trim(), er = m => { (document.getElementById('iqerr') || {}).textContent = m; };
       if (!v('iqa')) return er('Say what is affected.');
       if (!v('iqi')) return er('Say what it has done to processing.');
       if (!risk) return er('Say whether product is at risk.');
@@ -16853,7 +17078,7 @@
           '<label>Fixed at</label><input id="iqfat" type="text" value="' + esc(stamp()) + '"><label>Cost or invoice note <span class="hint">optional</span></label><input id="iqfcost" type="text" maxlength="300">' +
           '<div class="err" id="iqferr"></div><button class="btn" id="iqfsave" style="margin-top:8px">It is fixed</button> <button class="btn ghost" id="iqfx">Cancel</button></div>';
         elOr('iqfx').onclick = () => { f.innerHTML = ''; };
-        elOr('iqfsave').onclick = () => { const done = document.getElementById('iqdone').value.trim(), er = m => { document.getElementById('iqferr').textContent = m; };
+        elOr('iqfsave').onclick = () => { const done = document.getElementById('iqdone').value.trim(), er = m => { (document.getElementById('iqferr') || {}).textContent = m; };
           send({ id: b.dataset.iqfix, fix: true, done: done, fixedAt: document.getElementById('iqfat').value.trim(), cost: document.getElementById('iqfcost').value.trim() }, er); };
       });
       box.querySelectorAll('[data-iqcost]').forEach(b => b.onclick = () => {
@@ -16861,7 +17086,7 @@
         f.innerHTML = '<div data-keep><label>Cost or invoice note</label><input id="iqcnote" type="text" maxlength="300"><div class="err" id="iqcerr"></div>' +
           '<button class="btn" id="iqcsave" style="margin-top:8px">Save the note</button> <button class="btn ghost" id="iqcx">Cancel</button></div>';
         elOr('iqcx').onclick = () => { f.innerHTML = ''; };
-        elOr('iqcsave').onclick = () => { const c = document.getElementById('iqcnote').value.trim(), er = m => { document.getElementById('iqcerr').textContent = m; };
+        elOr('iqcsave').onclick = () => { const c = document.getElementById('iqcnote').value.trim(), er = m => { (document.getElementById('iqcerr') || {}).textContent = m; };
           if (!c) return er('Type the cost or the invoice number.');
           send({ id: b.dataset.iqcost, cost: c }, er); };
       });
@@ -16875,7 +17100,7 @@
     frame('records', 'Sanitation records', '<div id="rc"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'ssop' }); }
-    catch (e) { document.getElementById('rc').innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('rc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     const lines = (f, showFix) => f.lines.map(l => '<div class="ln' + (/^(U|N|No)$/.test(l.status) ? ' n' : '') + '">' +
       esc(l.status) + ' · ' + esc(l.item) + (l.note ? ' — ' + esc(l.note) : '') +
       (showFix && /^U$/.test(l.status) ? ' [' + FIXES.filter(x => l[x[0]]).map(x => x[1]).join(', ') + (l.released ? '' : ' — NOT RELEASED') + ']' : '') + '</div>').join('');
@@ -16885,7 +17110,7 @@
       (c.found ? '<div class="ln n">Found: ' + esc(c.found) + '</div>' : '') +
       ['i1', 'i2', 'ii1', 'ii2', 'iii1', 'iii3', 'iii5', 'iii7'].filter(k => c[k]).map(k => '<div class="ln">' + esc(c[k]) + '</div>').join('') +
       (c.iii2 ? '<div class="ln">Sanitary conditions restored: ' + esc(c.iii2) + ' · Prevent recurrence: ' + esc(c.iii4) + ' · SSOP re-evaluated: ' + esc(c.iii6) + '</div>' : '') + '</div>';
-    document.getElementById('rc').innerHTML =
+    (document.getElementById('rc') || {}).innerHTML =
       '<p class="status">' + esc(out.date) + '</p>' +
       '<div class="card">' + masthead('Pre-Operational Sanitation Record') +
       (out.preop.length ? out.preop.map(f => form(f, true)).join('') : '<div class="note bad">No pre-op record today. Nothing should be on the table until there is one.</div>') + '</div>' +
@@ -16913,7 +17138,7 @@
     frame('sensors', 'Sensors', '<div id="sn"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'sensors' }); }
-    catch (e) { document.getElementById('sn').innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('sn') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     const box = document.getElementById('sn');
     const chip = (s) => s.offline ? '<span class="tag prv">OFFLINE</span>' : s.silent ? '<span class="tag prv">QUIET</span>'
       : s.over ? '<span class="tag prv">OVER LIMIT</span>' : '<span class="tag don">OK</span>';
@@ -16959,7 +17184,7 @@
     frame('temprecord', 'Temperature record', '<div id="tr"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'temprecord', days: n }); }
-    catch (e) { document.getElementById('tr').innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('tr') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     const byDate = {};
     (out.rows || []).forEach(r => { (byDate[r.date] = byDate[r.date] || []).push(r); });
     const dates = Object.keys(byDate).sort().reverse();
@@ -16969,7 +17194,7 @@
       (r.minsOver ? ' · <b>' + r.minsOver + ' min above ' + r.limit + '°</b>' + (r.runOver ? ' (longest run ' + (r.runOver >= 60 ? Math.round(r.runOver / 60 * 10) / 10 + ' h' : r.runOver + ' min') + ')' : '') : ' · never above ' + r.limit + '°') +
       (r.offline ? ' · ' + r.offline + ' uploaded late' : '') + '</div></div>' +
       '<div class="tval">' + r.high + '°</div></div>';
-    document.getElementById('tr').innerHTML =
+    (document.getElementById('tr') || {}).innerHTML =
       '<div class="card">' + masthead('Temperature Record') +
       '<div class="status">The high of each day is the number on the right. A day is flagged when any reading went above the space\'s limit, and flagged red when it stayed above it for four hours or more, which is the point the procedure says a manager decides what is kept.</div></div>' +
       (dates.length ? dates.map(d => '<div class="card"><b>' + esc(d) + '</b>' + byDate[d].map(row).join('') + '</div>').join('')
