@@ -4982,7 +4982,7 @@
       ['porkLb', 'Pork fat (lb)', 'num', 'Pork fat (lb)', 1], ['intactPackages', 'Intact cut packages', 'int', 'Intact cut packages', 1],
       ['intactLb', 'Intact cuts (lb)', 'num', 'Intact cuts (lb)', 1], ['poundsPackaged', 'Pounds packaged', 'num', 'Pounds packaged', 1],
       ['firstPack', 'First pack #', 'text', 'First pack #', 1], ['lastPack', 'Last pack #', 'text', 'Last pack #', 1],
-      ['lot', 'Lot number', 'text', 'Lot number', 1], ['allergen', 'Allergen labels', 'yn', 'Allergen labels', 1],
+      ['lot', 'Lot number', 'text', 'Lot number', 1],   // v227: no allergen labels
       ['grinderCleared', 'Grinder cleared', 'yn', 'Grinder cleared', 1], ['woundTrim', 'Wound trim confirmed', 'yn', 'Wound trim confirmed', 1],
       ['h', 'Release'],
       ['releasedAt', 'Released', 'time', 'Released', 1], ['releasedTo', 'Released to', 'text', 'Released to'],
@@ -5024,7 +5024,7 @@
       return '<div id="e_full" style="margin-top:14px;border-top:2px solid #0002;padding-top:8px">' +
         '<p class="note warn"><b>Full correction.</b> Only the people on the Settings row “Full record correction” see this part. ' +
         'Change only what is wrong: a field left as it is stays as it is. The band cannot be changed. ' +
-        'Times, weights, packages, pounds, the lot number and the grinder, allergen, antimicrobial and wound-trim boxes are food-safety records: ' +
+        'Times, weights, packages, pounds, the lot number and the grinder, antimicrobial and wound-trim boxes are food-safety records: ' +
         'the value there now is kept, and the deer’s card will say who corrected it and when.</p>' +
         '<div class="grid2">' + FULL_FIELDS.map(one).join('') + '</div></div>';
     };
@@ -5340,7 +5340,8 @@
         /* v174 (backend 151): where the lugs were weighed, the pork fat that went in is weighed
            too. It is the record, and the package count is checked against the two together. */
         (fatOn && netVenD(d) > 0 ? '<div id="fporkbox"><div class="note warn" id="fporkadd" style="font-size:20px;font-weight:800">' + (intactD(d) ? '' : porkAddText(d, netVenD(d))) + '</div>' +
-          '<label for="fpork">Pork fat added (lb) <span class="hint">filled in with ' + esc(fatPct) + '% of the venison going to the grinder. Change it to what actually went in</span></label>' +
+          // v227 (backend 201): filled from Weigh lugs; never asked. It changes only when somebody taps into it.
+          '<label for="fpork">Pork fat used (lb) <span class="hint">from Weigh lugs: ' + esc(fatPct) + '% of the venison going to the grinder. Tap it only to change it</span></label>' +
           '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1" data-porkauto="1" value="' + (intactD(d) ? '' : esc(one(porkLbFor(d)))) + '"></div>' : '') +
         '<label for="flug">Lug number <span class="hint">the number on the lug this deer’s trim went into</span></label>' +
         '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 35) +
@@ -5350,8 +5351,7 @@
         '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>: a percentage of the venison, not of the finished blend.' : 'ok" data-nopork>All-venison grind: <b>no pork fat for this deer</b> (' + esc(porkP.why) + ').') + '</div>' +
         (porkStockOut ? '<div class="note warn" data-porkout>Pork fat is out of stock: this hunter paid for it, so the $' + esc(nz(s.porkAddOn, 20)) + ' add-on comes off his price when this is saved.</div>' : '') +
         (fatOn && d.Type !== 'Donated' ? '<label class="choice"><input id="f7" type="checkbox"> Out of pork fat: grind all venison and take the $' + esc(nz(s.porkAddOn, 20)) + ' off the hunter\'s price</label>' : '') +
-        // The one hazard in this process that reaches a food pantry as an undeclared allergen. It is
-        // asked here, at the bench, by the person who applied the stickers — not assumed afterwards.
+        // v227 (Joe, 12/19/2026): no allergen sticker step; Home Ground has none.
         // CCP 4. The wording follows how the deer was taken, because a broadhead and a lead slug
         // are not the same hazard and asking the same question about both teaches people to tick
         // without reading.
@@ -5359,8 +5359,6 @@
         (/archery/i.test(d['Taken with'] || '')
           ? 'Wound channel trimmed out, and no broadhead fragments in the meat'
           : 'No meat within 6 inches of the wound channel went into the grind') + '</label>' +   // v176: the ammunition is no longer asked
-        '<label class="choice"><input id="f5" type="checkbox" data-req> Allergen sticker on every package' +
-        (fatOn ? ', and \u201cContains pork\u201d where pork fat was added' : '') + '</label>' +
         (d.Type === 'Private' ? '<label class="choice"><input id="f6" type="checkbox" data-req> Grinder cleared before the next hunter\'s deer, so no meat is mixed</label>' : '') +
         '<p class="status">Same food-safety steps for every deer. Full clean-down of the grinder and equipment at least once a day, signed off on the next morning\'s pre-op record.</p>',
       release: () => mixedHtml([band(d.Band)]) + relCheckHtml(d) + (d['Skull kept'] === 'Yes'
@@ -5808,7 +5806,6 @@
         if (d.Type === 'Donated' && !d['First pack #']) return err('Start packaging first (needs signal), so every label carries its MassWildlife number.');
         if (ip && !(c.il > 0)) return err('Weigh the intact cuts and enter the total.');
         if (!document.getElementById('fw').checked) return err(/archery/i.test(d['Taken with'] || '') ? 'Trim the wound channel out and check for broadhead fragments, then check the box.' : 'Trim 6 inches around the wound channel out of the grind, then check the box. Fragments travel further than the damage you can see.');
-        if (!document.getElementById('f5').checked) return err('Put the allergen sticker on every package, then check the box. No package leaves without one.');
         if (d.Type === 'Private' && !document.getElementById('f6').checked) return err('Clear the grinder before the next hunter\'s deer goes through, then check the box.');
         const maxLug = Number(s.lugs) || 35, lug = Math.round(num(v('flug')));
         if (!(lug >= 1 && lug <= maxLug)) {
@@ -5821,26 +5818,22 @@
            Intact cuts are left out of the count. v180 (backend 157): a yield outside the limits
            is asked below, once: count again, or say what you found. With the note it saves. */
         const netV = netVenD(d), porkOn = fatOn && !(document.getElementById('f7') || {}).checked && netV > 0 && c.pk > 0;
-        let porkLb = '';
-        if (porkOn) {
-          const raw = v('fpork').trim(); porkLb = Math.round(num(raw) * 10) / 10;
-          if (raw === '' || !(porkLb >= 0)) return err('Weigh the pork fat that went into the grind and enter it.');
+        let porkLb = '', porkAuto = false;
+        if (porkOn) {   // v227: never asked; a box left as filled, or cleared, is the Weigh lugs amount
+          const fpEl = document.getElementById('fpork'), raw = v('fpork').trim(), typed = Math.round(num(raw) * 10) / 10;
+          porkAuto = raw === '' || !(typed >= 0) || !!(fpEl && fpEl.dataset.porkauto);
+          porkLb = porkAuto ? porkLbFor(d, Math.max(0, r1(netV - (c.il || 0)))) : typed;
         }
         /* v226 (backend 200): the packaged pounds are the truth. No count or yield question for the
            packager; packages that do not fit the lugs correct the lug net on the server, against
            whoever weighed them, and the answer carries a small note. The pork fat is still checked. */
-        if (porkOn && c.total > porkLb) {
-          const fb = s.fatBand || [7, 13], fp = r1(porkLb / Math.max(0.1, c.total - (c.il || 0)) * 100);   // of the grind: ground packaged pounds, pork included
-          if ((fp < fb[0] || fp > fb[1]) && !finSure.pork) {
-            return sureAsk('Are you sure of the pork fat?', porkLb + ' lb is ' + fp + '% of the grind; it should be ' + fb[0] + ' to ' + fb[1] + '%.', 'Weigh it again', 'The weight is right', () => { finSure.pork = true; const b = document.getElementById('fok'); if (b) b.click(); });
-          }
-        }
+        // v227 (backend 201): no "Are you sure of the pork fat?". The ratio is checked at Weigh lugs.
         if (!crewRead('fcrew').length) return err('Tick who is on the packaging crew. Nobody is ticked.');   // v186
         trCrew = crewRead('fcrew');
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
         celFin = { n: (c.pk || 0) + (ip || 0), lb: num(c.total) };   // v201
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', sure: finSure, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, allergen: true, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
+        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', porkAuto: porkOn && porkAuto, sure: finSure, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -10062,7 +10055,10 @@
   const porkLive = (d, net) => { const p = porkPctD(d);
     if (!(p.pct > 0)) return '<br><span data-wpork>No pork fat for this deer (' + esc(p.why) + ').</span>';
     if (intactD(d)) return '<br><span data-wpork>Pork fat: worked out at Finish packaging, once the intact cuts are out.</span>';
-    return '<br><span data-wpork>Pork fat to add: <b>' + esc(one(r1(net * p.pct / 100))) + ' lb</b> (' + esc(p.pct) + '% of the net venison)</span>'; };
+    // v227 (backend 201): the ratio is checked here, at Weigh lugs, not at packaging.
+    const fb = S().fatBand || [7, 13], g = r1(p.pct / (100 + p.pct) * 100);
+    const flag = g < fb[0] || g > fb[1] ? ' <b data-wporkflag>Check the Settings pork fat %: ' + esc(p.pct) + '% of the venison is ' + esc(g) + '% of the grind, outside ' + esc(fb[0]) + ' to ' + esc(fb[1]) + '%.</b>' : '';
+    return '<br><span data-wpork>Pork fat to add: <b>' + esc(one(r1(net * p.pct / 100))) + ' lb</b> (' + esc(p.pct) + '% of the net venison)' + flag + '</span>'; };
 
   /* ---------- v183 (backend 160, Joe 12/9/2026): the dry-erase board ----------
      Nothing on a lug can be written on, so each deer goes on the board under the day. A full-screen
