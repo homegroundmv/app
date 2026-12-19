@@ -328,7 +328,7 @@
   // v216: signing in and out (the Log's rows, other devices) changes nothing a saved screen shows either.
   const SESSION_ACTIONS = ['signedin', 'signout', 'signoutdev'];
   const OPENS_THREAD = ['thread', 'dropthread', 'deerthread', 'hunterthread'];
-  const CACHEABLE = ['desk', 'fees', 'oncall', 'priority', 'martin', 'records', 'ssop',
+  const CACHEABLE = ['glance', /* v228: At a glance opens from the phone's copy, then refreshes */ 'desk', 'fees', 'oncall', 'priority', 'martin', 'records', 'ssop',
     'stats', 'team', 'shifts', 'shiftlog', 'supplies', 'status', 'sensors',
     'donations', 'tocollect', 'temprecord', 'deeredits', 'hunters'];
   /* v169 (Joe: "home, board, alerts, messages ... always come from the network, with a saved copy
@@ -442,6 +442,7 @@
     'records', 'finddeer', 'tagimg', 'boardimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
+    'glance',               // v228 (backend 202)
     'contacts',             // v224 (backend 198)
     'devlist',              // v216
     'mgmtlog', 'mgmtnow',   // v179
@@ -835,6 +836,8 @@
       if (out.again) e.again = true;   // v187: refused before, and not run again unasked
       if (out.signedOut) { e.signedOut = true; remoteOut(out.error); }   // v216 (backend 190): signed out from another device
       if (out.needShift) { e.needShift = true; setTimeout(() => bookBlockShow(out.error), 0); }   // v225 (backend 199): no approved shift: Book a shift
+      if (out.needClose) e.needClose = out.needClose;   // v228 (backend 202): the close-out to sign before clocking in
+      if (out.needBehalf) e.needBehalf = true;
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
       throw e; }
     st.busy = null;
@@ -2244,12 +2247,14 @@
     }
     else if (/^lugsfull-/.test(tag)) showLugs();   // v214 (backend 188): no lug free, a processor asked
     else if (/^payq-/.test(tag)) showPayQs();   // v186 (backend 163): a pay question; v219: a non-manager's own list
-    else if (/^grindwait-/.test(tag)) showInProcess();   // v183 (backend 160): a lug waiting 24 hours to be ground (no longer sent from backend 174)
+    else if (/^grindwait-/.test(tag)) showLugs();   // v183 (backend 160): a lug waiting 24 hours to be ground (no longer sent from backend 174)
     else if ((m = tag.match(/^hold-(.+)$/))) showDeer(m[1]);   // v199 (backend 174): a deer past the maximum hold, managers only
     // v184 (backend 161): the clock-out reminder; a manager's question about a shift; clocked out at the close-out.
-    else if (/^(bohchk|check)-/.test(tag)) showChecks();   // v212 (backend 186)
+    else if (/^(bohchk|check)-/.test(tag)) showHome();   // v228: the Scheduled checks screen is gone
     else if (tag === 'bohrem-hyg') showHygiene();
     else if (tag === 'bohrem-haccp') showHaccp();
+    else if ((m = tag.match(/^cold-([DM]\d{8}-.+)$/))) coldFromTag(m[1]);   // v228 (backend 202): a corrective action or a reading for the cold chain log
+    else if (/^closemiss-/.test(tag)) { if (glanceMay()) showGlance(''); else showHome(); }   // v228: a close-out missing past 1 am
     else if (/^(haccp-|pic$|picover-|cold-)/.test(tag)) showHome();
     else if (/^(hoursask|closeoutout)-/.test(tag)) showHome();
     else if (/^(late|lugboard)-/.test(tag) && isMgr()) showDay();
@@ -2266,8 +2271,8 @@
     /* v174 (backend 151): a refusal somebody wants a manager for; an approval coming back to the
        person who was stopped; the day's unrecorded work. */
     else if ((m = tag.match(/^stop-(.+)$/)) && isMgr()) showStop(m[1]);
-    else if (/^wreview-/.test(tag) && isMgr()) showWeightReviews();   // v180 (backend 157): a yield confirmed at the bench
-    else if (/^nolug-/.test(tag) && isMgr()) showNoLug();   // v181 (backend 158): a deer on the bench with no lug
+    else if (/^wreview-/.test(tag) && isMgr()) showGlance('');   // v228: summarized in At a glance   // v180 (backend 157): a yield confirmed at the bench
+    else if (/^nolug-/.test(tag) && isMgr()) { const nb = tag.match(/^nolug-\d{4}-\d\d-\d\d-(.+)$/); if (nb) showDeer(nb[1]); else showLugs(); }   // v228: the deer itself; its Lugs button sets the lug   // v181 (backend 158): a deer on the bench with no lug
     else if ((m = tag.match(/^stopok-(.+)$/))) { if (stopNow && stopNow.id === m[1] && document.getElementById('hgstop')) stopAsk(); else return false; }
     else if (/^day-\d{4}-\d\d-\d\d$/.test(tag) && isMgr()) showDay();
     else if (/^boardphoto-/.test(tag)) bpCard('push');   // v211 (backend 185): the last deer in MHU-2: photograph the board
@@ -2940,7 +2945,7 @@
       (notWeighedD(d) ? ' · <b data-notweighed>carcass not weighed</b>' : '') +   // v180
       (d['First pack #'] ? ' · packages from ' + esc(d['First pack #']) + corrTag(d, 'First pack #') : '') + '</div>' +
       (owed ? '<div class="note bad" style="margin:8px 0 0">When the meat is in lugs, tap Done breaking down: it takes the lug weights. Packaging is locked until then.</div>'
-        : donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Start packaging (get package numbers) before the grinder, so every label runs in order.</div>' : '') +
+        : donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Start packaging (get package numbers) before the grinder, so the package numbers run in order.</div>' : '') +
       // v132: the hunter of the deer in front of you, from Home as well as from its card.
       '<div class="actions">' + act + (isViewer() ? '' : ' <button class="btn ghost" data-la="msg">Message hunter</button>') + '</div><div class="form"></div></div>';
   }
@@ -2965,7 +2970,6 @@
       frame('home', '', '<div class="note ok">View-only sign-in: you can look at everything below, but nothing can be changed from this sign-in.</div>' +
         group('Check on things') +
         big('board', 'Deer Board', inC + ' of ' + s.coolerCap + ' in the cooler' + (inC >= s.coolerCap ? ' · ' + (inC > s.coolerCap ? 'OVER' : 'AT') + ' CAPACITY' : ''), 'view') +
-        big('status', 'Facility status', 'Cooler, oldest deer, temperatures, who\'s here', 'view') +
         big('records', 'Sanitation records', 'Pre-op, operational and corrective actions signed today', 'view'), true);
       $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
       return;
@@ -3071,15 +3075,12 @@
        managers-only already, are under Managers. */
     const more =
       big('shifts', 'Book a shift', 'Processing or skinning · every booking is approved by Joe or Graham' +
-        (h.skinRoom ? ' · hanging space to skin ' + h.skinRoom.room + ' more' : '')) +
-      big('oncall', 'On call', (h.drops && h.drops.onCall ? first(h.drops.onCall.name) + ' today' : 'Nobody on call today') + ' · who covers an unclaimed drop-off', (h.drops && h.drops.onCall) ? 'view' : 'red');
+        (h.skinRoom ? ' · hanging space to skin ' + h.skinRoom.room + ' more' : ''));   // v228: On call is gone from Home (nobody is on call); its settings and data stay
     const numbers =
       '<button class="morebtn" id="numbtn"><span id="numarrow">' + (st.numOpen ? '▾' : '▸') + '</span> Numbers and records</button>' +
       '<div id="numbox"' + (st.numOpen ? '' : ' hidden') + '>' +
-      big('status', 'Facility status', 'Temperatures, who\'s here, the oldest deer', 'view') +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
-      big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ', Team numbers' : '') + ' and In process', 'view') +
-      big('closeouts', 'Close-outs', 'Who signed each one, the crew and each share of the pool', 'view') +   // v217
+      big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ' and Team numbers' : '') + ', any week', 'view') +
       // v219 (backend 193, Joe 12/17/2026): everyone on staff, their own pay only. Managers have both under Managers.
       (!isMgr() && !isViewer() ? big('paybreak', 'Piece Pay Breakdown', 'How your pay works out: the rates, every deer and share, hours, top-up and overtime, any week', 'view') +
         big('payqs', 'Pay questions', 'What you asked about your pay, and what a manager decided', 'view') : '') + '</div>';
@@ -3103,32 +3104,23 @@
           ? h.boh.counts.hyg + ' still to acknowledge the hygiene program · ' + h.boh.counts.haccp + ' without confirmed HACCP training'
           : 'Who has acknowledged and been trained, scheduled checks, and the records to print for the Board', h.boh.counts && (h.boh.counts.hyg || h.boh.counts.haccp) ? 'alt' : 'view') : '') +
         // v174 (backend 151)
-        big('stops', 'Refusals', (h.stops || []).length ? (h.stops || []).length + ' waiting for a manager to open' : 'Every time the app said no in the last day, and who was told', (h.stops || []).length ? 'red' : 'view') +
         // v186 (backend 163)
         big('payqs', 'Pay questions', h.payQs ? h.payQs + ' waiting: approve or reject. Pay is not final until they are settled'
           : 'Crew and pay questions from Your day, and what was decided', h.payQs ? 'red' : 'view') +
         // v190 (backend 167)
         big('paybreak', 'Piece Pay Breakdown', 'How somebody was paid: the rates, every deer and share, hours, top-up and overtime, and a text for them', 'view') +
         // v180 (backend 157)
-        big('weightreviews', 'Weight Reviews', (h.weightReviews || []).length ? (h.weightReviews || []).length + ' not reviewed yet. Nothing is waiting on you: look at each when you can'
-          : 'Lug weights weighed twice or corrected at packaging, by person', (h.weightReviews || []).length ? 'alt' : 'view') +
         // v181 (backend 158)
         // v207 (backend 182)
-        big('missedtexts', 'Missed texts', h.missedTexts ? h.missedTexts + ' turned away while the sheet was busy, not followed up yet'
-          : 'Texts from hunters the line turned away while the sheet was busy, oldest first', h.missedTexts ? 'red' : 'view') +
-        big('nolug', 'Deer without a lug', (h.noLug || []).length ? (h.noLug || []).length + ' started on the bench with no lug on the record: find the meat and set its lug'
-          : 'Deer started on the bench with no lug on their record', (h.noLug || []).length ? 'red' : 'view') +
         big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' to check: shifts closed automatically, or close-out answers not confirmed'
           : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours, close-out answers', h.hoursFlags ? 'red' : 'view') +
         big('mgmtlog', 'Management log', 'What each manager said the management work was, day by day', 'view') +   // v179
-        big('hoursday', 'Hours by day', 'Everyone’s shifts on any day, flagged where they look wrong; the week; edit, add or take out a shift; requests to approve', 'view') +   // v200
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
           s.privateOpen === false ? 'red' : 'view') +
         logTile + bandTile +
         // v183: Team numbers is a tab of Numbers now.
-        big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') +
-        big('thisdevice', 'This device', thisDevSub(), sharedDev() ? 'alt' : 'view') + '</div>'   // v216
+        big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') + '</div>'   // v228: This device is gone from Home
       : (isIntake || stationOn() ? group('Office') + (isIntake ? logTile : '') + (stationOn() ? bandTile : '') : '');
 
     /* The tiles whose job is to reach another person, behind one tap so the work above them is not
@@ -3169,7 +3161,7 @@
       stopsHtml() +   // v174: a refusal somebody wants a manager for
       payqBanHtml() +   // v186: pay questions open, so pay is not final
       procCapHtml() +   // v179: a manager on a weekly wage, near or past the week's processing hours
-      closeMissHtml() +   // v175: a day with a deer packaged and no close-out signed
+      closeOwedHtml() + closeMissHtml() + coldOwedHtml(h) +   // v175: a day with no close-out signed; v228: one missing past 1 am, and what the cold chain log asks
       issuesHtml() + tasksHtml() + eyeHtml() +   // v213 (backend 187): Needs your eye
       (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
         '. Donated deer and cold storage are open as usual.</div>' : '') +
@@ -3181,7 +3173,7 @@
          line, not the big tile coming back, so the work below it is not pushed down a screen. */
       /* v158 (Joe, 28 November): that button is gone. It was a second Need help; the one that is
          first in its group below is the one, and what it sends is unchanged. */
-      mine +
+      mine + glanceTile() +   // v228: At a glance, for managers and the owner
 
       // Pre-op is a gate: until it is signed it IS the start of the day, and it sits above the
       // work it has to come before. Once signed it drops into the day's run, ticked.
@@ -3202,11 +3194,10 @@
       /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
       big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
       big('lugs', 'Lugs', 'Which deer is in each meat lug, and which are empty', 'view') +   // v165
-      lugsInUseTile() + doorTile() +   // v184
-      inProcessTile() +   // v183
+      // v228: Lugs in use, Who's clocked in and In process are gone from Home; the Lugs screen has the stages
       // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
       (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
-      confTile() + quickTile() + placesTile() + wrTile() + noLugTile() + missedTile() +   // v207: missedTile
+      confTile() + quickTile() +   // v228: Places to confirm, Weight Reviews, Deer without a lug and Missed texts are gone
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
          morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
@@ -3254,7 +3245,7 @@
       }; }
 
     $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
-    $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess());   // v199: the backlog card (no data-go, so [data-go="inprocess"] is still the tile alone)
+    $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showLugs());   // v199: the backlog card (no data-go, so [data-go="inprocess"] is still the tile alone)
     wireDrops(document.getElementById('alerts'));
     wireHomeExtras();
     bohHomeWire();   // v212
@@ -3342,6 +3333,8 @@
         if (out_) yourDayFailed();   // v192
         if (st.clockUndo) { Object.assign(st.home, st.clockUndo); delete st.clockUndo; }
         save();
+        // v228 (backend 202): refused for a close-out nobody signed: that form, then the clock-in again.
+        if (!out_ && x.needClose) { const nc = x.needClose; st.home.closeOwed = (st.home.closeOwed || []).filter(y => !(y.iso === nc.iso && y.unit === nc.unit)).concat(nc); save(); return showCloseLate(nc, { clock: true }); }
         const why = x.offline ? 'Clocking in or out needs signal. Tell Joe the time if you can\'t get signal.' : x.message;
         toast((out_ ? 'You are STILL clocked in: clocking out did not go through. ' : 'You are NOT clocked in: it did not go through. ') + why);
         if (current === 'home') { showHome(); const e = document.getElementById('clock-err'); if (e) e.innerHTML = esc(why); }
@@ -3361,6 +3354,7 @@
           clockOutAsk(b, h, bpClockSend(sendClock), clockErr, duties ? Object.assign({}, extra, { duties: duties }) : extra, pick)));   // v211: held for the board photo
       }
       if (bookStop()) return;   // v225 (backend 199): an approved shift for today first
+      { const cm = (h.closeOwed || []).find(x => x.mine); if (cm) return showCloseLate(cm, { clock: true }); }   // v228 (backend 202): the close-out nobody signed, before the clock-in
       /* v177: Clock in opens the time picker, set to now; tapping straight through is now. v218
          (Joe, 12/17/2026): no finish time is asked, guessed or sent. */
       const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => sendClock(document.getElementById('clock') || b,
@@ -3646,7 +3640,7 @@
     const hostNow = () => (host && host.isConnected) ? host : (document.querySelector('[data-band="' + band(d.Band) + '"] .form') || host);
     const what = x => '<div class="note' + (x.heavy ? ' warn' : '') + '">This ' + esc(x.undoes) + '.' +
       (x.step === 'release' ? ' <b>It does not refund anything that was paid.</b>' : '') +
-      (x.step === 'finish' ? ' <b>The first package number is kept</b>, so labels already written still match.' : '') + '</div>';
+      (x.step === 'finish' ? ' <b>The first package number is kept</b>, so package numbers already written still match.' : '') + '</div>';
     const form = (x, why0, msg) => {
       host = hostNow();
       host.innerHTML = '<div class="card"><b>Undo: ' + esc(undoName(x.step)) + '</b>' +
@@ -4077,7 +4071,7 @@
       (bandFilter ? '<div class="note ok">Showing ' + esc(bandFilter) + ' bands only. <button class="plain" id="clearband" style="padding:0">Show them all</button></div>' : '') +
       (noPlace.length ? '<div class="note bad" id="noplace"><b>' + noPlace.length + (noPlace.length === 1 ? ' skinned deer has' : ' skinned deer have') + ' no place recorded.</b> ' +
         'Nobody said where ' + (noPlace.length === 1 ? 'it was' : 'they were') + ' hung, so ' + (noPlace.length === 1 ? 'it is' : 'they are') + ' in no unit below. Open each and tap Set where it is' +
-        (isMgr() ? ', or <button class="plain" data-go2="places" style="padding:0">confirm them all at once</button>' : '') + '.</div>' +
+        '.</div>' +   // v228: Places to confirm is gone
         drop('No place', 'Place not recorded', noPlace, null, null, 'say where each is') : '') +
       drop('Cooler', 'Cooler', cooler, coolerInner) +
       drop('MHU-2', 'MHU-2', m2, null, placeCap('MHU-2')) +   // v177: from Settings, no number of ours
@@ -4684,7 +4678,7 @@
       const out = yieldOut(p), seen = /\[yield [^\]]*(checked|approved)|\[weights reviewed /.test(String(d['Notes'] || '')),
         conf = /\[yield [^\]]*confirmed/.test(String(d['Notes'] || ''));   // v180: confirmed at the bench with a note
       return '<div class="' + (out ? 'note ' + (seen ? 'warn' : 'bad') : 'status') + '" data-yield="' + p + '">Yield: <b>' + p + '%</b> · ' + esc(d['Pounds packaged']) + ' lb packaged from a ' + esc(d['Carcass weight (lb)']) + ' lb carcass' +
-        (out ? (seen ? ' · outside what one deer usually gives; a manager has looked at it' : conf ? ' · outside what one deer usually gives; confirmed at the bench, and on Weights to review' : ' · <b>' + (p > (S().yieldStop || [15, 55])[1] ? 'more' : 'much less') + ' than one deer gives</b>: a manager checks it') : '') + '</div>'; })();
+        (out ? (seen ? ' · outside what one deer usually gives; a manager has looked at it' : conf ? ' · outside what one deer usually gives; confirmed at the bench, and on the record' : ' · <b>' + (p > (S().yieldStop || [15, 55])[1] ? 'more' : 'much less') + ' than one deer gives</b>: a manager checks it') : '') + '</div>'; })();
     return '<div class="card' + cls + (d.Type === 'Donated' ? ' donated' : '') + '" data-band="' + esc(d.Band) + '">' +
       '<div class="deer"><div><span class="band">' + esc(d.Band) + '</span> ' +
       '<span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">' + (isCold ? 'COLD STORAGE' : 'PRIVATE')) + '</span>' + (d['DDP deer'] === 'Yes' ? '<span class="tag">DDP</span>' : '') +
@@ -4733,12 +4727,12 @@
       (lugOpenD(d) ? (lugsOfD(d).length ? '<div class="note ok" data-luglist><b>Lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d))) + '</b> — where this deer\'s meat is now</div>'
           // v181 (backend 158): on the bench and in no lug. Nobody can find it by the lug until a manager sets one.
           : d.Status === 'Processing' ? '<div class="note bad" data-nolug><b>No lug on its record.</b> Its breakdown has started, so its meat is in a lug: ' +
-            (isMgr() ? 'find it and set it on <button type="button" class="plain" data-nolugopen style="padding:0;text-decoration:underline">Deer without a lug</button>.' : 'tell a manager which lug it is in.') + '</div>' : '')
+            (isMgr() ? 'find it and set it with the Lugs button on this card.' : 'tell a manager which lug it is in.') + '</div>' : '')
         : d['Lug'] ? '<div class="note ok"><b>Lug ' + esc(d['Lug']) + '</b> — where this deer\'s trim went</div>' : '') +   // v165
       crewLine(d) + packLine(d) +   // v171
       weighLine + yieldLine +       // v174
       (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)</div>'
-        : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Label the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …</div>' : '') +
+        : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Number the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …</div>' : '') +
       (d.Status === 'Released' ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
       quickNote(d, live) +   /* v163 */
       tagPhotoRow(d) +
@@ -5310,7 +5304,7 @@
            fallback now: the form says what is missing and gets the number from here. */
         (needsPack
           ? '<div class="note bad"><b>No package numbers on this deer yet.</b> Get them before you ' +
-            'label anything, so the numbers run in order on the state\u2019s sheet.</div>' +
+            'write a number on anything, so the numbers run in order on the state\u2019s sheet.</div>' +
             /* Said before the button is tapped rather than after it fails. One donated deer holds
                the sequence at a time, and the one thing the processor needs to know is which. */
             (() => {
@@ -5323,12 +5317,12 @@
                 : '';
             })() +
             '<button class="btn" id="fgp">Start packaging (get package numbers)</button>' +
-            '<p class="status">Then come back here and enter the number on your last label.</p>'
+            '<p class="status">Then come back here and enter the last package number you wrote.</p>'
           : '') +
         '<div class="grid2"' + (needsPack ? ' hidden' : '') + '><div>' + (byLast
-          ? '<label>Last package number <span class="hint">the number on the last label you wrote</span></label><input id="f1" type="number" inputmode="numeric" min="0" step="1" placeholder="' + esc(d['First pack #']) + '\u2026">'
+          ? '<label>Last package number <span class="hint">the last number you wrote on a package</span></label><input id="f1" type="number" inputmode="numeric" min="0" step="1" placeholder="' + esc(d['First pack #']) + '\u2026">'
           : '<label>Ground packages (' + esc(s.pkgSize) + ' lb)</label><input id="f1" type="number" inputmode="numeric" min="0" step="1">') + '</div>' +
-        (d.Type === 'Donated' ? '<input id="f2" type="hidden" value="0"><input id="f3" type="hidden" value="0"></div><p class="status">Donated deer: all grind, to the state standard, on the MassWildlife label.</p>'
+        (d.Type === 'Donated' ? '<input id="f2" type="hidden" value="0"><input id="f3" type="hidden" value="0"></div><p class="status">Donated deer: all grind, to the state standard.</p>'
           : '<div><label>Intact cut packages</label><input id="f2" type="number" inputmode="numeric" min="0" step="1" value="0"></div>' +
           '<div><label>Intact cuts total (lb)</label><input id="f3" type="number" inputmode="decimal" min="0" step="0.1" value="0"></div></div>') +
         /* Which numbered lug the trim went into. Asked at the bench, where the processor is
@@ -5347,7 +5341,7 @@
         '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 35) +
         '" value="' + esc(String(d['Lug'] || '').replace(/^0+/, '')) + '" placeholder="1 to ' + esc(s.lugs || 35) + '">' +
         '<div class="calc" id="calc"></div>' +
-        (d.Type === 'Donated' && !d['First pack #'] ? '<div class="note bad">Tap <b>Start packaging (get package numbers)</b> before grinding, so the labels run in order.</div>' : '') +
+        (d.Type === 'Donated' && !d['First pack #'] ? '<div class="note bad">Tap <b>Start packaging (get package numbers)</b> before grinding, so the package numbers run in order.</div>' : '') +
         '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>: a percentage of the venison, not of the finished blend.' : 'ok" data-nopork>All-venison grind: <b>no pork fat for this deer</b> (' + esc(porkP.why) + ').') + '</div>' +
         (porkStockOut ? '<div class="note warn" data-porkout>Pork fat is out of stock: this hunter paid for it, so the $' + esc(nz(s.porkAddOn, 20)) + ' add-on comes off his price when this is saved.</div>' : '') +
         (fatOn && d.Type !== 'Donated' ? '<label class="choice"><input id="f7" type="checkbox"> Out of pork fat: grind all venison and take the $' + esc(nz(s.porkAddOn, 20)) + ' off the hunter\'s price</label>' : '') +
@@ -5717,7 +5711,7 @@
         const firstSent = rwFirst && (outR || !same) ? rwFirst : null;
         q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, firstSent ? { first: firstSent } : {}, outR && rwReason ? { reason: rwReason } : {}), 'Lug weights ' + d.Band);
         if (outR && rwReason === RW_SHOT && rwPhoto) weighPhotoAfter = { band: d.Band, data: rwPhoto };
-        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.' + (outR ? ' Weighed twice: on Weight Reviews.' : ''), true);
+        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.' + (outR ? ' Weighed twice: on the record.' : ''), true);
       }
       if (kind === 'crewb' || kind === 'crewp') {   // v174
         const stage = kind === 'crewb' ? 'breakdown' : 'packaging', crew = crewRead('ecrew'), why = v('ecwhy').trim();
@@ -5797,13 +5791,13 @@
           unpaidReason: (owe && !owe.settled) ? v('fup').trim() : '' }, 'Start ' + d.Band);
       }
       if (kind === 'finish') {
-        if (needsPack) return err('Tap Start packaging first. A donated deer is labeled from the state\u2019s sequence, not from a bag count.');
+        if (needsPack) return err('Tap Start packaging first. A donated deer is numbered from the state\u2019s sequence, not from a bag count.');
         const c = calc(), ip = Math.round(num(v('f2')));
         if (byLast && Math.round(num(v('f1'))) > 0 && Math.round(num(v('f1'))) < firstPack) {
           return err('The last package number can\'t be below ' + d['First pack #'] + ', which is where this deer started.');
         }
-        if (!(c.pk + ip > 0)) return err(byLast ? 'Enter the number on the last label.' : 'Enter the packages.');
-        if (d.Type === 'Donated' && !d['First pack #']) return err('Start packaging first (needs signal), so every label carries its MassWildlife number.');
+        if (!(c.pk + ip > 0)) return err(byLast ? 'Enter the last package number you wrote.' : 'Enter the packages.');
+        if (d.Type === 'Donated' && !d['First pack #']) return err('Start packaging first (needs signal), so every package carries its MassWildlife number.');
         if (ip && !(c.il > 0)) return err('Weigh the intact cuts and enter the total.');
         if (!document.getElementById('fw').checked) return err(/archery/i.test(d['Taken with'] || '') ? 'Trim the wound channel out and check for broadhead fragments, then check the box.' : 'Trim 6 inches around the wound channel out of the grind, then check the box. Fragments travel further than the damage you can see.');
         if (d.Type === 'Private' && !document.getElementById('f6').checked) return err('Clear the grinder before the next hunter\'s deer goes through, then check the box.');
@@ -8228,6 +8222,7 @@
         catPill(t.cat) +
         (t.fresh ? ' <span class="pill" data-fresh="' + t.fresh + '" style="background:#B3261E;color:#fff">' + t.fresh + ' new</span>' : '') +   // v169: not opened by you
         (t.unanswered ? ' <span class="pill wait">' + (t.escalated ? 'still waiting' : 'needs a reply') + '</span>' : '') +
+        (t.busy ? ' <span class="pill" data-busy style="background:#7A5A00;color:#fff">came in while the system was busy</span>' : '') +   // v228 (backend 202)
         (t.owner ? ' <span class="status" data-owner>· ' + (t.mine ? 'yours' : 'with ' + esc(t.owner)) + '</span>' : '') +
         '<br><span class="status">' + esc(t.last || '') + ' · ' + esc(t.minsAgo < 2 ? 'just now' : t.minsAgo < 90 ? t.minsAgo + ' min ago' : when(t.at)) + '</span></button>').join('')
         : '<span class="status">' + (other ? 'Nothing sorted as “not a hunter” in the last ' : inq ? 'No hunter has texted a question in the last ' : 'No hunter has texted about a deer in the last ') + esc(Math.round((out.hours || 72) / 24)) + ' days.</span>') +
@@ -8905,7 +8900,7 @@
       '<div class="dtmsg" data-dir="' + m.dir + '" style="margin:8px 0;display:flex;justify-content:' + (m.dir === 'out' ? 'flex-end' : 'flex-start') + '">' +
       '<div' + (canRx(t, m) ? ' data-rxkey="' + esc(m.ref) + '"' : '') + ' style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:' + (m.dir === 'out' ? 'var(--paper)' : '#fff') + '">' +
       '<div style="white-space:pre-wrap;word-break:break-word">' + esc(m.body) + '</div>' + rxBadgesHtml(rp.badges[m.id]) +
-      '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : (m.quick ? 'Quick reply sent by ' : 'Sent by ') + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) +
+      '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : (m.quick ? 'Quick reply sent by ' : 'Sent by ') + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) + (m.busy ? ' · <b data-busy>came in while the system was busy</b>' : '') +
       (canRx(t, m) ? rxOpenBtn(m.ref) : '') + '</div>' + (canRx(t, m) && rxOpenKey === m.ref ? rxBarHtml(m.ref) : '') + moveRow(t, m) + '</div></div>').join('')
       : pend.some(p => !p.react) ? '' : '<p class="status">No texts with this hunter in the last ' + (t.days ? esc(t.days) + ' days' : 'three days') + '.</p>') + pendHtml(t);   // v207
     };
@@ -9547,16 +9542,14 @@
       (d.drops.length
         ? '<div class="card"><b>Open drop-offs (' + d.drops.length + ')</b>' +
           '<div class="status">Somebody texted the line and is on their way. ' +
-          (d.onCall ? 'On call today: ' + esc(d.onCall.name || d.onCall.number) + '.' : 'Nobody is on call today.') + '</div>' +
+          (d.onCall ? 'On call today: ' + esc(d.onCall.name || d.onCall.number) + '.' : '') + '</div>' +
           d.drops.map(o => '<div class="trow"><div><b>' + esc(o.hunter || 'A hunter') + '</b>' +
             '<div class="status">' + esc(o.when || '') + (o.callout ? ' · call-out' : '') +
             (o.claimedName ? ' · ' + esc(o.claimedName) + ' is going' : ' · nobody has claimed it') + '</div></div></div>').join('') +
-          '<div class="deskrow"><button class="btn alt" data-go2="raisedrop">Another one is coming in</button>' +
-          '<button class="btn ghost" data-go2="oncall">On call and drop-offs</button></div></div>'
+          '<div class="deskrow"><button class="btn alt" data-go2="raisedrop">Another one is coming in</button></div></div>'   // v228: no On call screen
         : '<div class="card"><p class="status">Nobody has texted the line. ' +
-          (d.onCall ? 'On call today: ' + esc(d.onCall.name || d.onCall.number) + '.' : 'Nobody is on call today.') + '</p>' +
-          '<div class="deskrow"><button class="btn alt" data-go2="raisedrop">A deer is coming in</button>' +
-          '<button class="btn ghost" data-go2="oncall">On call and drop-offs</button></div></div>') +
+          (d.onCall ? 'On call today: ' + esc(d.onCall.name || d.onCall.number) + '.' : '') + '</p>' +
+          '<div class="deskrow"><button class="btn alt" data-go2="raisedrop">A deer is coming in</button></div></div>') +
 
       /* The buttons now sit in their own row with space around them. They used to run straight on
          from the heading with no margin at all, so on a phone they jammed against the text above
@@ -9751,10 +9744,14 @@
 
      Who reaches it is exactly who did: a manager had a tile for it on Home, so a manager has the
      button here; intake had only the link on Facility status (the agreed price is not for the
-     counter to quote: Joe, 7 November), so intake sees it here only when sent by that link. */
+     counter to quote: Joe, 7 November), so intake sees it here only when sent by that link.
+
+     v228: Facility status is gone from Home (it is a section of At a glance, for managers), so
+     that link is gone too. Intake has the button here, as a manager does, rather than losing the
+     list, the call log and the storage charge; Forfeit is still a manager's. */
   let coldFees = null, coldFeesOpen = false, coldFeesAt = 0, coldFeesBusy = false;
   function coldFeesBox() {
-    if (!seesCounter() || (!isMgr() && !coldFeesOpen)) return '';
+    if (!seesCounter()) return '';
     return '<div id="coldfees" style="margin:4px 0 10px">' + (!coldFeesOpen
       ? '<button class="btn ghost" id="cfopen" style="width:100%">Fees and collection: what is owed, who to call</button>'
       : coldFees ? coldFeesHtml(coldFees) : '<p class="status">Loading the fees…</p>') + '</div>';
@@ -9949,7 +9946,7 @@
   }
   /* ---------- v183: Numbers is one entry point: My numbers, Team numbers (managers), In process ---------- */
   function numTabs(cur) {
-    const tabs = [['numbers', 'My numbers']].concat(isMgr() ? [['team', 'Team numbers']] : []).concat([['inprocess', 'In process']]);
+    const tabs = [['numbers', 'My numbers']].concat(isMgr() ? [['team', 'Team numbers']] : []);   // v228: In process is on the Lugs screen
     return '<div id="numtabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">' + tabs.map(t => '<button type="button" class="btn' + (t[0] === cur ? '' : ' ghost') + '" data-numtab="' + t[0] + '"' +
       (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:42px">' + t[1] + '</button>').join('') + '</div>';
   }
@@ -10030,7 +10027,7 @@
     const b = backlogSum();
     return '<button type="button" class="card" id="backlog" data-backlog data-blugs="' + b.lugs + '" data-boldest="' + b.oldest + '" data-bhang="' + b.hanging + '" data-bpast="' + b.past + '"' +
       ' style="display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;margin:0 0 10px">' +
-      '<b>Today\u2019s backlog</b><div style="margin-top:4px">' + esc(backlogText(b)) + '</div><div class="status">Tap to open In process.</div></button>';
+      '<b>Today\u2019s backlog</b><div style="margin-top:4px">' + esc(backlogText(b)) + '</div><div class="status">Tap to open Lugs.</div></button>';
   }
 
   /* ---------- v183 (backend 160): the pork fat, said big ---------- */
@@ -10430,7 +10427,7 @@
       ((st.home || {}).deer || []).forEach(x => { if (band(x.Band) === b && lugOpenD(x)) { const left = lugsOfD(x).filter(y => y !== k); x.Lugs = lugTxt(left); x.Lug = left.length ? lugTxt([left[0]]) : ''; } });
       save();
       delete coLug.ans[k]; coLug.gone = coLug.gone.filter(x => x.lug !== k).concat({ lug: k, band: b, hunter: hunter, ans: 'empty', reason: why });
-      toast('Lug ' + lugTxt([k]) + ' freed.' + (out && out.noLug ? ' Band ' + b + ' has no lug now: it is on Deer without a lug.' : '') + ' Corrective action logged.', true);
+      toast('Lug ' + lugTxt([k]) + ' freed.' + (out && out.noLug ? ' Band ' + b + ' has no lug now: set it from the deer\'s card.' : '') + ' Corrective action logged.', true);
       back.redraw();
     } catch (err) { e.textContent = err.offline ? 'Freeing a lug needs signal. Try again in a moment.' : err.message; }
   }
@@ -11152,6 +11149,7 @@
         l.map(d => '<button class="plain row-btn" data-lugopen="' + esc(band(d.Band)) + '" data-inlugrow style="text-decoration:none;border-top:1px solid var(--line)"><b>' + esc(d['Hunter name'] || 'No name') +
           '</b> · band ' + esc(band(d.Band)) + ' <span class="status">lugs ' + esc(lugTxt(lugsOfD(d))) + '</span></button>').join('') + '</div>')(
         deerList().filter(d => d.Status === 'Processing' && !placeOf(d) && lugsOfD(d).length)) +
+      lugStagesHtml() +   // v228: what In process showed
       '<div class="card">' + (out.lugs || []).map(x => x.empty
         ? '<div class="lugrow empty" data-lugrow="' + x.lug + '" data-lugstate="empty"><span class="lugno">' + ('0' + x.lug).slice(-2) + '</span><div><b>Empty</b>' +
           (x.last ? '<div class="status">Last held band ' + esc(x.last.band) + (x.last.hunter ? ' (' + esc(x.last.hunter) + ')' : '') + ' · ' + esc(String(x.last.action || '').toLowerCase()) + ' ' + esc(when(x.last.at)) + '</div>' : '') +
@@ -11168,6 +11166,7 @@
           '</div></div>').join('') + '</div>';
     { const many = document.getElementById('lugstartmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
     bx.querySelectorAll('[data-lugopen]').forEach(b => b.onclick = () => showDeer(b.dataset.lugopen));
+    bx.querySelectorAll('[data-ip]').forEach(b => b.onclick = () => showDeer(b.dataset.ip));   // v228
     bx.querySelectorAll('[data-lugfree]').forEach(b => b.onclick = () => { lugFree = +b.dataset.lugfree; lugFreeTo = 0; drawLugs(out);
       const f = bx.querySelector('[data-lugform]'); if (f) goNext(f); });   // v202
     bx.querySelectorAll('[data-lugno]').forEach(b => b.onclick = () => { lugFree = 0; lugFreeTo = 0; drawLugs(out); });
@@ -12186,7 +12185,7 @@
   const stopsHtml = () => !isMgr() ? '' : ((st.home || {}).stops || []).map(x => '<button class="htban" data-stop="' + esc(x.id) + '"><b>' + esc(x.who) + ' needs a manager</b>' +
     '<span>' + esc(x.what || 'A refusal') + (x.band ? ' · band ' + esc(x.band) : '') + (x.at ? ' · ' + esc(when(x.at)) : '') + ' · tap to open</span></button>').join('');
   async function showStop(id, said) {
-    if (!isMgr()) return showHome();
+    if (!isMgr() || !id) return showHome();   // v228: the list is gone; one refusal opens from its alert or the Day view
     stopCss();
     frame('stops', id ? 'Refusal' : 'Refusals', '<div id="stopbox"><p class="status">Loading…</p></div>', false, id || 'list');
     let one = null, list = [], fail = '';
@@ -13645,10 +13644,11 @@
     hbdCss();
     if (date) hdDay = date;
     if (tab) hdTab = tab;
-    frame('hoursday', 'Hours by day', '<div class="hbdtabs" id="hdtabs"><button type="button" class="btn' + (hdTab === 'day' ? '' : ' ghost') + '" id="hdtabday">Day</button>' +
+    frame('hoursday', 'At a glance', glTabs('hoursday') + '<div class="hbdtabs" id="hdtabs"><button type="button" class="btn' + (hdTab === 'day' ? '' : ' ghost') + '" id="hdtabday">Day</button>' +
       '<button type="button" class="btn' + (hdTab === 'week' ? '' : ' ghost') + '" id="hdtabweek">Week</button></div><div id="hdbox"><p class="status">Loading…</p></div>');
     elOr('hdtabday').onclick = () => showHoursDay('', 'day');
     elOr('hdtabweek').onclick = () => showHoursDay('', 'week');
+    glTabsWire();   // v228: a tab of At a glance
     const box = document.getElementById('hdbox');
     try {
       const out = await call({ action: hdTab === 'week' ? 'hoursweek' : 'hoursday', date: hdDay || '' });
@@ -15436,7 +15436,8 @@
   function closeCrewUnitHtml(forDate, unit, h, me, staff) {
     const miss = forDate ? ((h.closeMissing || []).find(x => x.iso === forDate && x.unit === unit) || (h.closeMissing || []).find(x => x.iso === forDate) || {}) : null;
     const info = forDate ? (miss.unit === unit ? miss : {}) : (((h.closeDay || {}).units || {})[unit] || {});
-    const worked = (info.worked || []).slice(), said = (forDate ? (miss.said || []) : ((h.closeDay || {}).said || [])).map(x => x.number);
+    const owedC = forDate ? ((h.closeOwed || []).find(x => x.iso === forDate && x.unit === unit) || {}) : {};   // v228 (backend 202)
+    const worked = (info.worked && info.worked.length ? info.worked : owedC.numbers || []).slice(), said = (forDate ? (miss.said || []) : ((h.closeDay || {}).said || [])).map(x => x.number);
     const here = forDate ? [] : (h.onSite || []).map(x => x.number);
     /* v217 (Joe, 12/17/2026): listed, who worked in the unit that day, who is still clocked in and who
        said Yes at clock-out; nobody else, the signer included (Add somebody else). Ticked for you, who
@@ -15508,7 +15509,7 @@
     $app.querySelectorAll('[data-uask="counit"]').forEach(b => b.onclick = () => { unitOk.counit = b.dataset.u; unitOkAt = Date.now(); showCloseOut(sel ? sel.value : '', b.dataset.u); }); }   // v196: and the unit; v197: buttons; v221: the tap confirms
   /* Home: every day with a deer packaged and no close-out signed, until somebody signs it. */
   function closeMissHtml() {
-    const m = (st.home || {}).closeMissing || [];
+    const ow = (st.home || {}).closeOwed || [], m = ((st.home || {}).closeMissing || []).filter(x => !ow.some(o => o.iso === x.iso && (o.unit || '') === (x.unit || '')));   // v228: one missing past 1 am has its own card
     if (!m.length || isViewer()) return '';
     const today = isoDate(new Date());
     return m.map(x => '<div class="note bad" data-closemissrow' + (x.unit ? ' data-cmrowunit="' + esc(x.unit) + '"' : '') + ' style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>No ' + (x.unit ? esc(x.unit) + ' ' : '') + 'close-out signed ' +
@@ -15756,28 +15757,292 @@
   window.__hgAwayFeet = feetBetween;   // v185: for tests/awaytrust.js
   window.__hgAway = { check: w => awayCheck(w), state: () => st.away || null };   // so a suite can take a reading without waiting five minutes
 
-  const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showStop(); },   // v174
+  /* ---------- v228 (backend 202; Joe, 12/19/2026) ----------
+     At a glance: the day told in short sentences, for managers and the owner, with Hours and Close-outs
+     as its other two tabs. The cold chain log fills itself from the Temp Sticks, so the app asks only
+     for a corrective action, or for a reading while a sensor is offline. And nobody who worked a unit
+     clocks in until that unit's close-out for that day is signed. */
+  let glDay = '', clArgs = null, coldArg = '';
+  const glanceMay = () => !isViewer() && (isMgr() || ownerMe());
+  const andWords = a => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  function glCss() {
+    if (document.getElementById('glcss')) return;
+    const c = document.createElement('style'); c.id = 'glcss';
+    c.textContent = '.glsec h3{margin:0 0 4px;font-size:17px}.glp{display:block;width:100%;margin:0;padding:8px 0;border:0;border-top:1px solid var(--line);background:none;font:inherit;font-size:17px;line-height:1.4;color:inherit;text-align:left}' +
+      '.glsec h3+.glp{border-top:0}button.glp{cursor:pointer}button.glp::after{content:" \\203A";font-weight:800}#glatt{border-left:6px solid var(--bad)}';
+    document.head.appendChild(c);
+  }
+  function glTabs(cur) {
+    if (!glanceMay()) return '';
+    const tabs = [['glance', 'Today'], ['hoursday', 'Hours'], ['closeouts', 'Close-outs']];
+    return '<div id="gltabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">' + tabs.map(t => '<button type="button" class="btn' + (t[0] === cur ? '' : ' ghost') + '" data-gltab="' + t[0] + '"' +
+      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:42px">' + t[1] + '</button>').join('') + '</div>';
+  }
+  function glTabsWire() {
+    $app.querySelectorAll('[data-gltab]').forEach(b => b.onclick = () => {
+      if (b.getAttribute('aria-current')) return;
+      const k = b.dataset.gltab;
+      if (k === 'glance') showGlance();
+      else if (k === 'hoursday') showHoursDay(glDay || isoDate(new Date()), 'day');
+      else showCloseouts(glDay ? { from: glDay, to: glDay, unit: '', person: '' } : null);
+    });
+  }
+  /* What the tile on Home says: how many things need attention, from the copy this phone holds. */
+  function glanceTile() {
+    if (!glanceMay()) return '';
+    let n = -1;
+    try { const c = (st.screens || {})[cacheKey({ action: 'glance', date: isoDate(new Date()) })];
+      if (c && c.d && c.d.glance && Date.now() - (c.at || 0) < 30 * 6e4) n = (c.d.glance.attention || []).length; } catch (e) { n = -1; }
+    return big('glance', 'At a glance', (n > 0 ? n + (n === 1 ? ' thing needs' : ' things need') + ' attention · ' : n === 0 ? 'Nothing needs attention · ' : '') +
+      'The day in plain words: who is in, what got done, what is coming up · Hours · Close-outs', n > 0 ? 'alt' : 'view');
+  }
+  async function showGlance(date) {
+    if (!glanceMay()) return showHome();
+    const today = isoDate(new Date());
+    if (date != null) glDay = /^\d{4}-\d\d-\d\d$/.test(String(date)) && String(date) < today ? String(date) : '';
+    const day = glDay || today;
+    glCss();
+    frame('glance', 'At a glance', glTabs('glance') +
+      '<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label for="gldate" style="margin:0">Day</label>' +
+      '<input id="gldate" type="date" max="' + today + '" value="' + day + '" style="width:auto;margin:0">' +
+      (glDay ? '<button type="button" class="btn ghost" id="gltoday" style="width:auto;margin:0">Back to today</button>' : '') + '</div>' +
+      '<div id="glbox"><p class="status">Loading…</p></div>');
+    glTabsWire();
+    elOr('gldate').onchange = e => showGlance(e.target.value || '');
+    { const bt = document.getElementById('gltoday'); if (bt) bt.onclick = () => showGlance(''); }
+    let out;
+    try { out = await call({ action: 'glance', date: day }); }
+    catch (e) {
+      const bx = document.getElementById('glbox');
+      if (bx && current === 'glance') bx.innerHTML = '<div class="note warn">' + esc(e.offline ? 'At a glance needs signal the first time a day is opened. After that it opens from this phone’s copy.' : e.message) + '</div>';
+      return;
+    }
+    if (current !== 'glance' || (glDay || today) !== day) return;
+    glDraw(out.glance || {}, !!out.fromCache);
+  }
+  function glDraw(g, cached) {
+    const bx = document.getElementById('glbox'); if (!bx) return;
+    const p = t => '<p class="glp">' + esc(t) + '</p>';
+    const sec = (id, title, lines) => lines.length ? '<div class="card glsec" id="' + id + '"><h3>' + title + '</h3>' + lines.join('') + '</div>' : '';
+    const att = (g.attention || []).map(a => a.go ? '<button type="button" class="glp" data-glgo="' + esc(a.go) + '">' + esc(a.text) + '</button>' : p(a.text));
+    bx.innerHTML = '<p class="status" id="glwhen" style="margin:0 2px 8px">' + esc((g.live ? 'Today, ' : '') + (g.words || '')) +
+      (g.built ? ' · as of ' + esc(t12(hhmm(g.built))) : '') + (cached ? ' · checking for anything newer…' : '') + '</p>' +
+      (g.quiet ? '<div class="card glsec" id="glquiet"><p class="glp">' + esc(g.quiet) + '</p></div>' : '') +
+      sec('glatt', 'Needs attention', att) +
+      sec('glnow', 'Now', (g.now || []).map(p)) +
+      sec('glpeople', g.live ? 'So far today' : 'That day', (g.people || []).map(x => p(x.text))) +
+      sec('glcoming', 'Coming up', (g.coming || []).map(p)) +
+      sec('glfac', 'Facility status', (g.facility || []).map(p)) +
+      // The old Facility status screen also had the cash, the upkeep and every sensor; it is one tap from here, today only.
+      (g.live ? '<p style="margin:10px 2px 0"><button type="button" class="plain" id="glfull" data-glgo="status">The full facility status: cash, upkeep and every temperature ›</button></p>' : '');
+    bx.querySelectorAll('[data-glgo]').forEach(b => b.onclick = () => glGo(b.dataset.glgo, g.date));
+  }
+  function glGo(k, day) {
+    if (k === 'closeouts') showCloseouts(null);
+    else if (k === 'hours') showHoursDay(day || isoDate(new Date()), 'day');
+    else if (k === 'schedule') showShifts(null, null, 'Processing');
+    else if (k === 'shiftapprove') showApprove();
+    else if (k === 'cold') showColdChain();
+    else if (k === 'lugs') showLugs();
+    else if (k === 'deer') showBoard();
+    else if (k === 'messages') showHunterInbox();
+    else if (k === 'status') showStatus();
+    else showHome();
+  }
+
+  /* --- the cold chain log: what is asked of a person --- */
+  function coldOwedHtml(h) {
+    const list = ((h || {}).boh || {}).coldOwed || [];
+    if (!list.length || isViewer()) return '';
+    return list.map(x => '<div class="note ' + (x.kind === 'manual' ? 'warn' : 'bad') + '" data-coldowed="' + esc(x.id) + '" data-coldkind="' + esc(x.kind) + '" style="display:flex;gap:10px;align-items:center;justify-content:space-between">' +
+      '<span><b>Cold chain log.</b> ' + esc(x.say) + '</span><button class="btn" data-coldgo="' + esc(x.id) + '" style="margin:0;white-space:nowrap">' + (x.kind === 'manual' ? 'Enter it' : 'Record it') + '</button></div>').join('');
+  }
+  function showColdAnswer(id) {
+    id = id || coldArg;
+    const b = bohH() || {}, x = (b.coldOwed || []).find(y => y.id === id);
+    if (!x) return showHome(id ? 'That cold chain entry is already recorded, or it was not asked of you.' : '');
+    coldArg = id; ssopCss();
+    const man = x.kind === 'manual', lim = Number(x.limit);
+    const yn = '<div class="yn" id="caaff"><button type="button" data-v="Yes">Yes</button><button type="button" data-v="No">No</button></div>';
+    frame('coldanswer', '', '<div class="card">' + masthead('Daily Cold Chain Management Log') +
+      '<p style="font-size:18px;margin:8px 0 2px"><b>' + esc(x.unit) + '</b> · ' + esc(x.day) + '</p><p id="casay" style="margin:0 0 6px">' + esc(x.say) + '</p>' +
+      (man ? '<label for="caf">Reading (°F) <span class="hint">limit ' + esc(x.limit) + '°F</span></label><input id="caf" type="number" step="0.1" inputmode="decimal" style="width:130px">' +
+          '<div class="yn" id="camode" style="margin-top:8px"><button type="button" data-v="off">Not in use that day</button><button type="button" data-v="none">No reading was taken</button></div>' +
+          '<div id="cawhybox" hidden><label for="cadone" id="cadonel">What was done about it?</label><textarea id="cadone" maxlength="300"></textarea>' +
+          '<div id="caaffbox"><label>Was product affected?</label>' + yn + '</div></div>'
+        : '<label for="cadone">What was done?</label><textarea id="cadone" maxlength="300" placeholder="The door was propped open during loading. Closed it and checked the product."></textarea>' +
+          '<label>Was product affected?</label>' + yn) +
+      '<label for="cain">Your initials</label><input id="cain" type="text" maxlength="4" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(myInitials()) + '">' +
+      '<div class="err" id="caerr"></div><button class="submit" id="casave">Save to the log</button></div>');
+    let aff = '', mode = '';
+    const err = m => { (document.getElementById('caerr') || {}).textContent = m; };
+    $app.querySelectorAll('#caaff [data-v]').forEach(bt => bt.onclick = () => { aff = aff === bt.dataset.v ? '' : bt.dataset.v;
+      $app.querySelectorAll('#caaff [data-v]').forEach(o => o.classList.toggle('on', o.dataset.v === aff)); });
+    const paint = () => {
+      if (!man) return;
+      const f = elOr('caf'), v = Number(f.value), over = !mode && String(f.value).trim() !== '' && isFinite(v) && isFinite(lim) && v > lim;
+      f.disabled = !!mode;
+      elOr('cawhybox').hidden = !(over || mode === 'none');
+      elOr('caaffbox').hidden = !over;
+      elOr('cadonel').textContent = mode === 'none' ? 'Why was no reading taken?' : 'Over ' + x.limit + '°F. What was done about it?';
+    };
+    if (man) {
+      elOr('caf').oninput = paint;
+      $app.querySelectorAll('#camode [data-v]').forEach(bt => bt.onclick = () => { mode = mode === bt.dataset.v ? '' : bt.dataset.v;
+        $app.querySelectorAll('#camode [data-v]').forEach(o => o.classList.toggle('on', o.dataset.v === mode)); paint(); });
+      paint();
+    }
+    elOr('casave').onclick = async () => {
+      const initials = elOr('cain').value.trim().toUpperCase(), done = String(elOr('cadone').value || '').trim();
+      const body = { action: 'coldanswer', id: id, initials: initials };
+      const needCa = () => { if (done.length < 3) return 'Say what was done about it.'; if (!aff) return 'Was product affected? Yes or No.'; body.done = done; body.affected = aff === 'Yes'; return ''; };
+      if (!man) { const m = needCa(); if (m) return err(m); }
+      else if (mode === 'off') body.off = true;
+      else if (mode === 'none') { if (done.length < 3) return err('Say why no reading was taken.'); body.none = true; body.done = done; }
+      else {
+        const raw = String(elOr('caf').value).trim(), v = Number(raw);
+        if (raw === '' || !isFinite(v)) return err('Give a reading for ' + x.unit + ', or say it was not in use.');
+        body.f = v;
+        if (isFinite(lim) && v > lim) { const m = needCa(); if (m) return err(x.unit + ' was ' + v + '°F, over ' + x.limit + '°F. ' + m); }
+      }
+      if (!initials) return err('Put your initials on the log.');
+      err('');
+      try {
+        const out = await call(body);
+        if (st.home && st.home.boh) { st.home.boh.coldOwed = out.coldOwed || []; save(); }
+        showHome(out.already ? 'That one was already recorded.' : 'Saved to the cold chain log: ' + esc(x.unit) + ', ' + esc(x.day) + '.');
+      } catch (e) { err(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+    };
+  }
+  /* The log when it fills itself: what is waiting on this person, and a day to print. */
+  function showColdAuto(b) {
+    const owed = b.coldOwed || [], yest = isoDate(new Date(Date.now() - 864e5));
+    ssopCss();
+    frame('coldchain', 'Daily cold chain log', '<div class="card" id="ccauto">' + masthead('Daily Cold Chain Management Log') +
+      '<p>The Temp Stick sensors record every cold space all day. Each night at 11:59 pm the app writes one row for each space: low, high and average, the limit, minutes over and the longest run over. ' +
+      '<b>Nobody takes or types a reading while the sensors are reporting.</b></p>' +
+      '<p class="status">A space that went over its limit asks the person in charge that day for the corrective action. A sensor that is offline asks for a reading for that space only.</p></div>' +
+      (owed.length ? coldOwedHtml({ boh: b }) : '<div class="note ok" id="ccnone">Nothing is waiting on you.</div>') +
+      '<div class="card"><label for="ccday">Print a day’s log</label><input id="ccday" type="date" max="' + isoDate(new Date()) + '" value="' + yest + '" style="width:auto">' +
+      '<button class="btn ghost" id="ccprint" style="width:100%;margin-top:8px">Print that day</button></div>' +
+      (isMgr() ? big('sensors', 'Sensors', 'Live temperatures and the record behind the log', 'view') : ''));
+    $app.querySelectorAll('[data-coldgo]').forEach(x => x.onclick = () => showColdAnswer(x.dataset.coldgo));
+    $app.querySelectorAll('[data-go]').forEach(x => x.onclick = () => GO[x.dataset.go]());
+    elOr('ccprint').onclick = () => printColdDay(elOr('ccday').value || yest);
+  }
+
+  /* --- no clock-in until last night's close-out is signed --- */
+  /* Home: a close-out missing past 1 am. Who worked the unit signs it (and is stopped at clock-in
+     until one of them has); everybody else sees why; a manager can sign for the crew with a reason. */
+  function closeOwedHtml() {
+    const m = (st.home || {}).closeOwed || [];
+    if (!m.length || isViewer()) return '';
+    const mgr = isMgr() || ownerMe();
+    return m.map(x => '<div class="note bad" data-closeowed="' + esc(x.iso + '|' + x.unit) + '" data-comine="' + (x.mine ? '1' : '0') + '" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>' + esc(x.say) + '</b> ' +
+      (x.mine ? 'You can’t clock in until one of you signs it.' : (x.who || []).length > 1 ? 'They can’t clock in until one of them signs it.' : 'It is signed before the next clock-in.') +
+      (x.failed ? ' The pre-op has counted it as failed.' : '') + '</span>' +
+      (x.mine || mgr ? '<button class="btn" data-closeowedgo="' + esc(x.iso + '|' + x.unit) + '" style="margin:0;white-space:nowrap">' + (x.mine ? 'Sign it' : 'Sign for the crew') + '</button>' : '') + '</div>').join('');
+  }
+  function showCloseLate(m, opts) {
+    opts = opts || {};
+    if (!m || !m.unit || !m.iso) return showHome();
+    if (current === 'closelate' && clArgs && clArgs.m.iso === m.iso && clArgs.m.unit === m.unit && document.getElementById('ssave')) return;   // as filled in so far
+    const mgr = isMgr() || ownerMe(), behalf = !m.mine, md = usDate(m.iso).replace(/\/\d{4}$/, ''), who = andWords(m.who || []);
+    if (behalf && !mgr) return showHome(esc(m.say) + ' Somebody who worked in ' + esc(m.unit) + ' that day signs it.');
+    clArgs = { m: m, opts: opts };
+    const cid = uid();
+    lineRecord({
+      name: 'closelate', title: 'Close-out for ' + usDate(m.iso) + ' · ' + m.unit, formTitle: 'End-of-Shift Close-Out Record, ' + m.unit + ', signed late for ' + usDate(m.iso), action: 'closeout',
+      crew: true, forDate: m.iso, closeDay: m.iso, unit: m.unit, items: closeItems,
+      top: '<div class="note bad" id="clwhy" style="font-size:17px"><b>' + esc(m.unit + ' wasn’t closed out on ' + md + '.') + '</b> ' +
+        (behalf ? esc((who || 'The crew') + ' worked it and can’t clock in until it is signed. You did not work in ' + m.unit + ' that day, so you sign for the crew, with a reason.')
+          : 'You worked in ' + esc(m.unit) + ' that day' + (opts.clock ? ', so it is signed before you clock in' : '') + '. It goes on the record under your name.') +
+        (m.failed ? ' The pre-op after it has already counted it as failed; it is still signed so the record is complete.' : '') + '</div>' +
+        (behalf ? '<div class="card"><label for="clbehalf">Why are you signing for the crew?</label><input id="clbehalf" type="text" maxlength="200" autocomplete="off" placeholder="They are off until Monday"></div>' : ''),
+      choices: [['Done', 'Yes', 'good'], ['No', 'No', 'bad']],
+      goodValue: 'Done', badValue: 'No', badWord: 'not done that night', heldWord: 'to write up', heldTest: () => false,
+      intro: 'For each line: <b>was this done that night?</b> Yes or No. Every No counts as an unacceptable line when the pre-op grades this close-out.',
+      allLabel: 'Yes to every line', allWhy: 'change any line that was not done that night.',
+      saveLabel: opts.clock ? 'Sign it and clock in' : 'Sign it',
+      fixHtml: () => '<b>Not done that night.</b><input type="text" data-note placeholder="Anything to add (optional)" maxlength="200">',
+      send: async (f, err, bad) => {
+        const bh = document.getElementById('clbehalf'), why = bh ? bh.value.trim() : '';
+        if (bh && why.length < 3) { bh.classList.add('bad'); return err('Say why you are signing for the crew.'); }
+        const btn = elOr('ssave');
+        try { await call({ action: 'closeout', fields: Object.assign({}, f, { late: true }, why ? { behalf: why } : {}), at: stamp(), clientId: cid }); }
+        catch (e) { btn.disabled = false; return err(e.offline ? 'Signing this needs signal. Try again in a moment.' : e.message); }
+        const same = y => y.iso === m.iso && (y.unit || '') === m.unit;
+        st.home.closeOwed = (st.home.closeOwed || []).filter(y => !same(y));
+        st.home.closeMissing = (st.home.closeMissing || []).filter(y => !same(y));
+        st.home.closeSigned = (st.home.closeSigned || []).filter(y => !same(y)).concat({ iso: m.iso, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number, unit: m.unit });
+        clArgs = null; unitOk = {}; save();
+        const said = 'Signed: the ' + esc(m.unit) + ' close-out for ' + esc(md) + (bad.length ? ', with ' + bad.length + (bad.length === 1 ? ' line' : ' lines') + ' not done.' : '.');
+        showHome(said);
+        if (opts.clock) setTimeout(() => { const c = document.getElementById('clock'); if (c && !st.home.clockedIn && !((st.home.closeOwed || []).some(y => y.mine))) c.click(); }, 0);
+        else refresh(true);
+      },
+      done: () => showHome(),
+    });
+  }
+  /* A push about the log, tapped before Home has heard of it: ask first, then open the form. */
+  async function coldFromTag(id) {
+    if (!(((bohH() || {}).coldOwed) || []).some(y => y.id === id)) { try { await refresh(true); } catch (e) { /* the form says so */ } }
+    showColdAnswer(id);
+  }
+  /* A day of the log as it prints: one row a space from the sensors (or a manual reading while one was offline). */
+  function coldDayHtml(d) {
+    const all = d.rows || [], daily = all.filter(r => r.check === 'Daily'), hand = all.filter(r => r.check !== 'Daily');
+    if (!daily.length) return coldDayHandHtml(d);
+    const f = v => v === '' || v == null ? '' : esc(v) + '°F', man = r => /^Manual/.test(r.by);
+    const cas = daily.filter(r => r.ca || r.inRange === 'No');
+    return '<div class="bp-page"><h1>Home Ground Inc. · Daily Cold Chain Management Log</h1><p>' + esc(d.date) +
+      ' · Limits (HACCP plan v2): receiving cooler, MHU-1 and MHU-2 41°F or below; freezers never above 10°F. ' +
+      'Each space is read by its Temp Stick sensor all day; a manual reading is entered only for a day its sensor was offline.</p>' +
+      bohTable(['Space', 'Limit', 'Low', 'High', 'Average', 'Minutes over', 'Longest run over (min)', 'Manual reading', 'In range', 'Recorded by', 'Initials'],
+        daily.map(r => [esc(r.unit), f(r.limit), f(r.low), f(r.high), f(r.avg), man(r) ? '' : esc(r.minsOver), man(r) ? '' : esc(r.runOver), man(r) ? f(r.reading) : '',
+          esc(r.inRange || (man(r) ? 'Not entered yet' : '')), esc(man(r) ? 'Manual (sensor offline)' : 'Temp Stick (automatic)'), esc(r.initials)])) +
+      '<h2>Corrective actions</h2>' + (cas.length ? '<ul>' + cas.map(r => '<li>' + esc(r.unit + (r.inRange === 'No' ? ' over ' + r.limit + '°F' + (Number(r.minsOver) > 0 ? ' for ' + r.minsOver + ' min' : '') +
+        (r.high || r.reading ? ' (high ' + (r.high || r.reading) + '°F)' : '') : r.inRange ? ' (' + r.inRange.toLowerCase() + ')' : '') + ': ' + (r.ca || 'not recorded yet') +
+        (r.affected ? ' Product affected: ' + r.affected + '.' : '') + (r.initials ? ' (' + r.initials + (r.enteredBy ? ', ' + bohWho(r.enteredBy) : '') + ')' : '')) + '</li>').join('') + '</ul>' : '<p>None.</p>') +
+      (hand.length ? '<h2>Checks entered by hand</h2>' + bohTable(['Check', 'Space', 'Reading', 'In range', 'Initials'], hand.map(r => [esc(r.check), esc(r.unit), r.inRange === 'Not in use' ? '' : f(r.reading), esc(r.inRange), esc(r.initials)])) : '') +
+      '<p><small>Who entered a corrective action or a manual reading is on the record by their own sign-in.</small></p></div>';
+  }
+  /* What In process showed, on the Lugs screen: each deer by stage, with how long it has been there. */
+  function lugStagesHtml() {
+    if (isViewer()) return '';
+    ipCss();
+    const L = inProcessLists(), lim = ipHours(), n = L.bd.length + L.ready.length + L.held.length + L.packing.length;
+    const sec = (id, title, sub, list) => list.length ? '<div id="' + id + '" style="margin-top:12px"><b>' + title + ' (' + list.length + ')</b><div class="status">' + sub + '</div>' + list.map(ipRow).join('') + '</div>' : '';
+    return '<div class="card" id="lugstages"><b style="font-size:18px">By stage: ' + n + ' deer</b>' +
+      '<div class="status">' + (n ? 'How long each has been in its stage. Amber after ' + lim[0] + ' hours, red after ' + lim[1] + '. Tap a deer to open it.' : 'No deer is holding a lug.') + '</div>' +
+      sec('ipbd', 'Breaking down', 'Processing started, lugs not weighed yet', L.bd) +
+      sec('ipready', 'Ready to grind', 'Lugs weighed, no package numbers yet · oldest first', L.ready) +
+      sec('ipheld', 'Skinned, lug held', 'A lug is assigned but breakdown hasn’t started', L.held) +
+      sec('ippack', 'Packaging', 'Package numbers drawn, not finished yet', L.packing) + '</div>';
+  }
+
+  const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showHome(); },   // v174; v228: the Refusals list is gone, one refusal still opens from its alert
     approve: () => { if (redrawing && current === 'approve') return; showApprove(); },   // v225 (backend 199)
-    places: () => showPlaces(), tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), status: showStatus, board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(hboxWhich), /* v225: a redraw keeps the list */ shifts: () => showShifts(), messages: showMessages, help: showHelp,
+    tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(hboxWhich), /* v225: a redraw keeps the list */ shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
     closeouts: () => { if (redrawing && current === 'closeouts') return; showCloseouts(); },   // v217
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
-    hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohchecks: () => showChecks(), bohplan: () => showBohPlan(), boh: () => showBoh(), picform: () => showPicForm(),   // v212; v226: picform
+    hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohplan: () => showBohPlan(), boh: () => showBoh(), picform: () => showPicForm(),   // v212; v226: picform
     mgmtlog: () => showMgmtLog(),   // v179
     myhours: () => { if (redrawing && current === 'myhours') return; showMyHours(); },   // v200
     hoursday: () => { if (redrawing && current === 'hoursday') return; showHoursDay(); },   // v200
-    weightreviews: () => showWeightReviews(),   // v180
     payqs: () => showPayQs(),   // v186
     paybreak: () => showPayBreak(),   // v190
-    thisdevice: () => { if (redrawing && current === 'thisdevice') return; showThisDevice(); },   // v216
-    nolug: () => showNoLug(),   // v181
-    missedtexts: () => showMissedTexts(),   // v207
-    inprocess: () => showInProcess(),   // v183
-    lugsinuse: () => showLugsInUse(), door: () => showDoor(),   // v184
+    /* v228 (Joe, 12/19/2026): At a glance, the cold chain log's asks, and the close-out asked at clock-in. Gone from Home
+       and from here: Refusals (the list), Who's clocked in, Scheduled checks, Lugs in use, In process, Weight Reviews,
+       Places to confirm, On call, Missed texts, Deer without a lug, This device and Facility status. */
+    glance: () => showGlance(), coldanswer: () => { if (current === 'coldanswer' && document.getElementById('casave')) return; showColdAnswer(); },
+    closelate: () => { if (clArgs) showCloseLate(clArgs.m, clArgs.opts); else showHome(); },
     sensors: showSensors, temprecord: () => showTempRecord(),
-    raisedrop: showRaiseDrop, oncall: showOnCall, fees: () => showColdFees(), coldfees: () => showColdFees(), desk: showDesk };
+    raisedrop: showRaiseDrop, status: () => (glanceMay() ? showStatus() : showHome()), fees: () => showColdFees(),   // v228: status has no tile; At a glance links to it
+    coldfees: () => showColdFees(), desk: showDesk };
 
 
   /* ---------- the three sanitation records ----------
@@ -15990,8 +16255,10 @@
       if (cfg.crew && CFG.CLOSE_BOARD !== false) { const cx = closeExtraRead(cfg.unit ? crewRead('ccrew') : null); if (cx.err) return err(cx.err); ext = cx.f; }   // v184
       // v222 (Joe, 12/17/2026): the celebration first, on the tap, before anything is sent; what it did goes on the record.
       const celWhy = cfg.name === 'closeout' ? (celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' }) || 'not played') : '';
-      const qid = queue(cfg.action, Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
-        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}, celWhy ? { cel: celWhy } : {}), cfg.title);   // v214: lug; v222: the celebrations
+      const sendF = Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
+        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}, celWhy ? { cel: celWhy } : {});   // v214: lug; v222: the celebrations
+      if (cfg.send) return cfg.send(sendF, err, bad.map(label));   // v228: the close-out asked at clock-in is sent at once, so the clock-in can follow it
+      const qid = queue(cfg.action, sendF, cfg.title);
       if (cfg.lugs) cfg.lugs.done();   // v214: answered and signed
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
@@ -16017,7 +16284,7 @@
        and its sign-off. The unit is this device's unless changed at the top. */
     const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || '') : '';
     const poWire = () => { $app.querySelectorAll('[data-uask="pounit"]').forEach(b => b.onclick = () => { unitOk.pounit = b.dataset.u; unitOkAt = Date.now(); showPreop(b.dataset.u); });   // v221: the tap confirms
-      $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showInProcess()); };   // v199
+      $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showLugs()); };   // v199
     const land = byU && !unitIsOk('pounit', U) && (current !== 'preop' || !$app.querySelector('#pounitbox'));   // v221: the first draw, not a background one
     if (byU && !U) { ssopCss(); frame('preop', '', unitSelHtml('pounit', '') + backlogCard());   // v221: the unit card first, above the backlog
       poWire(); if (land) unitLand('pounit'); return; }   // v197: the unit first; v199: the backlog above it
@@ -16097,7 +16364,8 @@
   async function showCloseouts(q) {
     if (q) { coQ = Object.assign({}, coQ || {}, q); coData = null; }
     coEdit = '';
-    frame('closeouts', 'Close-outs', '<div id="cobox"><p class="status">Loading the close-outs…</p></div>');
+    frame('closeouts', glanceMay() ? 'At a glance' : 'Close-outs', glTabs('closeouts') + '<div id="cobox"><p class="status">Loading the close-outs…</p></div>');
+    glTabsWire();   // v228: a tab of At a glance
     try {
       const out = await call(Object.assign({ action: 'closeouts' }, coQ || {}));
       if (current !== 'closeouts') return;
@@ -16470,11 +16738,10 @@
     if ((b.toConfirm || []).length)
       o += '<div class="card" id="haccpconf"><b>HACCP training to confirm</b><p class="status">They ticked that you trained them. Confirm under your own sign-in.</p>' +
         b.toConfirm.map(x => '<div class="deer" style="margin-top:8px"><span>' + esc(x.name) + '</span><button class="btn alt" data-hconf="' + esc(x.number) + '">Confirm</button></div>').join('') + '</div>';
-    if (b.plan || (b.lead && b.checks)) {
+    if (b.plan) {   // v228: Scheduled checks is gone (pre-op, op SSOP and close-out cover them)
       o += group('Board of Health plan');
       if (b.plan) { const left = b.plan.filter(p => !p.done).length;
         o += big('bohplan', 'Plan checklist: due Mon 12/21', left + ' of ' + b.plan.length + ' still to do', left ? 'alt' : 'view'); }
-      if (b.lead && b.checks) o += checksTile(b.checks);
     }
     return o;
   }
@@ -16704,12 +16971,16 @@
   /* The daily cold chain log. */
   function bohColdTile(h) {
     const b = h.boh; if (!b || isViewer()) return '';
+    if (b.coldAuto) { const n = (b.coldOwed || []).length;   // v228 (backend 202): it fills itself from the Temp Sticks
+      return n || isMgr() || b.lead ? big('coldchain', 'Daily cold chain log' + (n ? '' : ' \u2713'), n ? n + (n === 1 ? ' entry is' : ' entries are') + ' waiting on you'
+        : 'Fills itself from the Temp Stick sensors every night. Nothing to enter', n ? 'red' : 'view') : ''; }
     const c = b.cold || {}, out = COLD_CHECKS.some(k => c[k] && c[k].out), all = COLD_CHECKS.every(k => c[k]);
     return big('coldchain', 'Daily cold chain log' + (all && !out ? ' ✓' : ''),
       COLD_CHECKS.map(k => k + (c[k] ? ' ✓ ' + t12(c[k].at) + (c[k].out ? ' (' + c[k].out + ' out of range)' : '') : '')).join(' · '), out ? 'red' : all ? 'view' : '');
   }
   function showColdChain(check) {
     const b = bohH() || {}, units = S().coldUnits || [], c = b.cold || {};
+    if (b.coldAuto) return showColdAuto(b);   // v228 (backend 202)
     check = COLD_CHECKS.indexOf(check) >= 0 ? check : b.coldNow || 'Opening';
     ssopCss();
     frame('coldchain', 'Daily cold chain log', '<div class="card">' + masthead('Daily Cold Chain Management Log') +
@@ -16750,7 +17021,7 @@
   }
   const bohTable = (cols, rows) => '<table><tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr>' +
     rows.map(r => '<tr>' + r.map(v => '<td>' + v + '</td>').join('') + '</tr>').join('') + '</table>';
-  function coldDayHtml(d) {
+  function coldDayHandHtml(d) {   // v228: the checks entered by hand, as before backend 202
     const units = (d.units || []).map(u => u.unit), lim = {};
     (d.units || []).forEach(u => { lim[u.unit] = u.limit; });
     (d.rows || []).forEach(r => { if (units.indexOf(r.unit) < 0) { units.push(r.unit); lim[r.unit] = r.limit; } });
@@ -16926,7 +17197,6 @@
     frame('boh', 'Board of Health', '<div class="card"><b>Records for the Board</b><p class="status">Acknowledgments, HACCP training, the person in charge, the cold chain logs, the scheduled checks, pre-op and operational records, corrective actions and board photos. Prints to PDF or paper.</p>' +
       '<div class="grid2"><div><label for="brfrom">From</label><input id="brfrom" type="date" value="' + wk + '"></div><div><label for="brto">To</label><input id="brto" type="date" value="' + today + '"></div></div>' +
       '<div class="err" id="brerr"></div><button class="btn" id="brprint">Print the records</button></div>' +
-      (b.checks ? checksTile(b.checks) : '') +
       big('picform', 'Person in charge designation', b.picStatus || 'Signed in the app: the owner, then each designee', 'view') +   // v226 (backend 200)
       '<div class="card" id="bsbox"><b>Hygiene program and HACCP training</b><p class="status">Loading…</p></div>');
     $app.querySelectorAll('[data-go]').forEach(x => x.onclick = () => GO[x.dataset.go]());
@@ -16993,6 +17263,8 @@
 
   function wireHomeExtras() {
     $app.querySelectorAll('[data-issue]').forEach(b => b.onclick = () => showIssues());
+    $app.querySelectorAll('[data-coldgo]').forEach(b => b.onclick = () => showColdAnswer(b.dataset.coldgo));   // v228 (backend 202)
+    $app.querySelectorAll('[data-closeowedgo]').forEach(b => b.onclick = () => { const k = b.dataset.closeowedgo, m = ((st.home || {}).closeOwed || []).find(x => x.iso + '|' + x.unit === k); if (m) showCloseLate(m, {}); });
     // v213 (backend 187): Needs your eye.
     $app.querySelectorAll('[data-eyeopen]').forEach(b => { b.onclick = () => eyeOpen(b.dataset.eyeopen); b.onkeydown = e => { if (e.key === 'Enter') eyeOpen(b.dataset.eyeopen); }; });
     $app.querySelectorAll('[data-eyedone]').forEach(b => b.onclick = () => eyeDone(b.dataset.eyedone));
