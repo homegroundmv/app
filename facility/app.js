@@ -16805,21 +16805,29 @@
      From Settings "Booking required from" (home.bookGate.from), anybody but a manager or the owner
      needs an APPROVED shift today whose window, with the grace either side, covers now before they
      clock in or do floor work. The backend refuses the same (needShift); this says so first, from
-     the copy on the phone, with a way to book. Viewing, My hours, pay and messages are never stopped. */
+     the copy on the phone, with a way to book. Viewing, My hours, pay and messages are never stopped.
+     v230 (backend 204, Joe 12/20/2026: "Cover until 4 am"): after its end a shift covers until its work
+     day ends (workEndMin()), so a night that runs long is not stopped; the rule starts with the work day. */
   const BOOK_WORDS = 'You need an approved shift for today before you can start. Book one in Book a shift; Joe or Graham approves it.';
   const SAME_DAY_WORDS = 'Same-day bookings aren’t guaranteed. Shifts booked a day ahead get priority.';
   const FLOOR_KINDS = ['skin', 'skindone', 'start', 'grind', 'finish', 'weigh'];
   const bookGateH = () => (st.home || {}).bookGate || null;
   const dayAtMs = (iso, hm) => { const d = String(iso).split('-').map(Number), t = String(hm || '0:00').split(':').map(Number); return new Date(d[0], d[1] - 1, d[2], t[0] || 0, t[1] || 0).getTime(); };
+  /* v230: the last moment a shift on `iso` covers: the end of its work day, or its end plus the grace if later. */
+  function shiftUntilMs(iso, ends, grace) {
+    const d = String(iso).split('-').map(Number);
+    return Math.max(dayAtMs(iso, ends) + grace, new Date(d[0], d[1] - 1, d[2] + 1, 0, workEndMin()).getTime() - 1);
+  }
   function myShiftCovers(ms) {
-    const g = bookGateH() || {}, grace = (Number(g.grace) || 0) * 6e4, day = isoDate(new Date(ms));
-    return ((st.home || {}).myShifts || []).some(x => x.date === day && (x.status || 'Approved') === 'Approved' &&
-      dayAtMs(day, x.starts) - grace <= ms && ms <= dayAtMs(day, x.ends) + grace);
+    const g = bookGateH() || {}, grace = (Number(g.grace) || 0) * 6e4, day = isoDate(new Date(ms)), yday = isoDate(new Date(dayAtMs(day, '12:00') - 864e5));
+    if (Number(g.until) && ms <= Number(g.until)) return true;   // backend 204: covered when Home was read, and until then
+    return ((st.home || {}).myShifts || []).some(x => (x.date === day || x.date === yday) && (x.status || 'Approved') === 'Approved' &&
+      dayAtMs(x.date, x.starts) - grace <= ms && ms <= shiftUntilMs(x.date, x.ends, grace));
   }
   function bookNeed() {
     const g = bookGateH(), now = Date.now();
     if (!g || !g.from || g.exempt || isMgr() || ownerMe() || isViewer()) return false;
-    if (isoDate(new Date(now)) < g.from) return false;
+    if (workDayIso(now) < g.from) return false;   // v230: the small hours of the first day are the night before's
     if ((st.home || {}).clockedIn && g.startedBefore) return false;   // clocked in before the rule started: runs on
     return !myShiftCovers(now);
   }
