@@ -265,14 +265,20 @@
      pre-op, close-out or the first stage tap, never asked on open. Stored "MHU-2|2026-12-13"; another
      day, or a v196 value with no day, reads as not chosen. */
   const UNIT_KEY = 'hg-unit', UNITS_ALL = ['MHU-1', 'MHU-2'];
+  /* v229 (backend 203, Joe 12/20/2026): THE WORK DAY ends at Settings "Work day ends at" (4:00 am), not at
+     midnight: night shifts run past it. Before that time, "today" is the day before, for the close-out, the
+     device's unit, the board, the day card, the clock-out questions and At a glance. */
+  function workEndMin() { const v = st && st.home && st.home.settings ? st.home.settings.workEnd : null; return typeof v === 'number' && v >= 0 && v <= 720 ? v : 240; }
+  function workDayIso(ms) { const d = new Date(ms == null ? Date.now() : ms); if (d.getHours() * 60 + d.getMinutes() < workEndMin()) d.setDate(d.getDate() - 1); return isoDate(d); }
+  function workEndSay() { const m = workEndMin(), h = Math.floor(m / 60), mi = m % 60; return m ? (h % 12 || 12) + ':' + (mi < 10 ? '0' : '') + mi + (h >= 12 ? ' pm' : ' am') : 'midnight'; }
   const normU = v => { const k = String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, ''); return k === 'MHU1' ? 'MHU-1' : k === 'MHU2' ? 'MHU-2' : ''; };
-  const devUnit = () => { try { const p = String(localStorage.getItem(UNIT_KEY) || '').split('|'); return p.length === 2 && p[1] === isoDate(new Date()) ? normU(p[0]) : ''; } catch (e) { return ''; } };
-  const setDevUnit = u => { u = normU(u); try { if (u) localStorage.setItem(UNIT_KEY, u + '|' + isoDate(new Date())); else localStorage.removeItem(UNIT_KEY); } catch (e) { /* no storage: asked again */ } };
+  const devUnit = () => { try { const p = String(localStorage.getItem(UNIT_KEY) || '').split('|'); return p.length === 2 && p[1] === workDayIso() ? normU(p[0]) : ''; } catch (e) { return ''; } };
+  const setDevUnit = u => { u = normU(u); try { if (u) localStorage.setItem(UNIT_KEY, u + '|' + workDayIso()); else localStorage.removeItem(UNIT_KEY); } catch (e) { /* no storage: asked again */ } };
   const unitsOn = () => !!(st.home && st.home.settings && Array.isArray(st.home.settings.units));
   const unitDay = iso => { const f = st.home && st.home.settings && st.home.settings.unitFrom; return !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
   const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'lugweights', 'grind', 'finish'];
   const UNIT_KINDS = ['skin', 'skindone', 'start', 'weigh', 'grind', 'finish'];   // v197: the card's taps that send them
-  const unitNeed = () => unitsOn() && unitDay(isoDate(new Date())) && !isViewer();
+  const unitNeed = () => unitsOn() && unitDay(workDayIso()) && !isViewer();
   const withUnit = (action, fields) => (UNIT_ACTS.indexOf(action) >= 0 && fields && typeof fields === 'object' && !fields.unit && devUnit()) ? Object.assign({}, fields, { unit: devUnit() }) : fields;
   /* v147 (backend 132; Joe, 25 November): the people on the Settings row "Full record correction"
      may correct every field on a deer but its band. The backend decides; this only decides what
@@ -2585,7 +2591,7 @@
     d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9990;display:flex;align-items:center;justify-content:center;padding:16px';
     const u = devUnit();
     d.innerHTML = '<div class="card" style="max-width:420px;width:100%;margin:0"><b style="font-size:20px">Which unit is this device in today?</b>' +
-      '<p class="status">Every skinning, breakdown and packaging tap from this device is recorded in that unit until midnight. ' +
+      '<p class="status">Every skinning, breakdown and packaging tap from this device is recorded in that unit until the work day ends (' + workEndSay() + '). ' +
       (u ? 'Now: <b>' + esc(u) + '</b>.' : 'Tomorrow it starts blank and asks again at pre-op.') + '</p>' +
       '<div style="display:flex;gap:10px;margin:12px 0">' + UNITS_ALL.map(x => '<button type="button" class="btn' + (x === u ? '' : ' alt') + '" data-unitset="' + x + '" style="flex:1;font-size:20px;margin:0">' + x + '</button>').join('') + '</div>' +
       (canCancel ? '<button type="button" class="btn ghost" id="unitx">Cancel</button>' : '') + '</div>';
@@ -3272,7 +3278,7 @@
       card.querySelectorAll('[data-la]').forEach(b => b.onclick = () => act(b.dataset.la, lead.d, box, showHome));
     }
     $app.querySelectorAll('[data-stop]').forEach(b => b.onclick = () => showStop(b.dataset.stop));   // v174
-    $app.querySelectorAll('[data-closemiss]').forEach(b => b.onclick = () => showCloseOut(b.dataset.closemiss === isoDate(new Date()) ? '' : b.dataset.closemiss, b.dataset.cmunit || ''));   // v175; v196: and its unit
+    $app.querySelectorAll('[data-closemiss]').forEach(b => b.onclick = () => showCloseOut(b.dataset.closemiss === closeDefaultIso() ? '' : b.dataset.closemiss, b.dataset.cmunit || ''));   // v175; v196: and its unit
 
     const clockErr = msg => { const e = document.getElementById('clock-err'); if (e) e.innerHTML = msg; };
     hoursCardsWire(h, clockErr);   // v184
@@ -4885,7 +4891,7 @@
        once; the answer is the device's unit until midnight, and the tap carries on. */
     if (UNIT_KINDS.indexOf(kind) >= 0 && box && unitNeed() && !devUnit()) {
       box.innerHTML = '<div class="card" id="stageunit" data-q style="margin:0"><b style="font-size:18px">Which unit are you working in?</b>' +
-        '<p class="status">Asked once today. Every skinning, breakdown and packaging tap from this device goes to that unit until midnight.</p>' +
+        '<p class="status">Asked once today. Every skinning, breakdown and packaging tap from this device goes to that unit until the work day ends (' + workEndSay() + ').</p>' +
         '<div style="display:flex;gap:10px;margin:10px 0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-stageunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>';
       box.querySelectorAll('[data-stageunit]').forEach(b => b.onclick = () => { setDevUnit(b.dataset.stageunit); redrawChip(); act(kind, d, box, after); });
       return;
@@ -5614,7 +5620,7 @@
       const fmk = navMark();   // v226: where this form was opened
       const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null, celFin = null;   // v201: celFin, the packages and pounds the celebration counts   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
-        if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = isoDate(new Date());   // v171: clock-out will ask about the station
+        if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = workDayIso();   // v171: clock-out will ask about the station
         const id = queue.apply(null, arguments); sent.push(id); return id; };
       const say = m => { said = m; };
       if (kind === 'lugs') {   // v165
@@ -8069,7 +8075,7 @@
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
       const out = await call(Object.assign({ action: 'grind', band: d.Band, clientId: cid, board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
-      st.floorDay = isoDate(new Date());
+      st.floorDay = workDayIso();
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
       st.home.packs = { next: st.home.packs && st.home.packs.next, grinder: { band: band(out.band), first: out.first } };
@@ -10116,7 +10122,7 @@
      counts on this phone the moment it is taken. Fresh = taken in or after the minute of the
      day's latest board entry, as the backend decides. */
   const BOARD_U = 'MHU-2';
-  const bpDayOf = ms => { const d = new Date(ms || Date.now()); if (d.getHours() < CLOSE_DAY_HOUR) d.setDate(d.getDate() - 1); return isoDate(d); };
+  const bpDayOf = ms => workDayIso(ms || Date.now());   // v229: the work day
   const bpMin = ms => Math.floor(ms / 6e4) * 6e4;
   const bpUnitOf = d => normU(d['Broken down in']) || normU(d['Packaged in']) || BOARD_U;   // the backend's stageUnits_: breakdown
   const bpPackOf = d => normU(d['Packaged in']) || normU(d['Broken down in']) || BOARD_U;   // and packaging
@@ -12601,7 +12607,7 @@
         }
       }
     } finally { stopQuiet = false; stopHeld = []; }
-    st.floorDay = isoDate(new Date()); save();
+    st.floorDay = workDayIso(); save();
     refresh(true).catch(() => {});
     // v183: every deer just started goes on the dry-erase board, on one card.
     { const nb = items.filter(x => x.board && !x.boarded);
@@ -13213,7 +13219,7 @@
       (st.home.deer || []).forEach(x => { if (band(x.Band) !== b) return;
         const col = String(x['Packaging crew'] || '').trim() || String(x['First pack #'] || '').trim() ? 'Packaging crew' : 'Breakdown crew', cur = String(x[col] || '').trim() || String(x['Processor number'] || '');
         x[col] = (cur ? cur + ', ' : '') + st.staff.number; });
-      st.floorDay = isoDate(new Date()); save();
+      st.floorDay = workDayIso(); save();
       toast('You are on the crew of band ' + b + '.', true); showDeer(b, false, 'already');
     };
   }
@@ -14983,8 +14989,8 @@
     if (schedTmrWant) setTimeout(schedTmrMaybe, 300);   // v224: tomorrow's card comes right after the day card
   }
   function ydcKeep(who, dy) {
-    if (!dy || who !== st.number || dy.today === false || (dy.date && dy.date !== isoDate(new Date()))) return;
-    st.ydLast = { who: who, date: dy.date || isoDate(new Date()), at: Date.now(), day: dy }; save();
+    if (!dy || who !== st.number || dy.today === false || (dy.date && dy.date !== workDayIso())) return;   // v229: the work day
+    st.ydLast = { who: who, date: dy.date || workDayIso(), at: Date.now(), day: dy }; save();
   }
   function ydcGot(c, dy, settled) {
     if (!dy) return;
@@ -14999,7 +15005,7 @@
       .catch(e => { if (ydc === c && !c.dy) { c.err = e; ydcDraw(c); } });
   }
   // What this phone last knew of today, for drawing before the server has answered.
-  const ydcCached = who => { const k = st.ydLast; return k && k.who === who && k.date === isoDate(new Date()) && Date.now() - k.at < 18 * 36e5 ? k.day : null; };
+  const ydcCached = who => { const k = st.ydLast; return k && k.who === who && k.date === workDayIso() && Date.now() - k.at < 18 * 36e5 ? k.day : null; };
 
   /* Right after a clock-out on this phone. `since` is the clock-in. Shown on the tap, "Saving…"
      until the clock-out lands; yourDayLanded() takes it from there. */
@@ -15015,7 +15021,7 @@
   function yourDayCard(o) {
     o = o || {};
     if (!st.staff || ydc && ydc.who === st.number && !o.date) return ydc;
-    const c = ydcOpen({ clockout: !!o.pending, who: st.number, name: st.staff.name, since: o.since || '', pending: !!o.pending, outbox: o.outbox || '', dy: !o.date || o.date === isoDate(new Date()) ? ydcCached(st.number) : null, date: o.date || '', closeSay: o.closeSay || '' });
+    const c = ydcOpen({ clockout: !!o.pending, who: st.number, name: st.staff.name, since: o.since || '', pending: !!o.pending, outbox: o.outbox || '', dy: !o.date || o.date === workDayIso() ? ydcCached(st.number) : null, date: o.date || '', closeSay: o.closeSay || '' });
     if (!c) return null;
     if (!o.pending) ydcFetch(c);
     if (c.outbox) {   // a queued close-out: "Saving…" until it has sent. v222: flush() hands its answer over at once (ydcSent); this is only the backstop
@@ -15156,7 +15162,7 @@
   /* My numbers: the same view, any day of the week picked (v219; this week when none). */
   const isoDay0 = v => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
   function ydDays(wk) {
-    const now = new Date(), out = [], w0 = isoDay0(wk), d = w0 || new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    const now = isoDay0(workDayIso()) || new Date(), out = [], w0 = isoDay0(wk), d = w0 || new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());   // v229: up to the work day
     const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6);
     for (; d <= now && d <= end; d.setDate(d.getDate() + 1)) out.push({ iso: isoDate(d), say: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() });
     return out;
@@ -15177,7 +15183,7 @@
     const last = ydDays(wk).slice(-1)[0]; if (last) ydLoad(box, last.iso);
     // v192: the full-screen card for the day picked
     const cb = document.querySelector('[data-ydcard]');
-    if (cb) cb.onclick = () => { const on = document.querySelector('[data-ydday][aria-current]'); ydcUnlock(); ydcClose(); yourDayCard({ date: on ? on.dataset.ydday : isoDate(new Date()) }); };
+    if (cb) cb.onclick = () => { const on = document.querySelector('[data-ydday][aria-current]'); ydcUnlock(); ydcClose(); yourDayCard({ date: on ? on.dataset.ydday : workDayIso() }); };
   }
 
   /* ---------- v186: Pay questions, for managers ---------- */
@@ -15368,9 +15374,9 @@
   function clockOutAsk(b, h, sendClock, say, extra, pick) {
     /* v177: the questions are about the time picked. A clock-out picked before midnight asks about
        that day (home.closeYest), and nobody is "the last one on the floor" of a day that is over. */
-    const me = st.staff.number, at = pick && pick.ms ? pick.ms : 0, past = !!at && isoDate(new Date(at)) !== isoDate(new Date());
+    const me = st.staff.number, at = pick && pick.ms ? pick.ms : 0, past = !!at && workDayIso(at) !== workDayIso();   // v229: an earlier work day
     const yd = past ? (h.closeYest || {}) : null, dayWords = past ? 'the close-out on ' + String(yd.date || 'that day').replace(/\/\d{4}$/, '') : 'today’s close-out';
-    const floor = past ? !!yd.floor : !!(h.floorToday || st.floorDay === isoDate(new Date()));
+    const floor = past ? !!yd.floor : !!(h.floorToday || st.floorDay === workDayIso());
     const cd = past ? { processed: !!yd.processed } : (h.closeDay || {}), signed = past ? true : !!(h.closeoutToday && h.closeoutToday.done);
     const send = (btn, body) => sendClock(btn, Object.assign(body, extra || {}), at);
     const others = (h.onSite || []).filter(x => x.number !== me);
@@ -15410,7 +15416,7 @@
      Whoever answered Yes at clock-out and whoever is still clocked in, the person signing first,
      and nobody ticked: the signer ticks who actually helped (as at Start since v174). */
   function closeCrewHtml(forDate, unit) {
-    const h = st.home || {}, s = S(), me = st.staff.number, staff = (h.staff || []).slice().filter(x => crewShiftOk(x.number, forDate || isoDate(new Date())));   // v225 (backend 199)
+    const h = st.home || {}, s = S(), me = st.staff.number, staff = (h.staff || []).slice().filter(x => crewShiftOk(x.number, forDate || closeDefaultIso()));   // v225 (backend 199)
     if (!staff.some(x => x.number === me)) staff.unshift({ number: me, name: st.staff.name });
     if (unit) return closeCrewUnitHtml(forDate, unit, h, me, staff);   // v196
     const miss = forDate ? ((h.closeMissing || []).find(x => x.iso === forDate) || {}) : null;
@@ -15488,9 +15494,9 @@
   function unitLand(id) {
     setTimeout(() => { const c = document.getElementById(id + 'box'); if (c && c.matches('[data-q]') && !document.getElementById('hgsheet')) goNext(c.closest('[data-seq]')); }, 0);
   }
-  /* v187 (backend 164): the close-out's day. Before 6:00 am, the day before. */
-  const CLOSE_DAY_HOUR = 6;
-  function closeDefaultIso() { const d = new Date(); if (d.getHours() < CLOSE_DAY_HOUR) d.setDate(d.getDate() - 1); return isoDate(d); }
+  /* v187 (backend 164): the close-out's day. v229 (backend 203): it is the work day; before "Work day ends at"
+     (4:00 am; it was a fixed 6:00), the day before. */
+  function closeDefaultIso() { return workDayIso(); }
   const shortDay = iso => { const p = String(iso).split('-').map(Number), dt = new Date(p[0], p[1] - 1, p[2]); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dt.getDay()] + ' ' + p[1] + '/' + p[2]; };
   function closeDayHtml(day, def, done) {
     const now = new Date(), today = isoDate(now), opts = [];
@@ -15500,7 +15506,7 @@
       '<b id="codayname" style="font-size:20px">Closing out ' + esc(shortDay(day)) + '</b>' +
       '<label style="margin:0;font-weight:400">Change the day <select id="codaysel" aria-label="The day this close-out is for" style="width:auto;display:inline-block">' +
       opts.map(o => '<option value="' + o + '"' + (o === day ? ' selected' : '') + '>' + esc(shortDay(o) + (o === today ? ' (today)' : o === def ? ' (last night)' : '')) + '</option>').join('') + '</select></label></div>' +
-      (day === def && def !== today ? '<p class="status" data-coafter style="margin:6px 0 0">It is before 6:00 am, so this is the close-out for ' + esc(shortDay(day)) + '. Change the day if it is for today.</p>' : '') +
+      (day === def && def !== today ? '<p class="status" data-coafter style="margin:6px 0 0">It is before ' + esc(workEndSay()) + ', so this is the close-out for ' + esc(shortDay(day)) + '. Change the day if it is for today.</p>' : '') +
       (done ? '<div class="note warn" id="coalready" style="margin-top:8px"><b>' + esc((done.unit ? done.unit + ' on ' : '') + shortDay(day).replace(/^\S+ /, '') + ' was closed out at ' + t12(hhmm(done.at)) + ' by ' + (String(done.by || '').split(' ')[0] || 'somebody') + '.') + '</b> ' +
         'Sign again to replace it? The first one stays on the record; only the latest counts for the close-out pay.</div>' : '') + '</div>';
   }
@@ -15511,7 +15517,7 @@
   function closeMissHtml() {
     const ow = (st.home || {}).closeOwed || [], m = ((st.home || {}).closeMissing || []).filter(x => !ow.some(o => o.iso === x.iso && (o.unit || '') === (x.unit || '')));   // v228: one missing past 1 am has its own card
     if (!m.length || isViewer()) return '';
-    const today = isoDate(new Date());
+    const today = workDayIso();   // v229: the work day
     return m.map(x => '<div class="note bad" data-closemissrow' + (x.unit ? ' data-cmrowunit="' + esc(x.unit) + '"' : '') + ' style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>No ' + (x.unit ? esc(x.unit) + ' ' : '') + 'close-out signed ' +
       (x.iso === today ? 'today' : 'for ' + esc(x.date)) + '.</b> ' + (x.unit ? esc(x.did || '') + '.' : esc(x.deer) + ' deer packaged.') + '</span><button class="btn" data-closemiss="' + esc(x.iso) + '"' + (x.unit ? ' data-cmunit="' + esc(x.unit) + '"' : '') + ' style="margin:0;white-space:nowrap">Sign it</button></div>').join('');   // v196: each unit
   }
@@ -15783,7 +15789,7 @@
       if (b.getAttribute('aria-current')) return;
       const k = b.dataset.gltab;
       if (k === 'glance') showGlance();
-      else if (k === 'hoursday') showHoursDay(glDay || isoDate(new Date()), 'day');
+      else if (k === 'hoursday') showHoursDay(glDay || workDayIso(), 'day');
       else showCloseouts(glDay ? { from: glDay, to: glDay, unit: '', person: '' } : null);
     });
   }
@@ -15791,14 +15797,14 @@
   function glanceTile() {
     if (!glanceMay()) return '';
     let n = -1;
-    try { const c = (st.screens || {})[cacheKey({ action: 'glance', date: isoDate(new Date()) })];
+    try { const c = (st.screens || {})[cacheKey({ action: 'glance', date: workDayIso() })];
       if (c && c.d && c.d.glance && Date.now() - (c.at || 0) < 30 * 6e4) n = (c.d.glance.attention || []).length; } catch (e) { n = -1; }
     return big('glance', 'At a glance', (n > 0 ? n + (n === 1 ? ' thing needs' : ' things need') + ' attention · ' : n === 0 ? 'Nothing needs attention · ' : '') +
       'The day in plain words: who is in, what got done, what is coming up · Hours · Close-outs', n > 0 ? 'alt' : 'view');
   }
   async function showGlance(date) {
     if (!glanceMay()) return showHome();
-    const today = isoDate(new Date());
+    const today = workDayIso();   // v229: Today is the work day
     if (date != null) glDay = /^\d{4}-\d\d-\d\d$/.test(String(date)) && String(date) < today ? String(date) : '';
     const day = glDay || today;
     glCss();
@@ -15839,7 +15845,7 @@
   }
   function glGo(k, day) {
     if (k === 'closeouts') showCloseouts(null);
-    else if (k === 'hours') showHoursDay(day || isoDate(new Date()), 'day');
+    else if (k === 'hours') showHoursDay(day || workDayIso(), 'day');
     else if (k === 'schedule') showShifts(null, null, 'Processing');
     else if (k === 'shiftapprove') showApprove();
     else if (k === 'cold') showColdChain();
@@ -16266,7 +16272,7 @@
       if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '', closeSay: 'Close-out signed' + (cfg.unit ? ': ' + cfg.unit : '') }); } catch (e) { /* never in the way */ } }, 0);
       if (cfg.unit && (cfg.name === 'preop' || (cfg.name === 'closeout' && !cfg.forDate))) setDevUnit(cfg.unit);   // v197: the device's unit for the rest of today
       // v175: signed, so that day is no longer flagged on Home.
-      if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || isoDate(new Date()), u = cfg.unit || '', same = x => x.iso === day && (!u || !x.unit || x.unit === u);   // v196: that unit's only
+      if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || closeDefaultIso(), u = cfg.unit || '', same = x => x.iso === day && (!u || !x.unit || x.unit === u);   // v196: that unit's only
         st.home.closeMissing = (st.home.closeMissing || []).filter(x => !same(x));
         // v187: and closed out, so opening the form again for that day says so
         st.home.closeSigned = (st.home.closeSigned || []).filter(x => !(x.iso === day && (x.unit || '') === u)).concat({ iso: day, at: stamp(), by: (st.staff && st.staff.name) || '', number: st.number, unit: u }); save(); }
@@ -16450,7 +16456,8 @@
     setTimeout(() => { try { celPreload('closeout'); } catch (e) { /* later, then */ } }, 0);   // v210: its celebration made ready
     setTimeout(() => { try { if (ydcOwnerMe()) ydcWarm(); } catch (e) { /* later, then */ } }, 0);   // v222: and the day card's numbers
     forDate = /^\d{4}-\d{2}-\d{2}$/.test(String(forDate || '')) ? forDate : '';   // v175: a day that had a deer packaged and no close-out signed
-    /* v187 (backend 164, Joe 12/10/2026): before 6:00 am it is the night before's close-out. The day
+    /* v187 (backend 164, Joe 12/10/2026): early in the morning it is the night before's close-out (v229: before
+       Settings "Work day ends at", 4:00 am). The day
        is said at the top and can be changed; a day already closed out is replaced, and says so. A
        day before the default one is a late close-out, as from Home's "No close-out signed". */
     /* v196 (backend 172): from the day by unit, each unit has its own close-out, form and crew. */
