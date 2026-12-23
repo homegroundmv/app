@@ -855,7 +855,8 @@
       if (out.again) e.again = true;   // v187: refused before, and not run again unasked
       if (out.signedOut) { e.signedOut = true; remoteOut(out.error); }   // v216 (backend 190): signed out from another device
       if (out.needShift) { e.needShift = true; setTimeout(() => bookBlockShow(out.error), 0); }   // v225 (backend 199): no approved shift: Book a shift
-      if (out.needNotice) { e.needNotice = out.needNotice; setTimeout(() => noticeRefused(out.needNotice, out.error), 0); }   // v233 (backend 206): a notice to read first
+      if (out.needFloor) { e.needFloor = out.needFloor; setTimeout(() => floorRefused(out), 0); }   // v235 (backend 208): hygiene or HACCP missing; any notice is in the same message
+      else if (out.needNotice) { e.needNotice = out.needNotice; setTimeout(() => noticeRefused(out.needNotice, out.error), 0); }   // v233 (backend 206): a notice to read first
       if (out.needClose) e.needClose = out.needClose;   // v228 (backend 202): the close-out to sign before clocking in
       if (out.needBehalf) e.needBehalf = true;
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
@@ -3364,7 +3365,7 @@
           // Straight away, even if a redraw has to wait for a finger: "sending…" must not outlive the send.
           const pp = document.getElementById('clockpend'); if (pp) pp.remove();
           $app.querySelectorAll('#clock, [data-kind]').forEach(x => { x.disabled = false; });
-          if (!out_ && out.clockedIn && noticesLeft().length) showNotices();   // v233: right after the clock-in, on paid time
+          if (!out_ && out.clockedIn && (noticesLeft().length || floorToDo().length)) floorNext();   // v233: right after the clock-in, on paid time; v235: the hygiene program and HACCP training too
           else redraw(true);
         }
       } catch (x) {
@@ -3402,7 +3403,7 @@
       // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
       const goAsk = () => { if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn); goIn(); };
       // v212 (backend 186): from 12/21/2026 the Employee Hygiene Program is read and acknowledged before the clock-in goes.
-      { const hb = h.boh; if (hb && hb.on && hb.hyg && hb.hyg.need && st.hygAck !== hb.hyg.version) return showHygiene(true); }
+      { const hb = h.boh; if (hb && hb.on && !hb.floor && hb.hyg && hb.hyg.need && st.hygAck !== hb.hyg.version) return showHygiene(true); }
       // v200 (backend 175): an earlier day's management work is never asked about.
       goAsk();
     };
@@ -4234,9 +4235,10 @@
      listed last, greyed. A crew already saved is shown as saved. `o.all` is the close-out's
      picker, which is as it was. */
   const otherNums = () => ((st.home || {}).onSite || []).filter(x => x.other).map(x => x.number);
-  const crewRow = (id, x, ticked, mine, o) => { const other = !mine && otherNums().indexOf(x.number) >= 0;
+  const crewRow = (id, x, ticked, mine, o) => { const other = !mine && otherNums().indexOf(x.number) >= 0, no = o && o.docs ? floorNot(x.number) : '';   // v235 (backend 208)
     return '<label class="choice" data-crewrow' + (other ? ' data-crewother style="opacity:.6"' : '') + '><input type="checkbox" data-crew="' + id + '" value="' + esc(x.number) + '" data-crewname="' + esc(first(x.name)) + '"' +
-      (ticked ? ' checked' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
+      (ticked ? ' checked' : no ? ' disabled' : '') + '> <span>' + esc(x.name + ' (' + x.number + ')') + (mine ? ' <span class="hint">you</span>' : '') +
+      (no ? ' <span class="hint" data-crewno>' + (ticked ? '' : 'can’t be ticked yet: ') + esc(no) + '</span>' : '') +
       (other ? ' <span class="hint">(on Other time)</span>' : '') +
       '</span></label>'; };   // v175 (backend 152): somebody on a weekly wage is paid his close-out share like anybody else
   /* v186 (backend 163; Joe, 12/10/2026: "only the person tapping is ticked by default"). The person
@@ -4245,24 +4247,24 @@
      and Finished send crewFree, so the server saves exactly who was ticked. */
   const crewSay = list => crewNames((list || []).join(', '));
   function crewPick(id, label, had, o) {
-    o = o || {};
+    o = Object.assign({ docs: true }, o);   // v235: every crew but the close-out's, which has its own list
     const me = st.staff.number, all = (st.home.staff || []).slice().filter(x => !o.shiftDay || crewShiftOk(x.number, o.shiftDay));   // v225: an approved shift that day
     if (!all.some(x => x.number === me)) all.unshift({ number: me, name: st.staff.name });
     const hadList = String(had || '').split(/[,;\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
     const here = (st.home.onSite || []).map(x => x.number), oth = otherNums();
-    const on = hadList.length ? hadList : o.all ? (here.length ? here : [me]) : (o.free ? [] : [me]);
+    const on = hadList.length ? hadList : (o.all ? (here.length ? here : [me]) : (o.free ? [] : [me])).filter(k => !o.docs || !floorNot(k));   // v235: nobody missing a document starts ticked
     // The person tapping, then everyone else clocked in, then anybody on Other time who is not on the crew.
     const rank = x => (x.number === me ? 0 : oth.indexOf(x.number) >= 0 && on.indexOf(x.number) < 0 ? 2 : 1);
     const shown = all.filter(x => x.number === me || on.indexOf(x.number) >= 0 || here.indexOf(x.number) >= 0).map((x, i) => ({ x: x, i: i }))
       .sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map(q => q.x);
     const rest = all.filter(x => shown.indexOf(x) < 0);
     // "Same crew as last time": the crew this person was last on for this stage, to be looked at before saving.
-    const last = o.stage ? (((st.home || {}).lastCrew || {})[o.stage] || []).filter(k => all.some(x => x.number === k)) : [];
+    const last = o.stage ? (((st.home || {}).lastCrew || {})[o.stage] || []).filter(k => all.some(x => x.number === k) && !floorNot(k)) : [];
     return '<div class="crew" data-crewbox="' + id + '" data-keep style="margin:10px 0"' + (o.wage ? ' data-wage="1"' : '') + '>' + (label ? '<label>' + label + '</label>' : '') +
       (last.some(k => k !== me) ? '<button type="button" class="btn ghost" data-crewlast="' + esc(last.join(',')) + '" style="margin:2px 0 6px">Same crew as last time</button>' : '') +
       shown.map(x => crewRow(id, x, on.indexOf(x.number) >= 0, x.number === me && !o.free, o)).join('') +
       (rest.length ? '<select data-crewadd="' + id + '" data-opt aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
-        rest.map(x => '<option value="' + esc(x.number) + '">' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>' : '') + '</div>';
+        rest.map(x => { const no = floorNot(x.number); return '<option value="' + esc(x.number) + '"' + (no ? ' disabled' : '') + '>' + esc(x.name + ' (' + x.number + ')' + (no ? ': ' + no : '')) + '</option>'; }).join('') + '</select>' : '') + '</div>';
   }
   const crewRead = id => Array.from(document.querySelectorAll('input[data-crew="' + id + '"]')).filter(x => x.checked).map(x => x.value);
   /* The button that saves names the crew it is about to save: "Save — crew: Ben, Hunter". */
@@ -5065,7 +5067,7 @@
     const skinBy = String(d['Skinning by'] || '').split(' ')[0];
     const skinDef = (st.home.staff || []).some(x => x.number === skinBy) ? skinBy : st.staff.number;
     const skinWho = label => isMgr()
-      ? '<label for="sk">' + label + '</label><select id="sk">' + (st.home.staff || []).map(x => '<option value="' + esc(x.number) + '"' + (x.number === skinDef ? ' selected' : '') + '>' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>'
+      ? '<label for="sk">' + label + '</label><select id="sk">' + (st.home.staff || []).map(x => '<option value="' + esc(x.number) + '"' + (x.number === skinDef ? ' selected' : '') + (floorNot(x.number) ? ' disabled' : '') + '>' + esc(x.name + ' (' + x.number + ')' + (floorNot(x.number) ? ': ' + floorNot(x.number) : '')) + '</option>').join('') + '</select>'
       : '<p class="status">' + label + ': <b>' + esc(st.staff.name + ' (' + st.staff.number + ')') + '</b></p>';
     /* v165 (backend 144): several lugs to a deer, one deer to a lug. Every lug is a button; one
        holding another deer is crossed out and says whose it is. The box beside them takes "7" or
@@ -5301,7 +5303,7 @@
           : '<label class="choice"><input id="f8" type="checkbox" data-req> Skinned and head removed inside MHU #1</label>' +
             '<label for="fsk">Who skinned it? <span class="hint">The $' + esc(ratesAt(d['Skinned at']).skin) + ' skinning premium goes to them, whoever processes it</span></label>' +
             '<select id="fsk">' + ((st.home.staff || []).some(x => x.number === st.staff.number) ? (st.home.staff || []) : [st.staff].concat(st.home.staff || []))
-              .map(x => '<option value="' + esc(x.number) + '"' + (x.number === st.staff.number ? ' selected' : '') + '>' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>') +
+              .map(x => '<option value="' + esc(x.number) + '"' + (x.number === st.staff.number ? ' selected' : '') + (floorNot(x.number) ? ' disabled' : '') + '>' + esc(x.name + ' (' + x.number + ')' + (floorNot(x.number) ? ': ' + floorNot(x.number) : '')) + '</option>').join('') + '</select>') +
         (d['Antimicrobial spray'] === 'Yes' ? '<input id="f9" type="checkbox" checked hidden>'
           : '<label class="choice"><input id="f9" type="checkbox" data-req> Antimicrobial spray applied in MHU #1</label>') +
         // v171: the Processor number is whoever tapped Start, manager or not. Who worked on it is the crew, below.
@@ -13251,6 +13253,7 @@
       if (t) { t.click(); goNext(c); } };   // v202
     if (back) back.onclick = () => showBoard();
     if (join) join.onclick = () => {
+      if (floorHold().length && noticeStop()) return;   // v235 (backend 208)
       join.disabled = true; join.textContent = 'Adding you…';
       queue('joincrew', { band: d.Band }, 'Join the crew of ' + b);
       (st.home.deer || []).forEach(x => { if (band(x.Band) !== b) return;
@@ -15246,6 +15249,7 @@
       li('skin', '<b>Skinning</b>: ' + pbMoney(c.skin) + ' a deer, to the skinner of record.') +
       li('pool', c.poolSkin != null ? (S().areasFrom ? '<b>Close-out pool, MHU-1 only from ' + esc(usDate(S().areasFrom)) + '</b> (each unit from ' + esc(c.unitFrom) + ' until then): ' : '<b>Close-out pool, each unit</b> (from ' + esc(c.unitFrom) + '): ') + pbMoney(c.poolSkin) + ' a deer skinned, ' + pbMoney(c.poolBreak) + ' a deer broken down and ' + pbMoney(c.poolPack) +
         ' a deer packaged in that unit that day, + ' + pbMoney(c.base) + ' when the unit did ' + esc((c.baseWhen || []).map(x => String(x).toLowerCase()).join(' or ')) +
+        (S().mhu1BaseFrom ? ' (from ' + esc(usDate(S().mhu1BaseFrom)) + ', MHU-1: when any deer was skinned or broken down there)' : '') +   // v235 (backend 208)
         ', split evenly among that unit’s signed close-out crew. Somebody on both units’ crews gets a share of each.'   // v196 (backend 172)
         : '<b>Close-out pool</b>: ' + pbMoney(c.perDeer) + ' for each deer packaged that day + ' + pbMoney(c.base) +
         ', split evenly among everyone on that day’s signed close-out crew (one total per day, not per person).') +
@@ -15448,8 +15452,59 @@
     if (inNow) elOr('noticego').onclick = () => { d.remove(); showNotices(); };
     elOr('noticex').onclick = () => d.remove();
   }
+  /* ---------- v235 (backend 208): hygiene and HACCP before any floor work ----------
+     home.boh.floor, only while its Settings row is on. st.hygTick: the program ticked on this phone, maybe still on its way. */
+  const floorH = () => (!isViewer() && bohH() && bohH().floor) || null;
+  const hygTicked = () => !!st.hygTick && st.hygTick === noticeKey('hygiene') + '|' + ((bohH() || {}).hyg || {}).version;
+  const floorDocs = l => (l || []).filter(k => k !== 'hygiene' || !hygTicked());
+  const floorHold = () => floorDocs((floorH() || {}).hold);
+  // What this person can still do about it themselves: a training ticked and waiting for a trainer is not on it.
+  const floorToDo = () => floorDocs((floorH() || {}).left).filter(k => k !== 'haccp' || !((bohH() || {}).haccp || {}).mine);
+  const FLOOR_WORDS = { hygiene: 'the Employee Hygiene Program', haccp: 'confirmed HACCP training' };
+  /* Why somebody can't be ticked as the skinner or on a breakdown, packaging or pre-op crew, or ''. */
+  const floorNot = num => { const f = floorH(), l = f ? (st.staff && num === st.staff.number ? floorHold() : (f.not || {})[num] || []) : []; return l.length ? 'missing ' + andWords(l.map(k => FLOOR_WORDS[k])) : ''; };
+  function floorDone(doc) {   // read or confirmed on this phone: not asked again while Home catches up
+    const f = floorH(); if (!f) return;
+    ['left', 'hold'].forEach(k => { f[k] = (f[k] || []).filter(x => x !== doc); });
+  }
+  /* The next thing to read, straight after the clock-in or the last one; Home when there is none. */
+  function floorNext(said) {
+    if ((st.home || {}).clockedIn && noticesLeft().length) { showNotices(); window.scrollTo(0, 0); return; }
+    const l = floorToDo();
+    if (!l.length) return showHome(said);
+    if (l[0] === 'hygiene') showHygiene(); else showHaccp();
+    window.scrollTo(0, 0);
+  }
+  function floorSay(docs, ids) {
+    const read = (ids || []).map(k => NOTICE_WORDS[k] || 'a notice').concat(docs.indexOf('hygiene') >= 0 ? [FLOOR_WORDS.hygiene] : []), parts = [], who = (floorH() || {}).words || (bohH() || {}).trainerWords || 'a trainer';
+    if (read.length) parts.push('read and tick ' + andWords(read));
+    if (docs.indexOf('haccp') >= 0) parts.push(((bohH() || {}).haccp || {}).mine ? who + ' still has to confirm your HACCP training' : 'tick your HACCP training, then ' + who + ' confirms it');
+    return ((st.home || {}).clockedIn ? 'Before any floor work: ' : 'Clock in first, so reading is paid time. Then, before any floor work: ') + parts.join('; ') + '.';
+  }
+  function floorBlockShow(msg, docs, ids) {
+    bookGateCss();
+    const old = document.getElementById('hgnotice'); if (old) old.remove();
+    const inNow = !!(st.home || {}).clockedIn, d = document.createElement('div'); d.id = 'hgnotice'; d.className = 'hgbook';
+    d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', 'Needed before floor work');
+    const b = (inNow && (ids || []).length ? [['notices', 'Read ' + andWords(ids.map(k => NOTICE_WORDS[k] || 'the notice'))]] : [])
+      .concat(docs.indexOf('hygiene') >= 0 ? [['hygiene', 'Read the Employee Hygiene Program']] : [], docs.indexOf('haccp') >= 0 ? [['haccp', 'Open HACCP training']] : []);
+    d.innerHTML = '<div class="hgbookin"><p id="noticewhy">' + esc(msg) + '</p>' + b.map(x => '<button class="btn wide" data-floorgo="' + x[0] + '">' + esc(x[1]) + '</button>').join('') + '<button class="btn ghost" id="noticex">Close</button></div>';
+    document.body.appendChild(d);
+    d.querySelectorAll('[data-floorgo]').forEach(x => x.onclick = () => { d.remove(); ({ notices: showNotices, hygiene: () => showHygiene(), haccp: showHaccp })[x.dataset.floorgo](); });
+    elOr('noticex').onclick = () => d.remove();
+  }
+  /* Refused by the backend: this phone's copy was behind, or somebody on the crew is missing one. */
+  function floorRefused(out) {
+    const nf = out.needFloor || {}, mine = nf.mine || [], ids = out.needNotice || [], sending = (st.outbox || []).some(x => x.action === 'ack');
+    if (!sending) { ids.forEach(k => { if (st.noticeAcked) delete st.noticeAcked[noticeKey(k)]; }); if (mine.indexOf('hygiene') >= 0) delete st.hygTick; save(); }
+    const own = mine.length || ids.length;
+    if (sending && own) floorBlockShow('Your tick is still being sent. Try again in a moment.', [], []); else floorBlockShow(out.error, mine, ids);
+    refresh(true);
+  }
   function noticeStop() {
-    const l = noticesLeft().filter(x => x.hold !== false); if (!l.length) return false;
+    const l = noticesLeft().filter(x => x.hold !== false), docs = floorHold();
+    if (docs.length) { const ids = l.map(x => x.id); floorBlockShow(floorSay(docs, ids), docs, ids); return true; }   // v235
+    if (!l.length) return false;
     noticeBlockShow((st.home || {}).clockedIn ? 'Read ' + noticeSay(l) + ' and tick the box before you start floor work.' : 'Clock in first. Then read ' + noticeSay(l) + ' and tick the box, before you start floor work.');
     return true;
   }
@@ -15479,7 +15534,7 @@
       if (!document.getElementById('nook').checked) { (document.getElementById('noerr') || {}).textContent = 'Tick the box first.'; return; }
       queue('ack', { doc: x.id, version: x.version }, x.title + ' acknowledged');
       (st.noticeAcked = st.noticeAcked || {})[noticeKey(x.id)] = x.version; save();
-      if (noticesLeft().length) { showNotices(); window.scrollTo(0, 0); } else showHome('Saved. Thank you for reading it.');
+      if (noticesLeft().length) { showNotices(); window.scrollTo(0, 0); } else floorNext('Saved. Thank you for reading it.');   // v235: after the last notice, the hygiene program and HACCP training, then Home
     };
   }
   /* The handbook is written in Markdown. Everything is escaped first, so its words are only ever words. */
@@ -15492,8 +15547,8 @@
       if (!l.trim()) { i++; continue; }
       if ((m = l.match(/^(#{1,4})\s+(.*)$/))) { i++; const h = Math.min(4, m[1].length + 1); out.push('<h' + h + '>' + inl(m[2]) + '</h' + h + '>'); continue; }
       if (/^\s*\|/.test(l)) { const rows = run(/^\s*\|/).map(r => r.trim().replace(/^\||\|$/g, '').split('|').map(x => x.trim())), hd = rows[1] && rows[1].every(x => /^:?-+:?$/.test(x));
-        const body = hd ? rows.slice(2) : rows, th = hd && rows[0].some(Boolean) ? '<thead><tr>' + rows[0].map(x => '<th style="text-align:left">' + inl(x) + '</th>').join('') + '</tr></thead>' : '';
-        out.push('<div class="scroll" style="overflow-x:auto"><table>' + th + '<tbody>' + body.map(r => '<tr>' + r.map(x => '<td style="vertical-align:top">' + inl(x) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'); continue; }
+        const body = hd ? rows.slice(2) : rows, th = hd && rows[0].some(Boolean) ? '<thead><tr>' + rows[0].map(x => '<th style="text-align:left;vertical-align:bottom;white-space:normal">' + inl(x) + '</th>').join('') + '</tr></thead>' : '';
+        out.push('<div class="scroll" style="overflow-x:auto"><table>' + th + '<tbody>' + body.map(r => '<tr>' + r.map(x => '<td style="text-align:left;vertical-align:top;white-space:normal">' + inl(x) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'); continue; }
       if (/^[-*]\s+/.test(l)) { out.push('<ul style="padding-left:20px">' + run(/^[-*]\s+/).map(x => { const t = x.replace(/^[-*]\s+/, ''), bx = t.match(/^\[[ xX]\]\s+(.*)$/); return '<li style="margin:6px 0' + (bx ? ';list-style:\'☐ \'' : '') + '">' + inl(bx ? bx[1] : t) + '</li>'; }).join('') + '</ul>'); continue; }
       if (/^\d+\.\s+/.test(l)) { out.push('<ol style="padding-left:24px">' + run(/^\d+\.\s+/).map(x => '<li style="margin:6px 0">' + inl(x.replace(/^\d+\.\s+/, '')) + '</li>').join('') + '</ol>'); continue; }
       i++; out.push('<p>' + inl(l) + '</p>');
@@ -15508,7 +15563,7 @@
     try { out = await call({ action: 'handbook' }); }
     catch (e) { const b = document.getElementById('hbbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The handbook needs signal.' : e.message) + '</div>'; return; }
     const b = document.getElementById('hbbox'); if (!b || current !== 'handbook') return;
-    b.innerHTML = '<div class="card" id="hbtext">' + mdHtml(out.text) + '</div>' + (x ? '<div class="card"><p class="status">Version ' + esc(x.version) + '. Your tick here takes the place of the signature lines above.</p>' + bohTick('nook', 'I have read this handbook and agree to follow it.') +
+    b.innerHTML = '<div class="card" id="hbtext">' + mdHtml(out.text) + '</div>' + (x ? '<div class="card"><p class="status">Version ' + esc(x.version) + '. Your tick here takes the place of the signature lines above.</p>' + bohTick('nook', 'I have read this handbook and agree to the Acknowledgment above.') +
       '<div class="err" id="noerr" role="alert"></div><button class="submit" id="nosave">Save my tick</button></div>' : '');
     if (x) noticeWire(x);
   }
@@ -16979,15 +17034,18 @@
   const bohTick = (id, text, on, dis) => '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:17px;margin:6px 0">' +
     '<input type="checkbox" id="' + id + '" style="width:26px;height:26px;flex:none;margin:0"' + (on ? ' checked' : '') + (dis ? ' disabled' : '') + '> ' + esc(text) + '</label>';
 
+  const trainerSay = b => (b.floor && b.floor.words) || b.trainerWords || 'a trainer';   // v235: never the person themselves
+  const floorWhen = k => floorHold().indexOf(k) >= 0 ? ' before any floor work.' + ((st.home || {}).clockedIn ? '' : ' It opens after you clock in, so reading it is paid time.') : ' when you get a minute. From your next shift it comes before floor work.';
   function bohHomeHtml(h) {
     const b = h.boh; if (!b || isViewer()) return '';
     let o = '';
     if (b.hyg && b.hyg.need && st.hygAck !== b.hyg.version && (b.on || !bohLater))
-      o += '<div class="note ' + (b.on ? 'bad' : 'warn') + '" id="bohhyg"><b>Employee Hygiene Program</b>: read and acknowledge it' + (b.on ? ' before you clock in.' : '.') +
+      o += b.floor ? (hygTicked() ? '' : '<div class="note bad" id="bohhyg"><b>Employee Hygiene Program</b>: read and acknowledge it' + floorWhen('hygiene') + ' <button class="plain" data-go="hygiene">Read it</button></div>')   // v235
+        : '<div class="note ' + (b.on ? 'bad' : 'warn') + '" id="bohhyg"><b>Employee Hygiene Program</b>: read and acknowledge it' + (b.on ? ' before you clock in.' : '.') +
         ' <button class="plain" data-go="hygiene">Read it</button>' + (b.on ? '' : ' <button class="plain" id="hyglater">Later</button>') + '</div>';
     if (b.haccp && !b.haccp.ok)
-      o += '<div class="note warn" id="bohhaccp"><b>HACCP training</b>: ' + (b.haccp.mine ? 'waiting for ' + esc(b.trainerWords || 'a trainer') + ' to confirm it.'
-        : 'tick that you were trained, then a trainer confirms it.') + (b.on ? ' Until then you can’t start processing or packaging.' : '') +
+      o += '<div class="note warn" id="bohhaccp"><b>HACCP training</b>: ' + (b.haccp.mine ? 'waiting for ' + esc(trainerSay(b)) + ' to confirm it.'
+        : 'tick that you were trained, then ' + (b.floor ? esc(trainerSay(b)) : 'a trainer') + ' confirms it.') + (b.floor && b.floor.hold.indexOf('haccp') >= 0 ? ' Until then you can’t do any floor work.' : b.on ? ' Until then you can’t start processing or packaging.' : '') +
         ' <button class="plain" data-go="haccp">Open it</button></div>';
     o += picLineHtml(b);
     // v226 (backend 200): somebody named who has not accepted is not in charge yet; managers are told.
@@ -17198,7 +17256,9 @@
         return;
       }
       queue('ack', { doc: 'hygiene', version: v }, 'Employee Hygiene Program acknowledged');
+      if (b.floor) { st.hygTick = noticeKey('hygiene') + '|' + v; floorDone('hygiene'); }   // v235
       if (b.hyg) b.hyg.need = false; save();
+      if (b.floor) return floorNext('Employee Hygiene Program acknowledged. Thank you.');
       showHome('Employee Hygiene Program acknowledged. Thank you.');
     };
   }
@@ -17210,7 +17270,7 @@
       (hc.ok ? '<div class="note ok" id="hcdone">Confirmed by ' + esc(hc.trainer) + ', ' + esc(when(hc.trainerAt)) + '.</div>'
         : '<div class="card">' + bohTick('hcok', 'I was trained on the HACCP plan and ROP plan procedures for my duties and can carry them out.', hc.mine, hc.mine) +
           (hc.mine ? '<p class="status" id="hcwait">Ticked ' + esc(when(hc.at)) + '. Waiting for a trainer to confirm it.</p>' : '<button class="btn" id="hcsave">Save my tick</button>') +
-          '<h3 style="margin-top:18px">A trainer is here?</h3><p class="status">' + esc(b.trainerWords || 'A trainer') + ' can confirm it now with their own number and PIN. Neither is kept on this phone.</p>' +
+          '<h3 style="margin-top:18px">A trainer is here?</h3><p class="status">' + esc(b.floor ? trainerSay(b) : b.trainerWords || 'A trainer') + ' can confirm it now with their own number and PIN. Neither is kept on this phone.</p>' +
           '<div class="grid2"><div><label for="hctn">Trainer’s number</label><input id="hctn" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>' +
           '<div><label for="hctp">Trainer’s PIN</label><input id="hctp" type="password" inputmode="numeric" autocomplete="off"></div></div>' +
           '<div class="err" id="hcerr"></div><button class="btn alt" id="hcconf">Trainer: confirm</button></div>'));
@@ -17220,7 +17280,7 @@
       if (!document.getElementById('hcok').checked) return err('Tick the box first.');
       queue('ack', { doc: 'haccp', version: v }, 'HACCP training ticked');
       if (b.haccp) Object.assign(b.haccp, { mine: true, at: stamp() }); save();
-      showHome('Saved. ' + esc(b.trainerWords || 'A trainer') + ' has been asked to confirm it.');
+      showHome('Saved. ' + esc(b.floor ? trainerSay(b) : b.trainerWords || 'A trainer') + ' has been asked to confirm it.');
     };
     const cf = document.getElementById('hcconf');
     if (cf) cf.onclick = async () => {
@@ -17230,7 +17290,7 @@
       const pin = tp.value; tp.value = '';   // never kept: not on the screen, not saved, not queued
       cf.disabled = true;
       try { const out = await callRaw({ action: 'haccpconfirm', trainer: tn, tpin: pin, clientId: uid() });
-        if (st.home.boh && out.haccp) st.home.boh.haccp = out.haccp; save();
+        if (st.home.boh && out.haccp) st.home.boh.haccp = out.haccp; if (out.haccp && out.haccp.ok) floorDone('haccp'); save();   // v235
         showHome('HACCP training confirmed by ' + esc(out.by || 'the trainer') + '.'); }
       catch (e) { cf.disabled = false; err(e.offline ? 'This needs signal.' : e.message); }
     };
