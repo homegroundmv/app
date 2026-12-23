@@ -3209,7 +3209,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const lead = h.clockedIn ? leadDeer() : null;
     // v137: said beside the heading while a clock tap is on its way, and the button waits for the answer.
     const pend = clockPending ? ' <span class="pill wait" id="clockpend">sending…</span>' : '', pendOff = clockPending ? ' disabled' : '';
-    const clockStrip = h.clockedIn
+    const clockStrip = darkNote() + (h.clockedIn   // v237
       ? '<div class="card strip"><div class="deer"><div><b>Clocked in' + (isMgr() ? ' · ' + (h.clockKind === 'Other' ? (h.clockReason === 'Management' ? 'management' : 'other: ' + esc(String(h.clockReason || 'no reason given').toLowerCase())) : 'processing') : '') + '</b>' + pend +
         '<div class="status">Since ' + esc(when(h.clockedIn)) +
         (next ? ' · next booking ' + esc(dayName(next.date).split(',')[0]) + ' ' + t12(next.starts) : '') + '</div>' +
@@ -3238,7 +3238,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div class="status">Clock in when you start work, including cleaning and training time.</div>' +
         (next ? '<div class="status">Next booking: ' + esc(dayName(next.date)) + ', ' + t12(next.starts) + '–' + t12(next.ends) + (next.kind === 'Skinning' ? ' (skinning)' : '') + '</div>' : '') +
         '</div><button class="btn" id="clock"' + pendOff + '>Clock in</button></div>' +
-        '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>';
+        '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>');
 
     const mine = '<button class="seasonline" data-go="numbers"><span>Your season: <b>' + esc(m.deer || 0) + '</b> deer · <b>' +
       esc(m.skinned || 0) + '</b> skinned · <b>' + esc(fmt(m.packagedLb || 0)) + '</b> lb</span><span class="ch">›</span></button>';
@@ -3596,8 +3596,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       { const cm = (h.closeOwed || []).find(x => x.mine); if (cm) return showCloseLate(cm, { clock: true }); }   // v228 (backend 202): the close-out nobody signed, before the clock-in
       /* v177: Clock in opens the time picker, set to now; tapping straight through is now. v218
          (Joe, 12/17/2026): no finish time is asked, guessed or sent. */
-      const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => sendClock(document.getElementById('clock') || b,
-        Object.assign({ action: 'clock', dir: 'in' }, st.hygAck ? { hygieneAck: st.hygAck } : {}, extra), pick ? pick.ms : 0));   // v212: the hygiene program read just now
+      const goIn = () => clockTimeAsk('in', h, clockErr, (extra, pick) => earlyAsk(pick ? pick.ms : Date.now(), clockErr, early => sendClock(document.getElementById('clock') || b,   // v237: earlyAsk
+        Object.assign({ action: 'clock', dir: 'in' }, st.hygAck ? { hygieneAck: st.hygAck } : {}, extra, early), pick ? pick.ms : 0)));   // v212: the hygiene program read just now
       // v175 (backend 152): a last shift that was closed automatically is asked about first, once. It never stops the clock-in.
       const goAsk = () => { if (h.finishAsk && h.finishAsk.clockIn) return finishAsk(h.finishAsk, clockErr, goIn); goIn(); };
       // v212 (backend 186): from 12/21/2026 the Employee Hygiene Program is read and acknowledged before the clock-in goes.
@@ -4330,7 +4330,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       bandKeyHtml());
     { const nx = document.getElementById('nextup'); if (nx) nx.onclick = () => showDeer(nx.dataset.next); }
     coldFeesWire();
-    { const many = document.getElementById('startmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
+    { const many = document.getElementById('startmany'); if (many) many.onclick = () => { if (lateAsk('start', null, () => many.onclick())) return; if (sm && sm.results) sm = null; showStartMany(); }; }   // v174; v237: lateAsk
     elOr('reload').onclick = () => refresh();
     $app.querySelectorAll('[data-bandkey]').forEach(r => r.onclick = () => {
       bandFilter = bandFilter === r.dataset.bandkey ? '' : r.dataset.bandkey; showBoard();
@@ -5112,6 +5112,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
     // v174: packaging waits for the lug weights. Any way into the two forms lands on the weights instead.
     if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
+    if (kind === 'grind' && d && !d['First pack #'] && lateAsk('grind', d, () => act(kind, d, box, after))) return;   // v237: the facility's hours
     // v171: one lug, one deer. v183: the dry-erase board is checked and ticked before package numbers or the finish form open.
     if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
     // v175: Start on a deer that is already being processed (a card drawn before it was) shows who has it.
@@ -5121,6 +5122,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if ((kind === 'skin' || kind === 'skindone' || kind === 'start') && owesConf(d)) { toast(CONF_BLOCK); return; }
     // v158 (backend 139): an equipment issue logged with "Stop processing until fixed". The backend refuses it too.
     if (kind === 'start' && stopIssue()) { toast(stopText()); return; }
+    if ((kind === 'skin' || kind === 'start') && d && lateAsk(kind, d, () => act(kind, d, box, after))) return;   // v237
     /* v197 (Joe, 12/13/2026): no unit chosen on this device today. Asked here, in the tap's own form,
        once; the answer is the device's unit until midnight, and the tap carries on. */
     if (UNIT_KINDS.indexOf(kind) >= 0 && box && unitNeed() && !devUnit()) {
@@ -5713,14 +5715,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       /* Draw the number from inside the form and re-open it, so the processor never has to go
          looking for the button on another screen. */
       on('fother', 'onclick', () => { const g = (st.home.packs || {}).grinder; if (g && g.band) showDeer(band(g.band)); });
-      on('fgp', 'onclick', () => grind(d, box, () => {
+      on('fgp', 'onclick', function fgpGo() { if (lateAsk('grind', d, fgpGo)) return; grind(d, box, () => {   // v237: lateAsk
         /* grind() writes the new number into the cached list, not into this closure's copy of the
            deer, so take it across before re-opening \u2014 otherwise the form rebuilds still
            believing there is no number and asks for it again. */
         const fresh = (st.home.deer || []).find(x => band(x.Band) === band(d.Band) && x.Status !== 'Released');
         if (fresh && fresh['First pack #']) d['First pack #'] = fresh['First pack #'];
         act('finish', d, box, after);
-      }, crewRead('fcrew')));
+      }, crewRead('fcrew')); });
       try { calc(); } catch (e) { /* a sum that will not add up must not strand the form */ }
     }
     /* v165: a lug chip adds its number to the box, or takes it out; one holding another deer says whose. */
@@ -5743,6 +5745,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let rwFirst = null, rwReason = '', rwPhoto = '';   // v226 (backend 200): the first entry outside the range, the reason tapped, the shot damage photo   // v193: relSure, a release a manager confirmed   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
     elOr('fok').onclick = () => {
       const err = m => { (document.getElementById('ferr') || {}).textContent = m; };
+      if ((kind === 'skin' || kind === 'start') && lateAsk(kind, d, () => elOr('fok').click())) return;   // v237: the hour passed while the form was open
       if (kind === 'edit') {
         const why = v('er').trim();
         if (!why) return err('Say why it is being corrected. The reason goes on the record.');
@@ -5855,6 +5858,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null, celFin = null;   // v201: celFin, the packages and pounds the celebration counts   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = workDayIso();   // v171: clock-out will ask about the station
+        if (arguments[0] === 'start' || arguments[0] === 'skinbegin') Object.assign(arguments[1], lateWhy(kind, d));   // v237
         const id = queue.apply(null, arguments); sent.push(id); return id; };
       const say = m => { said = m; };
       if (kind === 'lugs') {   // v165
@@ -8318,17 +8322,20 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     wireCrew(box);
     elOr('gpx').onclick = () => { box.innerHTML = ''; };
     elOr('gpok').onclick = () => { if (!crewRead('gcrew').length) { const b = elOr('gpok'); b.insertAdjacentHTML('beforebegin', '<div class="err" data-gperr>Tick who is on the packaging crew. Nobody is ticked.</div>'); return; }   // v186
-      grind(d, box, after, crewRead('gcrew')); };
+      const gc = crewRead('gcrew'); if (lateAsk('grind', d, () => grind(d, box, after, gc))) return;   // v237
+      grind(d, box, after, gc); };
   }
+  let grindAt = {};
   async function grind(d, box, after, crew, cid, tries) {
     const back = () => act('finish', d, box, after);
     const gmk = navMark();   // v226
     cid = cid || uid(); tries = tries || 0;   // v191: one client ID for every try
+    grindAt = grindAt.cid === cid ? grindAt : { cid: cid, at: stamp() };   // v237: judged by the first tap
     box.innerHTML = '<p class="status">Getting package numbers…</p>' +
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call(Object.assign({ action: 'grind', band: d.Band, clientId: cid, board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, clientId: cid, at: grindAt.at, ...lateWhy('grind', d), board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
       st.floorDay = workDayIso();
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
@@ -11428,7 +11435,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (out.canFree ? (lugFree === x.lug ? lugFreeForm(x, out)   // v181 (backend 158): what happened to the meat
             : '<button class="btn ghost" data-lugfree="' + x.lug + '" style="margin-top:6px">Free this lug</button>') : '') +
           '</div></div>').join('') + '</div>';
-    { const many = document.getElementById('lugstartmany'); if (many) many.onclick = () => { if (sm && sm.results) sm = null; showStartMany(); }; }   // v174
+    { const many = document.getElementById('lugstartmany'); if (many) many.onclick = () => { if (lateAsk('start', null, () => many.onclick())) return; if (sm && sm.results) sm = null; showStartMany(); }; }   // v174; v237: lateAsk
     bx.querySelectorAll('[data-lugopen]').forEach(b => b.onclick = () => showDeer(b.dataset.lugopen));
     bx.querySelectorAll('[data-ip]').forEach(b => b.onclick = () => showDeer(b.dataset.ip));   // v228
     bx.querySelectorAll('[data-lugfree]').forEach(b => b.onclick = () => { lugFree = +b.dataset.lugfree; lugFreeTo = 0; drawLugs(out);
@@ -12820,6 +12827,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const smRowErr = (b, m) => { if (sm.rows[b]) sm.rows[b].err = m; const e = $app.querySelector('[data-smerr="' + b + '"]'); if (e) { e.textContent = m; if (m) { try { e.scrollIntoView({ block: 'center' }); } catch (x) {} } } };
   async function smStart() {
     if (procCapStop('Start several', () => smStart())) return;   // v179
+    if (lateAsk('start', null, () => smStart())) return;   // v237
     const err = m => { const e = document.getElementById('smerr'); if (e) e.textContent = m; };
     if (unitNeed() && !devUnit()) return err('Say which unit you are working in, above.');   // v197
     const all = deerList(), max = Number(S().lugs) || 35;
@@ -12858,7 +12866,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     sm.crewSent = crew.slice();
     sm.results = jobs.map(j => ({ band: j.band, hunter: j.d['Hunter name'] || '', conf: smConf(j.d), lugs: j.lugs, state: 'wait', why: '', stop: null, id: uid(), at: at,
       fields: { band: j.d.Band, processor: me, processorName: st.staff.name, weight: String(j.d['Carcass weight (lb)']), confirmationChecked: true, skinned: true, antimicrobial: true,
-        ack: ahead.length > 0, lug: j.lugs[0], lugs: j.lugs, crew: crew, crewFree: true, skinner: '', skinnerName: '', unpaidReason: '', weigh: true, batch: jobs.length, batchId: batchId } }));
+        ack: ahead.length > 0, lug: j.lugs[0], lugs: j.lugs, crew: crew, crewFree: true, skinner: '', skinnerName: '', unpaidReason: '', weigh: true, batch: jobs.length, batchId: batchId, ...lateWhy('start', null) } }));
     await smSend(sm.results);
   }
   /* One request a deer, one after another. A refusal's red card waits and is offered beside its deer. */
@@ -13611,7 +13619,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (wheel ? wheelHtml(hm0) : '<input id="tpt" type="time" value="' + hm0 + '" aria-label="' + (inn ? 'Clock-in time' : 'Clock-out time') + '">') +
       (days ? '<div class="kindsw" id="tpday" style="margin:8px 0"><span class="status">Started:</span>' +
         [['today', 'Today'], ['yesterday', 'Yesterday']].map(k => '<button type="button" data-tpday="' + k[0] + '"' + (k[0] === day ? ' class="on"' : '') + '>' + k[1] + '</button>').join('') + '</div>' : '') +
-      '<p class="status" id="tpsay"></p>' +
+      '<p class="status" id="tpsay"></p>' + (inn ? '' : darkNote()) +   // v237
       (asks ? '<div class="kindsw" id="tpas" style="margin:8px 0"><span class="status">Clock in as:</span>' +
         ['Processing', 'Management'].map(k => '<button type="button" data-tpas="' + k + '"' + (as === k ? ' class="on"' : '') + '>' + k + '</button>').join('') + '</div>' : '') +
       /* v202 (Joe, 12/14/2026): clocking in at another time asks nothing. A clock-out may say why. */
@@ -17349,6 +17357,63 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      the copy on the phone, with a way to book. Viewing, My hours, pay and messages are never stopped.
      v230 (backend 204, Joe 12/20/2026: "Cover until 4 am"): after its end a shift covers until its work
      day ends (workEndMin()), so a night that runs long is not stopped; the rule starts with the work day. */
+  /* ---------- v237 (backend 211, Joe 12/23/2026): the facility's hours ----------
+     8:00 AM to 11:00 PM, cleanup included, by the work day, from Settings "Facility hours from". settings.hours is sent only then. */
+  const DARK_WORDS = 'After dark: come in by Panhandle Road and leave by State Road.';
+  const hoursAt = ms => { const h = S().hours, t = ms == null ? Date.now() : ms, d = new Date(t); if (!h) return null;
+    const day = workDayIso(t); if (day < h.from || day > h.to) return null;
+    const m = d.getHours() * 60 + d.getMinutes();
+    return { h: h, stop: m >= h.stop || m < h.open, warn: m >= h.warn, early: m < h.open }; };
+  const hourSay = m => (Math.floor(m / 60) % 12 || 12) + ':' + pad(m % 60) + (m >= 720 ? ' PM' : ' AM');
+  const LATE_STAGE = { skin: 'skinning', start: 'breakdown', grind: 'packaging' };
+  let lateSaid = {};   // what was answered, by step and deer, for half an hour
+  const lateKey = (kind, d) => kind + ':' + (d ? band(d.Band) : '*');
+  const lateWhy = (kind, d) => { const a = lateSaid[lateKey(kind, d)]; return a && a.why ? { hoursWhy: a.why } : {}; };
+  /* True when a card was put up instead: `go` runs once it is answered. */
+  function lateAsk(kind, d, go) {
+    const x = hoursAt(); if (!x || !LATE_STAGE[kind] || isViewer() || !(x.stop || (x.warn && kind === 'start'))) return false;
+    const a = lateSaid[lateKey(kind, d)];
+    if (a && Date.now() - a.at < 18e5 && (a.why || !x.stop)) return false;
+    const done = why => { lateSaid[lateKey(kind, d)] = { at: Date.now(), why: why || '' }; closeSheet(); go(); };
+    const boss = isMgr() || ownerMe(), by = hourSay(x.h.close);
+    const sheet = openSheet(!x.stop
+      ? '<h2 id="lateq">A breakdown takes about 2 hours, and close-out has to be done by ' + esc(by) + '. Start anyway?</h2><button class="btn" id="lateyes" style="width:100%;margin:0 0 8px">Start anyway</button><button class="btn ghost" id="lateno" style="width:100%">Not now</button>'
+      : '<h2 id="lateq">No new skinning, breakdown or packaging starts from ' + esc(hourSay(x.h.stop)) + ' to ' + esc(hourSay(x.h.open)) + '.</h2>' +
+        (boss ? '<label for="latewhy">Start this ' + LATE_STAGE[kind] + ' anyway? Say why <span class="hint">it goes on the Log</span></label><input id="latewhy" type="text" maxlength="300" autocomplete="off"><div class="err" id="lateerr"></div>' +
+            '<button class="btn" id="lateyes" style="width:100%;margin:8px 0">Start it</button><button class="btn ghost" id="lateno" style="width:100%">Not now</button>'
+          : '<p style="font-size:18px">' + (x.early ? '' : 'Finish the stage you’re on and start close-out. ') + 'A manager can start it, with a reason.</p><button class="btn" id="lateno" style="width:100%">OK</button>'));
+    sheet.dataset.sheet = 'late';
+    elOr('lateno').onclick = closeSheet;
+    const y = sheet.querySelector('#lateyes');
+    if (y) y.onclick = () => { if (!x.stop) return done(''); const v = sheet.querySelector('#latewhy').value.trim();
+      if (!v) { sheet.querySelector('#lateerr').textContent = 'Say why. The reason goes on the Log.'; return; } done(v); };
+    return true;
+  }
+  /* A clock-in before the facility opens: asked why, never stopped. */
+  function earlyAsk(ms, say, go) {
+    const x = hoursAt(ms); if (!x || !x.early) return go({});
+    say('<div class="form"><div class="card" id="earlyq" data-keep style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">Work starts at ' + esc(hourSay(x.h.open)) + '.</b>' +
+      '<label for="earlywhy">Why are you clocking in early? <span class="hint">the managers see it; all your time is paid</span></label><input id="earlywhy" type="text" maxlength="200" autocomplete="off">' +
+      '<div class="err" id="earlyerr"></div><button class="btn" id="earlygo">Clock in</button> <button class="btn ghost" id="earlyx">Cancel</button><button class="plain" id="earlyskip">Clock in without a reason</button></div></div>');
+    elOr('earlyx').onclick = () => showHome();
+    elOr('earlyskip').onclick = () => go({});
+    elOr('earlygo').onclick = () => { const v = (elOr('earlywhy').value || '').trim(); if (!v) { elOr('earlyerr').textContent = 'Say why, in a few words.'; return; } go({ earlyWhy: v }); };
+  }
+  /* Sunrise and sunset for the island on this day, good to a minute or two (the almanac's short method). In ms. */
+  function sunMs(day, rise) {
+    const R = Math.PI / 180, site = S().site || {}, lat = Number(site.lat) || 41.4, lng = Number(site.lng) || -70.7;
+    const N = Math.round((Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) - Date.UTC(day.getFullYear(), 0, 0)) / 864e5);
+    const t = N + ((rise ? 6 : 18) - lng / 15) / 24, M = 0.9856 * t - 3.289, mod = (v, k) => ((v % k) + k) % k;
+    const L = mod(M + 1.916 * Math.sin(M * R) + 0.02 * Math.sin(2 * M * R) + 282.634, 360);
+    let ra = mod(Math.atan(0.91764 * Math.tan(L * R)) / R, 360); ra = (ra + Math.floor(L / 90) * 90 - Math.floor(ra / 90) * 90) / 15;
+    const sd = 0.39782 * Math.sin(L * R), H = Math.acos((Math.cos(90.833 * R) - sd * Math.sin(lat * R)) / (Math.cos(Math.asin(sd)) * Math.cos(lat * R))) / R;
+    const ut = (rise ? 360 - H : H) / 15 + ra - 0.06571 * t - 6.622 - lng / 15;
+    const noon = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12).getTime(), base = Date.UTC(day.getFullYear(), day.getMonth(), day.getDate());
+    let x = base + mod(ut, 24) * 36e5; while (x - noon > 432e5) x -= 864e5; while (noon - x > 432e5) x += 864e5;
+    return x;
+  }
+  const isDark = ms => { const t = ms == null ? Date.now() : ms, d = new Date(t); return t < sunMs(d, true) || t >= sunMs(d, false); };
+  const darkNote = () => (hoursAt() && isDark() ? '<div class="note warn" data-dark style="font-size:17px"><b>' + DARK_WORDS + '</b></div>' : '');
   const BOOK_WORDS = 'You need an approved shift for today before you can start. Book one in Book a shift; Joe or Graham approves it.';
   const SAME_DAY_WORDS = 'Same-day bookings aren’t guaranteed. Shifts booked a day ahead get priority.';
   const FLOOR_KINDS = ['skin', 'skindone', 'start', 'grind', 'finish', 'weigh'];
@@ -17359,11 +17424,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const d = String(iso).split('-').map(Number);
     return Math.max(dayAtMs(iso, ends) + grace, new Date(d[0], d[1] - 1, d[2] + 1, 0, workEndMin()).getTime() - 1);
   }
+  function shiftFromMs(iso, starts, grace) {
+    const h = S().hours, t = dayAtMs(iso, starts) - grace, open = h && iso >= h.from && iso <= h.to ? dayAtMs(iso, '0:00') + h.open * 6e4 : 0;
+    return open && t <= open ? Math.min(t, dayAtMs(iso, '0:00') + workEndMin() * 6e4) : t;
+  }
   function myShiftCovers(ms) {
     const g = bookGateH() || {}, grace = (Number(g.grace) || 0) * 6e4, day = isoDate(new Date(ms)), yday = isoDate(new Date(dayAtMs(day, '12:00') - 864e5));
     if (Number(g.until) && ms <= Number(g.until)) return true;   // backend 204: covered when Home was read, and until then
     return ((st.home || {}).myShifts || []).some(x => (x.date === day || x.date === yday) && (x.status || 'Approved') === 'Approved' &&
-      dayAtMs(x.date, x.starts) - grace <= ms && ms <= shiftUntilMs(x.date, x.ends, grace));
+      shiftFromMs(x.date, x.starts, grace) <= ms && ms <= shiftUntilMs(x.date, x.ends, grace));   // v237: shiftFromMs
   }
   function bookNeed() {
     const g = bookGateH(), now = Date.now();
