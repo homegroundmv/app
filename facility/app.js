@@ -253,6 +253,10 @@
   /* v119. Used only until the server's settings arrive. These are the backend's own fallbacks (backend 97), which are the
      values the Settings tab is seeded with: the app said 30 deer in the cooler and start by 72 hours where the backend
      said 100 and 96. */
+  /* v234 (backend 207): the piece rates on a day, a stamp off a deer or today: { b, k, skin }. Breakdown and packaging go by the
+     day processing was started, skinning by the day it was skinned. */
+  const ratesAt = v => { const s = S(), nw = s.rateNew, on = !!nw && isoDate(parse(v) || new Date()) >= nw.from;
+    return on ? { b: nw.breakdown, k: nw.pack, skin: nw.skin } : { b: nz(s.breakdownRate, 75), k: nz(s.packRate, 50), skin: nz(s.skinRate, 25) }; };
   const S = () => st.home.settings || { coolerCap: 100, coolerAlert: 80, startBy: 96, maxHold: 120, maxAtOnce: 9, slots: [], pieceRate: 125, minWage: 15, pkgSize: 2, fatDonated: 10, fatPrivate: 10, privatePrice: 300, clockRemind: 15, porkAddOn: 20, porkInStock: true, pantries: [], helpHours: 4, skinRate: 25, skinHourly: 25, intakeFee: 10, maxSkinners: 5, mhu1Cap: 35, mhu2Cap: 35, loneGrace: 30, preopItems: [], opItems: [], closeItems: [] };
   /* A setting where 0 is an answer: a fee, a payment, a grace. `x || 25` reads a 0 from the sheet as "not set" and
      shows 25; this shows the 0, and falls back only when the server sent nothing. */
@@ -5198,10 +5202,10 @@
           (L.length ? L.map(k => '<label for="wl' + k + '">Lug ' + ('0' + k).slice(-2) + ': full weight (lb)</label><input id="wl' + k + '" data-wlug="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(w[k] > 0 ? w[k] : '') + '">').join('')
             : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first, then weigh them.</div>') +
           '<div class="calc" id="wcalc"></div>'; },
-      crewb: () => '<p class="status">Who is breaking ' + esc(d['Hunter name'] || band(d.Band)) + ' down? Tick or untick, and say why. The $' + esc(nz(s.breakdownRate, 75)) + ' breakdown rate is split across the crew as it is saved.</p>' +
+      crewb: () => '<p class="status">Who is breaking ' + esc(d['Hunter name'] || band(d.Band)) + ' down? Tick or untick, and say why. The $' + esc(ratesAt(d['Processing started']).b) + ' breakdown rate is split across the crew as it is saved.</p>' +
         crewPick('ecrew', 'Breakdown crew', d['Breakdown crew'] || d['Processor number'], { free: true, stage: 'breakdown' }) +
         '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
-      crewp: () => '<p class="status">Who is grinding and packaging ' + esc(d['Hunter name'] || band(d.Band)) + '? Tick or untick, and say why. The $' + esc(nz(s.packRate, 50)) + ' grind and package rate is split across the crew as it is saved.</p>' +
+      crewp: () => '<p class="status">Who is grinding and packaging ' + esc(d['Hunter name'] || band(d.Band)) + '? Tick or untick, and say why. The $' + esc(ratesAt(d['Processing started']).k) + ' grind and package rate is split across the crew as it is saved.</p>' +
         crewPick('ecrew', 'Packaging crew', d['Packaging crew'], { free: true, stage: 'packaging' }) +
         '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
       move: () => '<p class="status">Where is ' + esc(d['Hunter name'] || band(d.Band)) + ' now? ' + (placeOf(d) ? 'Records who moved it and when.' : 'Nobody has recorded where it hangs. Records who said so and when.') + '</p>' +
@@ -5220,7 +5224,7 @@
          in, for the deer that ended up in a different one. */
       skindone: () => '<p class="status">Skinning started' + (d['Skinning started'] ? ' ' + esc(when(d['Skinning started'])) : '') +
         (d['Skinning by'] ? ' by ' + esc(String(d['Skinning by']).replace(/^\S+\s+/, '')) : '') +
-        '. The $' + esc(nz(s.skinRate, 25)) + ' skinning premium goes to whoever is named here, whether or not they process it.</p>' +
+        '. The $' + esc(ratesAt(d['Skinned at']).skin) + ' skinning premium goes to whoever is named here, whether or not they process it.</p>' +
         skinWho('Skinned by') +
         '<label class="choice"><input id="k1" type="checkbox" data-req> Skinned and head removed inside MHU #1</label>' +
         '<label class="choice"><input id="k2" type="checkbox" data-req> Antimicrobial spray applied</label>' +
@@ -5295,7 +5299,7 @@
              "Skin it" had been tapped first. The processor is still the default: most of the
              time it is the same person. */
           : '<label class="choice"><input id="f8" type="checkbox" data-req> Skinned and head removed inside MHU #1</label>' +
-            '<label for="fsk">Who skinned it? <span class="hint">The $' + esc(nz(s.skinRate, 25)) + ' skinning premium goes to them, whoever processes it</span></label>' +
+            '<label for="fsk">Who skinned it? <span class="hint">The $' + esc(ratesAt(d['Skinned at']).skin) + ' skinning premium goes to them, whoever processes it</span></label>' +
             '<select id="fsk">' + ((st.home.staff || []).some(x => x.number === st.staff.number) ? (st.home.staff || []) : [st.staff].concat(st.home.staff || []))
               .map(x => '<option value="' + esc(x.number) + '"' + (x.number === st.staff.number ? ' selected' : '') + '>' + esc(x.name + ' (' + x.number + ')') + '</option>').join('') + '</select>') +
         (d['Antimicrobial spray'] === 'Yes' ? '<input id="f9" type="checkbox" checked hidden>'
@@ -5324,12 +5328,12 @@
            app and not by the server, for the same reason as at Finished. */
         lugPick('slug', 'Lugs') +   // v165: several, one deer to a lug
         // v183: the deer goes on the dry-erase board once the start is saved (boardShow).
-        crewPick('screw', 'Breakdown crew <span class="hint">everyone breaking this deer down; they share the $' + esc(nz(s.breakdownRate, 75)) + ' breakdown rate evenly</span>', d['Breakdown crew'], { stage: 'breakdown' }),
+        crewPick('screw', 'Breakdown crew <span class="hint">everyone breaking this deer down; they share the $' + esc(ratesAt(d['Processing started']).b) + ' breakdown rate evenly</span>', d['Breakdown crew'], { stage: 'breakdown' }),
       // Donated deer get their numbers before grinding, so by the time this form opens the first
       // number is known and the last one is on the bench in front of them.
       finish: () => '<p class="status">Started ' + esc(d['Processing started'] || '') + corrTag(d, 'Processing started') + (notWeighedD(d) ? ' · carcass <b>not weighed</b>' : ' · carcass ' + esc(d['Carcass weight (lb)'] || '?') + ' lb' + corrTag(d, 'Carcass weight (lb)')) + '</p>' +
         // v171: who ground and packaged it. Filled in from Start packaging where that was tapped.
-        crewPick('fcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(s.packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
+        crewPick('fcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(ratesAt(d['Processing started']).k) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
         // A processor at the end of a donated deer knows the number on the last label they wrote.
         // Counting the packages back is a second, avoidable chance to get it wrong, so ask for the
         // thing they are holding and work the count out from it. Private deer have no package
@@ -7976,7 +7980,7 @@
       (skinning ? 'skinners' : 'processors') + ' booked at the same moment' +
       (skinning ? ', and skinning places are separate from processing places' : '') +
       '. Cancel any time before you start. ' + (data.autoOk ? 'Yours are approved at once.' : 'Every booking waits for Joe or Graham to approve it; one booked by the end of the day before gets priority. Clock in once it is approved.') +
-      (skinning ? ' Skinning is paid at $' + esc(nz(S().skinRate, 25)) + ' a deer skinned.' : '') +
+      (skinning ? ' Skinning is paid at $' + esc(ratesAt().skin) + ' a deer skinned' + ((nw => nw && isoDate(new Date()) < nw.from ? ', $' + esc(nw.skin) + ' from ' + esc(usDate(nw.from)) : '')(S().rateNew)) + '.' : '') +
       '</div></div>' +
       '<div class="chips">' + data.days.map(d => {
         const peak = Math.max(0, ...d.counts);
@@ -8089,7 +8093,7 @@
   function grindAsk(d, box, after) {
     if (!box) return grind(d, box, after);
     box.innerHTML = '<div class="card" style="margin:0"><b>Start packaging (get package numbers)</b>' + porkCardHtml(d) +
-      crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(nz(S().packRate, 50)) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
+      crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(ratesAt(d['Processing started']).k) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
       '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Start packaging" style="margin-top:10px">Start packaging</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
     wireCrew(box);
     elOr('gpx').onclick = () => { box.innerHTML = ''; };
@@ -9942,13 +9946,15 @@
     /* v171 (backend 148): piece pay is two stages, each split across its crew, so "deer" is
        credit in tenths and the dollars are to the cent. */
     const shares = (w.breakdownShares || w.packagingShares);
+    /* v234 (backend 207): in a week that reaches the new rates, how much at each: "3.0 at $70 and 1.0 at $80". */
+    const RL = w.rateLines, NR = RL && s.rateNew, atRates = (list, all, rate) => list && list.length ? andWords(list.map(x => one(x[1]) + ' at $' + x[0])) : one(all) + ' at $' + rate;
     const head = w.label || 'This week', now = w.current !== false;   // v219: any week
     return '<div class="card" data-week="' + esc(w.since || '') + '"><b>' + esc(head) + '</b> <span class="status">(' + (now ? 'since ' + esc(dayName(w.since)) : esc(w.range || dayName(w.since))) + ')</span>' + weekStateHtml(w) +
       '<div class="tiles">' + tile(deerTxt(w.deer), 'Deer processed') + tile(w.skinned === undefined ? '—' : w.skinned, 'Deer skinned') +
       tile(fmt(w.hours), 'Hours clocked') + tile(w.hours ? usd(w.perHour) : '—', 'Per hour') + '</div>' +
-      row('Processing', usd(w.pay), shares ? 'breakdown shares ' + one(w.breakdownShares) + ' at $' + nz(s.breakdownRate, 75) + ' · packaging shares ' + one(w.packagingShares) + ' at $' + nz(s.packRate, 50) +
+      row('Processing', usd(w.pay), shares ? 'breakdown shares ' + atRates((RL || {}).breakdown, w.breakdownShares, NR ? NR.breakdown : nz(s.breakdownRate, 75)) + ' · packaging shares ' + atRates((RL || {}).packaging, w.packagingShares, NR ? NR.pack : nz(s.packRate, 50)) +
         ' · each split evenly across the crew' : deerTxt(w.deer) + ' deer at $' + s.pieceRate) +
-      (w.skinPay ? row('Skinning', usd(w.skinPay), (w.skinned || 0) + ' deer at $' + (nz(s.skinRate, 25))) : '') +
+      (w.skinPay ? row('Skinning', usd(w.skinPay), RL && RL.skin.length ? andWords(RL.skin.map(x => x[1] + ' deer at $' + x[0])) : (w.skinned || 0) + ' deer at $' + (nz(s.skinRate, 25))) : '') +
       /* v195 (backend 171): each stage is paid in the week it was done. Work from a closed week that
          it did not pay is paid in the first open week, and a change to work already paid is the
          difference; each is a line here, already in Processing or Skinning above. */
@@ -12557,7 +12563,7 @@
       '<div class="card"><button class="btn" id="smscan">Scan bands</button> <span class="status" id="smcount" style="margin-left:8px">' + n + ' ticked</span></div>' +
       '<div class="card" id="smlist"><b>Hanging, in the order they should go</b>' + (hanging.length ? hanging.map(row).join('') : '<p class="status" id="smnone">Nothing is hanging and waiting to be processed.</p>') + '</div>' +
       (n ? '<div class="card" id="smcrewbox"><b>The breakdown crew, for all ' + n + '</b>' +
-          crewPick('bcrew', '<span class="hint">everyone breaking these deer down; they share each deer’s $' + esc(nz(S().breakdownRate, 75)) + ' breakdown rate evenly</span>', sm.crew ? sm.crew.join(', ') : '', { stage: 'breakdown' }) + '</div>' +
+          crewPick('bcrew', '<span class="hint">everyone breaking these deer down; they share each deer’s $' + esc(ratesAt().b) + ' breakdown rate evenly</span>', sm.crew ? sm.crew.join(', ') : '', { stage: 'breakdown' }) + '</div>' +
         '<div id="smeach">' + picked.map(d => { const b = band(d.Band), r = sm.rows[b], L = smLugList(r.lugs);
           return '<div class="card" data-smdeer="' + esc(b) + '"><b style="font-size:19px">' + esc(smConf(d)) + '</b> · ' + esc(d['Hunter name'] || 'No name') + ' <span class="status">band ' + esc(b) + ' · carcass ' + esc(d['Carcass weight (lb)']) + ' lb</span>' +
             '<label class="choice"><input type="checkbox" data-smok="' + esc(b) + '"' + (r.ok ? ' checked' : '') + '> <span>The confirmation number on the deer’s tag matches: <b>' + esc(smConf(d)) + '</b></span></label>' +
@@ -15233,6 +15239,7 @@
     const door = !(Number(c.intakeFee) || Number(c.calloutFee) || Number(c.standby));
     const ex = c.example || {};
     return '<div class="card" id="pbrates"><b>How piece pay works</b> <span class="status">· every figure here is read from the Settings tab</span>' +
+      (c.next ? '<div class="note warn" data-pbnext style="margin-top:8px"><b>From ' + esc(c.next.fromSay) + ': skinning ' + pbMoney(c.next.skin) + ', breakdown ' + pbMoney(c.next.breakdown) + ', grind and package ' + pbMoney(c.next.pack) + '.</b> Deer started before then stay at the old rates.</div>' : '') +   // v234 (backend 207)
       '<ul style="padding-left:18px;margin:8px 0">' +
       li('breakdown', '<b>Breakdown</b> (deboning into lugs): ' + pbMoney(c.breakdown) + ' a deer, split evenly among the breakdown crew.') +
       li('pack', '<b>Grind and package</b>: ' + pbMoney(c.pack) + ' a deer, split evenly among the packaging crew.') +
@@ -15259,9 +15266,10 @@
       (c.mid ? '<li data-pbhist="mid">' + esc(c.crewFrom) + '–' + esc(c.lastBeforePool) + ': ' + pbMoney(c.oldBreakdown) + ' breakdown / ' + pbMoney(c.oldPack) + ' grind and package' +
         (Number(c.closeFee) > 0 ? ', and a ' + pbMoney(c.closeFee) + ' close-out fee a day, split among the crew' : '') + '.</li>' : '') +
       (c.poolSkin != null && c.lastBeforeUnits ? '<li data-pbhist="pool">' + esc(c.poolFrom) + '–' + esc(c.lastBeforeUnits) + ': one close-out a day, its pool ' + pbMoney(c.perDeer) + ' for each deer packaged + ' + pbMoney(c.base) + '.</li>' : '') +   // v196
-      '<li data-pbhist="now">From ' + esc(c.poolFrom) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ' and the close-out pool' + (c.poolSkin != null ? ' (each unit’s from ' + esc(c.unitFrom) + ')' : '') + '.</li>' +
-      (S().areasFrom ? '<li data-pbhist="areas">From ' + esc(usDate(S().areasFrom)) + ': three close-out pools: MHU-1, MHU-2 cutting and MHU-2 packaging.</li>' : '') + '</ul>' +   // v233
-      '<p class="status">Rates go by the date processing started.</p></details>' +
+      '<li data-pbhist="now">' + (c.was ? esc(c.poolFrom) + '–' + esc(c.was.last) : 'From ' + esc(c.poolFrom)) + ': ' + pbMoney((c.was || c).breakdown) + ' / ' + pbMoney((c.was || c).pack) + ' and the close-out pool' + (c.poolSkin != null ? ' (each unit’s from ' + esc(c.unitFrom) + ')' : '') + '.</li>' +
+      (S().areasFrom ? '<li data-pbhist="areas">From ' + esc(usDate(S().areasFrom)) + ': three close-out pools: MHU-1, MHU-2 cutting and MHU-2 packaging.</li>' : '') +   // v233
+      (c.was ? '<li data-pbhist="new">From ' + esc(c.was.from) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ', and skinning ' + pbMoney(c.skin) + ' (it was ' + pbMoney(c.was.skin) + ').</li>' : '') + '</ul>' +   // v234
+      '<p class="status">Rates go by the date processing started' + (c.was || c.next ? ', and skinning by the day it was skinned' : '') + '.</p></details>' +
       '<p id="pbexample" style="margin:8px 0 0"><b>Example:</b> a deer broken down by ' + esc(ex.b) + ' people and packaged by ' + esc(ex.k) + ': ' +
       pbMoney(ex.bShare) + ' each for breakdown, ' + pbMoney(ex.kShare) + ' to the packager.</p></div>';
   }
