@@ -344,7 +344,7 @@
   const OPENS_THREAD = ['thread', 'dropthread', 'deerthread', 'hunterthread'];
   const CACHEABLE = ['glance', /* v228: At a glance opens from the phone's copy, then refreshes */ 'desk', 'fees', 'oncall', 'priority', 'martin', 'records', 'ssop',
     'stats', 'team', 'shifts', 'shiftlog', 'supplies', 'status', 'sensors',
-    'donations', 'tocollect', 'temprecord', 'deeredits', 'hunters'];
+    'donations', 'tocollect', 'temprecord', 'deeredits', 'hunters', 'handbook' /* v233: readable with no signal; cleared at sign-out */];
   /* v169 (Joe: "home, board, alerts, messages ... always come from the network, with a saved copy
      only when offline"): the drop-offs and the message lists are asked for first; the copy kept
      from last time is shown only when there is no signal, marked as such. */
@@ -472,7 +472,8 @@
     'myday', 'payquestions',   // v186
     'paybreak',                // v190
     'missedtexts',             // v207
-    'closeouts'];              // v217
+    'closeouts',               // v217
+    'cochecks', 'cocheckimg', 'notices', 'handbook'];   // v233 (backend 206)
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -850,6 +851,7 @@
       if (out.again) e.again = true;   // v187: refused before, and not run again unasked
       if (out.signedOut) { e.signedOut = true; remoteOut(out.error); }   // v216 (backend 190): signed out from another device
       if (out.needShift) { e.needShift = true; setTimeout(() => bookBlockShow(out.error), 0); }   // v225 (backend 199): no approved shift: Book a shift
+      if (out.needNotice) { e.needNotice = out.needNotice; setTimeout(() => noticeRefused(out.needNotice, out.error), 0); }   // v233 (backend 206): a notice to read first
       if (out.needClose) e.needClose = out.needClose;   // v228 (backend 202): the close-out to sign before clocking in
       if (out.needBehalf) e.needBehalf = true;
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
@@ -2278,6 +2280,8 @@
     else if (tag === 'bohrem-hyg') showHygiene();
     else if (tag === 'bohrem-haccp') showHaccp();
     else if ((m = tag.match(/^cold-([DM]\d{8}-.+)$/))) coldFromTag(m[1]);   // v228 (backend 202): a corrective action or a reading for the cold chain log
+    else if ((m = tag.match(/^cocheck-(.+)$/)) && coBoss()) showCoChecks(m[1]);   // v233 (backend 206)
+    else if (tag === 'notices') { if (noticesLeft().length && (st.home || {}).clockedIn) showNotices(); else showHome(); }
     else if (/^closemiss-/.test(tag)) { if (glanceMay()) showGlance(''); else showHome(); }   // v228: a close-out missing past 1 am
     else if (/^(haccp-|pic$|picover-|cold-)/.test(tag)) showHome();
     else if (/^(hoursask|closeoutout)-/.test(tag)) showHome();
@@ -2683,7 +2687,7 @@
   /* v169: "Signing out must clear all saved data for that person": Home, the saved screens, the
      hunter list, the alerts already seen and the camera. The queue of unsent work stays: it is
      records waiting for signal, each marked with who entered it, and losing it loses deer. */
-  function signOut(msg) { unitOk = {}; leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
+  function signOut(msg) { ckDraft = {}; unitOk = {}; leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
     st.hunters = { at: 0, list: [] }; st.synced = ''; qd = null; scanSeen = []; try { stopScan(); } catch (e) {} try { localStorage.removeItem('hg-fac-seen'); } catch (e) {}
     homeSig = ''; save(); showLogin(msg);
     badgeShown = 0; appBadge(0); }   // v143: nobody is signed in, so the app's icon carries no number
@@ -3104,6 +3108,7 @@
       '<button class="morebtn" id="numbtn"><span id="numarrow">' + (st.numOpen ? '▾' : '▸') + '</span> Numbers and records</button>' +
       '<div id="numbox"' + (st.numOpen ? '' : ' hidden') + '>' +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
+      (S().handbookVer && !isViewer() ? big('handbook', 'Employee Handbook', 'How the facility runs, how you are paid, and the rules', 'view') : '') +   // v233 (backend 206)
       big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ' and Team numbers' : '') + ', any week', 'view') +
       // v219 (backend 193, Joe 12/17/2026): everyone on staff, their own pay only. Managers have both under Managers.
       (!isMgr() && !isViewer() ? big('paybreak', 'Piece Pay Breakdown', 'How your pay works out: the rates, every deer and share, hours, top-up and overtime, any week', 'view') +
@@ -3127,6 +3132,11 @@
         (h.boh ? big('boh', 'Board of Health', h.boh.counts && (h.boh.counts.hyg || h.boh.counts.haccp)
           ? h.boh.counts.hyg + ' still to acknowledge the hygiene program · ' + h.boh.counts.haccp + ' without confirmed HACCP training'
           : 'Who has acknowledged and been trained, scheduled checks, and the records to print for the Board', h.boh.counts && (h.boh.counts.hyg || h.boh.counts.haccp) ? 'alt' : 'view') : '') +
+        // v233 (backend 206)
+        (h.coChecks || (S().preopMove || {}).checkFrom ? big('cochecks', 'Close-out checks', h.coChecks ? h.coChecks + ' waiting for a manager on neither crew. Pay is not final until they are decided'
+          : 'Close-outs that failed the next pre-op, and what a manager decided', h.coChecks ? 'red' : 'view') : '') +
+        (h.notices ? big('noticestaff', 'Pay notice and handbook', h.notices.left ? h.notices.left + (h.notices.left === 1 ? ' person has' : ' people have') + ' something still to read'
+          : 'Everybody has read both', h.notices.left ? 'alt' : 'view') : '') +
         // v174 (backend 151)
         // v186 (backend 163)
         big('payqs', 'Pay questions', h.payQs ? h.payQs + ' waiting: approve or reject. Pay is not final until they are settled'
@@ -3184,6 +3194,7 @@
       siteBannerHtml() + noPushHtml(h) +   // v184 (backend 161)
       stopsHtml() +   // v174: a refusal somebody wants a manager for
       payqBanHtml() +   // v186: pay questions open, so pay is not final
+      coCheckBanHtml() + noticeBanHtml() +   // v233 (backend 206)
       procCapHtml() +   // v179: a manager on a weekly wage, near or past the week's processing hours
       closeOwedHtml() + closeMissHtml() + coldOwedHtml(h) +   // v175: a day with no close-out signed; v228: one missing past 1 am, and what the cold chain log asks
       issuesHtml() + tasksHtml() + eyeHtml() +   // v213 (backend 187): Needs your eye
@@ -3349,7 +3360,8 @@
           // Straight away, even if a redraw has to wait for a finger: "sending…" must not outlive the send.
           const pp = document.getElementById('clockpend'); if (pp) pp.remove();
           $app.querySelectorAll('#clock, [data-kind]').forEach(x => { x.disabled = false; });
-          redraw(true);
+          if (!out_ && out.clockedIn && noticesLeft().length) showNotices();   // v233: right after the clock-in, on paid time
+          else redraw(true);
         }
       } catch (x) {
         clockPending = '';
@@ -4885,7 +4897,7 @@
   }
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
-    if (FLOOR_KINDS.indexOf(kind) >= 0 && !isViewer() && bookStop()) return;   // v225 (backend 199): an approved shift covering now
+    if (FLOOR_KINDS.indexOf(kind) >= 0 && !isViewer() && (bookStop() || noticeStop())) return;   // v233: and the notices read; v225 (backend 199): an approved shift covering now
     { const pk = { skindone: 'skin', weigh: 'breakdown', finish: 'packaging' }[kind]; if (pk) setTimeout(() => { try { celPreload(pk); } catch (e) { /* later, then */ } }, 0); }   // v210: this stage's celebration made ready
     // v194 (Joe, 12/12/2026): the same step this person already saved on this deer: Saved, nothing sent.
     { const al = mineDone(kind, d); if (al) { toast('Already saved: ' + al + '.', true); if (after) after(); return; } }
@@ -6104,7 +6116,7 @@
      so that card closes whoever raised or claimed it (backend 116). */
   let intakeDrop = null, intakeFin = null;
   function showIntake(fromDrop, fin) {
-    if (bookStop()) return;   // v225 (backend 199)
+    if (bookStop() || noticeStop()) return;   // v225 (backend 199)
     intakeDrop = fromDrop || null;
     intakeFin = fin || null;   // v163: finishing a quick check-in
     const s = S(), now = new Date();
@@ -9922,7 +9934,7 @@
   }
   /* A week's state in words: Paid, or Not paid yet, and Pay not final while questions are open. */
   const weekStateHtml = w => w.paid === undefined ? '' : w.paid ? ' <span class="ok" data-weekpaid style="font-weight:700">Paid</span>'
-    : ' <span data-weeknotpaid style="font-weight:700">Not paid yet</span>' + (w.payOpen ? ' <span class="warn" data-weeknotfinal style="font-weight:700">· Pay not final</span>' : '');
+    : ' <span data-weeknotpaid style="font-weight:700">Not paid yet</span>' + (w.payOpen || w.closePend ? ' <span class="warn" data-weeknotfinal style="font-weight:700">· Pay not final</span>' : '');
   function weekHtml(w) {
     const s = S();
     const row = (label, val, note, cls) => '<div class="trow' + (cls ? ' ' + cls : '') + '"><div><b>' + esc(label) + '</b>' + (note ? '<div class="status">' + esc(note) + '</div>' : '') + '</div><div class="tval">' + esc(val) + '</div></div>';
@@ -9958,6 +9970,7 @@
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
       (w.uncheckedShifts ? row('Hours not final', w.uncheckedShifts + (w.uncheckedShifts === 1 ? ' shift' : ' shifts'), 'a manager checks ' + (w.uncheckedShifts === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v184
       (w.payOpen ? row('Pay not final', w.payOpen + (w.payOpen === 1 ? ' pay question' : ' pay questions') + ' open', 'a manager settles ' + (w.payOpen === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v186
+      (w.closePend ? '<div data-closepend>' + row('Pay not final', w.closePend.pay ? usd(w.closePend.pay) + ' pending' : 'pending', (w.closePend.say || []).join(' '), 'warnrow') + '</div>' : '') +   // v233 (backend 206)
       (w.otherTapHours ? row('Other hours with processing taps', one(w.otherTapHours), 'a manager has to check these', 'warnrow') : '') +
       '<div class="status" style="margin-top:8px">All clocked time counts, including cleaning, waiting and training.' +
       (w.topUp ? ' <b data-topup>Minimum-wage top-up (required by law): ' + usd(w.topUp) + '</b> so far this week, so every hour clocked is paid at least minimum wage.' : '') +
@@ -10775,7 +10788,7 @@
       cf.fails.map(f => '<div data-cofail style="border-top:1px solid var(--line);padding:6px 0">' + esc(f.unit + ' close-out ' + String(f.date).replace(/\/\d{4}$/, '')) + ': <b>' + f.score + '%</b>' +
         (f.preopBy ? ' <span class="status">pre-op by ' + esc(f.preopBy) + '</span>' : '') + (f.lines ? '<div class="status">' + esc(f.lines) + '</div>' : '') + '</div>').join('') +
       cf.actions.map(a => '<div class="note ' + (a.open ? 'warn' : 'ok') + '" data-coca style="margin-top:6px">Corrective action ' + (a.open ? '<b>open</b>: a manager will talk with you about it.' : 'closed: ' + esc(a.outcome) + '.') + '</div>').join('') +
-      (s.failAt != null ? '<div class="status" style="margin-top:4px">A close-out fails when the next pre-op scores it ' + esc(s.failAt) + '% or less.</div>' : '') + '</div>';
+      (s.failAt != null ? '<div class="status" style="margin-top:4px">A close-out fails when the next pre-op scores it ' + esc(s.failAt) + '% or less' + (s.checkFrom ? ' and a manager on neither crew finds the work wasn’t done' : '') + '.</div>' : '') + '</div>';
   }
   async function showTeam(wk) {
     if (typeof wk === 'string') teamWeek = wk;
@@ -11292,7 +11305,7 @@
       (qd.noEmail ? '<div class="note warn" data-qnoemail style="margin-top:6px"><b>No email on file: ask for it.</b><input id="qemail" type="email" inputmode="email" autocapitalize="off" autocomplete="off" placeholder="Hunter email (optional)" value="' + esc(qd.email || '') + '" style="margin-top:6px"></div>' : '') : '';   // v176
   }
   function showQuick() {
-    if (bookStop()) return;   // v225 (backend 199)
+    if (bookStop() || noticeStop()) return;   // v225 (backend 199)
     if (!qd) qd = qdNew();
     if (!atDoor()) { showIntake(); return; }   // the same "managers and intake" screen the full form shows
     if (!document.getElementById('qcss')) { const c = document.createElement('style'); c.id = 'qcss';
@@ -12524,7 +12537,7 @@
     if (!sm.rows[b]) { const mine = lugsOfD(d), k = mine.length ? 0 : smNextLug(b); sm.rows[b] = { ok: false, lugs: mine.length ? lugTxt(mine) : (k ? two(k) : '') }; }
   }
   function showStartMany(said) {
-    if (bookStop()) return;   // v225 (backend 199)
+    if (bookStop() || noticeStop()) return;   // v225 (backend 199)
     if (isViewer()) return showHome();
     lugCss(); v173Css(); pauseScan();
     if (!sm) sm = smNew();
@@ -13829,6 +13842,7 @@
       '<div class="ydl ydtot" data-ydtotal><span class="ydw">' + (dy.today ? 'Total so far today' : 'Total for the day') + '</span><span class="ydhow">' + ydMoney(dy.total) + '</span></div>' +
       (dy.owner && dy.would != null ? '<div class="ydl ydtot" data-ydwould><span class="ydw">' + (dy.today ? 'Would have earned so far today' : 'Would have earned that day') + ' (owner, not paid)</span><span class="ydhow">' + ydMoney(dy.would) + '</span></div>' : '') +   // v208
       (dy.minNote ? '<p class="ydnote" data-ydmin>Minimum-wage top-up for the week is worked out on payday.</p>' : '') +
+      ((dy.closes || []).some(x => x.held) ? '<p class="ydnote" data-ydheld><b>Pay not final:</b> a close-out is waiting for a manager check.</p>' : '') +   // v233
       (dy.payOpen ? '<p class="ydnote" data-ydpayopen><b>Pay not final:</b> ' + dy.payOpen + ' pay question' + (dy.payOpen === 1 ? '' : 's') + ' open this week.</p>' : '') +
       (edit ? '<button type="button" class="btn ghost" data-ydmissing style="margin-top:12px">I worked a deer that’s missing</button><div data-ydmissbox></div>'
         : '<button type="button" class="plain" data-ydedit style="margin-top:12px">If any of this is wrong, press here to edit</button>');
@@ -14274,8 +14288,8 @@
   function ydcCloseHtml(dy) {
     { const cs = (dy.closes || []).filter(x => x.unit);   // v196: one line for each unit's close-out
       if (cs.length) return '<div class="yddeer">' + cs.map(x => { const n = Number(x.n) || 0, pay = ydcPayOf(x);
-        return x.pending ? '<div class="ydt" data-ydclose="pending" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc('Close-out share · ' + x.unit + ' · pending') + '</span><span class="ydtp ydest" data-ydpay data-ydest>when the crew is confirmed</span></div>'
-          : '<div class="ydt" data-ydclose="signed" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc(['Close-out', x.unit, n ? 'crew of ' + n : ''].filter(Boolean).join(' · ')) + '</span>' +
+        return x.pending ? '<div class="ydt" data-ydclose="pending" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc('Close-out share · ' + x.unit + ' · pending') + '</span><span class="ydtp ydest" data-ydpay data-ydest>' + (x.held ? 'after a manager checks it' : 'when the crew is confirmed') + '</span></div>'   /* v233 */
+          : '<div class="ydt" data-ydclose="signed" data-ydunit="' + esc(x.unit) + '"><span class="ydtw">' + esc(['Close-out', x.unit, n ? 'crew of ' + n : '', x.held ? 'pending a manager check' : ''].filter(Boolean).join(' · ')) + '</span>' +
             '<span class="ydtp' + (!pay && ydcMgmtNo(dy) ? ' ydmg' : '') + '" data-ydpay>' + esc(pay ? ydMoney(pay) : ydcMgmtNo(dy) ? 'Covered by management pay' : ydMoney(0)) + '</span></div>'; }).join('') + '</div>'; }
     const c = dy.close || dy.closePending;
     if (!c) return '';
@@ -15223,14 +15237,18 @@
       li('breakdown', '<b>Breakdown</b> (deboning into lugs): ' + pbMoney(c.breakdown) + ' a deer, split evenly among the breakdown crew.') +
       li('pack', '<b>Grind and package</b>: ' + pbMoney(c.pack) + ' a deer, split evenly among the packaging crew.') +
       li('skin', '<b>Skinning</b>: ' + pbMoney(c.skin) + ' a deer, to the skinner of record.') +
-      li('pool', c.poolSkin != null ? '<b>Close-out pool, each unit</b> (from ' + esc(c.unitFrom) + '): ' + pbMoney(c.poolSkin) + ' a deer skinned, ' + pbMoney(c.poolBreak) + ' a deer broken down and ' + pbMoney(c.poolPack) +
+      li('pool', c.poolSkin != null ? (S().areasFrom ? '<b>Close-out pool, MHU-1 only from ' + esc(usDate(S().areasFrom)) + '</b> (each unit from ' + esc(c.unitFrom) + ' until then): ' : '<b>Close-out pool, each unit</b> (from ' + esc(c.unitFrom) + '): ') + pbMoney(c.poolSkin) + ' a deer skinned, ' + pbMoney(c.poolBreak) + ' a deer broken down and ' + pbMoney(c.poolPack) +
         ' a deer packaged in that unit that day, + ' + pbMoney(c.base) + ' when the unit did ' + esc((c.baseWhen || []).map(x => String(x).toLowerCase()).join(' or ')) +
         ', split evenly among that unit’s signed close-out crew. Somebody on both units’ crews gets a share of each.'   // v196 (backend 172)
         : '<b>Close-out pool</b>: ' + pbMoney(c.perDeer) + ' for each deer packaged that day + ' + pbMoney(c.base) +
         ', split evenly among everyone on that day’s signed close-out crew (one total per day, not per person).') +
       (S().areasFrom ? li('poolareas', '<b>MHU-2’s two close-outs</b> (from ' + esc(usDate(S().areasFrom)) + '): the MHU-2 cutting pool is ' + pbMoney(S().cutPer) + ' a deer broken down in MHU-2 that day + ' + pbMoney(S().cutBase) +
         '; the MHU-2 packaging pool is ' + pbMoney(S().packPer) + ' a deer packaged in MHU-2 that day + ' + pbMoney(S().packBase) +
-        '. Each has its base only on a day it did its own stage, and is split evenly among that close-out’s signed crew. MHU-1’s is as above.') : '') +   // v232 (backend 205)
+        '. These replace the pool above for MHU-2; they are not added to it. Each has its base only on a day it did its own stage, and is split evenly among that close-out’s signed crew. MHU-1 keeps the pool above.') : '') +   // v232 (backend 205)
+      /* v233 (Joe, 12/23/2026) */
+      ((S().preopMove || {}).checkFrom ? li('poolrule', '<b>Close-out pay is earned when the area passes the next pre-op.</b> At ' + esc(S().preopMove.failAt) + '% or less, a manager who isn’t on either crew checks it with photos before any pay moves. ' +
+        'If the work wasn’t done, the pool goes to the pre-op crew. If it was, the close-out crew is paid as usual. A close-out nobody signed before the next pre-op is checked the same way.') : '') +
+      '<li data-pbrate="side" style="margin:4px 0;color:var(--bad);font-weight:800">Sign only for the side you cleaned.</li>' +
       li('min', '<b>Minimum-wage guarantee</b>: if a week’s pay is under ' + pbMoney(c.minWage) + ' × hours worked, a top-up makes up the difference on payday.') +
       li('ot', '<b>Overtime</b>: hours over ' + esc(c.otHours || 40) + ' earn an extra half of the week’s regular rate.') +
       li('none', door ? 'No hourly pay, and no intake, call-out or standby pay.'
@@ -15241,7 +15259,8 @@
       (c.mid ? '<li data-pbhist="mid">' + esc(c.crewFrom) + '–' + esc(c.lastBeforePool) + ': ' + pbMoney(c.oldBreakdown) + ' breakdown / ' + pbMoney(c.oldPack) + ' grind and package' +
         (Number(c.closeFee) > 0 ? ', and a ' + pbMoney(c.closeFee) + ' close-out fee a day, split among the crew' : '') + '.</li>' : '') +
       (c.poolSkin != null && c.lastBeforeUnits ? '<li data-pbhist="pool">' + esc(c.poolFrom) + '–' + esc(c.lastBeforeUnits) + ': one close-out a day, its pool ' + pbMoney(c.perDeer) + ' for each deer packaged + ' + pbMoney(c.base) + '.</li>' : '') +   // v196
-      '<li data-pbhist="now">From ' + esc(c.poolFrom) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ' and the close-out pool' + (c.poolSkin != null ? ' (each unit’s from ' + esc(c.unitFrom) + ')' : '') + '.</li></ul>' +
+      '<li data-pbhist="now">From ' + esc(c.poolFrom) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ' and the close-out pool' + (c.poolSkin != null ? ' (each unit’s from ' + esc(c.unitFrom) + ')' : '') + '.</li>' +
+      (S().areasFrom ? '<li data-pbhist="areas">From ' + esc(usDate(S().areasFrom)) + ': three close-out pools: MHU-1, MHU-2 cutting and MHU-2 packaging.</li>' : '') + '</ul>' +   // v233
       '<p class="status">Rates go by the date processing started.</p></details>' +
       '<p id="pbexample" style="margin:8px 0 0"><b>Example:</b> a deer broken down by ' + esc(ex.b) + ' people and packaged by ' + esc(ex.k) + ': ' +
       pbMoney(ex.bShare) + ' each for breakdown, ' + pbMoney(ex.kShare) + ' to the packager.</p></div>';
@@ -15271,6 +15290,7 @@
       (day ? 'as on Your day in their My numbers' : 'the same as their My numbers' + (L.estimate ? '' : ' and Pay History')) + '</div></div><div class="tval">' + usd(L.total) + '</div></div>' +
       (!day && L.owed !== L.total ? '<div class="trow" id="pbowed"><div>Due including top-up and overtime</div><div class="tval">' + usd(L.owed) + '</div></div>' : '') +
       (L.payOpen ? '<div class="status warn" data-pbflag>Pay not final: ' + esc(L.payOpen) + ' pay question' + (L.payOpen === 1 ? '' : 's') + ' open.</div>' : '') +
+      (L.closePend ? '<div class="status warn" data-pbpend>Pay not final: ' + esc(L.closePend.n) + ' close-out pool' + (L.closePend.n === 1 ? '' : 's') + ' waiting for a manager check' + (L.closePend.pay ? ' (' + usd(L.closePend.pay) + ' of this week’s pay)' : '') + '.</div>' : '') +   // v233
       (L.own ? '</div>' : '<button class="btn" id="pbcopy" style="margin-top:10px">Copy for text</button><div class="status" id="pbcopied"></div></div>');   // v219: not for your own
   }
   async function showPayBreak() {
@@ -15322,6 +15342,182 @@
     drawDays();
     if (!who || who.value) run();
   }
+  /* ---------- v233 (backend 206; Joe, 12/23/2026): a failed close-out waits for a manager ----------
+     Every figure and who may decide come from the backend, which checks both again when it is saved. */
+  const coBoss = () => !isViewer() && (isMgr() || ownerMe());
+  let ckDraft = {}, ckSaid = '', ckAt = '';   // the note and photos not saved yet, by check
+  const coCheckBanHtml = () => { const k = coBoss() ? Number((st.home || {}).coChecks) || 0 : 0;
+    return k ? '<button class="htban" id="cockban" data-go="cochecks"><b>Pay not final</b><span>' + k + ' close-out' + (k === 1 ? '' : 's') + ' waiting for a manager check · tap to open</span></button>' : ''; };
+  async function showCoChecks(id) {
+    if (!coBoss()) return showHome();
+    ckAt = id || '';
+    frame('cochecks', 'Close-out checks', '<div id="ckbox"><p class="status">Loading…</p></div>');
+    let out;
+    try { out = await call({ action: 'cochecks' }); }
+    catch (e) { const b = document.getElementById('ckbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Close-out checks need signal.' : e.message) + '</div>'; return; }
+    if (current !== 'cochecks') return;
+    if (st.home) { st.home.coChecks = (out.waiting || []).length; save(); }
+    coCheckDraw(out);
+  }
+  function coCheckDraw(out) {
+    const box = document.getElementById('ckbox'); if (!box) return;
+    tagCss();
+    const names = l => (l || []).map(x => esc(x.name)).join(', ') || 'nobody', lines = l => '<ul style="padding-left:18px;margin:4px 0">' + l + '</ul>';
+    const head = k => '<b style="font-size:18px">' + esc(k.unit + ' close-out of ' + k.date) + '</b><div data-ckscore>The next pre-op scored it <b>' + esc(k.score) + '%</b> <span class="status">' + esc('pre-op ' + k.preDate + (k.preBy ? ' by ' + k.preBy : '')) + '</span></div>';
+    const facts = k => (k.wasSigned ? '' : '<div class="note warn" data-ckunsigned>Nobody signed this close-out before the pre-op' + (k.signed ? '. ' + esc(k.signedBy) + ' signed it late, ' + esc(when(k.signedAt)) + '.' : '. It pays its crew only once somebody signs it.') + '</div>') +
+      '<div data-ckbad style="margin-top:8px"><b>What the pre-op marked unacceptable (' + k.badLines.length + ')</b>' + (k.badLines.length ? lines(k.badLines.map(x => '<li>' + esc(x.item) + (x.note ? ': ' + esc(x.note) : '') + '</li>').join('')) : '<div class="status">None: it failed because nobody had signed it.</div>') + '</div>' +
+      (k.closeLines.length ? '<details data-cklines><summary>The close-out as signed (' + k.closeLines.length + ' lines' + (k.signedBy ? ', ' + esc(k.signedBy) : '') + ')</summary>' + lines(k.closeLines.map(x => '<li>' + esc(x.item) + ': <b>' + esc(x.status) + '</b>' + (x.note ? ' · ' + esc(x.note) : '') + '</li>').join('')) + '</details>' : '') +
+      '<div data-ckcrews style="margin-top:8px"><div><b>Close-out crew:</b> ' + names(k.crew) + '</div><div><b>Pre-op crew:</b> ' + names(k.preCrew) + '</div><div><b>Pool:</b> ' + usd(k.pool) + '</div></div>';
+    const open = k => { const d = ckDraft[k.id] || (ckDraft[k.id] = { note: '', photos: [] });
+      return '<div class="card" data-ck="' + esc(k.id) + '">' + head(k) + facts(k) +
+        (k.weekClosed ? '<div class="note warn" data-ckclosed>That week is already paid, so its pay does not change. A fail is still recorded if the work wasn’t done.</div>' : '') +
+        (!k.can ? '<div class="note" data-ckno>' + esc([k.why, k.nobody || (k.who.length ? 'Can decide: ' + andWords(k.who) + '.' : '')].filter(Boolean).join(' ')) + '</div>'
+          : '<div class="form" data-keep style="margin-top:10px"><b>Go and look at the area. Take at least one photo.</b>' + camBtn('ckcam-' + k.id) + '<div data-ckpics style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"></div>' +
+            '<label for="cknote-' + esc(k.id) + '">What did you see? <span class="hint">needed; it goes on the record</span></label><textarea id="cknote-' + esc(k.id) + '" data-cknote maxlength="500" rows="3">' + esc(d.note) + '</textarea>' +
+            '<div class="err" data-ckerr role="alert"></div><div data-ckbtns>' +
+            '<button type="button" class="btn" data-cksay="notdone">Work wasn’t done</button> <button type="button" class="btn alt" data-cksay="done">Work was done</button></div><div data-cksure hidden></div></div>') + '</div>'; };
+    const done = k => '<div class="card" data-ckdone="' + esc(k.id) + '">' + head(k) + '<div><b>' + esc(k.status) + '</b> · ' + esc(k.by) + ', ' + esc(when(k.at)) + '</div><div>“' + esc(k.note) + '”</div>' +
+      '<div class="status">' + (k.state === 'notdone' ? (k.moved ? 'The ' + usd(k.pool) + ' pool went to the pre-op crew: ' + names(k.preCrew) + '. Fail recorded.' : 'Fail recorded. That week was already paid, so the pool did not move.') : 'The close-out crew keeps its pool: ' + names(k.crew) + '. No fail recorded.') + '</div>' +
+      Array.from({ length: k.photos }, (_, i) => '<button type="button" class="plain" data-ckpic="' + esc(k.id) + '" data-i="' + i + '">Photo ' + (i + 1) + '</button>').join(' ') + '<div data-ckshow></div></div>';
+    box.innerHTML = (ckSaid ? '<div class="note ok" id="cksaid">' + esc(ckSaid) + '</div>' : '') + (out.waiting.length ? '<div class="note warn"><b>Pay not final</b> until these are decided. If a week is paid first, the close-out crew is paid as usual.</div>' + out.waiting.map(open).join('')
+      : '<p class="status" id="cknone">No close-out is waiting for a check.</p>') + (out.decided.length ? '<h3>Decided</h3>' + out.decided.map(done).join('') : '');
+    ckSaid = '';
+    out.waiting.filter(k => k.can).forEach(k => {
+      const card = box.querySelector('[data-ck="' + CSS.escape(k.id) + '"]'), d = ckDraft[k.id], err = m => { card.querySelector('[data-ckerr]').textContent = m; }, sure = card.querySelector('[data-cksure]'), btns = card.querySelector('[data-ckbtns]');
+      const back = () => { sure.hidden = true; sure.innerHTML = ''; btns.hidden = false; };
+      const pics = () => { const p = card.querySelector('[data-ckpics]');
+        p.innerHTML = d.photos.map((x, i) => '<span style="text-align:center"><img alt="Photo ' + (i + 1) + '" src="' + x + '" style="display:block;width:104px;height:78px;object-fit:cover;border-radius:8px"><button type="button" class="plain" data-ckrm="' + i + '">Remove</button></span>').join('');
+        p.querySelectorAll('[data-ckrm]').forEach(b => b.onclick = () => { d.photos.splice(Number(b.dataset.ckrm), 1); back(); pics(); }); };
+      pics();
+      onCam('ckcam-' + k.id, async f => { if (d.photos.length >= 6) return err('Six photos is the most it takes.');
+        try { d.photos.push(await shrinkPhoto(f)); err(''); back(); pics(); } catch (e) { err(e.message); } });
+      card.querySelectorAll('[data-cknote]').forEach(x => { x.oninput = e => { d.note = e.target.value; }; });
+      card.querySelectorAll('[data-cksay]').forEach(b => b.onclick = () => {
+        if (!d.photos.length) return err('Take at least one photo of the area.');
+        if (!d.note.trim()) return err('Write what you saw.');
+        err('');
+        const not = b.dataset.cksay === 'notdone';
+        sure.innerHTML = '<div class="note warn"><b>' + (not ? 'The work wasn’t done.' : 'The work was done.') + '</b> ' + (not ? (k.weekClosed ? 'The fail is recorded for ' + names(k.crew) + '. The pool does not move: that week is already paid.'
+          : 'The ' + usd(k.pool) + ' pool goes to ' + names(k.preCrew) + (k.preCrew.length > 1 ? ', ' + usd(k.preShare) + ' each' : '') + ', and the fail is recorded for ' + names(k.crew) + '.') : names(k.crew) + (k.crew.length > 1 ? ' keep' : ' keeps') + ' the pool and no fail is recorded.') +
+          ' It can’t be changed afterwards.</div><button type="button" class="btn" data-ckyes>Yes, save it</button> <button type="button" class="btn ghost" data-ckback>Go back</button>';
+        sure.hidden = false; btns.hidden = true;
+        const cb = sure.querySelector('[data-ckback]'), cy = sure.querySelector('[data-ckyes]');
+        if (cb) cb.onclick = back;
+        if (cy) cy.onclick = async e => { const y = e.currentTarget; y.disabled = true;
+          try { const r = await call({ action: 'cocheckdecide', id: k.id, decision: b.dataset.cksay, note: d.note.trim(), photos: d.photos.slice() });
+            delete ckDraft[k.id]; ckSaid = 'Saved. ' + r.say; if (st.home) { if (r.eye && isMgr()) st.home.eye = r.eye; st.home.coChecks = r.waiting; save(); }
+            if (current === 'cochecks') showCoChecks(); }
+          catch (x) { y.disabled = false; err(x.offline ? 'No signal: nothing was saved. Your note and photos are still here.' : x.message); } };
+      });
+    });
+    box.querySelectorAll('[data-ckpic]').forEach(b => b.onclick = async () => { const to = b.parentNode.querySelector('[data-ckshow]'); to.innerHTML = '<p class="status">Loading the photo…</p>';
+      try { const p = await call({ action: 'cocheckimg', id: b.dataset.ckpic, i: Number(b.dataset.i) }); to.innerHTML = '<img class="tagpic" alt="Photo from the check" src="data:' + esc(p.mime) + ';base64,' + p.data + '">'; }
+      catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; } });
+    if (ckAt) { const at = box.querySelector('[data-ck="' + CSS.escape(ckAt) + '"], [data-ckdone="' + CSS.escape(ckAt) + '"]'); if (at) at.scrollIntoView({ block: 'start' }); ckAt = ''; }
+  }
+
+  /* ---------- v233 (backend 206): notices staff acknowledge ----------
+     Read after the clock-in, so it is paid time. st.noticeAcked holds what was ticked on this phone and may still be
+     on its way. Nothing here is ever asked at a clock-in, a clock-out or a close-out. */
+  const noticeKey = id => ((st.staff || {}).number || '') + '|' + id;   // a shared device: whose tick it was
+  const noticeTicked = x => (st.noticeAcked || {})[noticeKey(x.id)] === x.version;
+  const noticesLeft = () => isViewer() ? [] : (((st.home || {}).notices || {}).items || []).filter(x => x.need && !noticeTicked(x));
+  const NOTICE_WORDS = { paynotice: 'the pay rates and close-out rules', handbook: 'the Employee Handbook' };
+  const noticeSay = l => andWords(l.map(x => NOTICE_WORDS[x.id || x] || 'a notice'));
+  function noticeBanHtml() {
+    const l = noticesLeft(); if (!l.length) return '';
+    const inNow = !!(st.home || {}).clockedIn;
+    return '<div class="note warn" id="noticeban"><b>New to read: ' + esc(noticeSay(l)) + '.</b> ' + (inNow ? (l.some(x => x.hold !== false) ? 'Read it and tick the box before you start floor work. You are on the clock.' : 'Read it and tick the box when you get a minute. You are on the clock.') + ' <button class="plain" data-go="notices">Read it now</button>'
+      : 'It opens after you clock in, so reading it is paid time.') + '</div>';
+  }
+  function noticeBlockShow(msg) {
+    bookGateCss();
+    const old = document.getElementById('hgnotice'); if (old) old.remove();
+    const inNow = !!(st.home || {}).clockedIn, d = document.createElement('div'); d.id = 'hgnotice'; d.className = 'hgbook';
+    d.setAttribute('role', 'alertdialog'); d.setAttribute('aria-modal', 'true'); d.setAttribute('aria-label', 'Something to read first');
+    d.innerHTML = '<div class="hgbookin"><p id="noticewhy">' + esc(msg) + '</p>' + (inNow ? '<button class="btn wide" id="noticego">Read it now</button>' : '') + '<button class="btn ghost" id="noticex">Close</button></div>';
+    document.body.appendChild(d);
+    if (inNow) elOr('noticego').onclick = () => { d.remove(); showNotices(); };
+    elOr('noticex').onclick = () => d.remove();
+  }
+  function noticeStop() {
+    const l = noticesLeft().filter(x => x.hold !== false); if (!l.length) return false;
+    noticeBlockShow((st.home || {}).clockedIn ? 'Read ' + noticeSay(l) + ' and tick the box before you start floor work.' : 'Clock in first. Then read ' + noticeSay(l) + ' and tick the box, before you start floor work.');
+    return true;
+  }
+  /* Refused by the backend: this phone's copy was behind. A tick still on its way is left alone. */
+  function noticeRefused(ids, msg) {
+    const sending = (st.outbox || []).some(x => x.action === 'ack');
+    if (!sending) { (ids || []).forEach(k => { if (st.noticeAcked) delete st.noticeAcked[noticeKey(k)]; }); save(); }
+    noticeBlockShow(sending ? 'Your tick is still being sent. Try again in a moment.' : msg);
+    refresh(true);
+  }
+  function showNotices() {
+    const l = noticesLeft();
+    if (!l.length) return showHome();
+    if (!(st.home || {}).clockedIn) return showHome('Clock in first, so reading it is paid time.');
+    if (l[0].id === 'handbook') return showHandbook(l[0]);
+    const x = l[0], card = ((st.home || {}).notices || {}).card;
+    frame('notices', x.title, (l.length > 1 ? '<p class="status">1 of ' + l.length + '. The Employee Handbook is next.</p>' : '') + '<div id="nobox"><p class="status">Loading…</p></div>');
+    const draw = cd => { const b = document.getElementById('nobox'); if (!b || current !== 'notices') return;
+      b.innerHTML = pbCardHtml(cd) + '<div class="card"><p class="status">Version ' + esc(x.version) + '. The same rates are always in Piece Pay Breakdown.</p>' + bohTick('nook', 'I\'ve read the current pay rates and close-out rules.') +
+        '<div class="err" id="noerr" role="alert"></div><button class="submit" id="nosave">Save my tick</button></div>';
+      noticeWire(x); };
+    if (card) return draw(card);
+    call({ action: 'paybreak' }).then(o => draw(o.card || {})).catch(e => { const b = document.getElementById('nobox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : e.message) + '</div>'; });
+  }
+  function noticeWire(x) {
+    elOr('nosave').onclick = () => {
+      if (!document.getElementById('nook').checked) { (document.getElementById('noerr') || {}).textContent = 'Tick the box first.'; return; }
+      queue('ack', { doc: x.id, version: x.version }, x.title + ' acknowledged');
+      (st.noticeAcked = st.noticeAcked || {})[noticeKey(x.id)] = x.version; save();
+      if (noticesLeft().length) { showNotices(); window.scrollTo(0, 0); } else showHome('Saved. Thank you for reading it.');
+    };
+  }
+  /* The handbook is written in Markdown. Everything is escaped first, so its words are only ever words. */
+  function mdHtml(text) {
+    const inl = t => esc(t.replace(/\\([_*\\])/g, (m, ch) => String.fromCharCode(ch === '_' ? 57344 : ch === '*' ? 57345 : 57346))).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>').replace(/[\uE000-\uE002]/g, ch => '_*\\'[ch.charCodeAt(0) - 57344]);
+    const out = [], L = String(text || '').split('\n'); let i = 0;
+    const run = re => { const a = []; while (i < L.length && re.test(L[i])) a.push(L[i++]); return a; };
+    while (i < L.length) {
+      const l = L[i]; let m;
+      if (!l.trim()) { i++; continue; }
+      if ((m = l.match(/^(#{1,4})\s+(.*)$/))) { i++; const h = Math.min(4, m[1].length + 1); out.push('<h' + h + '>' + inl(m[2]) + '</h' + h + '>'); continue; }
+      if (/^\s*\|/.test(l)) { const rows = run(/^\s*\|/).map(r => r.trim().replace(/^\||\|$/g, '').split('|').map(x => x.trim())), hd = rows[1] && rows[1].every(x => /^:?-+:?$/.test(x));
+        const body = hd ? rows.slice(2) : rows, th = hd && rows[0].some(Boolean) ? '<thead><tr>' + rows[0].map(x => '<th style="text-align:left">' + inl(x) + '</th>').join('') + '</tr></thead>' : '';
+        out.push('<div class="scroll" style="overflow-x:auto"><table>' + th + '<tbody>' + body.map(r => '<tr>' + r.map(x => '<td style="vertical-align:top">' + inl(x) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'); continue; }
+      if (/^[-*]\s+/.test(l)) { out.push('<ul style="padding-left:20px">' + run(/^[-*]\s+/).map(x => { const t = x.replace(/^[-*]\s+/, ''), bx = t.match(/^\[[ xX]\]\s+(.*)$/); return '<li style="margin:6px 0' + (bx ? ';list-style:\'☐ \'' : '') + '">' + inl(bx ? bx[1] : t) + '</li>'; }).join('') + '</ul>'); continue; }
+      if (/^\d+\.\s+/.test(l)) { out.push('<ol style="padding-left:24px">' + run(/^\d+\.\s+/).map(x => '<li style="margin:6px 0">' + inl(x.replace(/^\d+\.\s+/, '')) + '</li>').join('') + '</ol>'); continue; }
+      i++; out.push('<p>' + inl(l) + '</p>');
+    }
+    return out.join('');
+  }
+  async function showHandbook(x) {
+    if (isViewer()) return showHome();
+    if (!x || !x.id) x = (st.home || {}).clockedIn ? noticesLeft().find(y => y.id === 'handbook') : null;   // opened to read: the tick only on the clock, and only if it is owed
+    frame('handbook', 'Employee Handbook', '<div id="hbbox"><p class="status">Loading…</p></div>');
+    let out;
+    try { out = await call({ action: 'handbook' }); }
+    catch (e) { const b = document.getElementById('hbbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The handbook needs signal.' : e.message) + '</div>'; return; }
+    const b = document.getElementById('hbbox'); if (!b || current !== 'handbook') return;
+    b.innerHTML = '<div class="card" id="hbtext">' + mdHtml(out.text) + '</div>' + (x ? '<div class="card"><p class="status">Version ' + esc(x.version) + '. Your tick here takes the place of the signature lines above.</p>' + bohTick('nook', 'I have read this handbook and agree to follow it.') +
+      '<div class="err" id="noerr" role="alert"></div><button class="submit" id="nosave">Save my tick</button></div>' : '');
+    if (x) noticeWire(x);
+  }
+  async function showNoticeStaff() {
+    if (!coBoss()) return showHome();
+    frame('noticestaff', 'Pay notice and handbook', '<div id="nsbox"><p class="status">Loading…</p></div>');
+    let out;
+    try { out = await call({ action: 'notices' }); }
+    catch (e) { const b = document.getElementById('nsbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : e.message) + '</div>'; return; }
+    const b = document.getElementById('nsbox'); if (!b || current !== 'noticestaff') return;
+    const on = out.notices.filter(x => x.version), left = x => out.people.filter(p => p.items[x.id] && !p.items[x.id].done).length;
+    b.innerHTML = (on.length ? '' : '<p class="status">Both notices are off.</p>') + on.map(x => '<p data-nscount="' + x.id + '"><b>' + esc(x.title) + '</b>, version ' + esc(x.version) + ': ' + (left(x) ? left(x) + ' of ' + out.people.length + ' still to read it' : 'everybody has read it') + '</p>').join('') +
+      (on.length ? '<div class="card">' + out.people.map(p => '<div data-nsrow="' + esc(p.number) + '" style="border-top:1px solid var(--line);padding:8px 0"><b>' + esc(p.name) + '</b> <span class="status">' + esc(p.role || '') + '</span>' +
+        on.map(x => { const v = p.items[x.id] || {}; return '<div class="status" data-nsitem="' + x.id + '">' + esc(x.title) + ': ' + (v.done ? 'done ' + esc(when(v.at)) : '<b style="color:var(--bad)">not done</b>' + (v.last ? ' (read version ' + esc(v.last.version) + ', ' + esc(when(v.last.at)) + ')' : '')) + '</div>'; }).join('') + '</div>').join('') + '</div>' +
+        '<p class="status">The owner and viewers are not asked. Every tick is on the Acknowledgments tab.</p>' : '');
+  }
+
   async function showPayQs(said) {
     if (isViewer()) return showHome();
     if (!isMgr()) return showMyPayQs(said);   // v219 (backend 193): your own questions
@@ -15497,8 +15693,10 @@
     const r = 100 * (total - bad) / total, pct = Math.round(r), fail = r <= pm.failAt + 1e-9;
     // v232 (backend 205): MHU-2's pre-op grades both of MHU-2's close-outs (from the morning after the first day of them)
     const af = S().areasFrom, two = U === 'MHU-2' && !!af && String(workDayIso()) > String(af);
-    return '<b data-preopscore="' + pct + '">Pre-op score ' + pct + '% (' + (total - bad) + ' of ' + total + ' acceptable): ' + (fail ? 'a FAIL' : 'a pass') + ' for the last ' + (two ? 'MHU-2 cutting and MHU-2 packaging close-outs' : esc(U) + ' close-out') +
-      (fail ? (two ? '. Their pools go to this pre-op crew and the fail is recorded against their crews' : '. Its pool goes to this pre-op crew and the fail is recorded against its crew') : '') + '.</b> ';
+    return '<b data-preopscore="' + pct + '">Pre-op score ' + pct + '% (' + (total - bad) + ' of ' + total + ' acceptable): ' + (fail ? (pm.checkFrom && String(workDayIso()) >= String(pm.checkFrom) ? 'below the pass mark' : 'a FAIL') : 'a pass') + ' for the last ' + (two ? 'MHU-2 cutting and MHU-2 packaging close-outs' : esc(U) + ' close-out') +
+      (fail && pm.checkFrom && String(workDayIso()) >= String(pm.checkFrom) ? (two ? '. Both wait for a manager check, each on its own: no pool moves and no fail is recorded unless a manager on neither crew finds the work wasn’t done'
+        : '. It waits for a manager check: its pool doesn’t move and no fail is recorded unless a manager on neither crew finds the work wasn’t done')   // v233 (backend 206)
+        : fail ? (two ? '. Their pools go to this pre-op crew and the fail is recorded against their crews' : '. Its pool goes to this pre-op crew and the fail is recorded against its crew') : '') + '.</b> ';
   }
   /* v197: the first step of the pre-op and the close-out, always shown: two buttons, today's choice on
      this device pre-filled. The value is in the hidden input, for the save and the day picker. */
@@ -15872,6 +16070,7 @@
   }
   function glGo(k, day) {
     if (k === 'closeouts') showCloseouts(null);
+    else if (k === 'cochecks') showCoChecks();   // v233
     else if (k === 'hours') showHoursDay(day || workDayIso(), 'day');
     else if (k === 'schedule') showShifts(null, null, 'Processing');
     else if (k === 'shiftapprove') showApprove();
@@ -15973,7 +16172,7 @@
     const mgr = isMgr() || ownerMe();
     return m.map(x => '<div class="note bad" data-closeowed="' + esc(x.iso + '|' + x.unit) + '" data-comine="' + (x.mine ? '1' : '0') + '" style="display:flex;gap:10px;align-items:center;justify-content:space-between"><span><b>' + esc(x.say) + '</b> ' +
       (x.mine ? 'You can’t clock in until one of you signs it.' : (x.who || []).length > 1 ? 'They can’t clock in until one of them signs it.' : 'It is signed before the next clock-in.') +
-      (x.failed ? ' The pre-op has counted it as failed.' : '') + '</span>' +
+      (x.checking ? ' The pre-op came first, so it is waiting for a manager check too.' : x.failed ? ' The pre-op has counted it as failed.' : '') + '</span>' +
       (x.mine || mgr ? '<button class="btn" data-closeowedgo="' + esc(x.iso + '|' + x.unit) + '" style="margin:0;white-space:nowrap">' + (x.mine ? 'Sign it' : 'Sign for the crew') + '</button>' : '') + '</div>').join('');
   }
   function showCloseLate(m, opts) {
@@ -15990,7 +16189,7 @@
       top: '<div class="note bad" id="clwhy" style="font-size:17px"><b>' + esc(m.unit + ' wasn’t closed out on ' + md + '.') + '</b> ' +
         (behalf ? esc((who || 'The crew') + ' worked it and can’t clock in until it is signed. You did not work in ' + m.unit + ' that day, so you sign for the crew, with a reason.')
           : 'You worked in ' + esc(m.unit) + ' that day' + (opts.clock ? ', so it is signed before you clock in' : '') + '. It goes on the record under your name.') +
-        (m.failed ? ' The pre-op after it has already counted it as failed; it is still signed so the record is complete.' : '') + '</div>' +
+        (m.checking ? ' The pre-op after it came first, so a manager checks the work before its pay moves; it is still signed so the record is complete.' : m.failed ? ' The pre-op after it has already counted it as failed; it is still signed so the record is complete.' : '') + '</div>' +
         (behalf ? '<div class="card"><label for="clbehalf">Why are you signing for the crew?</label><input id="clbehalf" type="text" maxlength="200" autocomplete="off" placeholder="They are off until Monday"></div>' : ''),
       choices: [['Done', 'Yes', 'good'], ['No', 'No', 'bad']],
       goodValue: 'Done', badValue: 'No', badWord: 'not done that night', heldWord: 'to write up', heldTest: () => false,
@@ -16061,6 +16260,9 @@
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
     closeouts: () => { if (redrawing && current === 'closeouts') return; showCloseouts(); },   // v217
+    cochecks: () => { if (redrawing && current === 'cochecks') return; showCoChecks(); },   // v233
+    notices: () => { if (redrawing && current === 'notices') return; showNotices(); }, handbook: () => { if (redrawing && current === 'handbook') return; showHandbook(); },
+    noticestaff: () => showNoticeStaff(),
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohplan: () => showBohPlan(), boh: () => showBoh(), picform: () => showPicForm(),   // v212; v226: picform
     mgmtlog: () => showMgmtLog(),   // v179
@@ -16167,6 +16369,7 @@
   }
 
   /* One builder for both per-line records: the only differences are the buttons and the follow-up boxes. */
+  const SIDE_HTML = '<p data-sideonly style="color:var(--bad);font-weight:800;font-size:19px;margin:12px 0 4px">Sign only for the side you cleaned.</p>';   // v233 (Joe, 12/23/2026)
   function lineRecord(cfg) {
     ssopCss();
     const items = cfg.items(), state = {};
@@ -16190,6 +16393,7 @@
     frame(cfg.name, '', (cfg.top || '') +   // v187: the close-out's day
       '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(cfg.closeDay ? usDate(cfg.closeDay) : cfg.forDate ? usDate(cfg.forDate) : stamp().split(' ')[0]) + '" readonly></div>' +
       '<div><label for="stm">Time</label><input id="stm" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
+      (cfg.crew ? SIDE_HTML : '') +   // v233
       '<label for="sin">Your initials</label><input id="sin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '" autocorrect="off" autocomplete="off" spellcheck="false">' +
       '<p class="status">' + cfg.intro + '</p></div>' +
       '<div class="card" data-seq><button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>' +
@@ -16314,7 +16518,7 @@
   }
 
   function showPreop(unit) {
-    if (bookStop()) return;   // v225 (backend 199)
+    if (bookStop() || noticeStop()) return;   // v225 (backend 199)
     /* v196 (backend 172): each unit has its own pre-op: the shared lines and that unit's own, its crew
        and its sign-off. The unit is this device's unless changed at the top. */
     const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || '') : '';
@@ -16344,7 +16548,7 @@
   }
 
   function showOpSsop() {
-    if (bookStop()) return;   // v225 (backend 199)
+    if (bookStop() || noticeStop()) return;   // v225 (backend 199)
     lineRecord({
       name: 'opssop', title: 'Operational sanitation', formTitle: 'Processing Operational Sanitation Record', action: 'opssop', boh: true,   // v212
       items: opItems,
@@ -16447,14 +16651,15 @@
       '<div class="status" data-cosigned>Signed by ' + esc(c.signer.name) + ' at ' + esc(c.atSay) + '</div>' +
       '<div data-cocrewlist style="margin-top:6px">Crew (' + c.crew.length + '): ' + c.crew.map(x => '<span data-cop="' + esc(x.number) + '"><b>' + esc(x.name) + '</b>' + (c.pool ? ' ' + coMoney(x.share) : '') + '</span>').join(' · ') + '</div>' +
       '<div class="status" data-copool>' + (c.pool ? 'Pool ' + coMoney(c.pool) + ': ' + esc(c.how) + '. ' + (c.moved ? '' : coMoney(c.share) + ' each.') : 'Pool: ' + esc(c.how) + '.') + '</div>' +
-      (c.grade ? '<div data-cograde="' + (c.grade.fail ? 'fail' : 'pass') + '" style="margin-top:4px"><b' + (c.grade.fail ? ' style="color:var(--bad, #b3261e)"' : '') + '>' + esc(c.grade.say) + '</b>' +
-        ' <span class="status">pre-op ' + esc(c.grade.preopDay) + (c.grade.by ? ' by ' + esc(c.grade.by) : '') + '</span></div>' : '') +   // v221 (backend 195)
+      (c.grade ? '<div data-cograde="' + (c.grade.check && c.grade.check.state === 'waiting' ? 'waiting' : c.grade.fail ? 'fail' : 'pass') + '" style="margin-top:4px"><b' + (c.grade.fail ? ' style="color:var(--bad, #b3261e)"' : '') + '>' + esc(c.grade.say) + '</b>' +
+        ' <span class="status">pre-op ' + esc(c.grade.preopDay) + (c.grade.by ? ' by ' + esc(c.grade.by) : '') + '</span>' + (c.grade.check && coBoss() ? ' <button type="button" class="plain" data-cockgo>Open the check</button>' : '') + '</div>' : '') +   // v221 (backend 195); v233
       (c.moved ? '<div class="note warn" data-comoved style="margin-top:4px">' + esc(c.moved.say) + ' ' + c.moved.crew.map(x => esc(x.name) + ' ' + coMoney(x.share)).join(' · ') + '</div>' : '') +
       (c.original ? '<div class="status" data-coorig>As signed: ' + esc(c.original.map(x => x.name).join(', ')) + '</div>' : '') +
       (c.changes || []).map(x => '<div class="status" data-cochange>Changed ' + esc(x.when) + ' by ' + esc(x.by) + ': ' + esc(x.was.join(', ')) + ' → ' + esc(x.now.join(', ')) + '. Why: ' + esc(x.reason) + '</div>').join('') +
       (coSaid && coSaid.form === c.form ? '<div class="note" data-cosaved>' + esc(coSaid.text) + '</div>' : '') +
       (mgr ? (coEdit === c.form ? coEditHtml(c) : '<button type="button" class="btn ghost" data-coedit="' + esc(c.form) + '" style="margin-top:8px">Change the crew</button>') : '') + '</div>';
     box.innerHTML = filt + (o.closeouts.length ? o.closeouts.map(one).join('') : '<p class="status" id="conone">No close-out signed in those days' + (o.unit ? ' for ' + esc(o.unit) : '') + (o.person ? ' with that person on it' : '') + '.</p>');
+    box.querySelectorAll('[data-cockgo]').forEach(b => b.onclick = () => showCoChecks());   // v233
     elOr('cogo').onclick = () => showCloseouts({ from: elOr('cofrom').value, to: elOr('coto').value, unit: elOr('counitf').value, person: elOr('coperson').value });
     box.querySelectorAll('[data-coedit]').forEach(b => b.onclick = () => { coEdit = b.dataset.coedit; coSaid = null; drawCloseouts(); });
     box.querySelectorAll('[data-cocancel]').forEach(b => b.onclick = () => { coEdit = ''; drawCloseouts(); });
@@ -16712,6 +16917,7 @@
         '<div class="status">' + esc(x.cat) + (eyeWhen(x.at) ? ' · ' + esc(eyeWhen(x.at)) : '') + (x.body ? ' · ' + esc(x.body) : '') + '</div></div>' +
         (/^cofailca-/.test(x.tag || '') ? '<div data-cofailca="' + esc(x.tag.slice(9)) + '" style="flex:0 0 auto;display:flex;flex-direction:column;gap:4px">' +   // v221: record what was done; never Done
           ['Retraining', 'Written warning', 'Final warning', 'Termination'].map(o => '<button class="btn ghost" data-cofo="' + o + '" style="margin:0;padding:6px 8px;font-size:14px">' + o + '</button>').join('') + '</div>'
+          : /^cocheck-/.test(x.tag || '') ? '<button class="btn" data-eyeopen="' + esc(x.id) + '" style="flex:0 0 auto">Open</button>'   // v233: decided, never cleared
           : '<button class="btn" data-eyedone="' + esc(x.id) + '" style="flex:0 0 auto">Done</button>') + '</div>').join('') +
       (l.length > show.length ? '<button class="btn ghost" id="eyemore" style="width:100%;margin-top:8px">Show all ' + l.length + '</button>' : '') + '</div>';
   }
