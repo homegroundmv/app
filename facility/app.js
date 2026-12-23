@@ -112,7 +112,7 @@
   const capFirst = t => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
   // "M. Nickowal": the hunter as the crew writes him on the dry-erase board.
   const boardName = d => { let f = String((d && d['Hunter first name']) || '').trim(), l = String((d && d['Hunter last name']) || '').trim();
-    if (!f && !l) { const p = String((d && d['Hunter name']) || '').trim().split(/\s+/).filter(Boolean); f = p.length > 1 ? p[0] : ''; l = p.length ? p[p.length - 1] : ''; }
+    if (!f && !l) { const p = splitName((d && d['Hunter name']) || ''); f = p.last ? p.first : ''; l = p.last || p.first; }
     return (f ? f.charAt(0).toUpperCase() + '. ' : '') + (l || 'No hunter name'); };
   const isTribalDeer = d => /^y/i.test(String((d && d['Tribal deer']) || '')) || !!String((d && d['Tribal tag']) || '').trim();
   /* Martin, 10 November: on a tribal row his Last Name field holds the town of harvest. The six
@@ -1704,8 +1704,9 @@
     const age = Date.now() - (st.hunters.at || 0);
     if (!force && st.hunters.list.length && age < 6 * 36e5) return st.hunters.list;
     try {
-      const out = await call({ action: 'hunters' });
+      const out = await call({ action: 'hunters', __fresh: true });   // v236: never the answer saved from before his check-in
       st.hunters = { at: Date.now(), list: out.hunters || [] };
+      (st.outbox || []).filter(x => x.action === 'intake' && x.fields).forEach(x => rememberHunter(x.fields));   // v236: check-ins this list has not heard of yet
       save();
     } catch (e) { /* offline or refused: the cache is still better than nothing */ }
     return st.hunters.list;
@@ -1713,29 +1714,112 @@
   /* ---------- v169: the hunter lookup, both check-in forms ----------
      Joe, 2 December: "Match on phone digits first, then customer ID, then last name, allowing common
      first-name variants." The same variants as the backend's NICKS_. */
-  const NICKS = { gabe: 'gabriel', joe: 'joseph', joey: 'joseph', bill: 'william', billy: 'william', will: 'william', willie: 'william',
-    rob: 'robert', robbie: 'robert', bob: 'robert', bobby: 'robert', mike: 'michael', mikey: 'michael', mick: 'michael',
-    matt: 'matthew', matty: 'matthew', ed: 'edward', eddie: 'edward', ned: 'edward', jon: 'jonathan', johnny: 'john', jack: 'john',
-    dan: 'daniel', danny: 'daniel', chris: 'christopher', nick: 'nicholas', nicky: 'nicholas', alex: 'alexander',
-    tom: 'thomas', tommy: 'thomas', jim: 'james', jimmy: 'james', jamie: 'james', steve: 'stephen', steven: 'stephen', stephan: 'stephen',
-    rick: 'richard', ricky: 'richard', rich: 'richard', richie: 'richard', ritchie: 'richard', dick: 'richard',
-    josh: 'joshua', sam: 'samuel', sammy: 'samuel', ben: 'benjamin', benny: 'benjamin', greg: 'gregory', pat: 'patrick',
-    tony: 'anthony', andy: 'andrew', drew: 'andrew', dave: 'david', davey: 'david', ken: 'kenneth', kenny: 'kenneth',
-    larry: 'lawrence', fred: 'frederick', freddie: 'frederick', zach: 'zachary', zack: 'zachary', nate: 'nathan',
-    jake: 'jacob', charlie: 'charles', chuck: 'charles', hank: 'henry', harry: 'henry', pete: 'peter', phil: 'philip',
-    phillip: 'philip', ron: 'ronald', ronnie: 'ronald', don: 'donald', donnie: 'donald', doug: 'douglas', jeff: 'jeffrey',
-    geoff: 'geoffrey', tim: 'timothy', timmy: 'timothy', ray: 'raymond', walt: 'walter', wes: 'wesley', teddy: 'theodore',
-    kate: 'katherine', katie: 'katherine', kathy: 'katherine', liz: 'elizabeth', beth: 'elizabeth', jen: 'jennifer',
-    jenny: 'jennifer', sue: 'susan', meg: 'margaret', peggy: 'margaret', abby: 'abigail', becky: 'rebecca' };
-  const nkF = f => { const k = String(f || '').trim().toLowerCase().replace(/[^a-z]/g, ''); return NICKS[k] || k; };
-  const nkL = l => String(l || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+/* NAMES, BEGIN (backend 209 / app v236). The same text in backend/Code.js and app/facility/app.js, put there by both patches
+   from backend/patches/names-209.js. Change it there and in both files: rules209.js fails if they differ.
+   Joe, 12/23/2026: we type what the hunter says ("Dan"); the tag has "Daniel J". A short name that can mean two names lists both. */
+const NAME_SHORT = {
+  abby: 'abigail', abe: 'abraham', al: 'albert alfred alan allen', alan: 'allen', alex: 'alexander alexandra alexis', andy: 'andrew', drew: 'andrew',
+  angie: 'angela', archie: 'archibald', art: 'arthur', artie: 'arthur', ash: 'ashton ashley', barb: 'barbara', becky: 'rebecca', ben: 'benjamin benedict',
+  benny: 'benjamin', benji: 'benjamin', bernie: 'bernard', bert: 'albert robert herbert', beth: 'elizabeth', bill: 'william', billy: 'william', bob: 'robert',
+  bobby: 'robert', brad: 'bradley bradford', bree: 'brianna', bri: 'brianna', bryan: 'brian', cal: 'calvin caleb', cam: 'cameron', cathy: 'catherine',
+  charlie: 'charles', chuck: 'charles', chip: 'charles', chet: 'chester', chris: 'christopher christian christine christina', cliff: 'clifford clifton',
+  clint: 'clinton', cory: 'corey', curt: 'curtis', dan: 'daniel', danny: 'daniel', dave: 'david', davey: 'david', deb: 'deborah debra', debbie: 'deborah debra',
+  denny: 'dennis', dick: 'richard', dom: 'dominic', don: 'donald', donnie: 'donald', doug: 'douglas', dusty: 'dustin', ed: 'edward edwin edmund',
+  eddie: 'edward edwin edmund', eli: 'elijah elias', erik: 'eric', ernie: 'ernest', ev: 'everett evan', fletch: 'fletcher', frank: 'francis franklin',
+  frankie: 'francis franklin', fred: 'frederick alfred', freddie: 'frederick', freddy: 'frederick', gabe: 'gabriel', gene: 'eugene', geoff: 'geoffrey jeffrey',
+  gerry: 'gerald gerard', gil: 'gilbert', gray: 'grayson', greg: 'gregory', hal: 'harold henry', hank: 'henry', harry: 'henry harold harrison', herb: 'herbert',
+  howie: 'howard', ike: 'isaac', izzy: 'isaiah isabel', jack: 'john jackson', jackie: 'jacqueline', jake: 'jacob', jamie: 'james', jay: 'jason james', jeb: 'jebediah',
+  jed: 'jedediah', jeff: 'jeffrey geoffrey', jen: 'jennifer', jenny: 'jennifer', jere: 'jeremiah jeremy', jerry: 'gerald gerard jerome jeremiah', jess: 'jesse jessica',
+  jim: 'james', jimmy: 'james', joe: 'joseph', joey: 'joseph', johnny: 'john jonathan', jon: 'jonathan john', josh: 'joshua', jud: 'judson', kate: 'katherine catherine',
+  kathy: 'katherine catherine', katie: 'katherine catherine', ken: 'kenneth', kenny: 'kenneth', larry: 'lawrence laurence', len: 'leonard', lenny: 'leonard',
+  leo: 'leonard', liz: 'elizabeth', lou: 'louis lewis', luke: 'lucas', manny: 'manuel emmanuel', marty: 'martin', matt: 'matthew', matty: 'matthew',
+  max: 'maxwell maximilian', meg: 'margaret', mick: 'michael', mickey: 'michael', mike: 'michael', mikey: 'michael', mitch: 'mitchell', nate: 'nathan nathaniel',
+  ned: 'edward', nels: 'nelson', nick: 'nicholas', nicky: 'nicholas', norm: 'norman', ollie: 'oliver', pat: 'patrick patricia', patty: 'patricia', peggy: 'margaret',
+  pete: 'peter', phil: 'philip philippe', phillip: 'philip', randy: 'randall randolph', ray: 'raymond', reg: 'reginald', reggie: 'reginald', rich: 'richard',
+  richie: 'richard', rick: 'richard frederick', ricky: 'richard', ritchie: 'richard', rob: 'robert', robbie: 'robert', rod: 'rodney roderick', ron: 'ronald',
+  ronnie: 'ronald', russ: 'russell', rusty: 'russell', sam: 'samuel samantha', sammy: 'samuel', sandy: 'alexander sandra', sean: 'shawn', shaun: 'shawn',
+  sid: 'sidney', stan: 'stanley', stephan: 'stephen', steve: 'stephen', steven: 'stephen', stew: 'stewart stuart', stewart: 'stuart', stu: 'stuart stewart',
+  sue: 'susan', ted: 'edward theodore', teddy: 'edward theodore', terry: 'terrence terence theresa', theo: 'theodore', tim: 'timothy', timmy: 'timothy',
+  toby: 'tobias', tom: 'thomas', tommy: 'thomas', tony: 'anthony', trish: 'patricia', ty: 'tyler tyrone tyson', vern: 'vernon', vic: 'victor', vin: 'vincent',
+  vince: 'vincent', vinnie: 'vincent', vinny: 'vincent', wally: 'walter wallace', walt: 'walter', wes: 'wesley', will: 'william', willie: 'william',
+  zach: 'zachary', zack: 'zachary', zeb: 'zebediah zebulon', zeke: 'ezekiel' };
+const NAME_SUFFIX = { jr: 'jr', junior: 'jr', sr: 'sr', senior: 'sr', ii: 'ii', '2nd': 'ii', iii: 'iii', '3rd': 'iii', iv: 'iv', '4th': 'iv' };
+const nameAz_ = x => String(x == null ? '' : x).normalize('NFD').toLowerCase().replace(/[^a-z]/g, '');
+const nameWords_ = x => String(x == null ? '' : x).replace(/,/g, ' ').trim().split(/\s+/).filter(Boolean);
+const nameSuf_ = w => { const k = String(w == null ? '' : w).toLowerCase().replace(/[^a-z0-9]/g, ''); return Object.prototype.hasOwnProperty.call(NAME_SUFFIX, k) ? NAME_SUFFIX[k] : ''; };
+/* "Daniel J Marsh Jr" as [first, last]: the last word, with a suffix kept beside it. */
+function nameSplit_(full) {
+  const p = String(full == null ? '' : full).trim().split(/\s+/).filter(Boolean), t = p.length > 2 && nameSuf_(p[p.length - 1]) ? 2 : 1;
+  return p.length < 2 ? [p[0] || '', ''] : [p.slice(0, p.length - t).join(' '), p.slice(p.length - t).join(' ')];
+}
+/* A name as it is compared: f first, m middle names or initials, l last, s suffix. No capitals, periods or hyphens. */
+function nameParts_(first, last) {
+  const f = nameWords_(first), l = nameWords_(last); let s = '';
+  if (l.length > 1 && nameSuf_(l[l.length - 1])) s = nameSuf_(l.pop());
+  if (f.length > 1 && nameSuf_(f[f.length - 1])) s = s || nameSuf_(f[f.length - 1]), f.pop();
+  return { f: nameAz_(f[0]), m: f.slice(1).map(nameAz_).filter(Boolean), l: nameAz_(l.join('')), s: s };
+}
+/* A name in one box: every way to read it, since "Van Dale" may be a last name or a middle and a last. */
+function nameWays_(full) {
+  const w = nameWords_(full), s = w.length > 2 ? nameSuf_(w[w.length - 1]) : ''; if (s) w.pop();
+  const out = []; for (let i = 1; i < w.length; i++) out.push({ f: nameAz_(w[0]), m: w.slice(1, i).map(nameAz_).filter(Boolean), l: nameAz_(w.slice(i).join('')), s: s });
+  return out;
+}
+const nameForms_ = f => { const k = nameAz_(nameWords_(f)[0]); return k ? [k].concat(Object.prototype.hasOwnProperty.call(NAME_SHORT, k) ? NAME_SHORT[k].split(' ').filter(Boolean) : []) : []; };
+/* Dan and Daniel, either way; Ted with Edward and with Theodore, but never Edward with Theodore. */
+const nameFirstSame_ = (a, b) => { const y = nameForms_(b); return nameForms_(a).some(x => y.indexOf(x) >= 0); };
+/** How many letters apart two short words are (Levenshtein), stopping early past `cap`. */
+function letterGap_(a, b, cap) {
+  if (Math.abs(a.length - b.length) > cap) return cap + 1;
+  let prev = []; for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let low = i;
+    for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); low = Math.min(low, cur[j]); }
+    if (low > cap) return cap + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+/* A misspelling (Joeseph, Micheal). Never one name inside another: Daniel and Danielle are two people. */
+function nameNear_(a, b) {
+  const n = Math.min(a.length, b.length); if (n < 5 || a === b || a.indexOf(b) === 0 || b.indexOf(a) === 0) return false;
+  return letterGap_(a, b, n >= 7 ? 2 : 1) <= (n >= 7 ? 2 : 1) || (a.length === b.length && letterGap_(a, b, 2) <= 2 && a.split('').sort().join('') === b.split('').sort().join(''));
+}
+/* 'same' name (the suffix and middle are nameClash_'s), 'near' (one half misspelled), or ''. */
+function nameFit_(a, b) {
+  if (!a.f || !a.l || !b.f || !b.l) return '';
+  const l = a.l === b.l ? 2 : nameNear_(a.l, b.l) ? 1 : 0; if (!l) return '';
+  const f = nameFirstSame_(a.f, b.f) ? 2 : l === 2 && nameNear_(a.f, b.f) ? 1 : 0;
+  return !f ? '' : f + l === 4 ? 'same' : 'near';
+}
+const nameMid_ = (a, b) => a.some(x => b.some(y => x === y || ((x.length === 1 || y.length === 1) && x[0] === y[0])));
+/* Sr. and Jr., or a J where the other has a P: maybe two people. One of them left out is no clash. */
+const nameClash_ = (a, b) => (a.s && b.s && a.s !== b.s ? 'suffix' : a.m.length && b.m.length && !nameMid_(a.m, b.m) ? 'middle' : '');
+/* The name typed (its ways) against every name one person has on file: 'same', 'ask' (only a tap can say), 'near' or ''. */
+function namePerson_(ways, names) {
+  let near = false; const hit = [];
+  names.forEach(nm => nameWays_(nm).forEach(w => ways.forEach(t => { const x = nameFit_(t, w); if (x === 'same') hit.push([t, w]); else if (x) near = true; })));
+  if (!hit.length) return near ? 'near' : '';
+  const s = hit.map(x => x[1].s).filter(Boolean), m = hit.filter(x => x[1].m.length);
+  return hit.some(([t]) => (t.s && s.length && s.indexOf(t.s) < 0) || (t.m.length && m.length && !m.some(x => nameMid_(t.m, x[1].m)))) ? 'ask' : 'same';
+}
+/* A name corrected to the tag's: what the old one becomes. The short name he goes by, or '' for a misspelling or a middle name added. */
+function nameGoesBy_(oldFirst, oldLast, first, last) {
+  const a = nameParts_(oldFirst, oldLast), b = nameParts_(first, last), was = nameWords_(oldFirst)[0] || '';
+  if (!a.f || !b.f) return '';
+  if (a.f === b.f) return !a.l || !b.l || a.l === b.l || nameNear_(a.l, b.l) || a.l.indexOf(b.l) === 0 || b.l.indexOf(a.l) === 0 ? '' : (oldFirst + ' ' + oldLast).trim();
+  return nameFirstSame_(a.f, b.f) || !nameNear_(a.f, b.f) ? was : '';
+}
+const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(' ') === b.m.join(' ');
+/* NAMES, END */
+  const nkL = l => nameParts_('', l).l;
   const digitsOf = x => String(x || '').replace(/\D/g, '');
-  const split2 = nm => { const p = String(nm || '').trim().split(/\s+/); return p.length < 2 ? [p[0] || '', ''] : [p.slice(0, -1).join(' '), p[p.length - 1]]; };
+  const split2 = nameSplit_;   // v236: "Jr." stays with the last name
   /* Phone digits first, then customer ID, then the name. `o` is { first, last } or { name }, plus
      phone and lic, from whichever boxes have something in them. At most six. */
   function hunterSearch(o) {
     const list = (st.hunters && st.hunters.list) || [], out = [], seen = [];
-    const add = (h, why) => { if (seen.indexOf(h) < 0) { seen.push(h); out.push(Object.assign({ why: why }, h)); } };
+    const add = (h, why) => { if (seen.indexOf(h) < 0) { seen.push(h); out.push(Object.assign({ why: why, on: h }, h)); } };
     const pd = digitsOf(o.phone).replace(/^1(?=\d{10}$)/, '');
     if (pd.length >= 4) list.filter(h => { const k = h.key || digitsOf(h.phone).replace(/^1(?=\d{10}$)/, ''); return k && (pd.length >= 10 ? k === pd : k.indexOf(pd) >= 0); }).forEach(h => add(h, 'phone'));
     const ld = digitsOf(o.lic);
@@ -1743,14 +1827,43 @@
     let first = o.first, last = o.last;
     const oneBox = o.name != null;   // Quick check-in's single name box; the full form has two
     if (oneBox && !first && !last) [first, last] = split2(o.name);
-    const F = nkF(first), Fr = String(first || '').trim().toLowerCase(), L = nkL(last);
-    const nameHit = nm => { const [a, b] = split2(nm), A = String(a).toLowerCase();
-      if (L.length >= 2) return nkL(b).indexOf(L) === 0 && (!Fr || nkF(a) === F || A.indexOf(Fr) === 0 || nkF(a).indexOf(F) === 0);
+    // v236: whose name this is comes first, and is never cut off the end of the list.
+    const fit = hunterFits(o), whole = fit.same.concat(fit.ask);
+    whole.forEach(h => add(h, 'name'));
+    const Fr = nameAz_(first), L = nkL(last);
+    const startsF = a => nameFirstSame_(a, first) || nameForms_(a).some(x => x.indexOf(Fr) === 0);
+    const nameHit = nm => { const [a, b] = split2(nm);
+      if (L.length >= 2) return nkL(b).indexOf(L) === 0 && (!Fr || startsF(a));
       // One word in the one box: the start of a last name, or of a first name or its variant.
-      return oneBox && Fr.length >= 3 && (nkL(b).indexOf(Fr) === 0 || A.indexOf(Fr) === 0 || nkF(a).indexOf(F) === 0); };
+      return oneBox && Fr.length >= 3 && (nkL(b).indexOf(Fr) === 0 || startsF(a)); };
     // The full form needs the last name: a first name alone offers nothing (hunterfill.js).
-    if (L.length >= 2 || (oneBox && Fr.length >= 3)) list.filter(h => (h.names && h.names.length ? h.names : [h.name]).some(nameHit)).forEach(h => add(h, 'name'));
-    return out.slice(0, 6);
+    if (L.length >= 2 || (oneBox && Fr.length >= 3)) list.filter(h => namesOf(h).some(nameHit)).forEach(h => add(h, 'name'));
+    fit.near.forEach(h => add(h, 'near'));   // v236: a misspelling (Joeseph) is only ever a tap
+    out.forEach(x => { x.whole = whole.indexOf(x.on) >= 0; });
+    return out.filter((x, i) => i < 6 || x.whole);
+  }
+  /* v236: every name he can be found by, and whose name was typed. */
+  const namesOf = h => (h.names && h.names.length ? h.names : [h.name]).concat(h.name || [], h.goesBy ? [/\s/.test(h.goesBy) ? h.goesBy : h.goesBy + ' ' + (h.last || '')] : []);
+  const waysOf = o => o.name != null ? nameWays_(o.name) : nameWords_(o.first).length && nameWords_(o.last).length ? [nameParts_(o.first, o.last)] : [];
+  /* Tapped h: is this phone (or customer ID) on file for ANOTHER hunter of his name, and not for him? Then it goes: never one man's phone on the other's deer. */
+  const othersOwn = (h, val, ofHim) => { const d = digitsOf(val).replace(/^1(?=\d{10}$)/, ''), me = h.on || h; if (d.length < 5 || ofHim(me).indexOf(d) >= 0) return false;
+    return ((st.hunters && st.hunters.list) || []).some(x => x !== me && ofHim(x).indexOf(d) >= 0 && namesOf(me).some(nm => namePerson_(nameWays_(nm), namesOf(x)))); };
+  const hisPh = x => [x.key || digitsOf(x.phone)].filter(Boolean), hisIds = x => [x.id].concat(x.otherIds || []).filter(Boolean);
+  const fitsHim = (o, h) => { const ways = waysOf(o); return ways.length ? namePerson_(ways, namesOf(h)) : ''; };
+  function hunterFits(o) {
+    const out = { same: [], ask: [], near: [] };
+    if (waysOf(o).length) ((st.hunters && st.hunters.list) || []).forEach(h => { const x = fitsHim(o, h); if (x) out[x].push(h); });
+    return out;
+  }
+  /* The one hunter this has to be, or null: then it is a tap. `phone` and `lic` are only what somebody typed by hand. */
+  function hunterOne(o) {
+    const fit = hunterFits(o), h = fit.same[0];
+    if (fit.same.length !== 1 || fit.ask.length) return null;
+    if (hunterSearch(o.name != null ? { name: o.name } : { first: o.first, last: o.last }).some(x => x.why === 'name' && !x.whole)) return null;
+    const id = digitsOf(o.lic), ph = digitsOf(o.phone).replace(/^1(?=\d{10}$)/, ''), his = h.key || digitsOf(h.phone);
+    // Another man of the same name: his own ID or phone, typed, never gets this one's address, email or W-9.
+    if ((id.length >= 5 && h.id && [h.id].concat(h.otherIds || []).indexOf(id) < 0) || (ph.length === 10 && his.length === 10 && ph !== his)) return null;
+    return h;
   }
   // What is wrong with what is on file, said before anything is saved.
   function conflictHtml(h) {
@@ -1760,12 +1873,97 @@
       shared.map(x => '<div class="note bad" data-conflict="shared">Customer ID <b>' + esc(x.id) + '</b> is also on file for <b>' + esc(x.names.join(', ')) +
         '</b>. Check the hunter’s license before you save.</div>').join('');
   }
+  /* ---------- v236 (backend 209): the name on the record is the name on the tag ----------
+     o: { first, last } as typed, id, h (his entry on file, or null), skip (why there is no tag to check).
+     t: what this form remembers: tick, cant, and the correction boxes. */
+  const TAG_MATCH_TICK = 'I checked the name and Customer ID against the tag.';
+  const nm2 = (a, b) => (String(a || '').trim() + ' ' + String(b || '').trim()).trim();
+  const tagNew = () => ({ sig: '', tick: false, cant: false, first: null, last: null, gbAuto: '', gbOff: false });
+  // Typed, or on file: the one that says more. "Daniel" beats "Dan" and "Daniel J" beats "Daniel", whichever side it is on.
+  function tagBest(o) {
+    const h = o.h, a = nameParts_(o.first, o.last), b = nameParts_(h.first, h.last);
+    const more = a.f !== b.f ? nameForms_(b.f).indexOf(a.f) > 0 : !nameIs_(a, b) && a.m.length >= b.m.length && !(b.s && !a.s);
+    return more && a.f && a.l ? [String(o.first).trim(), String(o.last).trim()] : [h.first, h.last];
+  }
+  function tagState(o) {
+    if (!nameWords_(o.first).length || !nameWords_(o.last).length) return { mode: '' };
+    const h = o.h, s = nameParts_(o.first, o.last).s;
+    if (h && h.tag && (h.tag.ids || []).indexOf(digitsOf(o.id)) >= 0 && !(s && s !== nameParts_(h.first, h.last).s)) return { mode: 'done', name: [h.first, h.last] };
+    const name = h ? tagBest(o) : [String(o.first).trim(), String(o.last).trim()];
+    return { mode: o.skip ? 'skip' : h ? 'ask' : 'new', name: name };
+  }
+  function tagName(o, t) {
+    const x = tagState(o);
+    return x.mode === 'ask' && String(t.first || '').trim() && String(t.last || '').trim() ? [t.first.trim(), t.last.trim()] : x.name || [String(o.first || '').trim(), String(o.last || '').trim()];
+  }
+  /* What goes with the check-in. `gb` is the Goes by box. */
+  function tagRead(o, t, gb) {
+    const x = tagState(o), n = tagName(o, t), h = o.h, asked = x.mode === 'ask' || x.mode === 'new';
+    return { first: n[0], last: n[1], goesBy: String(gb || '').trim() || undefined,
+      nameWas: h && x.mode !== '' && !nameIs_(nameParts_(n[0], n[1]), nameParts_(h.first, h.last)) ? nm2(h.first, h.last) : undefined,
+      tagCheck: asked && t.tick ? { ok: true } : asked && t.cant ? { cant: true } : undefined };
+  }
+  function tagGoesBy(o, t) {
+    const n = tagName(o, t), h = o.h, f = nameParts_(n[0], n[1]).f, w = nameWords_(o.first)[0] || '';
+    if (!h) return '';
+    const g = h.goesBy || nameGoesBy_(h.first, h.last, n[0], n[1]) || (nameForms_(w).indexOf(f) > 0 ? w : '');
+    return nameAz_(g) === f ? '' : g;
+  }
+  function tagDraw(box, gbEl, o, t, changed) {
+    if (!box) return;
+    const x = tagState(o), sig = [x.mode, nm2(o.first, o.last).toLowerCase(), digitsOf(o.id), o.h ? o.h.name + '|' + (o.h.id || '') : '', o.skip || ''].join('/');
+    if (t.sig !== sig) { t.sig = sig; t.tick = t.cant = t.gbOff = false; t.first = t.last = null; box.innerHTML = ''; }   // another name or ID: the tick was not for this one
+    const goes = () => { if (!gbEl || t.gbOff) return; const g = tagGoesBy(o, t), had = gbEl.value.trim(); if (!had || had === t.gbAuto) { gbEl.value = g; t.gbAuto = g; if (changed) changed(); } };
+    goes();
+    if (gbEl) gbEl.oninput = () => { t.gbOff = true; t.gbAuto = ''; if (changed) changed(); };
+    if (box.innerHTML || !x.mode) return;
+    const boxes = '<label class="choice" style="margin:6px 0 0"><input type="checkbox" data-tagok' + (t.tick ? ' checked' : '') + '> <span><b>' + TAG_MATCH_TICK + '</b></span></label>' +
+      '<label class="choice" style="margin:0"><input type="checkbox" data-tagcant' + (t.cant ? ' checked' : '') + '> <span>Can’t read the tag <span class="hint">He’s asked again next time.</span></span></label>';
+    box.innerHTML = x.mode === 'done' ? '<div class="note ok" data-tagdone>Name and Customer ID checked against his tag on ' + esc(o.h.tag.on) + '. On the record as <b>' + esc(nm2(x.name[0], x.name[1])) + '</b>.</div>'
+      : x.mode === 'skip' ? '<p class="status" data-tagskip>' + esc(o.skip) + ' The name isn’t checked today. He’s asked next time.</p>'
+      : x.mode === 'new' ? '<div class="note" data-tagnew>' + boxes + '</div>'
+      : '<div class="note warn" data-tagask><b>On file as ' + esc(nm2(o.h.first, o.h.last)) + '. What does the tag say?</b><div class="grid2" style="margin-top:6px">' +
+          ['first', 'last'].map((k, i) => '<div><label>' + (i ? 'Last' : 'First') + ' name on the tag</label><input type="text" data-tag' + k + ' aria-label="' + (i ? 'Last' : 'First') + ' name on the tag" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(t[k] != null ? t[k] : x.name[i]) + '"></div>').join('') +
+          '</div>' + boxes + '</div>';
+    const q = k => box.querySelector('[data-tag' + k + ']'), ok = q('ok'), cant = q('cant');
+    if (ok) ok.onchange = () => { t.tick = ok.checked; if (ok.checked) { t.cant = cant.checked = false; } };
+    if (cant) cant.onchange = () => { t.cant = cant.checked; if (cant.checked) { t.tick = ok.checked = false; } };
+    ['first', 'last'].forEach(k => { const el = q(k); if (el) el.oninput = () => { t.first = q('first').value; t.last = q('last').value; t.tick = ok.checked = false; goes(); if (changed) changed(); }; });
+  }
+  /* The phone's own list, straight after a check-in: with no signal he still fills in, and is not asked for his tag twice. */
+  function rememberHunter(f, h) {
+    if (!f.firstName && f.hunterName) { const p = split2(f.hunterName); f = Object.assign({}, f, { firstName: p[0], lastName: p[1] }); }   // queued by an older app
+    const name = nm2(f.firstName, f.lastName), id = digitsOf(f.customerId), L = st.hunters.list = st.hunters.list || [], today = new Date().toLocaleDateString('en-US');
+    if (!f.firstName || !f.lastName) return;
+    if (h && L.indexOf(h) < 0) h = L.find(x => x.id === h.id && x.name === h.name) || null;   // the list came in again meanwhile
+    if (!h) h = L.find(x => id && x.id === id && fitsHim({ first: f.firstName, last: f.lastName }, x));
+    if (!h) { h = { name: name, names: [], first: f.firstName, last: f.lastName, id: id, otherIds: [], shared: [], phone: f.hunterPhone || '', key: digitsOf(f.hunterPhone).replace(/^1(?=\d{10}$)/, ''),
+      email: f.hunterEmail || '', address: f.address || '', town: ((splitAddress(f.address) || {}).town) || '', deer: 0, w9: null }; L.push(h); }
+    h.names = (h.names || []).concat((h.names || []).indexOf(name) < 0 ? [name] : []);
+    h.first = f.firstName; h.last = f.lastName; h.name = name; h.deer = (h.deer || 0) + 1; h.lastSeen = today;
+    if (f.goesBy) h.goesBy = f.goesBy;
+    if (f.tagCheck && f.tagCheck.ok && id) h.tag = { ids: [id].concat(((h.tag || {}).ids || []).filter(x => x !== id)), on: today, by: (st.number || '') + ' ' + ((st.staff || {}).name || '') };
+  }
+  /* Deer in the log under a name since matched to the tag. Listed for a manager; nothing here changes them. */
+  const oldNames = () => isMgr() ? ((st.hunters || {}).list || []).filter(h => (h.old || []).length) : [];
+  function oldNamesTile() {
+    const k = oldNames().reduce((a, h) => a + h.old.length, 0);
+    return k ? big('oldnames', 'Deer under an old name (' + k + ')', 'Checked in before the name was matched to the tag', 'alt') : '';
+  }
+  function showOldNames() {
+    const l = oldNames();
+    frame('oldnames', 'Deer under an old name', '<p class="status">These hunters’ names have since been matched to their tags. The deer below still say what was typed at the time. Nothing here has been changed: use Fix the record on a deer if it should be.</p>' +
+      (l.length ? l.map(h => '<div class="card" data-oldname><b>' + esc(h.name) + '</b><div class="status">Customer ID ' + esc(h.id || 'not on file') + '</div>' +
+        h.old.map(x => '<div class="status">Band <button type="button" class="plain" style="padding:0" data-olddeer="' + esc(x.band) + '">' + esc(x.band) + '</button> says <b>' + esc(x.name) + '</b></div>').join('') + '</div>').join('')
+        : '<div class="card"><span class="status">None.</span></div>'));
+    $app.querySelectorAll('[data-olddeer]').forEach(b => b.onclick = () => showDeer(b.dataset.olddeer));
+  }
   function hunterRowHtml(h, i) {
     const also = (h.names || []).filter(x => x !== h.name);
     return '<button type="button" class="btn ghost hrow" data-h="' + i + '" style="width:100%;text-align:left">' +
       '<b>' + esc(h.name) + '</b>' + (also.length ? ' <span class="status">also ' + esc(also.join(', ')) + '</span>' : '') +
       '<br><span class="status">' + [h.phone ? esc(h.phone) : 'no phone on file', h.id ? 'ID ' + esc(h.id) + ((h.otherIds || []).length ? ' (and ' + esc(h.otherIds.join(', ')) + ')' : '') : 'no customer ID on file',
-        h.town ? esc(h.town) : '', h.lastSeen ? 'last deer ' + esc(h.lastSeen) : (h.deer ? '' : 'pre-registered only'), h.deer ? h.deer + ' deer' : ''].filter(Boolean).join(' · ') + '</span>' +
+        h.town ? esc(h.town) : 'no town on file', h.lastSeen ? 'last deer ' + esc(h.lastSeen) : (h.deer ? '' : 'pre-registered only'), h.deer ? h.deer + ' deer' : ''].filter(Boolean).join(' · ') + '</span>' +
       ((h.otherIds || []).length || (h.shared || []).length ? '<br><span class="pill wait">check the license</span>' : '') + '</button>';
   }
   function hunterMatches(first, last) {
@@ -3237,7 +3435,7 @@
       // v228: Lugs in use, Who's clocked in and In process are gone from Home; the Lugs screen has the stages
       // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
       (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
-      confTile() + quickTile() +   // v228: Places to confirm, Weight Reviews, Deer without a lug and Missed texts are gone
+      confTile() + quickTile() + oldNamesTile() +   // v228: Places to confirm, Weight Reviews, Deer without a lug and Missed texts are gone
 
       /* The three headings say WHEN, which is the question somebody actually has at seven in the
          morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
@@ -4221,7 +4419,7 @@
   const one = n => (Math.round((Number(n) || 0) * 10) / 10).toFixed(1);
   const staffName = x => { const r = (st.home.staff || []).find(y => y.number === x); return r ? r.name : x; };
   const crewNames = v => String(v || '').split(/[,;\s]+/).filter(Boolean).map(x => first(staffName(x))).join(', ');
-  // v216 (backend 190): who entered a crew they are not on: "(entered by Joe on Facility iPad, not on the crew)".
+  // v216 (backend 190): who entered a crew they are not on: "(entered by Pat Marsh on Facility iPad, not on the crew)".
   const crewBy = (d, k) => { const e = String(d[k + ' crew entered by'] || '').trim(), num = e.split(/\s+/)[0].toUpperCase();
     return e && String(d[k + ' crew'] || '').toUpperCase().split(/[,;\s]+/).indexOf(num) < 0
       ? ' <span data-crewby="' + k.toLowerCase() + '">(entered by ' + esc(e.replace(/^\S+\s+/, '')) + ', not on the crew)</span>' : ''; };
@@ -4730,7 +4928,7 @@
       (d.pending ? '<span class="pill wait">not sent yet</span>' : '') +
       (u ? '<span class="pill" style="background:' + u.colour + ';color:#fff;font-weight:700">' + u.level.toUpperCase() + '</span>' : '') +
       '<div class="status">' + (bc ? swatch(bc) + ' · ' : '') +
-      'in ' + esc(d.Intake) + ' · ' + esc(d.Deer || '') + (d['Antler points'] ? ' (' + esc(d['Antler points']) + ' pts)' : '') + ' · ' + esc(d['Hunter number'] || d['Hunter name'] || '') +
+      'in ' + esc(d.Intake) + ' · ' + esc(d.Deer || '') + (d['Antler points'] ? ' (' + esc(d['Antler points']) + ' pts)' : '') + ' · ' + esc(d['Hunter number'] || d['Hunter name'] || '') + (d['Goes by'] ? ' <span data-goesby>(goes by ' + esc(d['Goes by']) + ')</span>' : '') +   // v236
       (d['Skinner name'] ? ' · skinned by ' + esc(d['Skinner name']) : '') +
       (d.Butcher ? ' · ' + esc(d.Butcher) + (d['Processor number'] ? ' (' + esc(d['Processor number']) + ')' : '') : '') +
       (d['Intake weight (lb)'] ? ' · ' + esc(d['Intake weight (lb)']) + ' lb in' + (d['Weighed as'] === 'Not dressed' ? ' (not dressed)' : '') + corrTag(d, 'Intake weight (lb)') : '') +
@@ -5136,7 +5334,7 @@
               : '')) +
         (d['Sent to Martin'] ? '<p class="note warn">This deer is already on MassWildlife’s sheet. Changing the customer ID, the name or the confirmation number makes his copy wrong, so it gets flagged for correcting rather than pasted again.</p>' : '') +
         /* What the deer IS, not a typo in what was written down — a hunter changing his mind about
-           what happens to it (Joe, 10 November: a hunter moving a deer from cold storage to
+           what happens to it (Joe, 10 November: one hunter moving a deer from cold storage to
            donation). Managers only, and never once it is on Martin's sheet, because changing it
            then means retracting a row from a state record. */
         (isMgr() && !canFullEdit()   /* v175: somebody with the full form changes the type there */
@@ -6194,13 +6392,16 @@
       '<div class="grid2"><div><label for="tw">Taken with</label><select id="tw"><option value="">Choose\u2026</option><option>Archery</option><option>Shotgun slug</option><option>Muzzleloader</option><option>Not known</option></select></div>' +
       '</div>' +   // v176: the ammunition is no longer asked (MassWildlife, 5 December 2026)
       '<div class="grid2">' +
-      '<div><label for="fn">Hunter first name</label><input id="fn" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
-      '<div><label for="ln">Hunter last name</label><input id="ln" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
+      '<div style="grid-column:1/-1;margin-bottom:-8px"><b data-namehead>Name as printed on the tag</b></div>' +   // v236
+      '<div><label for="fn">First name</label><input id="fn" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
+      '<div><label for="ln">Last name</label><input id="ln" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
+      '<div style="grid-column:1/-1"><label for="gb">Goes by <span class="hint">optional · what he’s called, like Dan</span></label><input id="gb" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
+      '<div id="hbox" style="grid-column:1/-1"></div>' +   // v236: from our records, right under the name (it was below Town of harvest)
       /* A deer taken under tribal authority has neither of the two state numbers — no customer ID,
          no seal number — and carries a band the tribe issues and secures (Joe, 10 November). The
          tick swaps both fields for that one number. It is a flag ON TOP of the type, not a fourth
          type: a tribal hunter can still want his deer donated, cut for himself, or just hung.
-         A tribal hunter's tag went into the MassWildlife confirmation box this afternoon because
+         One hunter's tag went into the MassWildlife confirmation box this afternoon because
          there was nowhere else for it, and that box is a cell on the state's own sheet. */
       '<div style="grid-column:1/-1"><label class="choice" style="margin:0"><input id="tribal" type="checkbox"> Tribal deer <span class="hint">Issued and secured by the tribe. No MassWildlife customer ID or seal number — the tribal band number is the record.</span></label></div>' +
       '<div id="tribalbox" hidden style="grid-column:1/-1"><label for="ttag">Tribal band number</label><input id="ttag" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false">' +
@@ -6210,6 +6411,7 @@
         '<label for="thtown">Town of harvest</label><select id="thtown">' + townOptions('') + '</select>' +
         '<p class="status">On MassWildlife’s sheet a tribal deer is entered as TRIBAL, with the town of harvest in place of the surname and the band number as the confirmation. The hunter’s own name stays on our record.</p></div>' +
       '<div id="licbox"><label for="lic">MassWildlife customer ID <span class="hint">5 to 8 digits</span></label><input id="lic" type="text" inputmode="numeric" maxlength="8" pattern="[0-9]*"></div>' +
+      '<div id="tagchk" style="grid-column:1/-1"></div>' +   // v236
       '<div><label for="ph">Hunter phone</label><input id="ph" type="tel" inputmode="numeric" autocomplete="off" placeholder="(508) 555-1234"></div>' +
       /* v128 (Joe, 21 November): asked on every check-in, right under the number. It used to show
          only for a private deer or a kept skull, so cold-storage and donated hunters were never
@@ -6252,7 +6454,7 @@
       '</div>' +
       // Filled in as the name is typed, from hunters the log has already seen. Nothing is entered
       // until it is tapped.
-      '<div id="licfrom"></div><div id="licwarn"></div><div id="hbox"></div>' +   // v169: from our records; an ID on somebody else
+      '<div id="licfrom"></div><div id="licwarn"></div>' +   // v169: an ID on somebody else
       // Shown only when the number entered is already on another deer. A seal number belongs to one
       // animal, so this is a mistake nearly every time, but not always: a hunter's lines on somebody
       // else's sheet can repeat, and a backfill has to be able to go through on purpose.
@@ -6427,7 +6629,7 @@
       setCheck('input[name="type"][value="' + p.type + '"]', true);
       setVal('deer', p.deer);
       if (p.deer === 'Antlered buck') { setVal('pts', p.points); if (p.skull) setCheck('input[name=skull][value="' + p.skull + '"]', true); }
-      setVal('fn', p.firstName); setVal('ln', p.lastName); setVal('lic', String(p.customerId || '').replace(/^'/, ''));
+      setVal('fn', p.firstName); setVal('ln', p.lastName); setVal('gb', p.goesBy || ''); setVal('lic', String(p.customerId || '').replace(/^'/, ''));
       /* v169: an ID the backend filled in from our records, not one he typed. */
       { const lf = document.getElementById('licfrom'); if (lf) lf.innerHTML = /Customer ID/.test(p.fromRoster || '') && p.customerId
           ? '<div class="note warn" data-licfrom>Customer ID <b>' + esc(String(p.customerId).replace(/^'/, '')) + '</b> was filled in from our records, not by the hunter. Check it against the license.</div>' : ''; }
@@ -6485,7 +6687,7 @@
     tagCss();
     let tagShot = '', scrShot = '';
     const lostFields = b => ({
-      band: b, name: (v('fn') + ' ' + v('ln')).trim(), customerId: v('lic').replace(/\D/g, ''),
+      band: b, name: tagName(tagO(), tagT).join(' ').trim(), customerId: v('lic').replace(/\D/g, ''),
       confirmation: v('cf') || ((document.getElementById('cfna') || {}).checked ? 'Hunter unable to obtain' : ''),
       shotDate: v('sd') ? new Date(v('sd') + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '',
       town: v('htown'), deer: v('deer'), points: v('deer') === 'Antlered buck' ? v('pts') : '', takenWith: v('tw'),
@@ -6546,15 +6748,22 @@
        the date, the deer or the weights, it says in plain words whose record it came from, one tap
        takes it all back out, and a hunter carrying two different customer IDs in the log still
        fills no ID — that is the one case where the log does not know the answer. */
-    let autoFrom = null, autoIds = [], notThem = '';
+    let autoFrom = null, autoTap = false, autoIds = [], notThem = '';   // v236: autoTap, chosen by hand
+    tagT = tagNew();
     const FILLS = ['lic', 'ph', 'hem', 'ad1', 'adt', 'ads', 'adz'];
     const lower = x => String(x || '').trim().toLowerCase();
-    const isTyped = h => lower(h.first) === lower(v('fn')) && lower(h.last) === lower(v('ln'));
+    /* v236 (Joe, 12/23/2026: "autofill by any version of the name"): Dan or Daniel, with or without a J or a Jr. */
+    const typedNm = () => ({ first: v('fn'), last: v('ln') });
+    const isTyped = h => fitsHim(typedNm(), h) === 'same';
+    tagO = () => ({ first: v('fn'), last: v('ln'), id: v('lic'), h: autoFrom && (autoFrom.on || autoFrom),
+      skip: (document.getElementById('tribal') || {}).checked ? 'A tribal deer has no state tag.' : (document.getElementById('taglost') || {}).checked ? 'The tag is lost.' : '' });
+    const drawTag = () => tagDraw(document.getElementById('tagchk'), document.getElementById('gb'), tagO(), tagT);
+    ['tribal', 'taglost'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('change', drawTag); });
     loadHunters().then(() => suggestHunters());
 
     function clearAuto() {
       autoIds.forEach(id => { const el = document.getElementById(id); if (el) el.value = id === 'ads' ? 'MA' : ''; });
-      autoIds = []; autoFrom = null;
+      autoIds = []; autoFrom = null; autoTap = false;
       { const ne = document.getElementById('noemail'); if (ne) ne.hidden = true; }   // v176
       w9For(null);   // v172
     }
@@ -6605,12 +6814,14 @@
       '<button class="plain" id="hundo" style="margin-top:6px">Not them — clear it</button></div>' +
       (split ? conflictHtml(h) : '');
 
-    function suggestHunters() {
+    function suggestHunters() { suggestHim(); drawTag(); }   // v236
+    function suggestHim() {
       const box = document.getElementById('hbox');
       if (!box) return;
       // What we filled from a hunter whose name is no longer the one typed goes back out first, so
       // a wrong ID cannot survive the name being changed. The name fields themselves are not ours.
-      if (autoFrom && !isTyped(autoFrom)) clearAuto();
+      // v236: and so does what filled itself once the name could be somebody else's too.
+      if (autoFrom && (!isTyped(autoFrom) || (!autoTap && !hunterOne(typedNm())))) clearAuto();
       if (notThem && notThem !== lower(v('fn')) + '|' + lower(v('ln'))) notThem = '';
       licWarn();
       const typedPh = autoIds.indexOf('ph') < 0 ? v('ph') : '', typedLic = autoIds.indexOf('lic') < 0 ? v('lic') : '';
@@ -6618,13 +6829,13 @@
       // v169: by phone, customer ID and name (with variants), not only by a name typed from its start.
       const hits = hunterSearch({ first: v('fn'), last: v('ln'), phone: typedPh, lic: typedLic });
       if (!hits.length) { box.innerHTML = ''; return; }
-      const undo = h => { const u = document.getElementById('hundo'); if (u) u.onclick = () => { clearAuto(); notThem = lower(h.first) + '|' + lower(h.last); suggestHunters(); }; };
+      const undo = h => { const u = document.getElementById('hundo'); if (u) u.onclick = () => { clearAuto(); notThem = lower(v('fn')) + '|' + lower(v('ln')); suggestHunters(); }; };
 
       if (autoFrom) { box.innerHTML = filledNote(autoFrom, (autoFrom.otherIds || []).length); undo(autoFrom); return; }
-      const exact = hits.filter(isTyped);
-      // v172: the phone or ID may have found him first (why 'phone'); what stops it is another hunter's name.
-      if (exact.length === 1 && !hits.some(h => h.why === 'name' && !isTyped(h)) && !notThem) {
-        const h = exact[0], split = fillFrom(h);
+      // v172: the phone or ID may have found him first; what stops it is another hunter's name (v236: hunterOne).
+      const one = notThem ? null : hunterOne({ first: v('fn'), last: v('ln'), phone: typedPh, lic: typedLic });
+      if (one) {
+        const h = one, split = fillFrom(h);
         box.innerHTML = filledNote(h, split); undo(h);
         return;
       }
@@ -6635,9 +6846,11 @@
       box.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
         const h = hits[+b.dataset.h];
         notThem = '';
+        [['ph', hisPh], ['lic', hisIds]].forEach(([id, of]) => { const el = document.getElementById(id); if (el && othersOwn(h, el.value, of)) el.value = ''; });   // v236
         const split = fillFrom(h, true);
+        autoTap = true;   // v236
         box.innerHTML = filledNote(h, split); undo(h);
-        licWarn();
+        licWarn(); drawTag();
       });
     }
     /* v169: a customer ID typed by hand that is on file for somebody else. */
@@ -6646,8 +6859,10 @@
       if (!w) return;
       if (id.length < 5) { w.innerHTML = ''; return; }
       const own = (st.hunters.list || []).filter(h => [h.id].concat(h.otherIds || []).indexOf(id) >= 0);
-      const typed = nkF(v('fn')) + '|' + nkL(v('ln'));
-      const others = own.filter(h => !(h.names || [h.name]).some(nm => { const [a, b] = split2(nm); return nkF(a) + '|' + nkL(b) === typed; }));
+      const others = own.filter(h => !isTyped(h));
+      // v236: the ID was typed over the one we filled in.
+      if (!own.length && autoFrom && autoFrom.id && [autoFrom.id].concat(autoFrom.otherIds || []).indexOf(id) < 0) {
+        w.innerHTML = '<div class="note warn" id="licnew">' + esc(autoFrom.name) + ' is on file with customer ID <b>' + esc(autoFrom.id) + '</b>, not ' + esc(id) + '. If this is another hunter of the same name, tap <b>Not them</b> below.</div>'; return; }
       w.innerHTML = others.length && (v('fn').trim() || v('ln').trim()) ? '<div class="note bad" id="licother">Customer ID <b>' + esc(id) + '</b> is on file for <b>' +
         esc(others.map(h => h.name).join(', ')) + '</b>. Check the hunter’s license before you save.</div>' : '';
     }
@@ -6929,7 +7144,8 @@
         ? 'Tick that the confirmation number matches the hunter\u2019s screenshot, or photograph his phone.'
         : 'Take a photo of the hunter\u2019s phone showing his confirmed deer. If the camera isn\u2019t working, tick that box.');
       const noCall = document.getElementById('nocallout');
-      const f = { band: b, completes: intakeFin ? b : undefined, iap: iap === 'Yes', type, deer: v('deer'), points: v('deer') === 'Antlered buck' ? pts : '', firstName: v('fn'), lastName: v('ln'), customerId: lic, hunterPhone: v('ph'), confirmation: tribal ? '' : v('cf'), takenWith: v('tw'), skinFirst: skfRead().on, skinFirstReason: skfRead().why,
+      const tg = tagRead(tagO(), tagT, v('gb'));   // v236: the name on the tag, never a reason to stop
+      const f = { band: b, completes: intakeFin ? b : undefined, iap: iap === 'Yes', type, deer: v('deer'), points: v('deer') === 'Antlered buck' ? pts : '', firstName: tg.first, lastName: tg.last, goesBy: tg.goesBy, nameWas: tg.nameWas, tagCheck: tg.tagCheck, customerId: lic, hunterPhone: v('ph'), confirmation: tribal ? '' : v('cf'), takenWith: v('tw'), skinFirst: skfRead().on, skinFirstReason: skfRead().why,
         skull: skullAsked() ? skullPick === 'Yes' : undefined,
         permitYear: pyAsked() ? v('py') : undefined,                                  // v146: '' is "no answer", which is 2027
         textConsent: txtYes || undefined,
@@ -6965,7 +7181,7 @@
         porkFat: type === 'Private' && !!document.getElementById('pork') && document.getElementById('pork').checked,
         privateOverride: privPaused || undefined };
       const inRow = { Band: b, Intake: stamp(), Type: type, Deer: f.deer, 'MassWildlife confirmation': f.confirmation,
-        'Antler points': f.points, 'Hunter name': (f.firstName + ' ' + f.lastName).trim(),
+        'Antler points': f.points, 'Hunter name': (f.firstName + ' ' + f.lastName).trim(), 'Goes by': f.goesBy || '',
         'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '', 'Skin first': f.skinFirst ? 'Yes' : '', 'Skin first reason': f.skinFirstReason || '' };
       /* v169: the drop-off this deer closes. Named by the card it came from; otherwise worked out
          here (the pre-check code, his phone, his name), and asked when more than one could be his. */
@@ -6975,6 +7191,7 @@
         else if (c.length === 1) f.dropId = c[0].id;
         else if (c.length > 1) { askDrop(c, 1, ids => { intakePick = { ids: ids }; document.getElementById('save').click(); }); return; }
       }
+      rememberHunter(f, tagO().h);   // v236
       queue('intake', f, (intakeFin ? 'Finish check-in ' : 'Check-in ') + b, intakeFin ? {} : { print: inRow });   // v116: kept so the band can be printed again if the server renumbers it
       if (f.dropId) dropGone([f.dropId]);
       if (tagLost) enqueuePhoto(b, 'tag', lostTagImage(lostFields(b)));
@@ -7025,6 +7242,7 @@
       if (d['Skull kept'] === 'Yes' || d['Skull kept'] === 'No') setCheck('input[name=skull][value="' + d['Skull kept'] + '"]', true);
       skfSet(d['Skin first'] === 'Yes', d['Skin first reason']);   // v176
       setVal('fn', d['Hunter first name'] || sp.first); setVal('ln', d['Hunter last name'] || sp.last);
+      setVal('gb', d['Goes by']);   // v236
       setVal('ph', d['Hunter phone']); setVal('hem', d['Hunter email']); setVal('cf', d['MassWildlife confirmation']);
       setVal('lic', String(d['Customer ID'] || '').replace(/\D/g, '')); setVal('htown', d['Town of harvest']); setVal('tw', d['Taken with']);
       const sdEl = document.getElementById('sd'); if (sdEl) sdEl.value = /^\d{4}-\d\d-\d\d$/.test(String(d['Shot at'] || '')) ? d['Shot at'] : '';
@@ -7402,7 +7620,7 @@
     printPages(pages);
   }
   /* v142 (Joe, 24 November): the hunter's name on both bands, as a first initial and the last name
-     in capitals: "G. MARSH". From the two name columns, or from the whole name where a deer
+     in capitals: "P. MARSH". From the two name columns, or from the whole name where a deer
      has only that. One name prints alone; none prints nothing. */
   function bandName(d) {
     const sp = splitName((d && d['Hunter name']) || '');
@@ -8737,6 +8955,7 @@
      The same steps as the backend's closeDropForBand: the pre-check code, then his phone, then his
      name; only drop-offs raised in the last 24 hours. Two or more at a step: all of them, to ask. */
   let intakePick = null;
+  let tagT = tagNew(), tagO = () => ({});   // v236: the full form's tag check
   function dropMatches(f) {
     const open = (((st.home || {}).drops || {}).open || []).filter(x => x.minsAgo == null || x.minsAgo < 24 * 60);
     const step = list => list.length ? list : null;
@@ -8746,10 +8965,10 @@
     if (!first && !last && f.hunterName) [first, last] = split2(f.hunterName);
     // A family can share a phone: one that names somebody else is not his (backend 146 the same).
     const sameMan = x => { const [a, b] = split2(x.hunter); if (!a && !b) return true; if (!first && !last) return true;
-      const lb = nkL(b), lt = nkL(last); return nkF(a) === nkF(first) || (lb.length > 1 && lt && (lb === lt || lb.indexOf(lt) === 0 || lt.indexOf(lb) === 0)); };
+      const lb = nkL(b), lt = nkL(last); return nameFirstSame_(a, first) || (lb.length > 1 && lt && (lb === lt || lb.indexOf(lt) === 0 || lt.indexOf(lb) === 0)); };
     const ph = digitsOf(f.hunterPhone).replace(/^1(?=\d{10}$)/, '');
     if (ph.length === 10) { const r = step(open.filter(x => digitsOf(x.phone).replace(/^1(?=\d{10}$)/, '') === ph && sameMan(x))); if (r) return r; }
-    if (first && last) { const r = step(open.filter(x => { const [a, b] = split2(x.hunter); return a && b && nkF(a) === nkF(first) && nkL(b) === nkL(last); })); if (r) return r; }
+    if (first && last) { const r = step(open.filter(x => { const [a, b] = split2(x.hunter); return a && b && nameFirstSame_(a, first) && nkL(b) === nkL(last); })); if (r) return r; }
     return [];
   }
   // The cards come down on this phone at once; the server closes them when the check-in lands.
@@ -10377,7 +10596,7 @@
   }
   // v216: the hunter's last name, for the board list.
   const coLast = d => { const l = String(d['Hunter last name'] || '').trim(); if (l) return l;
-    const p = String(d['Hunter name'] || '').trim().split(/\s+/).filter(Boolean); return p.length ? p[p.length - 1] : 'no hunter name'; };
+    const p = splitName(d['Hunter name'] || ''); return p.last || p.first || 'no hunter name'; };
   // v216: a deer still in a lug in MHU-2 with no lug on its record (it is on Deer without a lug).
   const coHeldRow = d => { const who = crewNames(d['Breakdown crew']) || first(String(d.Butcher || '')), at = d['Breakdown finished'] || d['Lugs weighed at'] || d['Processing started'] || '';
     return { lug: 0, band: band(d.Band), hunter: d['Hunter name'] || '', last: coLast(d), proc: true, board: true,
@@ -11273,15 +11492,12 @@
      deer the confirmation number, donated or private, and doe or buck. The rest is owed (above).
      Kept in `qd`, not read back from the screen, so a redraw cannot lose a half-typed batch. */
   let qd = null;
-  const qdNew = () => ({ name: '', phone: '', lic: '', licAuto: '', email: '', address: '', from: null, txt: false, nomob: false, phAuto: '', found: null, notHim: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
+  const qdNew = () => ({ tag: tagNew(), gb: '', h: null, name: '', phone: '', lic: '', licAuto: '', email: '', address: '', from: null, txt: false, nomob: false, phAuto: '', found: null, notHim: '', deer: [{ cf: '', type: '', kind: '', skull: '' }] });
   /* v166: a hunter already on file, by the name typed, exactly and only one. The quick screen takes no
      customer ID, so the name is what there is to match on. */
   const qFind = name => {
-    const k = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-    if (k.length < 3) return null;
-    // v169: any name he has used (Gabe or Gabriel), as the people list now carries them all.
-    const hits = (st.hunters.list || []).filter(h => (h.names && h.names.length ? h.names : [h.name]).some(nm => String(nm || '').trim().toLowerCase().replace(/\s+/g, ' ') === k));
-    return hits.length === 1 ? hits[0] : null;
+    // v236: the full form's rule (hunterOne). What we filled in ourselves is not something he said.
+    return hunterOne({ name: String(name || ''), phone: qd.phone === qd.phAuto ? '' : qd.phone, lic: qd.lic === qd.licAuto ? '' : qd.lic });
   };
   const q10 = p => String(p || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '').length === 10;
   const QKINDS = ['Doe', 'Button buck', 'Sub-legal adult male', 'Antlered buck'];
@@ -11336,14 +11552,15 @@
       (todayBand ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
       '<p class="status">For a hunter bringing in several deer. Take the name, mobile and each deer’s confirmation number now; the rest of each check-in is owed and can be finished later from the deer’s card. Nothing waits on it.</p>' +
       '<div class="card" id="qhunter"><div class="grid2">' +
-        '<div><label for="qname">Hunter name</label><input id="qname" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.name) + '"></div>' +
+        '<div><label for="qname">Name as printed on the tag</label><input id="qname" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.name) + '"></div>' +
         // v166: "mobile", because it is texted; needed only when a deer has no confirmation number.
         '<div><label for="qphone">Hunter mobile <span class="hint">needed when a deer has no confirmation number</span></label>' +
           '<input id="qphone" type="tel" inputmode="numeric" autocomplete="off" placeholder="(508) 555-1234" value="' + esc(qd.phone) + '"' + (qd.nomob ? ' disabled' : '') + '></div></div>' +
         // v169: the customer ID (optional), and the lookup by name, mobile or ID.
         '<div class="grid2" style="margin-top:8px"><div><label for="qlic">Customer ID <span class="hint">optional · on the license</span></label>' +
-          '<input id="qlic" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="next" value="' + esc(qd.lic) + '"></div></div>' +
-        '<div id="qfound">' + qFoundHtml() + '</div><div id="qsugg"></div><div id="qpicked">' + qPickedHtml() + '</div>' +
+          '<input id="qlic" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="next" value="' + esc(qd.lic) + '"></div>' +
+          '<div><label for="qgb">Goes by <span class="hint">optional · like Dan</span></label><input id="qgb" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.gb) + '"></div></div>' +
+        '<div id="qfound">' + qFoundHtml() + '</div><div id="qsugg"></div><div id="qpicked">' + qPickedHtml() + '</div><div id="qlicnew"></div><div id="qtag" style="margin-top:8px"></div>' +
         // v164: so pickup and collection texts can go, in the full form's words (wording 2).
         '<label class="choice" style="margin-top:8px"><input id="qtxt" type="checkbox"' + (qd.txt ? ' checked' : '') + (qd.nomob ? ' disabled' : '') + '> <span><b>“Text me about my deer: pickup, or anything needed to finish check-in, like my confirmation number.”</b> ' +
         'Read it to him and tick it only on a yes.</span></label>' +
@@ -11373,8 +11590,13 @@
     qSkfWire(box);   // v176
     /* v166: the roster fills the mobile in for a hunter already on file. Only into an empty box, or
        over what it filled itself; "Not him" takes it back out and stops it for that name. */
+    const qTagO = () => { const p = split2(qd.name); return { first: p[0], last: p[1], id: qd.lic, h: qd.from ? qd.from.on || qd.from : qd.h, skip: '' }; };
+    const qTag = () => tagDraw(document.getElementById('qtag'), document.getElementById('qgb'), qTagO(), qd.tag, () => { qd.gb = (document.getElementById('qgb') || {}).value || ''; });   // v236
+    const qLicNew = () => { const h = qTagO().h, id = digitsOf(qd.lic), w = document.getElementById('qlicnew'); if (!w) return;   // v236: the full form's licWarn
+      w.innerHTML = h && h.id && id.length >= 5 && [h.id].concat(h.otherIds || []).indexOf(id) < 0 ? '<div class="note warn">' + esc(h.name) + ' is on file with customer ID <b>' + esc(h.id) + '</b>, not ' + esc(id) + '. If this is another hunter of the same name, tap <b>Not him</b>.</div>' : ''; };
     const qFill = () => {
-      const h = qd.notHim === String(qd.name || '').trim().toLowerCase() ? null : qFind(qd.name);
+      const was = qd.h;
+      const h = qd.h = qd.notHim === String(qd.name || '').trim().toLowerCase() ? null : qFind(qd.name) || (was && hunterOne({ name: String(qd.name || '') }) === was ? was : null);   // v236: his new phone, typed over the old one, is still him
       const pin = document.getElementById('qphone');
       if (h && h.phone && !qd.nomob && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = qd.phAuto = phoneShow(h.phone); qd.found = { name: h.name, lastSeen: h.lastSeen || '', phone: qd.phone }; }   // v177: in the one format
       else if (h && !qd.found && h.id && !(h.otherIds || []).length && (!qd.lic || qd.lic === qd.licAuto)) qd.found ={ name: h.name, lastSeen: h.lastSeen || '', phone: '' };   // v172: the ID alone
@@ -11387,25 +11609,31 @@
       else if (!one && qd.licAuto && qd.lic === qd.licAuto) { qd.lic = qd.licAuto = ''; }
       const lin = document.getElementById('qlic'); if (lin && lin.value !== qd.lic) lin.value = qd.lic;
       const fb = document.getElementById('qfound'); if (fb) { fb.innerHTML = qFoundHtml(); wireNotHim(); }
+      qTag(); qLicNew();
     };
     const wireNotHim = () => { const nh = document.getElementById('qnothim'); if (nh) nh.onclick = () => {
       qd.notHim = String(qd.name || '').trim().toLowerCase(); if (qd.phone === qd.phAuto) qd.phone = ''; qd.phAuto = '';
       if (qd.lic === qd.licAuto) qd.lic = ''; qd.licAuto = '';   // v172
       qd.found = null; qFill(); }; };
     wireNotHim();
-    qsOr(box, '#qname').oninput = e => { qd.name = e.target.value; qFill(); qSugg(); };
+    qsOr(box, '#qname').oninput = e => { qd.name = e.target.value;
+      // v236: chosen, and now another name: what was filled from him goes, so it never lands on somebody else's deer.
+      if (qd.from && fitsHim({ name: qd.name }, qd.from) !== 'same') { qUnpick(); const pb = document.getElementById('qpicked'); if (pb) pb.innerHTML = ''; const pi = document.getElementById('qphone'); if (pi) pi.value = qd.phone; }
+      qFill(); qSugg(); };
     qsOr(box, '#qphone').oninput = e => { qd.phone = e.target.value; e.target.classList.remove('bad'); if (qd.phone !== qd.phAuto) { qd.found = null; const fb = document.getElementById('qfound'); if (fb) fb.innerHTML = ''; } qSugg(); };
-    qsOr(box, '#qlic').oninput = e => { qd.lic = e.target.value; if (qd.lic !== qd.licAuto) qd.licAuto = ''; qSugg(); };
+    qsOr(box, '#qlic').oninput = e => { qd.lic = e.target.value; if (qd.lic !== qd.licAuto) qd.licAuto = ''; qSugg(); qTag(); qLicNew(); };
     /* v169: suggestions as they type; a tap fills the ID, the mobile, and the email and address sent with each deer. */
     const qSugg = () => {
       const sb = document.getElementById('qsugg'); if (!sb) return;
       if (qd.from) { sb.innerHTML = ''; return; }
       const hits = hunterSearch({ name: qd.name, phone: qd.phAuto && qd.phone === qd.phAuto ? '' : qd.phone, lic: qd.lic });
-      sb.innerHTML = hits.length ? '<p class="status" style="margin:8px 0 4px">Been here before? Tap to fill in:</p>' + hits.map(hunterRowHtml).join('') : '';
+      sb.innerHTML = hits.length ? '<p class="status" style="margin:8px 0 4px">' + (hits.filter(x => x.whole).length > 1 ? 'More than one hunter matches — tap the right one:' : 'Been here before? Tap to fill in:') + '</p>' + hits.map(hunterRowHtml).join('') : '';
       sb.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
         const h = hits[+b.dataset.h];
-        if (!String(qd.name || '').trim()) qd.name = h.name;
+        if (!String(qd.name || '').trim() || fitsHim({ name: qd.name }, h) !== 'same') qd.name = h.name;   // v236: and over a misspelling or half a name
         if (!(h.otherIds || []).length && h.id) qd.lic = h.id;
+        if (othersOwn(h, qd.phone, hisPh)) qd.phone = '';   // v236
+        if (othersOwn(h, qd.lic, hisIds)) qd.lic = '';
         // Chosen, not filled by the name match: so the name match (qFill) does not take it back out.
         if (!qd.nomob && h.phone && (!qd.phone || qd.phone === qd.phAuto)) { qd.phone = phoneShow(h.phone); qd.phAuto = ''; }
         qd.email = h.email || ''; qd.address = h.address || ''; qd.from = h; qd.found = null; qd.noEmail = !String(h.email || '').trim();   // v176
@@ -11413,8 +11641,9 @@
       });
     };
     const qun = document.getElementById('qunpick');
-    if (qun) qun.onclick = () => { if (qd.from && qd.lic === qd.from.id) qd.lic = ''; if (qd.from && phoneDigits(qd.phone) === phoneDigits(qd.from.phone)) qd.phone = ''; qd.email = qd.address = ''; qd.noEmail = false; qd.from = null; showQuick(); };
-    qSugg();
+    function qUnpick() { if (qd.from && qd.lic === qd.from.id) qd.lic = ''; if (qd.from && phoneDigits(qd.phone) === phoneDigits(qd.from.phone)) qd.phone = ''; qd.email = qd.address = ''; qd.noEmail = false; qd.from = null; }
+    if (qun) qun.onclick = () => { qd.notHim = String(qd.name || '').trim().toLowerCase(); qUnpick(); showQuick(); };   // v236: and stays said, until the name is changed
+    qSugg(); qTag(); qLicNew();
     // v169: Return in a confirmation number box closes the keyboard; nothing moves the cursor.
     box.querySelectorAll('.qdeer [data-qf="cf"]').forEach(el => { el.setAttribute('enterkeyhint', 'done'); el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }); });
     qsOr(box, '#qtxt').onchange = e => { qd.txt = e.target.checked; };
@@ -11463,7 +11692,7 @@
     if (qd.missOn) { const M0 = quickMissing(); if (M0.length) missShow(M0, false); else qd.missOn = false; }
     qsOr(box, '#qsave').onclick = async e => {
       const btn = e.currentTarget;
-      const name = String(qd.name || '').trim(), phone = String(qd.phone || '').trim();
+      const tg = tagRead(qTagO(), qd.tag, qd.gb), name = nm2(tg.first, tg.last), phone = String(qd.phone || '').trim();   // v236: the name on the tag
       { const he = document.getElementById('qherr'); if (he) he.textContent = ''; }
       { const M = quickMissing();   // v173
         if (M.length) { const said = M[0].note, ph = M.filter(it => it.phone)[0];
@@ -11504,7 +11733,7 @@
       qd.deer.forEach((x, i) => {
         const b = bands[i], cf = String(x.cf || '').trim();
         const owesCf = !cf && x.type !== 'Cold storage';
-        const f = { band: b, quick: true, hunterName: name, hunterPhone: qd.nomob ? '' : phone, confirmation: cf, type: x.type, deer: x.kind,
+        const f = { band: b, quick: true, hunterName: name, firstName: tg.first, lastName: tg.last, goesBy: tg.goesBy, nameWas: tg.nameWas, tagCheck: tg.tagCheck, hunterPhone: qd.nomob ? '' : phone, confirmation: cf, type: x.type, deer: x.kind,
           // v169: the customer ID, and the email and address a tap on the lookup filled in.
           customerId: digitsOf(qd.lic) || undefined, hunterEmail: qd.email || undefined, address: qd.address || undefined,
           dropId: qDrops[i] || undefined, dropNone: qDropNone || undefined,
@@ -11512,8 +11741,9 @@
           skinFirst: x.skf === true ? true : undefined, skinFirstReason: x.skf === true ? String(x.skfwhy || '').trim() : undefined,   // v176
           textConsent: qd.txt || undefined, textConsentV: qd.txt ? 2 : undefined,
           notes: ((owesCf ? '[no MassWildlife confirmation number at check-in]' : '') + (qd.nomob ? ' [no mobile phone]' : '')).trim() };
-        const inRow = { Band: b, Intake: stamp(), Type: x.type, Deer: x.kind, 'MassWildlife confirmation': cf.toUpperCase(), 'Hunter name': name,
+        const inRow = { Band: b, Intake: stamp(), Type: x.type, Deer: x.kind, 'MassWildlife confirmation': cf.toUpperCase(), 'Hunter name': name, 'Goes by': f.goesBy || '',
           'Skull kept': f.skull === true ? 'Yes' : f.skull === false ? 'No' : '', 'Skin first': f.skinFirst ? 'Yes' : '', 'Skin first reason': f.skinFirstReason || '' };
+        rememberHunter(f, qTagO().h);   // v236
         queue('intake', f, 'Quick check-in ' + b, { print: inRow });
         rows.push(inRow);
       });
@@ -11687,8 +11917,8 @@
     if (ca && cb) return ca === cb;
     const pa = digitsOf(a.phone).replace(/^1(?=\d{10}$)/, ''), pb = digitsOf(b.phone).replace(/^1(?=\d{10}$)/, '');
     if (pa.length === 10 && pb.length === 10) return pa === pb;
-    const na = split2(a.hunter), nb = split2(b.hunter);
-    return !!nkL(na[1]) && nkL(na[1]) === nkL(nb[1]) && !!nkF(na[0]) && nkF(na[0].split(/\s+/)[0]) === nkF(nb[0].split(/\s+/)[0]);
+    const na = nameParts_.apply(null, split2(a.hunter)), nb = nameParts_.apply(null, split2(b.hunter));
+    return nameFit_(na, nb) === 'same' && !nameClash_(na, nb);
   };
   /* What would stop a single release stops this deer too. */
   const deskBlocks = x => {
@@ -14265,7 +14495,7 @@
   const ydcFirsts = xs => (Array.isArray(xs) ? xs : String(xs || '').split(/\s*,\s*/)).map(x => first(x && x.name ? x.name : x)).filter(Boolean);
   const ydcPayOf = l => { if (l && l.pay != null && l.pay !== '' && isFinite(Number(l.pay))) return Number(l.pay);
     const m = String((l && l.how) || '').match(/\$\s*([\d,]+(?:\.\d+)?)\s*$/); return m ? Number(m[1].replace(/,/g, '')) : null; };
-  const ydcHunter = l => { if (l.hunter) return String(l.hunter).trim().split(/\s+/).pop();
+  const ydcHunter = l => { if (l.hunter) { const p = splitName(l.hunter); return p.last || p.first; }
     const d = deerList().find(x => band(x.Band) === band(l.band)); if (!d) return '';
     return String(d['Hunter last name'] || splitName(d['Hunter name'] || '').last || '').trim(); };
   const ydcMgmt = dy => !!(dy && (dy.noPiece || dy.wage || dy.mgmt));
@@ -16318,7 +16548,7 @@
 
   const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showHome(); },   // v174; v228: the Refusals list is gone, one refusal still opens from its alert
     approve: () => { if (redrawing && current === 'approve') return; showApprove(); },   // v225 (backend 199)
-    tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(hboxWhich), /* v225: a redraw keeps the list */ shifts: () => showShifts(), messages: showMessages, help: showHelp,
+    tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), oldnames: () => showOldNames(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(hboxWhich), /* v225: a redraw keeps the list */ shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
     preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
     closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
@@ -17029,7 +17259,7 @@
     'Temperature limits and what to do on an alert', 'Packaging', 'Lot numbers and labeling'];
   const COLD_CHECKS = ['Opening', 'Midday', 'Close'];
   const bohH = () => (st.home && st.home.boh) || null;
-  const bohWho = x => String(x || '').replace(/^[A-Z]+-\d+\s+/, '');   // "P-006 Graham" -> "Graham"
+  const bohWho = x => String(x || '').replace(/^[A-Z]+-\d+\s+/, '');   // "P-006 Pat Marsh" -> "Pat Marsh"
   let bohLater = false, bohAsked = false;   // this session only: "Later" on the hygiene card; the trainers pushed once
   const bohTick = (id, text, on, dis) => '<label style="display:flex;gap:10px;align-items:flex-start;font-weight:600;font-size:17px;margin:6px 0">' +
     '<input type="checkbox" id="' + id + '" style="width:26px;height:26px;flex:none;margin:0"' + (on ? ' checked' : '') + (dis ? ' disabled' : '') + '> ' + esc(text) + '</label>';

@@ -345,10 +345,13 @@ footer a{color:var(--orange)}
             <p class="hint" id="pfMsg" role="status"></p>
           </div>
         </div>
+        <p class="hint" id="nmHint" style="margin:0 0 6px"><b>Your name as it’s printed on your license</b></p>
         <div class="row2">
           <div><label class="fl" for="fn">First name</label><input id="fn" name="given-name" type="text" autocomplete="given-name" autocapitalize="words"></div>
           <div><label class="fl" for="ln">Last name</label><input id="ln" name="family-name" type="text" autocomplete="family-name" autocapitalize="words"></div>
         </div>
+        <label class="fl" for="gb">Goes by <span class="hint">optional · if people call you something else, like Dan</span></label>
+        <input id="gb" name="nickname" type="text" autocomplete="nickname" autocapitalize="words" maxlength="40">
         <div class="row2" style="margin-top:14px">
           <div><label class="fl" for="ph">Mobile phone</label><input id="ph" name="tel" type="tel" inputmode="numeric" autocomplete="tel" placeholder="(508) 555-0123"></div>
           <div><label class="fl" for="em">Email <span class="hint">optional</span></label><input id="em" name="email" type="email" inputmode="email" autocomplete="email"></div>
@@ -886,7 +889,7 @@ function drawReview(){
 /* ---------- send ---------- */
 function fields(){
   var t = pick("type"), deer = pick("deer");
-  return { firstName: g("fn"), lastName: g("ln"), phone: g("ph"), email: g("em"), type: t, deer: deer,
+  return { firstName: g("fn"), lastName: g("ln"), goesBy: g("gb"), phone: g("ph"), email: g("em"), type: t, deer: deer,
     points: deer === "Antlered buck" ? String(pts) : "", skull: deer === "Antlered buck" && t !== "Cold storage" ? pick("skull") === "Yes" : undefined,
     permitYear: pyAsked() ? pick("py") : undefined,   // v12: "" is no choice, which MassWildlife reads as the later year
     shotDate: shotIso(), townOfHarvest: pick("town"), customerId: g("lic"), confirmation: $("cfna").checked ? "" : g("cf"), noConfirmation: $("cfna").checked,
@@ -930,7 +933,7 @@ $("f").addEventListener("submit", function(e){
     .then(function(){ b.disabled = false; b.textContent = "Send my drop-off"; });
 });
 $("again").onclick = function(){
-  var keep = ["fn", "ln", "ph", "em", "lic", "ad1", "adt", "ads", "adz"].map(function(id){ return [id, $(id).value]; });
+  var keep = ["fn", "ln", "gb", "ph", "em", "lic", "ad1", "adt", "ads", "adz"].map(function(id){ return [id, $(id).value]; });
   $("f").reset(); keep.forEach(function(k){ $(k[0]).value = k[1]; });
   pts = 0; drawPts(); $("cf").disabled = false;
   shots = { tag: "", screen: "" }; scrNudged = false;
@@ -967,7 +970,7 @@ $("pfGo").onclick = function(){
   PF("precheckfill", { phone: ph, code: code }).then(function(j){
     if (!j || !j.ok || !j.fields) throw new Error((j && j.error) || "That code isn’t right, or it has run out.");
     var f = j.fields, put = function(id, v){ if (v) $(id).value = v; };
-    put("fn", f.firstName); put("ln", f.lastName); put("ph", phShow(f.phone)); put("em", f.email); put("lic", f.customerId);
+    put("fn", f.firstName); put("ln", f.lastName); put("gb", f.goesBy); put("ph", phShow(f.phone)); put("em", f.email); put("lic", f.customerId);
     put("ad1", f.street); put("adt", f.town); put("ads", f.state); put("adz", f.zip);
     if (f.type && !pick("type")) setPick("type", f.type);
     if (f.takenWith) setPick("tw", f.takenWith);
@@ -982,7 +985,7 @@ $("notMe").onclick = forget;
 /* ---------- this phone only: remembered details and an unsent draft ----------
    Per-viewer conveniences. Storage can be missing or blocked, so the page works without it. */
 var KEY_ME = "hgDropoffMe", KEY_DRAFT = "hgDropoffDraft";
-var ME_IDS = ["fn", "ln", "ph", "em", "lic", "ad1", "adt", "ads", "adz"];
+var ME_IDS = ["fn", "ln", "gb", "ph", "em", "lic", "ad1", "adt", "ads", "adz"];
 /* v16: the last deer's type and how it was taken, too. Never the confirmation number. v17: not the ammunition, which is no longer asked. */
 var ME_PICKS = ["type", "tw"];
 function remember(){
@@ -1007,7 +1010,7 @@ function forget(){
 function saveDraft(){
   try {
     var o = { at: Date.now(), step: at, pts: pts, v: {}, r: {} };
-    ["fn", "ln", "ph", "em", "lic", "cf", "ad1", "adt", "ads", "adz", "nt"].forEach(function(id){ o.v[id] = $(id).value; });
+    ["fn", "ln", "gb", "ph", "em", "lic", "cf", "ad1", "adt", "ads", "adz", "nt"].forEach(function(id){ o.v[id] = $(id).value; });
     o.v.cfna = $("cfna").checked;
     document.querySelectorAll('#f input[type=radio]:checked').forEach(function(x){ o.r[x.name] = x.value; });
     sessionStorage.setItem(KEY_DRAFT, JSON.stringify(o));

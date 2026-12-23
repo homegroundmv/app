@@ -18,7 +18,7 @@ window.HG_CORE = (function () {
      sw.js: it is the number somebody reads out over the phone. It had drifted to v68 while v69
      and v70 shipped, which is exactly the confusion it exists to prevent, so a test now fails if
      this and VERSION in sw.js disagree. */
-  const APP_VERSION = 'v235';
+  const APP_VERSION = 'v236';
   const KEY = 'hg-facility';
 
   /* ---------- helpers ---------- */
@@ -44,7 +44,8 @@ window.HG_CORE = (function () {
      correction form has to open on those as well, or the deer that most need correcting are the
      ones that cannot be.
      Last word is the surname, matching how the backend splits the same string. */
-  const splitName = n => { const p = String(n || '').trim().split(/\s+/); return p.length < 2 ? { first: p[0] || '', last: '' } : { first: p.slice(0, -1).join(' '), last: p[p.length - 1] }; };
+  // v236: "Jr." stays with the last name.
+  const splitName = n => { const p = String(n || '').trim().split(/\s+/), t = p.length > 2 && /^(jr|sr|junior|senior|ii|iii|iv|2nd|3rd|4th)\.?$/i.test(p[p.length - 1]) ? 2 : 1; return p.length < 2 ? { first: p[0] || '', last: '' } : { first: p.slice(0, -t).join(' '), last: p.slice(-t).join(' ') }; };
   const first = n => String(n || '').trim().split(/\s+/)[0] || '';
   // Intake band colour: the roll in the printer changes every day through a 5-colour cycle (Settings), so no two deer
   // in the cooler share a colour (a deer hangs at most 5 days).
