@@ -276,6 +276,14 @@
   const setDevUnit = u => { u = normU(u); try { if (u) localStorage.setItem(UNIT_KEY, u + '|' + workDayIso()); else localStorage.removeItem(UNIT_KEY); } catch (e) { /* no storage: asked again */ } };
   const unitsOn = () => !!(st.home && st.home.settings && Array.isArray(st.home.settings.units));
   const unitDay = iso => { const f = st.home && st.home.settings && st.home.settings.unitFrom; return !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
+  /* v232 (backend 205, Joe 12/22/2026): THREE CLOSE-OUTS. From Settings "Three close-outs from" MHU-2 has two,
+     "MHU-2 cutting" and "MHU-2 packaging", each with its own list, crew and pool; MHU-1 keeps its one. A stage
+     is still done in a unit, this device is still in a unit, and the pre-op is still the unit's. */
+  const AREA_CUT = 'MHU-2 cutting', AREA_PACK = 'MHU-2 packaging', AREAS_ALL = ['MHU-1', AREA_CUT, AREA_PACK];
+  const normArea = v => { const k = String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, ''); return k === 'MHU2CUTTING' ? AREA_CUT : k === 'MHU2PACKAGING' ? AREA_PACK : normU(v); };
+  const isArea = v => { const a = normArea(v); return a === AREA_CUT || a === AREA_PACK; };
+  const areaUnit = v => isArea(v) ? 'MHU-2' : normArea(v);
+  const areaDay = iso => { const f = st.home && st.home.settings && st.home.settings.areasFrom; return unitDay(iso) && !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
   const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'lugweights', 'grind', 'finish'];
   const UNIT_KINDS = ['skin', 'skindone', 'start', 'weigh', 'grind', 'finish'];   // v197: the card's taps that send them
   const unitNeed = () => unitsOn() && unitDay(workDayIso()) && !isViewer();
@@ -2085,7 +2093,8 @@
      server's counts (backend 146), which replace the change; with none, a count from a request sent
      after the change was settled does (`cntAt` is when the request behind st.home's counts went).
      Refused, or no signal: the change is dropped and the count goes back. Kinds: hunter, inquiry
-     (unread), team (unread), wait (waiting on a reply: the banner), inqwait (the inquiries in it). */
+     (unread), team (unread), wait (waiting on a reply: the banner), inqwait (the inquiries in it),
+     other (a non-hunter's or staff text, unread: on Inquiry from v231). */
   const optim = [];
   let cntAt = 0;
   function optimLess(k) {
@@ -2104,7 +2113,7 @@
   const htAdj = () => {
     const ht = (st.home || {}).hunterTexts; if (!ht) return null;
     const less = (v, k) => v == null ? v : Math.max(0, (Number(v) || 0) - optimLess(k));
-    return Object.assign({}, ht, { unread: less(ht.unread, 'hunter'), inquiryUnread: less(ht.inquiryUnread, 'inquiry'), unanswered: less(ht.unanswered, 'wait'), inquiry: less(ht.inquiry, 'inqwait') });
+    return Object.assign({}, ht, { unread: less(ht.unread, 'hunter'), inquiryUnread: less(ht.inquiryUnread, 'inquiry'), otherUnread: less(ht.otherUnread, 'other'), unanswered: less(ht.unanswered, 'wait'), inquiry: less(ht.inquiry, 'inqwait') });
   };
   const teamN = () => Math.max(0, Math.round(Number((st.home || {}).unread) || 0) - optimLess('team'));
   /* The rows saved on this phone for the hunters' lists and Messages: a conversation opened comes
@@ -2129,7 +2138,11 @@
        the conversations waiting on a reply (and Inquiry the numbers to approve too), which reading
        never changes: Joe, "unread message counts don't clear after the messages are read". The
        waiting ones are the red banner; the numbers to approve are Home's tile. */
-    if (ht && ht.unread != null) return { team: teamN() + n(ht.otherUnread), hunter: see ? n(ht.unread) : null, inquiry: see ? n(ht.inquiryUnread) : null, word: 'unread' };   // v225: and the non-hunters
+    /* v231 (Joe, 12/21/2026: "Marina's texts are showing up as notification under Team instead of
+       Inquiry"): the texts to the line from non-hunters and staff numbers are counted on Inquiry,
+       beside the Non-hunters tab they open, and Team counts the staff chat alone. Somebody not at
+       the door sees Inquiry only while one of those is unread for them. */
+    if (ht && ht.unread != null) { const oU = n(ht.otherUnread); return { team: teamN(), hunter: see ? n(ht.unread) : null, inquiry: see || oU ? (see ? n(ht.inquiryUnread) : 0) + oU : null, word: 'unread' }; }
     const q = Math.min(n(ht && ht.inquiry), n(ht && ht.unanswered));   // a backend before 146
     return { team: teamN(), hunter: see ? n(ht && ht.unanswered) - q : null, inquiry: see ? q : null, word: 'waiting on a reply' };
   };
@@ -2163,8 +2176,13 @@
   }
   document.addEventListener('click', e => {
     const b = e.target && e.target.closest && e.target.closest('.mico'); if (!b) return;
-    if (b.id === 'mico-team') showMessages(); else if (b.id === 'mico-hunter') showHunterInbox(); else if (b.id === 'mico-inquiry') showHunterInbox('inquiry');
+    if (b.id === 'mico-team') showMessages(); else if (b.id === 'mico-hunter') showHunterInbox(); else if (b.id === 'mico-inquiry') showHunterInbox(inquiryOpens());
   });
+  /* v231: Inquiry opens Inquiries, or Non-hunters when what is unread there is a non-hunter's text. */
+  function inquiryOpens() {
+    const ht = htAdj() || {}, n = v => Math.max(0, Math.round(Number(v) || 0)), see = atDoor() || !!ht.mine;
+    return n(ht.otherUnread) && (!see || !n(ht.inquiryUnread)) ? 'other' : 'inquiry';
+  }
   /* The counts are kept fresh on every screen: each minute while the app is open and showing, at
      once when a notification arrives, and at once when the app comes back to the front. Home and
      the board take the whole refresh, as their own poll does; any other screen takes only the two
@@ -3027,7 +3045,7 @@
     const closeout = h.closeoutToday || {};
     const closeoutLeft = (closeout.notDone || []).length;
     const closeoutSub = closeout.byUnit && closeout.units   // v196: each unit
-      ? UNITS_ALL.map(u => { const x = closeout.units[u] || {}; return u + ': ' + (x.done ? 'closed out ' + (x.time || '') + ' by ' + (x.initials || '') + ((x.notDone || []).length ? ' (' + x.notDone.length + ' not done)' : '') : x.worked ? 'not signed' : 'no work recorded'); }).join(' · ')
+      ? (closeout.units[AREA_CUT] || closeout.units[AREA_PACK] ? AREAS_ALL : UNITS_ALL).map(u => { const x = closeout.units[u] || {}; return u + ': ' + (x.done ? 'closed out ' + (x.time || '') + ' by ' + (x.initials || '') + ((x.notDone || []).length ? ' (' + x.notDone.length + ' not done)' : '') : x.worked ? 'not signed' : 'no work recorded'); }).join(' · ')
       : closeout.done
       ? (closeoutLeft
           ? closeoutLeft + ' not done: ' + (closeout.notDone || []).join(', ')
@@ -8841,11 +8859,11 @@
       return merge(raw);
     };
     /* v224: opened, so read: off the Hunters or Inquiry icon and its list at once, by the row this
-       phone has saved for it; back if the server refuses. A text not from a hunter is counted on
-       neither, so nothing is taken off. */
+       phone has saved for it; back if the server refuses. v231: a non-hunter's or staff text comes off
+       Inquiry, where it is now counted. */
     const row0 = inboxRow(byPhone ? { phone: id } : deerBack ? { band: id } : { drop: id }), rowCat = row0 ? row0.cat || '' : '';
     const readWas = row0 ? Number(row0.fresh) || 0 : 0;
-    let readEnt = readWas > 0 && rowCat !== 'Not a hunter' && rowCat !== 'Staff' ? optimAdd(rowCat === 'Hunter inquiry' ? 'inquiry' : 'hunter') : null;
+    let readEnt = readWas > 0 ? optimAdd(rowCat === 'Hunter inquiry' ? 'inquiry' : rowCat === 'Not a hunter' || rowCat === 'Staff' ? 'other' : 'hunter') : null;
     if (readWas) { row0.fresh = 0; save(); }
     /* v224 (backend 198): titled by the saved name, else what kind of number it is. */
     const title0 = byPhone ? ((tHave && tHave.out && tHave.out.title) || 'Message from a hunter') : '';
@@ -10315,7 +10333,7 @@
   const LUG_LINE_RE = /\blugs?\b/i;
   let coLug = null;   // { key, day, unit, ans: { lug: 'meat' }, gone: [{ lug, band, hunter, ans, reason }], draft, going }
   const coAtSay = v => { const t = parse(v); return t ? clockPM(t.getHours() + ':' + pad(t.getMinutes())) + (isoDate(t) === isoDate(new Date()) ? '' : ' on ' + (t.getMonth() + 1) + '/' + t.getDate()) : ''; };
-  const coLugOn = (unit, forDate) => CFG.CLOSE_LUGS !== false && !forDate && !isViewer() && (!unit || normU(unit) === 'MHU-2');
+  const coLugOn = (unit, forDate) => CFG.CLOSE_LUGS !== false && !forDate && !isViewer() && (!unit || normU(unit) === 'MHU-2' || normArea(unit) === AREA_PACK);   // v232: not the cutting close-out's
   function coLugRows() {
     const out = [];
     lugsInUse().forEach(x => {
@@ -14625,7 +14643,7 @@
         : 'Close-out signed. Nice work, crew.';
       const sub = kind === 'skin' ? (info.band ? 'Band ' + band(info.band) : '')
         : kind === 'packaging' ? (meals ? '+' + meals + ' meals' : '')
-        : kind === 'closeout' ? (normU(info.unit) ? normU(info.unit) + ' closed' : '') : '';
+        : kind === 'closeout' ? (normArea(info.unit) ? normArea(info.unit) + ' closed' : '') : '';   // v232: or the area
       const sound = !still && celSoundOn() && !(kind === 'clockout' && info.door && ydcSetting() !== 'on');   // v204: the door station's own row
       celEnd(); celCss();
       if (sound && celCtx()) { celBus = celAC.createGain(); celBus.gain.value = 1; celBus.connect(celAC.destination); }
@@ -15210,6 +15228,9 @@
         ', split evenly among that unit’s signed close-out crew. Somebody on both units’ crews gets a share of each.'   // v196 (backend 172)
         : '<b>Close-out pool</b>: ' + pbMoney(c.perDeer) + ' for each deer packaged that day + ' + pbMoney(c.base) +
         ', split evenly among everyone on that day’s signed close-out crew (one total per day, not per person).') +
+      (S().areasFrom ? li('poolareas', '<b>MHU-2’s two close-outs</b> (from ' + esc(usDate(S().areasFrom)) + '): the MHU-2 cutting pool is ' + pbMoney(S().cutPer) + ' a deer broken down in MHU-2 that day + ' + pbMoney(S().cutBase) +
+        '; the MHU-2 packaging pool is ' + pbMoney(S().packPer) + ' a deer packaged in MHU-2 that day + ' + pbMoney(S().packBase) +
+        '. Each has its base only on a day it did its own stage, and is split evenly among that close-out’s signed crew. MHU-1’s is as above.') : '') +   // v232 (backend 205)
       li('min', '<b>Minimum-wage guarantee</b>: if a week’s pay is under ' + pbMoney(c.minWage) + ' × hours worked, a top-up makes up the difference on payday.') +
       li('ot', '<b>Overtime</b>: hours over ' + esc(c.otHours || 40) + ' earn an extra half of the week’s regular rate.') +
       li('none', door ? 'No hourly pay, and no intake, call-out or standby pay.'
@@ -15310,7 +15331,7 @@
     try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     if (st.home) { st.home.payQs = (out.open || []).length; save(); }
     const me = st.staff.number, staff = ((st.home || {}).staff || []).slice();
-    const what = q => (q.stage === 'closeout' ? 'The close-out of ' + q.day : (ydStageWord[q.stage] || q.stage).replace(/^./, c => c.toUpperCase()) + ' of band ' + q.band + (q.hunter ? ' · ' + q.hunter : ''));
+    const what = q => (q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (ydStageWord[q.stage] || q.stage).replace(/^./, c => c.toUpperCase()) + ' of band ' + q.band + (q.hunter ? ' · ' + q.hunter : ''));
     const openHtml = q => '<div class="card" data-pq="' + esc(q.id) + '"><b>' + esc(q.by) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
       '<div style="margin:6px 0"><b>' + esc(what(q)) + '</b></div>' +
       '<div class="status">On it now: ' + esc((q.crewNowNames || []).join(', ') || 'nobody') + '</div>' +
@@ -15354,7 +15375,7 @@
     let out;
     try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
     if (current !== 'payqs') return;
-    const what = q => q.stage === 'closeout' ? 'The close-out of ' + q.day : (q.stageWord || ydStageWord[q.stage] || q.stage || '').replace(/^./, c => c.toUpperCase()) + (q.band ? ' of band ' + q.band : '') + (q.hunter ? ' · ' + q.hunter : '');
+    const what = q => q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (q.stageWord || ydStageWord[q.stage] || q.stage || '').replace(/^./, c => c.toUpperCase()) + (q.band ? ' of band ' + q.band : '') + (q.hunter ? ' · ' + q.hunter : '');
     const card = q => '<div class="card" data-pqmine="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
       '<div style="margin:6px 0">' + esc(what(q)) + '</div>' + (q.note ? '<div class="status">You wrote: “' + esc(q.note) + '”</div>' : '') +
       (q.status === 'Open' ? '<div class="status">Waiting for a manager. Pay is not final until it is settled.</div>'
@@ -15453,11 +15474,13 @@
     const list = worked.concat(said, here).filter((x, i, a) => a.indexOf(x) === i).map(k => staff.find(x => x.number === k)).filter(Boolean);
     const rest = staff.filter(x => list.indexOf(x) < 0);
     const pool = info.how ? unit + '’s pool ' + (forDate ? 'that day' : 'so far today') + ': ' + esc(info.how) + ', split evenly among everybody ticked.' : 'The pool is ' + esc(unit) + '’s, split evenly among everybody ticked.';
+    // v232: an area's crew is who did its own stage in MHU-2 (skinning is MHU-1's: Joe, 12/22/2026)
+    const didIn = normArea(unit) === AREA_CUT ? 'breakdown in MHU-2' : normArea(unit) === AREA_PACK ? 'packaging in MHU-2' : 'skinning, breakdown or packaging in ' + esc(unit);
     return '<div class="part" id="ccrewbox" data-cunit="' + esc(unit) + '"><h3>Who did the ' + esc(unit) + ' close-out?</h3><p class="why">' +
-      (worked.length ? 'Ticked for you: who did skinning, breakdown or packaging in ' + esc(unit) + (forDate ? ' that day' : ' today') + (anyLeft ? ', apart from anybody who said at clock-out they were leaving before close-out' : '') +
+      (worked.length ? 'Ticked for you: who did ' + didIn + (forDate ? ' that day' : ' today') + (anyLeft ? ', apart from anybody who said at clock-out they were leaving before close-out' : '') +
         '. Untick anybody who did not help close it out: it is saved exactly as ticked. Somebody who helped and is not listed: Add somebody else.'
-        : 'Nobody did skinning, breakdown or packaging in ' + esc(unit) + (forDate ? ' that day' : ' today') + ' on the record, so nobody is ticked. Tick who helped close it out.') +
-      ' Somebody can be on both units’ crews. ' + pool + '</p>' +
+        : 'Nobody did ' + didIn + (forDate ? ' that day' : ' today') + ' on the record, so nobody is ticked. Tick who helped close it out.') +
+      (areaDay(forDate || closeDefaultIso()) ? ' Somebody can be on more than one close-out’s crew. ' : ' Somebody can be on both units’ crews. ') + pool + '</p>' +
       '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
       list.map(x => { let row = crewRow('ccrew', x, tick(x.number), false, {});
         if (worked.indexOf(x.number) >= 0) row = row.replace('</span></label>', ' <span class="hint" data-workedin>worked in ' + esc(unit) + '</span></span></label>');
@@ -15472,8 +15495,10 @@
     const pm = S().preopMove;
     if (!U || !pm || !total) return '';
     const r = 100 * (total - bad) / total, pct = Math.round(r), fail = r <= pm.failAt + 1e-9;
-    return '<b data-preopscore="' + pct + '">Pre-op score ' + pct + '% (' + (total - bad) + ' of ' + total + ' acceptable): ' + (fail ? 'a FAIL' : 'a pass') + ' for the last ' + esc(U) + ' close-out' +
-      (fail ? '. Its pool goes to this pre-op crew and the fail is recorded against its crew' : '') + '.</b> ';
+    // v232 (backend 205): MHU-2's pre-op grades both of MHU-2's close-outs (from the morning after the first day of them)
+    const af = S().areasFrom, two = U === 'MHU-2' && !!af && String(workDayIso()) > String(af);
+    return '<b data-preopscore="' + pct + '">Pre-op score ' + pct + '% (' + (total - bad) + ' of ' + total + ' acceptable): ' + (fail ? 'a FAIL' : 'a pass') + ' for the last ' + (two ? 'MHU-2 cutting and MHU-2 packaging close-outs' : esc(U) + ' close-out') +
+      (fail ? (two ? '. Their pools go to this pre-op crew and the fail is recorded against their crews' : '. Its pool goes to this pre-op crew and the fail is recorded against its crew') : '') + '.</b> ';
   }
   /* v197: the first step of the pre-op and the close-out, always shown: two buttons, today's choice on
      this device pre-filled. The value is in the hidden input, for the save and the day picker. */
@@ -15483,13 +15508,15 @@
      [data-seq], so the screen opens on it, and goNext puts it at the top, focused, highlighted. */
   let unitOk = {}, unitOkAt = 0;
   const unitIsOk = (id, unit) => !!unit && unitOk[id] === unit && Date.now() - unitOkAt < 20 * 60000;
-  const unitSelHtml = (id, unit) => { const ok = unitIsOk(id, unit);
-    return '<div data-seq data-ufirstbox><div class="card" id="' + id + 'box" data-ufirst' + (ok ? '' : ' data-q') + '><b style="font-size:18px">Which unit is this for?</b>' +
-    '<div style="display:flex;gap:10px;margin:10px 0 2px">' + UNITS_ALL.map(u => '<button type="button" class="btn' + (u === unit ? (ok ? '' : ' upre') : ' alt') + '" data-uask="' + id + '" data-u="' + u + '" aria-pressed="' + (ok && u === unit) + '" style="flex:1;font-size:20px;margin:0">' + u + (ok && u === unit ? ' ✓' : '') + '</button>').join('') + '</div>' +
+  /* v232 (backend 205): on a day of three close-outs the close-out's card asks which of the three (`areas`). */
+  const unitSelHtml = (id, unit, areas) => { const ok = unitIsOk(id, unit);
+    return '<div data-seq data-ufirstbox><div class="card" id="' + id + 'box" data-ufirst' + (areas ? ' data-uareas' : '') + (ok ? '' : ' data-q') + '><b style="font-size:18px">' + (areas ? 'Which close-out is this?' : 'Which unit is this for?') + '</b>' +
+    '<div style="display:flex;gap:' + (areas ? '8' : '10') + 'px;margin:10px 0 2px">' + (areas ? AREAS_ALL : UNITS_ALL).map(u => '<button type="button" class="btn' + (u === unit ? (ok ? '' : ' upre') : ' alt') + '" data-uask="' + id + '" data-u="' + u + '" aria-pressed="' + (ok && u === unit) + '" style="flex:1;font-size:' + (areas ? '17px;padding-left:6px;padding-right:6px' : '20px') + ';margin:0">' + u + (ok && u === unit ? ' ✓' : '') + '</button>').join('') + '</div>' +
     '<input type="hidden" id="' + id + '" value="' + esc(unit || '') + '">' +
-    (!unit ? '<p class="status" data-unone style="margin:6px 0 0">Pick the unit to open the form.</p>'
-      : !ok ? '<p class="status" data-uprefill style="margin:6px 0 0"><b>' + esc(unit) + (unit === devUnit() ? ': this device’s unit today.' : '.') + '</b> Tap to confirm or pick the other.</p>'
-      : '<p class="status" data-uok style="margin:6px 0 0">' + esc(unit) + ' confirmed. Tap the other one if this form is for it.</p>') + '</div></div>'; };
+    (areas ? '<p class="status" data-uareasay style="margin:6px 0 0">MHU-2 has two close-outs, the cutting side and the packaging side. Each has its own list, crew and pool.</p>' : '') +
+    (!unit ? '<p class="status" data-unone style="margin:6px 0 0">' + (areas ? 'Pick the close-out to open its list.' : 'Pick the unit to open the form.') + '</p>'
+      : !ok ? '<p class="status" data-uprefill style="margin:6px 0 0"><b>' + esc(unit) + (unit === devUnit() ? ': this device’s unit today.' : areas && isArea(unit) ? ': where you worked today.' : '.') + '</b> Tap to confirm or pick ' + (areas ? 'another' : 'the other') + '.</p>'
+      : '<p class="status" data-uok style="margin:6px 0 0">' + esc(unit) + ' confirmed. Tap ' + (areas ? 'another' : 'the other one') + ' if this form is for it.</p>') + '</div></div>'; };
   /* The first look at a pre-op or close-out: the unit card at the top, focused and highlighted. */
   function unitLand(id) {
     setTimeout(() => { const c = document.getElementById(id + 'box'); if (c && c.matches('[data-q]') && !document.getElementById('hgsheet')) goNext(c.closest('[data-seq]')); }, 0);
@@ -15959,7 +15986,7 @@
     const cid = uid();
     lineRecord({
       name: 'closelate', title: 'Close-out for ' + usDate(m.iso) + ' · ' + m.unit, formTitle: 'End-of-Shift Close-Out Record, ' + m.unit + ', signed late for ' + usDate(m.iso), action: 'closeout',
-      crew: true, forDate: m.iso, closeDay: m.iso, unit: m.unit, items: closeItems,
+      crew: true, forDate: m.iso, closeDay: m.iso, unit: m.unit, items: () => closeItemsFor(m.unit),   /* v232: the area's own list */
       top: '<div class="note bad" id="clwhy" style="font-size:17px"><b>' + esc(m.unit + ' wasn’t closed out on ' + md + '.') + '</b> ' +
         (behalf ? esc((who || 'The crew') + ' worked it and can’t clock in until it is signed. You did not work in ' + m.unit + ' that day, so you sign for the crew, with a reason.')
           : 'You worked in ' + esc(m.unit) + ' that day' + (opts.clock ? ', so it is signed before you clock in' : '') + '. It goes on the record under your name.') +
@@ -16092,6 +16119,8 @@
   const preopGroup = k => String(k).split('|')[0] || 'Both units';
   const opItems = () => { const x = S().opItems; return x && x.length ? x : OP_FALLBACK; };
   const closeItems = () => { const x = S().closeItems; return x && x.length ? x : CLOSE_FALLBACK; };
+  // v232 (backend 205): each MHU-2 close-out has its own list, from Settings; MHU-1 and every earlier day keep the one above
+  const closeItemsFor = u => { const a = normArea(u), x = a === AREA_CUT ? S().closeItemsCut : a === AREA_PACK ? S().closeItemsPack : null; return x && x.length ? x : closeItems(); };
   const nowHM = () => { const d = new Date(); return d.getHours() + ':' + pad(d.getMinutes()); };
   const myInitials = () => String((st.staff && st.staff.name) || '').trim().split(/\s+/)
     .map(w => (w[0] || '').toUpperCase()).join('').slice(0, 4);
@@ -16150,7 +16179,7 @@
     items.forEach(it => { state[it] = { status: '', note: '' }; FIXES.forEach(f => { state[it][f[0]] = false; }); });
     const lugLine = cfg.lugs ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';   // v214: the panel goes under it
     // v216: the board check and the lugs in use are one list (closeBoardHtml), where the v214 panel was.
-    const boardOn = !!cfg.crew && CFG.CLOSE_BOARD !== false && normU(cfg.unit) !== 'MHU-1';
+    const boardOn = !!cfg.crew && CFG.CLOSE_BOARD !== false && normU(cfg.unit) !== 'MHU-1' && normArea(cfg.unit) !== AREA_CUT;   // v232: the board is the packaging close-out's
     const lugBox = () => boardOn ? closeBoardHtml(cfg.forDate, cfg.lugs) : cfg.lugs ? cfg.lugs.html() : '';
     const boxLine = (cfg.lugs || boardOn) ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';
     const row = (it, i) => (groupOf(it) && groupOf(it) !== (i ? groupOf(items[i - 1]) : null)
@@ -16253,8 +16282,8 @@
       // that was not done. Caught here as well as on the server, so the answer is instant.
       const extra = cfg.extraCheck ? cfg.extraCheck(items, state, label) : '';
       if (extra) return err(extra);
-      if (cfg.unitReq && !cfg.unit) return err('Say which unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for, at the top.');   // v196
-      if (cfg.unitReq && !unitIsOk(cfg.crew ? 'counit' : 'pounit', cfg.unit)) { unitLand(cfg.crew ? 'counit' : 'pounit'); return err('Tap ' + cfg.unit + ' at the top to confirm the unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for.'); }   // v221
+      if (cfg.unitReq && !cfg.unit) return err(cfg.areas ? 'Say which close-out this is, at the top: MHU-1, MHU-2 cutting or MHU-2 packaging.' : 'Say which unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for, at the top.');   // v196; v232
+      if (cfg.unitReq && !unitIsOk(cfg.crew ? 'counit' : 'pounit', cfg.unit)) { unitLand(cfg.crew ? 'counit' : 'pounit'); return err('Tap ' + cfg.unit + ' at the top to confirm ' + (cfg.areas ? 'which close-out this is.' : 'the unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for.')); }   // v221; v232
       if (cfg.crew && !crewRead('ccrew').length) return err('Tick who did the close-out.');
       if (cfg.lugs) { const o = cfg.lugs.open(); if (o.length) { cfg.lugs.block(); return err('Answer for every lug the app still has in use: lug' + (o.length > 1 ? 's ' : ' ') + lugTxt(o) + '.'); } }   // v214
       let ext = {};
@@ -16270,7 +16299,7 @@
       // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
       if (cfg.name === 'closeout') { try { schedTmrArm(); } catch (e) { /* never in the way */ } }   // v224: tomorrow's card after the day card
       if (cfg.name === 'closeout' && ydcOwnerMe()) setTimeout(() => { try { if (!ydc) yourDayCard({ pending: true, outbox: qid, date: cfg.forDate || cfg.closeDay || '', closeSay: 'Close-out signed' + (cfg.unit ? ': ' + cfg.unit : '') }); } catch (e) { /* never in the way */ } }, 0);
-      if (cfg.unit && (cfg.name === 'preop' || (cfg.name === 'closeout' && !cfg.forDate))) setDevUnit(cfg.unit);   // v197: the device's unit for the rest of today
+      if (cfg.unit && (cfg.name === 'preop' || (cfg.name === 'closeout' && !cfg.forDate))) setDevUnit(areaUnit(cfg.unit));   // v197: the device's unit for the rest of today; v232: an area's unit
       // v175: signed, so that day is no longer flagged on Home.
       if (cfg.crew && st.home) { const day = cfg.closeDay || cfg.forDate || closeDefaultIso(), u = cfg.unit || '', same = x => x.iso === day && (!u || !x.unit || x.unit === u);   // v196: that unit's only
         st.home.closeMissing = (st.home.closeMissing || []).filter(x => !same(x));
@@ -16408,7 +16437,7 @@
     const filt = '<div class="card form" data-keep id="cofilter">' +
       '<div style="display:flex;gap:10px"><div style="flex:1"><label for="cofrom">From</label><input id="cofrom" type="date" value="' + esc(q.from || '') + '"></div>' +
       '<div style="flex:1"><label for="coto">To</label><input id="coto" type="date" value="' + esc(q.to || '') + '"></div></div>' +
-      '<label for="counitf">Unit</label><select id="counitf"><option value="">Both units</option>' + (o.units || []).map(u => '<option' + (u === q.unit ? ' selected' : '') + '>' + esc(u) + '</option>').join('') + '</select>' +
+      '<label for="counitf">' + ((o.units || []).length > 2 ? 'Close-out' : 'Unit') + '</label><select id="counitf"><option value="">' + ((o.units || []).length > 2 ? 'Every close-out' : 'Both units') + '</option>' + (o.units || []).map(u => '<option' + (u === q.unit ? ' selected' : '') + '>' + esc(u) + '</option>').join('') + '</select>' +
       '<label for="coperson">Person</label><select id="coperson"><option value="">Anybody</option>' + opts.map(p => '<option value="' + esc(p.number) + '"' + (p.number === q.person ? ' selected' : '') + '>' + esc(p.name + ' (' + p.number + ')') + '</option>').join('') + '</select>' +
       '<button type="button" class="btn" id="cogo" style="margin-top:10px">Search</button>' +
       '<p class="status" id="cocount" style="margin:8px 0 0">' + o.closeouts.length + ' close-out' + (o.closeouts.length === 1 ? '' : 's') + ', ' + esc(usDate(o.from)) + (o.to !== o.from ? ' to ' + esc(usDate(o.to)) : '') +
@@ -16451,6 +16480,14 @@
       };
     });
   }
+  /* v232: the close-out this person most likely means, still confirmed with a tap: MHU-1 on a device in
+     MHU-1; otherwise the one MHU-2 close-out they worked today, if there is exactly one. */
+  function coAreaGuess(day) {
+    if (devUnit() === 'MHU-1') return 'MHU-1';
+    const u = ((st.home || {}).closeDay || {}).units || {}, me = st.number;
+    const mine = day === workDayIso() ? [AREA_CUT, AREA_PACK].filter(a => ((u[a] || {}).worked || []).indexOf(me) >= 0) : [];
+    return mine.length === 1 ? mine[0] : '';
+  }
   function showCloseOut(forDate, unit) {
     if (bookStop()) return;   // v225 (backend 199)
     setTimeout(() => { try { celPreload('closeout'); } catch (e) { /* later, then */ } }, 0);   // v210: its celebration made ready
@@ -16461,18 +16498,20 @@
        is said at the top and can be changed; a day already closed out is replaced, and says so. A
        day before the default one is a late close-out, as from Home's "No close-out signed". */
     /* v196 (backend 172): from the day by unit, each unit has its own close-out, form and crew. */
-    const def = closeDefaultIso(), day = forDate || def, byU = unitDay(day), U = byU ? (normU(unit) || devUnit() || '') : '';
+    /* v232 (backend 205): from the day of three close-outs, which of the three. Plain "MHU-2" is not one of them. */
+    const def = closeDefaultIso(), day = forDate || def, byU = unitDay(day), byA = areaDay(day);
+    const U = !byU ? '' : byA ? ((normArea(unit) !== 'MHU-2' && normArea(unit)) || coAreaGuess(day)) : (areaUnit(unit) || devUnit() || '');
     const done = ((st.home || {}).closeSigned || []).filter(x => x.iso === day && (!byU || (x.unit || '') === U)).pop();
     forDate = day < def ? day : '';
     coArgs = { day: day, unit: U };   // v217
     const land = byU && !unitIsOk('counit', U) && (current !== 'closeout' || !$app.querySelector('#counitbox'));   // v221
-    if (byU && !U) { ssopCss(); frame('closeout', '', unitSelHtml('counit', '') + closeDayHtml(day, def, null));   // v221: the unit card first
+    if (byU && !U) { ssopCss(); frame('closeout', '', unitSelHtml('counit', '', byA) + closeDayHtml(day, def, null));   // v221: the unit card first
       closeDayWire(); if (land) unitLand('counit'); return; }   // v197: the unit first
     const lugCfg = coLugOn(U, forDate) ? coLugCfg(day, U) : null, lugDraft = lugCfg && coLug ? (coLug.draft || (current === 'closeout' && coLug.read ? coLug.read() : null)) : null;   // v214
     if (coLug) coLug.draft = null;
-    lineRecord({ lugs: lugCfg, draft: lugDraft || coDraftFor(day, U), closeDay: day, top: (byU ? unitSelHtml('counit', U) : '') + closeDayHtml(day, def, done), wire: closeDayWire,   /* v221: the unit card first */ unit: U, unitReq: byU, landUnit: land,
+    lineRecord({ lugs: lugCfg, draft: lugDraft || coDraftFor(day, U), closeDay: day, top: (byU ? unitSelHtml('counit', U, byA) : '') + closeDayHtml(day, def, done), wire: closeDayWire,   /* v221: the unit card first */ unit: U, unitReq: byU, landUnit: land, areas: byA,
       name: 'closeout', title: (forDate ? 'Close-out for ' + usDate(forDate) : 'Close-out') + (U ? ' · ' + U : ''), formTitle: 'End-of-Shift Close-Out Record' + (U ? ', ' + U : '') + (forDate ? ', signed late for ' + usDate(forDate) : ''), action: 'closeout', crew: true, forDate: forDate,
-      items: closeItems,
+      items: () => closeItemsFor(U),   // v232: the close-out's own list
       choices: [['Done', 'Done', 'good'], ['No', 'No', 'bad'], ['N/A', 'N/A', 'na']],
       goodValue: 'Done', badValue: 'No', badWord: 'not done', heldWord: 'to write up',
       heldTest: () => true,
