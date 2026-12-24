@@ -198,7 +198,7 @@ footer p{margin:4px 0;max-width:70ch}
 
   <div class="otw" id="otw">
     <div><div class="k">Meals on the way</div><div class="otwn">about <b id="otwMeals">3,740</b> more meals</div></div>
-    <p id="otwNote">An estimate, from the donated deer in the cooler now and this season’s average per deer.</p>
+    <p id="otwNote">An estimate, from the donated deer in the cooler or being processed now and this season’s average per deer.</p>
   </div>
 
   <section aria-labelledby="h-herd">
@@ -375,7 +375,7 @@ RENDER.push(function(){
   if (!(est > 0)) { box.hidden = true; return; }
   box.hidden = false;
   $("otwMeals").textContent = est.toLocaleString("en-US");
-  $("otwNote").textContent = "An estimate, from the " + (DATA.donatedWaiting || "") + " donated deer in the cooler now and this season\u2019s average per deer.";
+  $("otwNote").textContent = "An estimate, from the " + (DATA.donatedWaiting || "") + " donated deer in the cooler or being processed now and this season\u2019s average per deer.";
 });
 
 // as-of line and cooler light
