@@ -732,18 +732,19 @@
   function pressOn(btn, bnd) {
     const b = band(bnd || '');
     const h = { btn: btn, b: b, was: btn ? btn.innerHTML : '', wasDis: btn ? btn.disabled : false, timers: [], onStall: null };
-    h.say = t => { if (btn && btn.isConnected) btn.innerHTML = '<span class="spin" aria-hidden="true"></span>' + esc(t); };
-    h.tick = () => { h.timers.forEach(clearTimeout); if (!btn) return; btn.classList.remove('pressing'); btn.classList.add('pressed');
+    h.say = t => { if (btn && btn.isConnected) btn.innerHTML = '<span class="spin" aria-hidden="true"></span>' + esc(t); if (/^(No signal|Checking|Still trying)/.test(t)) wtRelease(h); };   // v243
+    h.tick = () => { h.timers.forEach(clearTimeout); wtRelease(h); if (!btn) return; btn.classList.remove('pressing'); btn.classList.add('pressed');
       btn.innerHTML = '<span class="tick" aria-hidden="true">\u2713</span>Saved'; };
     if (btn) { btn.dataset.pressing = '1'; btn.dataset.pressedAt = String(Date.now()); btn.classList.add('pressing'); btn.disabled = true; h.say('Saving\u2026'); }
     try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) { /* no vibration here: nothing to do */ }
     if (b) { acting[b] = (acting[b] || 0) + 1; deerLock(b); }
     h.timers.push(setTimeout(() => h.say('Still saving, don\u2019t tap again.'), SLOW_MS));
     h.timers.push(setTimeout(() => { h.say('No signal? It will retry.'); if (h.onStall) h.onStall(); }, STALL_MS));
+    wtPress(h);   // v243
     return h;
   }
   function pressOff(h, ok) {
-    h.timers.forEach(clearTimeout);
+    h.timers.forEach(clearTimeout); wtRelease(h);   // v243
     if (h.b && acting[h.b]) { acting[h.b]--; if (acting[h.b] <= 0) delete acting[h.b]; deerLock(h.b); }
     const btn = h.btn; if (!btn) return;
     const back = () => { delete btn.dataset.pressing; btn.classList.remove('pressing', 'pressed'); btn.innerHTML = h.was; btn.disabled = h.wasDis; };
@@ -2857,7 +2858,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     stopThread();
     setTimeout(boardResume, 0);   // v183: a board card not yet tapped
     const key = name + (ident == null ? '' : '|' + ident);
-    const sameScreen = key === frameKey;
+    const sameScreen = key === frameKey, wtSame = wtKeep(key);   // v243
     if (name === 'home') unitOk = {};   // v221: a pre-filled unit is confirmed again on each visit to the form (Home, a signed form, sign-out and 20 minutes end one)
     frameN++;   // v194: a screen drawn again is not where a pending "next control" belongs
     if (name === 'home') navTrail = [];
@@ -2892,6 +2893,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const bb = document.getElementById('back-btn');
     if (bb) bb.onclick = () => goBack();
     status();
+    wtFrame(key, wtSame);   // v243
     /* Jump to the top when the person NAVIGATED here. Never when the screen they are already
        reading is simply being drawn again. Being thrown back to the first card while working down
        the board is one of the things that made the app feel like it was fighting back (Joe,
@@ -3598,6 +3600,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     wireHomeExtras();
     bohHomeWire();   // v212
     celPreSoon();   // v210: the next celebration made ready, once Home is up
+    wtLoadSoon();   // v243
     // v239: one handler for every group under More. Each still opens and closes on one tap, and remembers which way it was left.
     [['floorbtn', 'floorbox', 'floorarrow', 'floorOpen'], ['morebtn', 'morebox', 'morearrow', 'moreOpen'], ['tellbtn', 'tellbox', 'tellarrow', 'tellOpen'],
       ['mgrbtn', 'mgrbox', 'mgrarrow', 'mgrOpen'], ['numbtn', 'numbox', 'numarrow', 'numOpen']].forEach(g => {
@@ -14914,7 +14917,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     celEnd();
   }
   const celSet = () => (S() || {}).celebrate || {};
-  const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && celSet()[k === 'best' ? 'breakdown' : k] !== false;   // v242: a best is a breakdown's
+  const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && celSet()[k] !== false;   // v243 (backend 216): a best has a switch of its own
   const celReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
   const celSoundOn = () => celSet().sound !== false && !stationOn() && !celReduced();
   function celCtx() {
@@ -15417,6 +15420,116 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function celPreTake(kind, ext) { const p = celPre; if (!p || p.kind !== kind || p.ext !== ext || !p.v) return null; celPre = null; return p; }
   window.__hgCelPre = () => celPre ? { kind: celPre.kind, ext: celPre.ext, ready: celPre.ready, state: celPre.v ? celPre.v.readyState : -1 } : null;   // for tests
   setTimeout(() => { try { if (st.staff && CFG.CELEBRATE !== false) Object.keys(CEL_MEDIA).forEach(k => celWarm(k, true)); } catch (e) { /* later, then */ } }, 8000);
+  /* ---------- v243 (backend 216, Joe 12/25/2026): the gold-coin deer on a long wait ----------
+     A wait is { t0, h } (a save: h is the press) or { t0, key } (a screen drawn; whether it is still loading is looked at only when it is
+     due). wtU is the one on screen: { x, w, rec, up }. Nothing in the app waits for any of this. */
+  const WT_END = CFG.WT_END_MS != null ? Number(CFG.WT_END_MS) : 20000, WT_AHEAD = 1000;
+  const WT_NEVER = { desk: 1, scan: 1, printstation: 1 };
+  const WT_PART = { thread: 1, thisdevice: 1, boh: 1, issues: 1 };   // a form to use, with only a list still loading
+  let wtP = [], wtL = null, wtT = null, wtU = null, wtMo = null, wtB = null, wtV = null, wtSoon = null, wtFmts = null;
+  const wtS = () => S().waitAnim || {}, wtAfter = () => Number(wtS().after) > 0 ? Number(wtS().after) * 1000 : 3000;
+  const wtOn = () => CFG.WAIT_ANIM !== false && wtS().on !== false && !!st.pin && !stationOn();
+  const wtLive = x => Date.now() - x.t0 < WT_END;
+  function wtScreen() {   // what this whole screen is still doing: 'load', 'save' (Start several), or ''
+    if (WT_PART[current]) return '';
+    const a = Array.from($app.querySelectorAll('.status'), x => x.textContent.trim());
+    return a.indexOf('Loading…') >= 0 ? 'load' : current === 'startmany' && a.indexOf('Saving…') >= 0 ? 'save' : '';
+  }
+  function wtPress(h) { if (h.btn) { wtP.push(h.wt = { t0: Date.now(), h: h }); wtArm(); } }
+  function wtRelease(h) { const x = h.wt; if (!x) return; h.wt = null; wtP = wtP.filter(y => y !== x); if (wtU && wtU.x === x) wtDown('answered'); wtArm(); }
+  const wtKeep = key => !!wtL && wtL.key === key && !!wtScreen();   // the same screen drawn again, still loading: the same wait
+  function wtFrame(key, keep) { const was = !!wtU; if (was) wtDown('screen'); if (!keep) wtL = { t0: Date.now(), key: key }; if (was && keep) wtTick(); else wtArm(); }
+  function wtArm() {
+    clearTimeout(wtT); wtT = null;
+    if (!wtOn()) return wtDown('off');
+    const t = wtP.concat(wtL || []).filter(wtLive).map(x => x.t0 + wtAfter()); if (!t.length) return wtDown('20 seconds');
+    const d = Math.min.apply(null, t) - Date.now();
+    wtT = setTimeout(wtTick, d > WT_AHEAD ? d - WT_AHEAD : d > 0 ? d : 200);
+  }
+  function wtTick() {
+    try {
+      const now = Date.now(), k = wtScreen();
+      wtP = wtP.filter(x => x.h.btn.isConnected);
+      if (wtL && !k && now - wtL.t0 >= wtAfter()) wtL = null;
+      const all = !wtOn() || WT_NEVER[current] ? [] : wtP.concat(wtL && k ? wtL : []).filter(wtLive).sort((a, b) => a.t0 - b.t0), due = all.filter(x => now - x.t0 >= wtAfter());
+      if (all.length) wtReady();
+      const x = wtU && due.indexOf(wtU.x) >= 0 ? wtU.x : due[0];
+      if (!x || wtNo(x)) wtDown(x ? 'something else is up' : wtU && !wtLive(wtU.x) ? '20 seconds' : 'over'); else wtShow(x, x.h ? 'save' : k);
+    } catch (e) { wtDown('error'); }
+    wtArm();
+  }
+  // Something that comes first: no signal, a camera, a celebration, the yield card, Your day, NOT SAVED, a stop, a question, a sheet that is not the save's own.
+  function wtNo(x) {
+    if (navigator.onLine === false || document.hidden || streamLive() || celUp() || celWaits.best || yc || ydc) return true;
+    if (['notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsink', 'awayq', 'alsoq', 'hgnotice', 'hgbook', 'hgunit'].some(id => document.getElementById(id))) return true;
+    const sh = document.getElementById('hgsheet'); if (sh) return !(x.h && sh.contains(x.h.btn));
+    const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);   // and anything else that covers the page
+    return !!e && e !== document.body && e !== document.documentElement && !$app.contains(e) && !e.closest('#pendnote,#toast,#printbar,#swbar');
+  }
+  /* Where it goes, and how wide: 140 to 320 px, all of it in view. */
+  function wtPlace(x) {
+    const note = document.getElementById('pendnote'), foot = note ? note.getBoundingClientRect().top : innerHeight, nav = $app.querySelector('.navrow'), head = nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0;
+    const fit = (room, wide) => { const p = Math.floor(Math.min(320, wide, (room - 58) * 16 / 9)); return p >= 140 ? p : 0; };
+    if (!x.h) { const p = fit(foot - Math.max.apply(null, Array.from($app.children, e => e.getBoundingClientRect().bottom)), $app.clientWidth); return p ? { p: p, put: w => $app.appendChild(w) } : null; }
+    const b = x.h.btn, sh = b.closest('#hgsheet'), root = sh || ($app.contains(b) ? $app : null); if (!root) return null;
+    let e = b; while (e.parentElement !== root && /flex|grid|inline|table|contents/.test(getComputedStyle(e.parentElement).display)) e = e.parentElement;   // the button's whole row
+    const r = e.getBoundingClientRect(), wide = e.parentElement.clientWidth - 8; if (r.bottom < head || r.top > foot) return null;   // not in view: they have scrolled away from it
+    if (sh) { const p = fit(innerHeight * 0.92 - sh.firstElementChild.offsetHeight, wide); return p ? { p: p, put: w => e.after(w) } : null; }
+    let p = fit(foot - r.bottom, wide); if (p) return { p: p, put: w => e.after(w) };
+    p = fit(r.top - head, wide); return p ? { p: p, up: true, put: w => { const y = b.getBoundingClientRect().top; e.before(w); window.scrollBy(0, b.getBoundingClientRect().top - y); } } : null;
+  }
+  function wtShow(x, kind) {
+    if (wtU && wtU.x === x && wtU.w.isConnected) return;
+    wtDown('another');
+    if (!wtV || !wtV.el) return;   // not on the phone yet: the plain text, as before
+    const at = wtPlace(x); if (!at) return;
+    if (!document.getElementById('hgwaitcss')) { const c = document.createElement('style'); c.id = 'hgwaitcss';
+      c.textContent = '.hgwait{pointer-events:none;text-align:center;padding:12px 0 6px}.hgwait .wtp{margin:0 auto;aspect-ratio:16/9;border-radius:14px;overflow:hidden}.hgwait .wtp>*{display:block;width:100%;height:100%}.hgwait .wtt{font-size:17px;font-weight:700;line-height:24px;margin-top:6px}';
+      document.head.appendChild(c); }
+    const w = document.createElement('div'); w.id = 'hgwait'; w.className = 'hgwait'; w.dataset.kind = kind; w.setAttribute('role', 'status');
+    w.innerHTML = '<div class="wtp" aria-hidden="true"></div><div class="wtt">' + (kind === 'load' ? 'Still loading…' : 'Still saving…') + '</div>';
+    w.firstChild.style.width = at.p + 'px'; w.firstChild.appendChild(wtV.el);
+    at.put(w);
+    const rec = { kind: kind, screen: current, t0: x.t0, up: Date.now(), down: 0, why: '', how: wtV.how, above: !!at.up };
+    wtU = { x: x, w: w, rec: rec, up: !!at.up }; (window.__hgWaits = window.__hgWaits || []).push(rec);
+    if (!wtMo) wtMo = new MutationObserver(wtLook);   // the answer is on the screen, or something has gone up over it: down before the next picture is drawn
+    wtMo.observe($app, { childList: true, subtree: true }); wtMo.observe(document.body, { childList: true });
+    const v = wtV; if (v.how !== 'video') return;
+    if (v.el.currentTime) v.el.currentTime = 0;
+    const p = v.el.play(); if (p && p.catch) p.catch(() => { if (wtV !== v || !wtU || wtU.w !== w) return;   // an iPhone in Low Power refuses: this picture, still; the GIF from the next wait on
+      w.firstChild.replaceChildren(wtDraw(v.el)); wtFmts = []; wtDrop(); wtLoad(); });
+  }
+  function wtLook() { const u = wtU; if (u && (!u.w.isConnected || (u.x.h ? !u.x.h.btn.isConnected : !wtScreen()) || wtNo(u.x))) { wtDown('answered'); wtArm(); } }
+  function wtDown(why) {
+    const u = wtU; if (!u) return; wtU = null; wtMo.disconnect(); u.rec.down = Date.now(); u.rec.why = why;
+    const r = u.w.getBoundingClientRect(), b = u.x.h && u.x.h.btn, hold = u.w.isConnected && (u.up || r.bottom <= 0), at = hold && b && b.isConnected ? b.getBoundingClientRect().top : null, y = window.scrollY, tall = document.documentElement.scrollHeight;
+    if (wtV && wtV.el && u.w.contains(wtV.el)) { if (wtV.how === 'video') wtV.el.pause(); wtHold().appendChild(wtV.el); }
+    u.w.remove();
+    if (at !== null) window.scrollBy(0, b.getBoundingClientRect().top - at);   // what they are looking at stays where it is
+    else if (hold && !b) window.scrollTo(0, y - (tall - document.documentElement.scrollHeight));
+  }
+  /* The picture: fetched once Home is up, into memory (the service worker keeps the file), and made ready a second before it is due. */
+  function wtLoadSoon() { if (!wtSoon && !wtB && wtOn()) wtSoon = setTimeout(() => { const go = () => { wtSoon = null; wtLoad(); }; if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 3000 }); else go(); }, 2500); }
+  function wtLoad() {
+    if (wtB || !wtOn()) return; if (!wtFmts) wtFmts = celVids().slice();
+    const ext = wtFmts[0] || 'gif', b = wtB = { ext: ext, url: '' };
+    fetch('cel-wait.' + ext).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(x => { if (!x.size) throw new Error('empty'); b.url = URL.createObjectURL(x); }).catch(() => { if (wtB === b) wtB = null; });   // the next Home tries again
+  }
+  function wtHold() { let d = document.getElementById('hgwaitpre'); if (!d) { d = document.createElement('div'); d.id = 'hgwaitpre'; d.setAttribute('aria-hidden', 'true');
+    d.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1'; document.body.appendChild(d); } return d; }
+  const wtDraw = e => { const c = document.createElement('canvas'); c.width = 640; c.height = 360; c.getContext('2d').drawImage(e, 0, 0, 640, 360); return c; };
+  function wtDrop() { const b = wtB, v = wtV; wtB = wtV = null; if (v && v.src) v.src.remove(); if (b && b.url) URL.revokeObjectURL(b.url); }
+  function wtReady() {
+    const still = celReduced(); if (!wtB || !wtB.url || (wtV && wtV.still === still)) return;
+    if (wtV && wtV.src) wtV.src.remove();
+    const v = wtV = { still: still, el: null, src: null, how: still ? 'still' : wtB.ext === 'gif' ? 'gif' : 'video' }, bad = () => { if (wtV === v) { wtDrop(); wtFmts.shift(); wtLoad(); } };   // it will not play here: the next kind
+    if (wtB.ext === 'gif') { const i = v.src = new Image(); i.alt = ''; i.onload = () => { v.el = still ? wtDraw(i) : i; }; i.onerror = bad; i.src = wtB.url; return; }
+    const e = v.src = celVideoEl(); e.className = ''; e.removeAttribute('data-celvideo'); e.loop = true;
+    e.addEventListener('loadeddata', () => { if (!still) v.el = e; else { e.addEventListener('seeked', () => { v.el = wtDraw(e); e.remove(); }, { once: true }); e.currentTime = 1.9; } }, { once: true });
+    e.addEventListener('error', bad, { once: true }); wtHold().appendChild(e); e.src = wtB.url;
+  }
+  window.addEventListener('offline', () => { if (wtU) wtDown('no signal'); });
+  window.__hgWait = () => ({ up: !!wtU, saved: !!(wtB && wtB.url), ext: wtB && wtB.ext, ready: !!(wtV && wtV.el), saves: wtP.length });   // for tests
   function celMedia(kind, info, md, sound, now) {
     const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
     const meals = kind === 'packaging' && info.donated && info.lb > 0 ? Math.round(info.lb * 16 / oz) : 0;
@@ -15494,7 +15607,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   let yc = null, ycT = null;
   const YC_MS = CFG.YC_MS != null ? Number(CFG.YC_MS) : 20000;
   const ycUp = () => !!document.getElementById('hgyc');
-  const ycOk = () => CFG.YIELD_CARD !== false && !!st.pin && !isViewer() && !stationOn();
+  const ycCardOn = () => S().yieldCard !== false;   // v243 (backend 216): Settings "Yield card"; a best can still be celebrated
+  const ycOk = () => CFG.YIELD_CARD !== false && (ycCardOn() || celOn('best')) && !!st.pin && !isViewer() && !stationOn();
   function ycTap(d, id, pct) {
     try {
       const crew = String(d['Breakdown crew'] || '').toUpperCase().split(/[,;\s]+/).filter(Boolean);
@@ -15505,7 +15619,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     } catch (e) { return null; }
   }
   // An answer without the card (a second copy, or saved by the server's own Log): asked for once.
-  const ycGet = (o, out) => out && out.yield ? Promise.resolve(out.yield) : call({ action: 'yieldcard', band: o.band }).then(r => (r && r.yield) || null);
+  const ycGet = (o, out) => out && (out.yield || (!ycCardOn() && !out.confirmed && !out.duplicate)) ? Promise.resolve(out.yield || null) : call({ action: 'yieldcard', band: o.band }).then(r => (r && r.yield) || null);
   const ycOurs = o => !!o && ycOk() && o.by === st.number;
   function ycSaved(o, out) {   // the form was still waiting
     if (!ycOurs(o) || o.done) return; o.done = 1;
@@ -15531,6 +15645,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const ycBestWords = b => [b.deer ? 'Best deer' : '', b.five ? 'Best five in a row' : ''].filter(Boolean);
   function ycGo(o, card) {
     ycClose();
+    if (!ycCardOn()) { if (card && card.best) ycCel(card.best); return; }   // v243
     yc = { o: o, card: card, off: !card, at: Date.now() };
     if (card && card.best) ycCel(card.best);
     ycWait();

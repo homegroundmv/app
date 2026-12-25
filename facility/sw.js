@@ -1,6 +1,6 @@
 // Home Ground Facility app — keeps the app working with no signal, and shows push notifications.
 // Bump VERSION whenever any app file changes so phones pick up the new copy.
-const VERSION = 'hg-facility-v242';
+const VERSION = 'hg-facility-v243';
 const ICON = 'icon-192.png';
 const SHELL = ['./', 'index.html', 'app.js', 'core.js', 'push.js', 'config.js', 'manifest.webmanifest',
   'logo.png', 'icon-192.png', 'apple-touch-icon.png', 'qr.js',
@@ -21,7 +21,7 @@ const fresh = u => new Request(u, { cache: 'reload' });
    it is played. Change MEDIA when an animation changes. */
 const MEDIA = 'hg-facmedia-1';
 const TAP = 'hg-factap';   // v225: the last notification tapped with the app closed (its whole tag)
-const MEDIA_FILES = ['cel-skinned.webm', 'cel-processed.webm', 'cel-packaged.webm', 'cel-closeout.webm', 'cel-clockin.webm', 'cel-best.webm'];   // v209: and the clock-in; v242: the personal best
+const MEDIA_FILES = ['cel-skinned.webm', 'cel-processed.webm', 'cel-packaged.webm', 'cel-closeout.webm', 'cel-clockin.webm', 'cel-best.webm'];   // v209: and the clock-in; v242: the personal best. v243: cel-wait is not here: the app fetches it once Home is up, and the fetch below keeps it
 /* v210: and the five as MP4 (H.264), for the phones that cannot play VP9 (iPhones and iPads), saved at
    install with the WebMs (about 690 KB), so nothing is fetched when one plays. */
 const MEDIA_MP4 = MEDIA_FILES.map(f => f.replace(/\.webm$/, '.mp4'));
