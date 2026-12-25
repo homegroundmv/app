@@ -1689,8 +1689,8 @@
       const sig = sigOf(sansTiming(out)) + '|' + st.outbox.length;
       const same = sig === homeSig;
       homeSig = sig;
+      keepNewer(out, pr.t0);   // v244; v224
       st.home = out; st.synced = stamp(); save();
-      cntAt = pr.t0 || cntAt;   // v224
       if (!(quiet && same)) redraw(quiet);
       setTimeout(schedMorning, 0);   // v224
       notifyNewAlerts();
@@ -2250,6 +2250,41 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   window.addEventListener('online', flush);
   /* v169 (Joe: "When the app comes back to the screen ... refresh the alerts, counts and home screen
      right away"). Send what is queued, then fetch, rather than letting the send hold the fetch off. */
+  /* v244 (Joe, 12/25/2026): how often an open conversation reads itself again. Every 10 seconds for 2 minutes after opening, sending,
+     typing or a new message, then every 30. A tap once it has slowed, a notification, or coming back to the app: at once, and 10 again.
+     `read` answers 'busy' when it could not start (another read of its own was out): tried again a second later. */
+  const CHAT_FAST = 10000, CHAT_SLOW = 30000, CHAT_HOT = 120000;
+  let chatNow = null;   // the conversation on the screen; frame() ends it (stopThread)
+  function chatPace(read) {
+    stopThread();
+    const p = { hot: Date.now(), last: Date.now(), out: true, again: false, run: null };   // `out` until the screen's own first read is in: p.free()
+    p.go = () => {
+      if (chatNow !== p || document.hidden || !navigator.onLine) return;
+      if (p.out) { p.again = true; return; }
+      p.out = true; p.again = false; p.last = Date.now();
+      p.run = Promise.resolve().then(read).then(r => { if (r === 'busy') p.last = 0; }, () => { /* the next one will try again */ }).then(p.free);
+    };
+    p.free = () => { p.out = false; if (p.again) p.go(); };
+    chatNow = p;
+    threadTimer = setInterval(() => { const now = Date.now(); if (!p.out && now - p.last >= (now - p.hot < CHAT_HOT ? CHAT_FAST : CHAT_SLOW)) p.go(); }, 1000);
+    return p;
+  }
+  const chatWarm = () => { if (chatNow) chatNow.hot = Date.now(); };
+  const chatWake = () => { chatWarm(); if (chatNow) chatNow.go(); };
+  let chatBackAt = 0;
+  const chatBack = () => { if (!chatNow || document.hidden || Date.now() - chatBackAt < 1500) return; chatBackAt = Date.now(); chatWake(); };   // one return fires two or three of these
+  document.addEventListener('visibilitychange', chatBack);
+  window.addEventListener('pageshow', chatBack);
+  window.addEventListener('focus', chatBack);
+  document.addEventListener('input', chatWarm, true);
+  // After the tap's own handler: a tap that leaves the screen reads nothing, and one that sends has its answer coming.
+  document.addEventListener('pointerup', e => {
+    const p = chatNow; if (!p) return;
+    const slow = Date.now() - p.hot >= CHAT_HOT, sends = !!(e.target && e.target.closest && e.target.closest('#send,#dtsend,[data-quick],[data-rx],[data-retry]'));
+    setTimeout(() => { if (chatNow !== p) return; p.hot = Date.now(); if (sends) p.last = Date.now(); else if (slow) p.go(); }, 60);
+  }, true);
+  /* The counts wait for a conversation being read, which is what marks its new messages read; never more than 4 seconds. */
+  const chatSettled = async () => { for (let i = 0; i < 2 && chatNow && chatNow.out && chatNow.run; i++) await Promise.race([chatNow.run, new Promise(r => setTimeout(r, 2000))]); };
   const backAgain = () => { if (document.hidden || !st.pin || !st.staff) return;
     Promise.resolve(flush()).catch(() => {}).then(() => { if (current === 'home' || current === 'board') return refresh(true); return freshCounts(); }).catch(() => {}); };
   document.addEventListener('visibilitychange', backAgain);
@@ -2402,15 +2437,21 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try {
       if (current === 'home' || current === 'board') { if (!flushing) await refresh(true); }
       else {
+        await chatSettled();   // v244
         const pr = askHome(), out = await pr;   // v150: shared with a refresh already in flight
         // v169: the whole answer, so the alerts are fresh too when Home is next drawn.
-        if (st.staff && st.home) { st.home = out; st.synced = stamp(); save(); cntAt = pr.t0 || cntAt; }
+        if (st.staff && st.home) { keepNewer(out, pr.t0); st.home = out; st.synced = stamp(); save(); }
       }
       status();
     } catch (e) { /* the next one will try again */ }
     finally { countsBusy = false; paintMsgIcons(); }
   }
   window.__hgCounts = freshCounts;   // so a test can fire it without waiting a minute
+  /* v244: a Home answer that was asked for before the counts now showing (a conversation's own, just read) brings everything but those two. */
+  function keepNewer(out, t0) {
+    if (t0 && cntAt > t0 && st.home) { if (st.home.unread != null) out.unread = st.home.unread; if (st.home.hunterTexts) out.hunterTexts = st.home.hunterTexts; }
+    else cntAt = t0 || cntAt;
+  }
   /* v169: the counts that come with a conversation (backend 146), put up at once. */
   function applyCounts(c, t0) {
     if (!c || !st.staff || !st.home) return;
@@ -2424,7 +2465,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   document.addEventListener('visibilitychange', () => { if (!document.hidden) freshCounts(); });
   window.addEventListener('pageshow', () => freshCounts());
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener)
-    navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgPush) { freshCounts(); if (e.data.imp) impChime(); } });
+    navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgPush) { chatWake(); freshCounts(); if (e.data.imp) impChime(); } });   // v244
   /* v199: an important push (sw.js IMPORTANT) with the app open and in front gets its own two tones
      and a buzz; the phone chooses the sound of the notification itself. window.__hgChimes counts them. */
   let chimeCtx = null;
@@ -2754,7 +2795,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      somebody is already on. See the scroll note at the foot of frame(). */
   let frameKey = '';
   let threadTimer = null;
-  const stopThread = () => { if (threadTimer) { clearInterval(threadTimer); threadTimer = null; } };
+  const stopThread = () => { if (threadTimer) { clearInterval(threadTimer); threadTimer = null; } chatNow = null; };   // v244
   /* v130 (Joe, 21 November): "a back button instead of just a home button". The screens somebody
      came through, newest last. frame() adds the one being left; Back opens the newest that can be
      opened again by name: Home, the board, a deer, and everything on GO. A form reached from one
@@ -8984,6 +9025,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div id="err" class="err"></div><button class="submit" id="send">Send</button>' +
       '<p class="center"><button class="plain" id="back">Back to messages</button></p>');
     elOr('back').onclick = () => showMessages();
+    const pace = chatPace(() => draw(true));   // v244
     /* v137: a message appears in the thread the moment Send is tapped, marked "sending…", and the
        box is empty and ready for the next one. `pending` is what has been tapped and not yet
        answered; it is drawn under whatever the server last sent, so the ten-second poll landing
@@ -9097,31 +9139,37 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (rxOk(m) && rxOpenKey === m.id ? rxBarHtml(m.id) : '') + '</div>' + receiptHtml(m, out.kind)).join('');
       if (!(quiet && lastHtml === was)) paint();
     };
-    const draw = async (quiet, full) => {
-      if (quiet && rereading) return;
+    /* v244: `opening`: the messages first (backend 217). It answers `unmarked` when there was something to mark, and the read that
+       marks it goes straight after; until that one is in, what was unread stays off the icon by `tEnt` alone. */
+    const draw = async (quiet, full, opening) => {
+      if (quiet && rereading) return 'busy';
+      let later = false;
       rereading = true;
       try {
         const lastId = !full && have.length ? String(have[have.length - 1].id || '') : '';
-        const out = await call(lastId ? { action: 'thread', channel: ch, after: lastId } : { action: 'thread', channel: ch });
-        if (tEnt) { optimDone(tEnt, out); tEnt = null; }   // v224: read, by the server's own count
-        if (!document.getElementById('msgs')) return stopThread();
-        const before = JSON.stringify(have);
+        const out = await call(Object.assign({ action: 'thread', channel: ch }, lastId ? { after: lastId } : {}, opening ? { markLater: true } : {}));
+        later = !!out.unmarked;
+        if (tEnt && !later) { optimDone(tEnt, out); tEnt = null; }   // v224: read, by the server's own count
+        if (chatNow !== pace) return later;   // left meanwhile: opened is read, all the same
+        const before = JSON.stringify(have), newest = (have[have.length - 1] || {}).id;
         if (lastId && out.after === lastId) {
           (out.recv || []).forEach(r => { const m = have.find(x => x.id === r.id); if (m) { delete m.receipt; delete m.status; Object.assign(m, r); } });
           const seen = {}; have.forEach(m => { if (m.id) seen[m.id] = 1; });
           have = have.concat((out.messages || []).filter(m => !m.id || !seen[m.id])).slice(-MSG_KEEP);
         } else have = (out.messages || []).slice(-MSG_KEEP);
+        if ((have[have.length - 1] || {}).id !== newest) chatWarm();   // v244
         const meta = { label: out.label, kind: out.kind, members: out.members || [], older: !!out.older, rx: out.rx || {} };   // v207: older; v224: reactions
         if (JSON.stringify(have) !== before || JSON.stringify(meta) !== JSON.stringify((convGet(ckey) || {}).out || null)) convPut(ckey, { out: meta, list: have });
         updMsg('th-upd', '');
         render(meta, quiet);
       } catch (e) {
         if (tEnt) { optimDrop(tEnt); tEnt = null; if (trow) { trow.unread = trWas; save(); } }   // v224: not read after all: the count goes back
-        if (pending.length) return;
+        if (pending.length || chatNow !== pace) return;   // v244
         if (have.length && document.getElementById('msgs')) { updMsg('th-upd', e.offline ? 'No signal: these are the messages saved on this phone.' : 'Could not update: ' + e.message); return; }
         const box = document.getElementById('msgs'); if (box) box.innerHTML = '<span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span>';
       }
       finally { rereading = false; }
+      return later;
     };
     /* v224: a quick reaction goes at once, in the queue with the messages, and shows as a badge
        ("sending…") until the server's own list has it. Not sent: the badge goes and it says so. */
@@ -9129,7 +9177,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       rxOpenKey = '';
       if (pendRx.some(p => p.id === mid && p.e === e)) { keepScroll(); return; }
       const p = { id: mid, e: e, cid: uid() };
-      pendRx.push(p); keepScroll();
+      pendRx.push(p); keepScroll(); chatWarm();   // v244
       lastTap = { el: null, at: 0 };
       chain = chain.then(async () => {
         try { await call({ action: 'send', channel: ch, text: e, clientId: p.cid, react: mid }); await draw(); }
@@ -9146,7 +9194,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const nr = document.getElementById('needsreply');
       const m = { text: text, id: failed && failed.text === text ? failed.id : uid(), needsReply: !!(nr && nr.checked) };
       if (nr) nr.checked = false;
-      failed = null;
+      failed = null; chatWarm();   // v244
       pending.push(m); ta.value = ''; (document.getElementById('err') || {}).textContent = ''; paint();
       // One at a time and in the order tapped, so two quick messages cannot land the wrong way round.
       chain = chain.then(async () => {
@@ -9166,8 +9214,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       });
     };
     { const kept = convGet(ckey); if (kept && kept.out && have.length) { render(kept.out); updMsg('th-upd', 'Updating…'); } }   // v203: at once
-    await draw();
-    threadTimer = setInterval(() => { if (!document.hidden && navigator.onLine) draw(true); }, 10000);
+    if (await draw(false, false, true) === true) await draw(true);   // v244: shown; now marked, and the counts
+    pace.last = Date.now(); pace.free();
   }
 
   /* ---------- need help ---------- */
@@ -9323,11 +9371,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (!fresh || !Array.isArray(fresh.texts)) return fresh;
       const prev = (tHave && tHave.list) || [], last = prev[prev.length - 1];
       let list;
-      if (fresh.after && last && String(last.id) === String(fresh.after)) {
-        const cats = fresh.cats || {}, seen = {};
+      if (fresh.after && last && prev.some(m => String(m.id) === String(fresh.after))) {   // v244: any of them, not only the last: a text may have gone while this was on its way
+        const cats = fresh.cats || {};
         list = prev.map(m => cats[m.id] ? Object.assign({}, m, { cat: cats[m.id][0], movedBy: cats[m.id][1] }) : m);
-        list.forEach(m => { if (m.id) seen[m.id] = 1; });
-        list = list.concat(fresh.texts.filter(m => !m.id || !seen[m.id]));
+        // v244: the server's own copy takes the place of one already here, by its ID or its client ID (the ID of a text just sent is a guess until it is read back)
+        list = list.filter(m => !fresh.texts.some(f => (m.id && f.id === m.id) || (m.cid && f.cid === m.cid))).concat(fresh.texts);
       } else list = fresh.texts;
       list = list.slice(-MSG_KEEP);
       const out = Object.assign({}, fresh, { texts: list });
@@ -9342,7 +9390,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const ask = async () => {
       const l = (tHave && tHave.list) || [], m = l[l.length - 1];
       const b0 = byPhone ? { action: 'hunterthread', phone: id } : deerBack ? { action: 'deerthread', band: id } : { action: 'dropthread', id: id };
-      if (m && m.id) b0.after = { id: m.id, at: m.at };
+      if (m && m.id) b0.after = Object.assign({ id: m.id, at: m.at }, m.cid ? { cid: m.cid } : {});   // v244: cid
       const raw = await call(b0); lastRaw = raw;
       return merge(raw);
     };
@@ -9357,6 +9405,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const title0 = byPhone ? ((tHave && tHave.out && tHave.out.title) || 'Message from a hunter') : '';
     frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? '<span id="dttitle">' + esc(title0) + '</span>' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status" id="dtupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
     const box = document.getElementById('dtx');
+    const pace = chatPace(() => reread());   // v244
     let t = null;   // v203: fetched below, after the saved copy is drawn
     /* v207 (backend 182): what has been tapped and not yet answered, drawn under the conversation
        at once. `cur` is the conversation on the screen, whichever way it was last drawn. */
@@ -9477,6 +9526,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        'Sent' or 'Failed – tap to retry' ... Never let a double tap send it twice."). Sent and sent
        again under the client ID it was given when it was tapped. */
     const fire = async p => {
+      chatWarm();   // v244
       p.state = 'sending'; p.err = ''; if (p.react) relistStill(); else relist();   // v224: a reaction keeps the place
       const b0 = p.quick ? Object.assign({ action: 'quickreply', kind: p.quick, clientId: p.cid }, ref())
         : byPhone ? { action: 'hunterreply', phone: id, text: p.body, clientId: p.cid }
@@ -9680,16 +9730,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         refresh(true);
       } catch (x) { mv.forEach(optimDrop); toast(x.offline ? 'Moving a text needs signal.' : x.message); }
     };
-    /* Read it again every ten seconds while it is open. Only the list of texts is replaced, so a
+    /* Read it again while it is open (v244: chatPace says when). Only the list of texts is replaced, so a
        reply half typed is left alone. frame() stops this when the screen is left. */
-    const mine = frameKey;
-    threadTimer = setInterval(async () => {
-      if (frameKey !== mine) return stopThread();
-      if (document.hidden || !navigator.onLine) return;
+    async function reread() {
       try {
-        const now = await ask();
+        const was = ((cur && cur.texts) || []).length, now = await ask();
         const list = document.getElementById('dtlist');
-        if (frameKey !== mine || !list || sig(now) === shown) return;
+        if (chatNow !== pace || !list || sig(now) === shown) return;
+        if ((now.texts || []).length !== was) chatWarm();   // v244: a new one
         cur = now;   // v207
         shown = sig(now); list.innerHTML = listHtml(now);
         if (list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
@@ -9699,7 +9747,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if ((!!now.canReply !== !!document.getElementById('dtsend') || received(now) !== !!document.getElementById('dtnone') ||
           !!now.canTake !== !!document.getElementById('dttake')) && !(ta && ta.value)) draw(now, '');
       } catch (e) { /* the next one will try again */ }
-    }, 10000);
+    }
+    pace.last = Date.now(); pace.free();
   }
   /* v130: the hunter came and the deer is not being taken. A list to choose from, because the
      reason is what gets counted afterwards, and a line for anything the list does not say. Needs
