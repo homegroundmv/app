@@ -477,7 +477,8 @@
     'paybreak',                // v190
     'missedtexts',             // v207
     'closeouts',               // v217
-    'cochecks', 'cocheckimg', 'notices', 'handbook'];   // v233 (backend 206)
+    'cochecks', 'cocheckimg', 'notices', 'handbook',   // v233 (backend 206)
+    'cup', 'safetylist'];   // v245 (backend 219)
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -1305,9 +1306,9 @@
     tagImgs[tagImgKey(b, kind)] = r;
   }
   function tagImgDrop(b) { Object.keys(tagImgs).forEach(k => { if (k.indexOf(band(b) + '|') === 0) delete tagImgs[k]; }); }
-  async function enqueuePhoto(b, kind, data) {
+  async function enqueuePhoto(b, kind, data, id) {   // v245: id, when the save already named it
     tagImgDrop(b);
-    const it = { id: uid(), band: band(b), kind, data, by: st.number, created: Date.now() };
+    const it = { id: id || uid(), band: band(b), kind, data, by: st.number, created: Date.now() };
     for (const old of photoQ.filter(x => x.band === it.band && x.kind === kind)) await pDel(old.id);
     photoQ = photoQ.filter(x => !(x.band === it.band && x.kind === kind)).concat(it);
     await pPut(it);
@@ -1341,6 +1342,19 @@
             if (e.offline || e.busy) { photoRetried.delete(it.id); break; }
             it.error = e.message; await pPut(it);
             if (e.message !== before) toast('The board photo did not save: ' + e.message);
+          }
+          continue;
+        }
+        if (it.kind === 'shot') {   // v245 (backend 219): the photo of heavy shot damage, once its weights are in
+          if (st.outbox.some(x => x.action === 'lugweights' && band((x.fields || {}).band) === it.band)) continue;
+          try {
+            await call({ action: 'weighphoto', band: it.band, data: it.data, shot: true, clientId: it.id });
+            await pDel(it.id); photoQ = photoQ.filter(x => x.id !== it.id);
+            if (before) toast('The shot damage photo for band ' + it.band + ' has saved now.', true);
+          } catch (e) {
+            if (e.offline || e.busy) { photoRetried.delete(it.id); break; }
+            it.error = e.message; await pPut(it);
+            if (e.message !== before) toast('The shot damage photo for band ' + it.band + ' did not save: ' + e.message);
           }
           continue;
         }
@@ -2961,7 +2975,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v169: "Signing out must clear all saved data for that person": Home, the saved screens, the
      hunter list, the alerts already seen and the camera. The queue of unsent work stays: it is
      records waiting for signal, each marked with who entered it, and losing it loses deer. */
-  function signOut(msg) { try { ycClose(); } catch (e) { /* its own */ } ckDraft = {}; unitOk = {}; leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
+  function signOut(msg) { try { ycClose(); fsClose(); cupV = null; cupTab = ''; } catch (e) { /* its own */ } ckDraft = {}; unitOk = {}; leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
     st.hunters = { at: 0, list: [] }; st.synced = ''; qd = null; scanSeen = []; try { stopScan(); } catch (e) {} try { localStorage.removeItem('hg-fac-seen'); } catch (e) {}
     homeSig = ''; save(); showLogin(msg);
     badgeShown = 0; appBadge(0); }   // v143: nobody is signed in, so the app's icon carries no number
@@ -3264,6 +3278,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (note) homeNote = { text: note, until: Date.now() + 20000 };
     else if (homeNote && Date.now() < homeNote.until) note = homeNote.text;
     const h = st.home, s = S(), m = h.mine || {}, inC = coolerCount();
+    fsSync(h); setTimeout(fsWait, 0);   // v245: the daily food safety card
     tipPick(isViewer() ? ['board', 'records'] : isMgr() ? ['glance', 'board', 'desk', 'scan', 'lugs'] : atDoor() ? ['desk', 'scan', 'board', 'bandcolors', 'daily']
       : ['board', 'scan', 'lugs', 'raisedrop', 'bandcolors'], current !== 'home');   // v239: this visit's first-time tip
     const next = (h.myShifts || [])[0];
@@ -3406,6 +3421,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div id="numbox"' + (st.numOpen ? '' : ' hidden') + '>' +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
       (S().handbookVer && !isViewer() ? big('handbook', 'Employee Handbook', 'How the facility runs, how you are paid, and the rules', 'view') : '') +   // v233 (backend 206)
+      (S().foodCard ? big('safety', 'Food safety answers', isMgr() ? 'Yours, anybody’s, and what to go over in person' : 'The daily questions you have answered', 'view') : '') +   // v245
       big('numbers', 'Numbers', 'My numbers' + (isMgr() ? ' and Team numbers' : '') + ', any week', 'view') +
       // v219 (backend 193, Joe 12/17/2026): everyone on staff, their own pay only. Managers have both under Managers.
       (!isMgr() && !isViewer() ? big('paybreak', 'Piece Pay Breakdown', 'How your pay works out: the rates, every deer and share, hours, top-up and overtime, any week', 'view') +
@@ -3530,6 +3546,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     A('quickowed', 'Check-in details owed (' + deerList().filter(quickOwed).length + ')', quickTile(), () => GO.quickowed());
     A('oldnames', 'Deer under an old name', oldNamesTile(), () => GO.oldnames());   // v228: Places to confirm, Weight Reviews, Deer without a lug and Missed texts are gone
     A('yieldhigh', 'Breakdown weights to check (' + yieldsHighN() + ')', yieldHighTile(), () => GO.yieldhigh());   // v242 (backend 215)
+    A('safetygo', 'Go over in person (' + (Number(h.safetyGo) || 0) + ')', isMgr() && h.safetyGo ? big('safety', 'Go over in person (' + h.safetyGo + ')', 'The same food safety question missed twice in a row', 'alt') : '', () => showSafety());   // v245 (backend 219)
     A('site', 'Away check is off', siteBannerHtml());   // v184 (backend 161)
     A('nopush', 'Phones with notifications off (' + ((isMgr() ? h.noPush || [] : []).length) + ')', noPushHtml(h));
     A('private', 'Private processing is paused', s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
@@ -3598,6 +3615,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
          first in its group below is the one, and what it sends is unchanged. */
       /* v239 (Joe, 12/24/2026): Need help is the red button beside the greeting now, and still the only one. */
 
+      fsHomeHtml() + cupHomeHtml(h) +   // v245 (backend 219)
       // v162: from 3 PM, tomorrow's band.
       tomorrowLine() +
       '<div id="hometiles">' + mainTiles + '</div>' +
@@ -3611,6 +3629,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
          from Home is three now. v158: Booking first, then supplies and corrective action, then Managers, then
          Numbers and records. */
       '<div class="moresec" id="moresec"><h2 class="moreh" id="moreh">More</h2>' +
+      (cupMay() && h.cup ? big('cup', 'The Yield Cup', h.cup.team ? 'My team and the standings' : 'How it works, the teams and the standings', 'view') : '') +   // v245
       (floorMore ? '<button class="morebtn" id="floorbtn" aria-expanded="' + floorOpen + '"><span id="floorarrow">' + (floorOpen ? '▾' : '▸') + '</span> Floor tools</button>' +
         '<div id="floorbox"' + (floorOpen ? '' : ' hidden') + '>' + floorMore + '</div>' : '') +
       '<button class="morebtn" id="morebtn" aria-expanded="' + !!st.moreOpen + '"><span id="morearrow">' + (st.moreOpen ? '▾' : '▸') + '</span> Booking</button>' +
@@ -3640,6 +3659,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     wireDrops(document.getElementById('alerts'));
     wireHomeExtras();
     bohHomeWire();   // v212
+    fsHomeWire(); cupHomeWire();   // v245
     celPreSoon();   // v210: the next celebration made ready, once Home is up
     wtLoadSoon();   // v243
     // v239: one handler for every group under More. Each still opens and closes on one tap, and remembers which way it was left.
@@ -3694,6 +3714,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (out.boh) { st.home.boh = out.boh; if (!(out.boh.hyg || {}).need) delete st.hygAck; }   // v212: who is in charge now, and the acknowledgment on the record
         if (out_) { st.home.floorToday = false; delete st.floorDay; awayReset(); } else setTimeout(() => awayCheck(), 1500);   // v175
         // v177: when this shift ended, for the next picker; and an entered time is said once.
+        if (out_) fsClear(); else if (out.clockedIn) fsTake(out.safety, true);   // v245 (backend 219): the food safety question that came with this clock-in
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
         if (out_) setTimeout(() => yourDayLanded(out), 0);   // v192: the card has its numbers (v186: "Your day")
         if (out_) celClockOut('h:' + ((out.picked && out.picked.at) || stamp()));   // v204: saved, so "OK LUV YA, BYE!"
@@ -3907,7 +3928,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.bcrow .bcmid{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:3px}.bcrow.past .bcsw{opacity:.55}.bcrow.past{color:var(--muted)}.bcrow.today{background:var(--ok-bg,#EEF0E0);font-weight:700}' +
       '.bcrow.tmr{background:#FFF4D6;border:2px solid #B8600F;font-weight:700}.bcrow .bctag{font-size:16px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--green-dark);color:#fff;white-space:nowrap}' +
       '.bcrow.tmr .bctag{background:#A5540B}' +
-      '.tmrband{display:flex;align-items:center;gap:8px;width:100%;text-align:left;margin:4px 0 8px;padding:8px 10px;border:1px solid #B8600F;border-radius:10px;background:#FFF4D6;color:inherit;font-size:16px}' +
+      '.tmrband{display:flex;align-items:center;gap:8px;width:100%;text-align:left;min-height:54px;box-sizing:border-box;margin:4px 0 8px;padding:8px 10px;border:1px solid #B8600F;border-radius:10px;background:#FFF4D6;color:inherit;font-size:16px}' +
       // the lead card: the one thing to do now, with its own button, so the commonest action is one tap
       '.lead{background:#fff;border:3px solid var(--green);border-radius:16px;padding:14px 16px 16px;margin:12px 0}' +
       '.lead.on{border-color:var(--brown)}' +
@@ -5683,7 +5704,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         return (weighOwedD(d) ? '<b style="font-size:18px">Done breaking down: meat is in lugs</b>' : '') + '<p class="status">Weigh every lug of ' + esc(d['Hunter name'] || band(d.Band)) + '’s meat at the end of breakdown, <b>with the meat in it</b>. Enter the full weight: the app takes off the ' + esc(emptyLug()) + ' lb an empty lug weighs.</p>' +
           (L.length ? L.map(k => '<label for="wl' + k + '">Lug ' + ('0' + k).slice(-2) + ': full weight (lb)</label><input id="wl' + k + '" data-wlug="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(w[k] > 0 ? w[k] : '') + '">').join('')
             : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first, then weigh them.</div>') +
-          '<div class="calc" id="wcalc"></div>'; },
+          '<div class="calc" id="wcalc"></div>' + (S().cupOn && L.length ? shotPick(d) : ''); },   // v245
       crewb: () => '<p class="status">Who is breaking ' + esc(d['Hunter name'] || band(d.Band)) + ' down? Tick or untick, and say why. The $' + esc(ratesAt(d['Processing started']).b) + ' breakdown rate is split across the crew as it is saved.</p>' +
         crewPick('ecrew', 'Breakdown crew', d['Breakdown crew'] || d['Processor number'], { free: true, stage: 'breakdown' }) +
         '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
@@ -5932,6 +5953,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         net = r1(net);
         el.innerHTML = any ? parts.join(' · ') + '<br>Net venison: <b>' + one(net) + ' lb</b>' + (cw > 0 ? ' · <b>' + r1(net / cw * 100) + '%</b> of the ' + esc(d['Carcass weight (lb)']) + ' lb carcass' : ' · no carcass weight to compare it with') + (net > 0 ? porkLive(d, net) : '') : ''; };
       box.querySelectorAll('[data-wlug]').forEach(i => i.addEventListener('input', wc)); wc();
+      shotWire();   // v245
     }
     const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
     on('e_martin', 'onchange', e => { const sel = document.getElementById('e_type'); if (sel) sel.disabled = !e.target.checked; });
@@ -6208,6 +6230,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           W[k] = g; net += Math.max(0, g - e);
         }
         net = r1(net);
+        const shotEl = document.querySelector('#wsd .on'), shot = shotEl ? shotEl.dataset.v : '', shotId = shot === 'Heavy' && shotData ? uid() : '';   // v245 (backend 219)
+        if (shot === 'Heavy' && !shotData && d['Shot damage'] !== 'Heavy') return err('Heavy shot damage needs a photo. Take one, then save.');
         /* v226 (backend 200, Joe, 18 December 2026): the check is here, at the scale. Net venison
            outside the normal range for the carcass (S().yieldCheck) is weighed again, typed fresh.
            The same weight twice (within 0.5 lb a lug) asks why with one tap; a different second
@@ -6234,7 +6258,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         bdJust = weighOwedD(d);   // v176: these weights are the end of breakdown
         ycPct = pct;   // v242
         const firstSent = rwFirst && (outR || !same) ? rwFirst : null;
-        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, firstSent ? { first: firstSent } : {}, outR && rwReason ? { reason: rwReason } : {}), 'Lug weights ' + d.Band);
+        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, firstSent ? { first: firstSent } : {}, outR && rwReason ? { reason: rwReason } : {}, shot ? { shot: shot } : {}, shotId ? { shotPhoto: shotId } : {}), 'Lug weights ' + d.Band);
+        if (shotId) enqueuePhoto(d.Band, 'shot', shotData, shotId);   // v245: goes once the weights are in
         if (outR && rwReason === RW_SHOT && rwPhoto) weighPhotoAfter = { band: d.Band, data: rwPhoto };
         say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.' + (outR ? ' Weighed twice: on the record.' : ''), true);
       }
@@ -6450,6 +6475,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         lastSaved = { band: band(d.Band), msg: TRACE ? okMsg : msg, at: Date.now(), shown: 0 };   // v194: Scan next comes after this
         H.tick(); toast((TRACE ? okMsg : msg) + (lugNote ? ' ' + lugNote : ''), true);
         ycSaved(ycO, outs && outs[outs.length - 1]);   // v242
+        if (kind === 'weigh') flushPhotos();   // v245
         setTimeout(moveOn, TICK_MS);
       }, e => {
         if (nsT) clearTimeout(nsT);
@@ -6460,6 +6486,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         sent.forEach(id => { delete waiters[id]; });
         pressOff(H, false);
         weighPhotoAfter = null;
+        if (kind === 'weigh') { const gone = photoQ.filter(x => x.kind === 'shot' && x.band === band(d.Band)); photoQ = photoQ.filter(x => gone.indexOf(x) < 0); gone.forEach(x => pDel(x.id)); }   // v245: the form still has it
         // v226 (backend 200): the server's range asked for a re-weigh the phone's did not: weigh again, typed fresh.
         if (kind === 'weigh' && (e.ask === 'reweigh' || e.ask === 'reweighwhy')) {
           const L2 = lugsOfD(d), W2 = {}; L2.forEach(k => { W2[k] = Math.round(num(v('wl' + k)) * 10) / 10; });
@@ -12839,6 +12866,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       };
     }; });
   }
+  /* v245 (backend 219): shot damage, asked with the weights while the Yield Cup is on. */
+  let shotData = '';
+  const shotPick = d => '<div id="wsdbox" data-keep="1"><div class="kindsw" id="wsd" role="group" aria-label="Shot damage"><span style="flex:1 0 100%;width:100%"><b>Shot damage</b></span>' + ['None', 'Some', 'Heavy'].map(x => '<button type="button" data-v="' + x + '"' +
+    ((d['Shot damage'] || 'None') === x ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + x + '</button>').join('') + '</div><div id="wsdph"' + (d['Shot damage'] === 'Heavy' ? '' : ' hidden') + '><p class="status">' +
+    (d['Shot damage'] === 'Heavy' ? 'Heavy is on the record already. Another photo is optional.' : 'Heavy needs a photo of the damage.') + ' The deer is left out of yield figures and the Yield Cup. Pay does not change.</p>' + camBtn('wsdcam') + '<div id="wsdprev"></div></div></div>';
+  function shotWire() {
+    shotData = ''; const w = document.getElementById('wsd'); if (!w) return; tagCss();
+    w.querySelectorAll('[data-v]').forEach(b => { b.onclick = () => { w.querySelectorAll('[data-v]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+      (document.getElementById('wsdph') || {}).hidden = b.dataset.v !== 'Heavy'; }; });
+    onCam('wsdcam', async file => { const p = document.getElementById('wsdprev');
+      try { shotData = await shrinkPhoto(file); document.querySelectorAll('#app .err').forEach(e => { if (/Heavy shot damage needs/.test(e.textContent)) e.textContent = ''; }); if (p) p.innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + shotData + '">'; } catch (x) { shotData = ''; if (p) p.innerHTML = '<div class="err">' + esc(x.message) + '</div>'; } });
+  }
   function sureAsk(title, text, noWord, yesWord, onYes, onNo) {
     const w = openSheet('<h2 id="suretitle">' + esc(title) + '</h2><p id="suretext" style="font-size:18px;margin:0 0 14px">' + esc(text) + '</p>' +
       '<button class="btn" id="sureno" style="width:100%;margin:0 0 8px">' + esc(noWord) + '</button><button class="btn ghost" id="sureyes" style="width:100%">' + esc(yesWord) + '</button>');
@@ -12877,7 +12916,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function weighCardShow() {
     try {
       const list = ((st.home || {}).weighCards || []).filter(x => x && x.id);
-      if (!list.length || weighCardOpen || current !== 'home' || isViewer() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
+      if (!list.length || weighCardOpen || current !== 'home' || isViewer() || fsUp() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
       weighCardOpen = true;
       const line = x => 'Your lug weight for deer <b>' + esc(x.band) + '</b>' + (x.lugs ? ' (lug ' + esc(x.lugs) + ')' : '') + ' was <b>' + esc(x.was) + ' lb</b>; packaging showed <b>' + esc(x.now) + ' lb</b>.';
       const w = openSheet('<h2 id="wcardh">Check the lug scale</h2>' + list.map(x => '<p class="wcard" data-wcard="' + esc(x.id) + '" style="font-size:17px;margin:0 0 10px">' + line(x) + '</p>').join('') +
@@ -13295,11 +13334,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   // v174: and finished deer whose yield is outside what one deer gives, each to be looked at once.
   const yieldsOwed = () => (isMgr() ? ((st.home || {}).yieldOdd || []) : []);
   /* ---------- v242 (backend 215): breakdown weights to check ----------
-     The lug weights against the carcass, above "Yield check high %". The deer is out of everybody's yields until somebody who did not break it
-     down says. A screen of its own: Places to confirm left Home in v228. The server lists them for a manager or the owner only; `mine`: this
-     person is on its breakdown crew, so another manager answers. */
+     The lug weights against the carcass, above "Yield check high %". The deer is out of everybody's yields until a manager
+     says (v245: one who broke it down may). A screen of its own: Places to confirm left Home in v228. The server lists them for a manager or the
+     owner only. */
   const yieldsHigh = () => ((st.home || {}).yieldHigh || []).filter(x => !(st.outbox || []).some(o => !o.error && o.action === 'yieldconfirm' && (o.fields || {}).band === x.band));   // answered here, not sent yet
-  const yieldsHighN = () => yieldsHigh().filter(x => !x.mine).length;
+  const yieldsHighN = () => yieldsHigh().length;
   const yieldHighTile = () => (yieldsHighN() ? big('yieldhigh', 'Breakdown weights to check (' + yieldsHighN() + ')', 'More venison in the lugs than the limit · Confirm or Not right, once each', 'alt') : '');
   function showYieldHigh(said) {
     // Home's refresh redraws the screen: what was said and any note being written stay.
@@ -13309,8 +13348,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (l.length ? '<p class="status">Venison in the lugs over ' + esc(l[0].limit) + '% of the carcass weight. Until it is confirmed the deer is left out of yields and personal bests. “Not right” keeps it out.</p>' +
         l.map(x => '<div class="card" data-yh="' + esc(x.band) + '"><b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + ' · ' + esc(x.type || '') + ' · ' + esc(String(x.status || '').toLowerCase()) + (x.at ? ' · broken down ' + esc(when(x.at)) : '') + '</span>' +
           '<div class="note"><b>Breakdown yield ' + esc(x.pct) + '%</b>: ' + esc(x.net) + ' lb of venison in the lugs from a ' + esc(x.carcass) + ' lb carcass.' + (x.crew && x.crew.length ? ' Broken down by ' + esc(x.crew.join(', ')) + '.' : '') + '</div>' +
-          (x.mine ? '<div class="status" data-yhmine>You broke this one down, so another manager checks it.</div>'
-            : '<label for="yh-' + esc(x.band) + '">Note <span class="hint">optional</span></label><input id="yh-' + esc(x.band) + '" type="text" maxlength="200" autocomplete="off">' +
+          ('<label for="yh-' + esc(x.band) + '">Note <span class="hint">optional</span></label><input id="yh-' + esc(x.band) + '" type="text" maxlength="200" autocomplete="off">' +
               '<button class="btn" data-yhok="1" style="margin-top:8px">Confirm</button> <button class="btn ghost" data-yhok="" style="margin-top:8px">Not right</button> ') +
           '<button class="btn ghost" data-yhopen style="margin-top:8px">Open the deer</button></div>').join('') : '<div class="note ok" id="yhnone"><b>Nothing to check.</b></div>'));
     $app.querySelectorAll('[data-yh]').forEach(card => {
@@ -14932,7 +14970,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* ---------- v201 (Joe, 12/14/2026): a short celebration when a stage is finished ----------
      Its own element (#hgcel), never the clock-out card. Drawn here, sounds made here. A tap ends it;
      it waits for nothing and nothing waits for it. See app-v201-celebrations.py. */
-  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1, clockin: 1, best: 1 };   // v209: clockin; v242: best
+  const CEL_FS = { fsbubbles: 'Right!', fspass: 'Right!', fshero: 'Right!', fssuds: 'Not quite', fsballoon: 'Not quite', fswhistle: 'Not quite' };   // v245 (backend 219): the food safety card's six
+  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1, clockin: 1, best: 1, fsbubbles: 1, fspass: 1, fshero: 1, fssuds: 1, fsballoon: 1, fswhistle: 1 };   // v209: clockin; v242: best
   const CEL_PRIME = { skin: 1, lugweights: 1, finish: 1, closeout: 1, clockout: 1, clockin: 1 };
   const celLast = {};
   let celT = null, celTimers = [], celAC = null, celBus = null;
@@ -14966,7 +15005,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     celEnd();
   }
   const celSet = () => (S() || {}).celebrate || {};
-  const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && celSet()[k] !== false;   // v243 (backend 216): a best has a switch of its own
+  const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && (CEL_FS[k] ? !!(S().foodCard || {}).anim : celSet()[k] !== false);   // v243 (backend 216): a best has a switch of its own
   const celReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
   const celSoundOn = () => celSet().sound !== false && !stationOn() && !celReduced();
   function celCtx() {
@@ -15085,6 +15124,30 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         [0.25, 0.85, 1.45].forEach((d, i) => { [[0.5, 0.1, 1.6], [1, 0.2, 1.3], [1.19, 0.12, 1], [1.5, 0.09, 0.8], [2, 0.1, 0.7], [2.74, 0.06, 0.45], [3.76, 0.04, 0.3]].forEach(p => celTone(ac, 620 * p[0], t + d, p[2] * (i === 2 ? 1.3 : 1), 'sine', p[1]));
           celNoise(ac, t + d, 0.04, 0.16, 'bandpass', 3200); });
         [[2.5, 'G4', .13], [2.66, 'C5', .13], [2.82, 'E5', .13], [2.98, 'G5', .75, ['C5', 'E5']]].forEach(x => { celBrass(ac, CEL_HZ[x[1]], t + x[0], x[2], 0.05); (x[3] || []).forEach(h => celBrass(ac, CEL_HZ[h], t + x[0], x[2], 0.032)); });
+      }
+      /* v245 (backend 219): the food safety card's six, our own. */
+      else if (name === 'fsbubbles') {   // a funky bass line, a hat and a few bubbles
+        [[0, 98], [.25, 98], [.5, 116.54], [.75, 130.81], [1.25, 98], [1.5, 146.83], [1.75, 130.81], [2, 98], [2.25, 98], [2.5, 116.54], [2.75, 130.81], [3.25, 146.83], [3.5, 196]].forEach(x => celTone(ac, x[1], t + x[0], .2, 'sawtooth', .09));
+        for (let i = 0; i < 8; i++) { celTone(ac, 150, t + i * .5, .18, 'sine', .4, 45); celNoise(ac, t + i * .5 + .25, .05, .07, 'highpass', 7000); }
+        [[.5, 392], [.62, 466.16], [1.5, 523.25], [2.5, 392], [2.62, 466.16], [3.4, 587.33]].forEach(x => celTone(ac, x[1], t + x[0], .12, 'square', .04));
+        for (let k = 0; k < 24; k++) { const f = 700 + Math.random() * 1200; celTone(ac, f, t + Math.random() * 3.8, .06, 'sine', .035, f * 1.6); }
+      } else if (name === 'fspass') {   // drumroll, thunk, fanfare
+        for (let r = 0; r < 1.35; r += .045) { celNoise(ac, t + r, .04, .03 + r * .06, 'bandpass', 1800); celTone(ac, 180, t + r, .05, 'triangle', .05); }
+        celTone(ac, 85, t + 1.5, .4, 'sine', .6, 40); celNoise(ac, t + 1.5, .16, .3, 'lowpass', 900);
+        [[1.95, 'G4', .12], [2.1, 'C5', .12], [2.25, 'E5', .12], [2.4, 'G5', .9]].forEach(x => celBrass(ac, CEL_HZ[x[1]], t + x[0], x[2], .05)); ['C5', 'E5'].forEach(k => celBrass(ac, CEL_HZ[k], t + 2.4, .9, .025));
+      } else if (name === 'fshero') {   // two glove snaps, a whoosh, a hero tune
+        [.35, .85].forEach(d => { celNoise(ac, t + d, .05, .45, 'highpass', 1800); celTone(ac, 900, t + d, .06, 'square', .06, 300); });
+        celNoise(ac, t + 1.25, .6, .2, 'bandpass', 900);
+        [[1.8, 'C5', .22], [2.05, 'C5', .1], [2.18, 'G5', .5], [2.72, 'F5', .12], [2.86, 'E5', .12], [3, 'D5', .12], [3.14, 'C6', .7]].forEach(x => celBrass(ac, CEL_HZ[x[1]], t + x[0], x[2], .05)); celTone(ac, 65.4, t + 3.14, .7, 'sine', .25);
+      } else if (name === 'fssuds') {   // bubbles, then a sad trombone
+        for (let k = 0; k < 34; k++) { const f = 500 + Math.random() * 1300; celTone(ac, f, t + Math.random() * 2, .06, 'sine', .05, f * 1.6); }
+        [[1.9, 293.66, .32], [2.27, 277.18, .32], [2.64, 261.63, .32], [3.01, 246.94, .85]].forEach(x => celBrass(ac, x[1], t + x[0], x[2], .06));
+      } else if (name === 'fsballoon') { celSound('squeak', (at || 0) + .1, { dur: 1 });   // squeak, then it gets away, and a raspberry
+        celTone(ac, 900, t + 1.35, 1.3, 'sawtooth', .04, 260); celNoise(ac, t + 1.35, 1.3, .1, 'bandpass', 1400);
+        for (let r = 0; r < .75; r += .035) celTone(ac, 95 - r * 30, t + 2.75 + r, .03, 'sawtooth', .16);
+      } else if (name === 'fswhistle') {   // a pea whistle twice, then "wah-wah"
+        [[.3, .3], [.75, .75]].forEach(x => { for (let r = 0; r < x[1]; r += .05) celTone(ac, 2300 + (Math.round(r / .05) % 2) * 260, t + x[0] + r, .055, 'square', .05); celNoise(ac, t + x[0], x[1], .04, 'bandpass', 2600); });
+        [[2.1, 311.13, .5], [2.75, 233.08, .9]].forEach(x => celBrass(ac, x[1], t + x[0], x[2], .07));
       }
       else if (name.indexOf('fanfare-') === 0) celFanfare(ac, t, name.slice(8));   // v208
       else if (name === 'applause' || name === 'applause-big') celApplause(ac, t, name === 'applause-big');
@@ -15206,6 +15269,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   // v242: only if the animation cannot be played
   const celBellArt = () => '<svg class="celart" viewBox="0 0 320 230" aria-hidden="true"><rect x="60" y="22" width="200" height="12" rx="5" fill="#7a5230"/><g class="celdance" style="transform-origin:50% 0;animation-delay:0s"><path d="M160 34 v14" stroke="#8a6d1f" stroke-width="8"/>' +
     '<path d="M160 46 c-34 0 -40 34 -42 66 c-1 18 -8 26 -18 36 h120 c-10 -10 -17 -18 -18 -36 c-2 -32 -8 -66 -42 -66 z" fill="#D9A520"/><rect x="96" y="146" width="128" height="12" rx="6" fill="#B98512"/><circle cx="160" cy="168" r="12" fill="#8a6d1f"/><path d="M160 180 v44" stroke="#e8d3a8" stroke-width="6" stroke-linecap="round"/></g></svg>';
+  // v245: the food safety six, drawn, only if an animation cannot be played. Green and a tick is right; amber is not quite.
+  const celFsArt = kind => { const ok = CEL_FS[kind] === 'Right!', bub = (k, col) => Array.from({ length: k }, (x, i) => '<circle cx="' + (30 + i * 53 % 262) + '" cy="' + (24 + i * 37 % 180) + '" r="' + (6 + i * 5 % 13) + '" fill="' + col + '" opacity=".55" stroke="#fff"/>').join('');
+    const deer = '<g transform="translate(160 122)"><path d="M-34 -52 l-16 -30 M-44 -70 l-16 -4 M34 -52 l16 -30 M44 -70 l16 -4" stroke="#7a5230" stroke-width="7" stroke-linecap="round"/><ellipse cx="0" cy="0" rx="46" ry="56" fill="#B57B45"/><path d="M-46 -22 a46 40 0 0 1 92 0 z" fill="#dff1ff" stroke="#9cc7e6" stroke-width="3"/>' +
+      '<circle cx="-17" cy="-4" r="6" fill="#1b0f08"/><circle cx="17" cy="-4" r="6" fill="#1b0f08"/><ellipse cx="0" cy="26" rx="15" ry="11" fill="#3a2414"/>' + (kind === 'fssuds' ? '<path d="M-34 24 q-12 40 34 44 q46 -4 34 -44 q-16 14 -34 14 q-18 0 -34 -14 z" fill="#fff"/>' : '') + '</g>';
+    const more = kind === 'fspass' ? '<g class="celdance" style="animation-delay:.2s" transform="rotate(-9 160 196)"><rect x="82" y="168" width="156" height="52" rx="8" fill="#fff" stroke="#2e7d32" stroke-width="7"/><text x="160" y="206" text-anchor="middle" font-size="36" font-weight="900" fill="#2e7d32" font-family="sans-serif">PASS</text></g>'
+      : kind === 'fshero' ? '<path d="M112 176 q48 26 96 0 l34 50 h-164 z" fill="#c62828"/>' : kind === 'fsballoon' ? '<g class="celdance" style="animation-delay:0s"><path d="M196 66 q-10 -34 6 -36 q9 -1 9 16 q2 -26 13 -24 q10 2 5 26 q8 -20 17 -15 q9 5 -3 27 q14 -9 17 0 q3 9 -22 24 z" fill="#8fd3ff" stroke="#3a86b8" stroke-width="3"/></g>'
+      : kind === 'fswhistle' ? '<g class="celdance" style="animation-delay:0s"><path d="M232 196 v-86" stroke="#ddd" stroke-width="5"/><path d="M232 112 h44 v28 h-44 z" fill="#FFD60A"/></g><rect x="140" y="156" width="40" height="17" rx="8" fill="#cfd8dc"/>' : '';
+    return '<svg class="celart" viewBox="0 0 320 230" aria-hidden="true">' + (kind === 'fsbubbles' || kind === 'fssuds' ? bub(14, '#bfe8ff') : '') + deer + more +
+      '<g transform="translate(282 38)"><circle r="27" fill="' + (ok ? '#2e7d32' : '#E08A00') + '"/><path d="' + (ok ? 'M-13 1 l9 10 l17 -20' : 'M-11 -11 l22 22 M11 -11 l-22 22') + '" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round"/></g></svg>'; };
   const celP2 = k => String(k).padStart(2, '0');
   function celEnd() {
     clearTimeout(celT); celT = null;
@@ -15229,16 +15301,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (celSeq === 'closeout' && kind === 'clockout') { celQ = info; return 'after the close-out'; }
       if (celSeq === 'clockout') return 'busy: clockout';
       if (kind === 'clockin' && (CFG.CEL_MEDIA === false || celReduced() || info.art)) return 'none';   // v209: Joe's animation or nothing
-      const now = Date.now(), short = !info.art && kind !== 'clockin' && !CEL_SEQ[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
+      const now = Date.now(), short = !info.art && kind !== 'clockin' && !CEL_SEQ[kind] && !CEL_FS[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
       celLast[kind] = now;
       const lugs = (info.lugs || []).map(celP2);
       const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
       const meals = kind === 'packaging' && info.donated && info.lb > 0 ? Math.round(info.lb * 16 / oz) : 0;
-      const cap = kind === 'best' ? 'Personal best!' : kind === 'skin' ? 'SKINNED!'
+      const cap = CEL_FS[kind] ? CEL_FS[kind] : kind === 'best' ? 'Personal best!' : kind === 'skin' ? 'SKINNED!'
         : kind === 'breakdown' ? (lugs.length > 1 && (short || still) ? 'LUGS ' + lugs.join(', ') + ' LOADED' : 'LUG ' + (lugs[0] || '') + ' LOADED').replace('LUG  ', 'LUG ')
         : kind === 'packaging' ? (info.n || 0) + (info.n === 1 ? ' PACKAGE' : ' PACKAGES')
         : 'Close-out signed. Nice work, crew.';
-      const sub = kind === 'best' ? (info.subs || []).join(' · ') : kind === 'skin' ? (info.band ? 'Band ' + band(info.band) : '')
+      const sub = CEL_FS[kind] ? '' : kind === 'best' ? (info.subs || []).join(' · ') : kind === 'skin' ? (info.band ? 'Band ' + band(info.band) : '')
         : kind === 'packaging' ? (meals ? '+' + meals + ' meals' : '')
         : kind === 'closeout' ? (normArea(info.unit) ? normArea(info.unit) + ' closed' : '') : '';   // v232: or the area
       const sound = !still && celSoundOn() && !(kind === 'clockout' && info.door && ydcSetting() !== 'on');   // v204: the door station's own row
@@ -15252,7 +15324,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const seg = segs > 1 ? Math.max(1000, Math.round(3000 / segs)) : 3000;
       const ms = still ? 1500 : short ? 1000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 6000 : 3000;   // v204: the lights-out is 6 seconds
       const names = (info.crew || []).map(x => String(staffName(x) || '').trim().split(/\s+/)[0]).filter(Boolean);
-      const art = still || short ? '' : kind === 'best' ? celBellArt() : kind === 'skin' ? celSkinArt() : kind === 'breakdown' ? celCutArt(seg)
+      const art = still || short ? '' : CEL_FS[kind] ? celFsArt(kind) : kind === 'best' ? celBellArt() : kind === 'skin' ? celSkinArt() : kind === 'breakdown' ? celCutArt(seg)
         : kind === 'packaging' ? celSealArt(Math.max(1, Math.min(8, info.n || 1))) : celNightArt();
       const w = document.createElement('div');
       w.id = 'hgcel'; w.className = still ? 'still' : short ? 'short' : 'full';
@@ -15270,6 +15342,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (still) return;
       if (short) { if (sound) celSound(kind === 'packaging' ? 'thunk' : kind === 'closeout' ? 'click' : kind === 'breakdown' || kind === 'best' ? 'chime' : 'pop', 0); return; }
       if (kind === 'best') { if (sound) celSound('bells', 0); }
+      if (CEL_FS[kind] && sound) celSound(kind, 0);   // v245
       if (kind === 'skin') { if (sound) celSound('beat', 0); }
       if (kind === 'breakdown') {
         for (let i = 0; i < segs; i++) {
@@ -15407,6 +15480,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     best: { file: 'cel-best', line: 'Personal best!', ms: 4000, sound: 'bells' },   // v242
     packaging: { file: 'cel-packaged', line: 'Packaged!', ms: 4000, tune: 'packaging' },
     closeout: { file: 'cel-closeout', line: 'Closed out!', ms: 4000, tune: 'closeout' },
+    // v245: quiet: no applause after them; fetched only when the card is up
+    fsbubbles: { file: 'cel-fsbubbles', line: 'Right!', ms: 4000, sound: 'fsbubbles', quiet: true }, fspass: { file: 'cel-fspass', line: 'Right!', ms: 4000, sound: 'fspass', quiet: true },
+    fshero: { file: 'cel-fshero', line: 'Right!', ms: 4000, sound: 'fshero', quiet: true }, fssuds: { file: 'cel-fssuds', line: 'Not quite', ms: 4000, sound: 'fssuds', quiet: true },
+    fsballoon: { file: 'cel-fsballoon', line: 'Not quite', ms: 4000, sound: 'fsballoon', quiet: true }, fswhistle: { file: 'cel-fswhistle', line: 'Not quite', ms: 4000, sound: 'fswhistle', quiet: true },
     clockin: { file: 'cel-clockin', line: 'Clocked in!', sub: 'Let’s get to work.', ms: 4000, tune: 'clockin', quiet: true } };   // v209: no applause
   const CEL_HOLD = 1100, CEL_WAIT = 2500;
   const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', lugweights: 'breakdown', finish: 'packaging', closeout: 'closeout', clockin: 'clockin' };
@@ -15468,7 +15545,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (p.url) { try { URL.revokeObjectURL(p.url); } catch (e) { /* gone */ } } }
   function celPreTake(kind, ext) { const p = celPre; if (!p || p.kind !== kind || p.ext !== ext || !p.v) return null; celPre = null; return p; }
   window.__hgCelPre = () => celPre ? { kind: celPre.kind, ext: celPre.ext, ready: celPre.ready, state: celPre.v ? celPre.v.readyState : -1 } : null;   // for tests
-  setTimeout(() => { try { if (st.staff && CFG.CELEBRATE !== false) Object.keys(CEL_MEDIA).forEach(k => celWarm(k, true)); } catch (e) { /* later, then */ } }, 8000);
+  setTimeout(() => { try { if (st.staff && CFG.CELEBRATE !== false) Object.keys(CEL_MEDIA).filter(k => !CEL_FS[k]).forEach(k => celWarm(k, true)); } catch (e) { /* later, then */ } }, 8000);
   /* ---------- v243 (backend 216, Joe 12/25/2026): the gold-coin deer on a long wait ----------
      A wait is { t0, h } (a save: h is the press) or { t0, key } (a screen drawn; whether it is still loading is looked at only when it is
      due). wtU is the one on screen: { x, w, rec, up }. Nothing in the app waits for any of this. */
@@ -15583,7 +15660,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
     const meals = kind === 'packaging' && info.donated && info.lb > 0 ? Math.round(info.lb * 16 / oz) : 0;
     const w = document.createElement('div');
-    w.id = 'hgcel'; w.className = 'gif';
+    w.id = 'hgcel'; w.className = 'gif' + (CEL_FS[kind] ? ' lined' : '');   // v245: "Right!" or "Not quite" from the first moment, so it is clear with the sound off
     w.dataset.kind = kind; w.dataset.short = '0'; w.dataset.still = '0'; w.dataset.media = 'loading'; w.dataset.phase = 'wait';
     w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
     w.innerHTML = '<div class="celbox" id="hgcelbox"><div class="celline"><div id="hgcelcap">' + esc(md.line) + '</div>' + (meals ? '<div id="hgcelsub">+' + meals + ' meals</div>' : info.subs ? '<div id="hgcelsub">' + info.subs.map(esc).join('<br>') + '</div>' : md.sub ? '<div id="hgcelsub">' + esc(md.sub) + '</div>' : '') + '</div></div>' +
@@ -15707,7 +15784,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (u && !(u.dataset.kind === 'breakdown' && (u.dataset.phase === 'wait' || u.dataset.phase === 'play'))) celAfter('best', play); else play();
   }
   // Up once nothing else is: the celebration, the best still to come, a card that asks something, NOT SAVED.
-  const ycBusy = () => celUp() || !!celWaits.best || !!ydc || ['notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsheet', 'awayq', 'alsoq'].some(id => document.getElementById(id));
+  const ycBusy = () => celUp() || !!celWaits.best || !!ydc || ['notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsheet', 'awayq', 'alsoq', 'hgfs'].some(id => document.getElementById(id));
   function ycWait() {
     clearTimeout(ycT); ycT = null; if (!yc) return;
     if (!ycOurs(yc.o) || Date.now() - yc.at > 90000) return ycClose();
@@ -15722,6 +15799,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let say = '';
     if (pct === null) say = 'No carcass weight, so no yield for this deer.';
     else if (high) say = 'A manager will check this weight';
+    else if (k && k.state === 'shot') say = 'Heavy shot damage, so this deer is not counted in your figures.';   // v245
     else if (k && k.state === 'no') say = 'A manager marked this weight not right, so it is not counted.';
     else if (k && k.state !== 'in') say = 'This deer is not counted in your figures.';
     else if (m && m.median !== null) say = pct > m.median ? 'Above your median' : pct < m.median ? 'Below your median. Every deer is different.' : 'Right at your median';
@@ -15986,7 +16064,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try {
       if (schedFresh()) return;
       if (!st.staff || !st.pin || isViewer() || current !== 'home' || !(st.home || {}).sched) return;
-      if (new Date().getHours() < 4 || schedSeen('am') || document.getElementById('hgsched') || ydc || document.getElementById('hgcel')) return;
+      if (new Date().getHours() < 4 || schedSeen('am') || document.getElementById('hgsched') || fsUp() || ydc || document.getElementById('hgcel')) return;
       const p = schedPlan('today'); if (p) schedOpen('today', p);
     } catch (e) { /* never in the way */ }
   }
@@ -17123,7 +17201,202 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       sec('ippack', 'Packaging', 'Package numbers drawn, not finished yet', L.packing) + '</div>';
   }
 
-  const GO = { startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showHome(); },   // v174; v228: the Refusals list is gone, one refusal still opens from its alert
+  /* ================= v245 (backend 219): the daily food safety card =================
+     st.fs is today's question on this phone: { by, s, state, seen, pick }; s is as the server worded it ({ day, id, q, a: [right, wrong, wrong],
+     why, src }). state: 'open' (it opens by itself on Home), 'later' (a card on Home), 'wrong' (answered, "Got it" still to tap), 'done'. */
+  let fsT = null, fsUi = null;
+  const fsUp = () => !!document.getElementById('hgfs');
+  const fsMay = () => !!S().foodCard && !!st.pin && !isViewer() && !stationOn() && !sharedDev();
+  const fsMine = () => (st.fs && st.fs.by === st.number && st.fs.s ? st.fs : null);
+  const fsOwed = () => noticesLeft().length > 0 || floorToDo().length > 0;   // notices, the hygiene program and HACCP training come first
+  function fsTake(s, auto) {
+    if (!s || !s.id || !Array.isArray(s.a) || s.a.length !== 3) return;
+    const f = fsMine(); if (f && f.s.day === s.day && f.s.id === s.id) { if (auto && f.state === 'later' && !f.seen) { f.state = 'open'; save(); } return; }
+    fsClose(); st.fs = { by: st.number, s: s, state: auto ? 'open' : 'later' }; save();
+  }
+  function fsClear() { fsClose(); if (st.fs) { st.fs = null; save(); } if (st.home) delete st.home.safety; }
+  function fsSync(h) { if (!h.clockedIn) { if (!clockPending) fsClear(); } else if (h.safety) fsTake(h.safety, false); }
+  function fsClose() { clearTimeout(fsT); fsT = null; const u = fsUi; fsUi = null; if (u) clearInterval(u.fit); const w = document.getElementById('hgfs'); if (w) w.remove(); }
+  // Something is up, or being typed: it waits.
+  function fsBusy() {
+    if (document.hidden || ycBusy() || ycUp() || !!yc || ycForm() || ['hgsched', 'hgsink', 'hgnotice', 'hgbook', 'hgunit'].some(id => document.getElementById(id))) return true;
+    const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); return !!e && e !== document.body && e !== document.documentElement && !$app.contains(e) && !e.closest('#pendnote,#toast,#printbar,#swbar');
+  }
+  function fsWait() {
+    clearTimeout(fsT); fsT = null; const f = fsMine(); if (!f || f.state !== 'open' || fsUp() || !fsMay() || !(st.home || {}).clockedIn) return;
+    if (['home', 'notices', 'handbook', 'hygiene', 'haccp'].indexOf(current) < 0) { f.state = 'later'; save(); return; }   // they went to work: it is on Home
+    if (current !== 'home' || clockPending || fsOwed() || fsBusy()) { fsT = setTimeout(fsWait, 300); return; }
+    fsOpen();
+  }
+  const fsAnims = right => Object.keys(CEL_FS).filter(k => (CEL_FS[k] === 'Right!') === right);
+  /* One of the three at random, never the one this person saw last time. */
+  function fsNextAnim(right) { const last = ((st.fsAnim || {})[st.number] || {})[right ? 'r' : 'w'], l = fsAnims(right).filter(k => k !== last); return l[Math.floor(Math.random() * l.length)]; }
+  function fsOpen() {
+    const f = fsMine(); if (!f || f.state === 'done') return; fsClose();
+    const o = [0, 1, 2]; for (let i = 2; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), x = o[i]; o[i] = o[j]; o[j] = x; }
+    fsUi = { order: o, view: f.state === 'wrong' ? 'wrong' : 'ask', r: fsNextAnim(true), w: fsNextAnim(false) }; f.seen = 1; save(); fsDraw();
+    if (f.state !== 'wrong') { celWarm(fsUi.r); celWarm(fsUi.w); }   // one for each answer, once the card is up
+  }
+  function fsDraw() {
+    const f = fsMine(), u = fsUi; if (!f || !u) return fsClose(); const s = f.s; cupCss();
+    let w = document.getElementById('hgfs');
+    if (!w) { w = document.createElement('div'); w.id = 'hgfs'; w.className = 'hgfs'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-labelledby', 'fshead'); document.body.appendChild(w);
+      const fit = () => { const q = document.getElementById('pendnote'); w.style.paddingBottom = (q ? Math.round(innerHeight - q.getBoundingClientRect().top) + 10 : 12) + 'px'; }; fit(); u.fit = setInterval(fit, 400); }
+    w.dataset.view = u.view;
+    w.innerHTML = '<div class="fsin">' + (u.view === 'ask'
+      ? '<div class="fsk" id="fshead">Daily food safety question</div><div class="fsq" id="fsq">' + esc(s.q) + '</div>' + u.order.map(k => '<button type="button" class="fsa" data-fs="' + k + '">' + esc(s.a[k]) + '</button>').join('') + '<button type="button" class="btn ghost" id="fslater">Later</button>'
+      : '<div class="fsr ' + u.view + '" id="fshead">' + (u.view === 'right' ? '✓ Right!' : 'Not quite') + '</div><div class="fsq small">' + esc(s.q) + '</div><div class="fsans"><small>' + (u.view === 'right' ? 'Your answer' : 'The right answer') + '</small><b id="fsans">' + esc(s.a[0]) + '</b></div>' +
+        '<p class="fswhy" id="fswhy">' + esc(s.why) + '</p><div class="status" id="fssrc">Source: ' + esc(s.src) + '</div><button type="button" class="btn" id="fsdone">' + (u.view === 'right' ? 'Done' : 'Got it') + '</button>') + '</div>';
+    w.querySelectorAll('[data-fs]').forEach(b => { b.onclick = () => fsPick(Number(b.dataset.fs)); });
+    const shut = () => { fsClose(); if (current === 'home') showHome(); };
+    elOr('fslater').onclick = () => { f.state = 'later'; save(); shut(); };
+    elOr('fsdone').onclick = () => { if (f.state === 'wrong') { f.state = 'done'; queue('safetygot', { day: s.day, id: s.id }, 'Food safety answer'); } shut(); };
+  }
+  function fsPick(k) {
+    const f = fsMine(); if (!f || !fsUi || fsUi.view !== 'ask' || f.state === 'done' || f.state === 'wrong') return;   // the first tap is the answer
+    const right = k === 0, anim = right ? fsUi.r : fsUi.w; f.pick = k; f.state = right ? 'done' : 'wrong'; if (st.home) delete st.home.safety;
+    queue('safetyanswer', { day: f.s.day, id: f.s.id, pick: k }, 'Food safety answer');
+    fsUi.view = right ? 'right' : 'wrong'; fsDraw();   // under the animation, so it is there when that ends or is tapped away
+    try { if (celOn(anim)) { const m = st.fsAnim = st.fsAnim || {}; m[st.number] = Object.assign({}, m[st.number], { [right ? 'r' : 'w']: anim }); save(); celPlay(anim, {}); } } catch (e) { celEnd(); }
+  }
+  function fsHomeHtml() {
+    const f = fsMine(); if (!f || !fsMay() || !(st.home || {}).clockedIn || (f.state !== 'later' && f.state !== 'wrong') || fsOwed()) return ''; cupCss();
+    return '<div class="card" id="fshome"><b>Daily food safety question</b><p class="status">' + (f.state === 'wrong' ? 'You answered it. See the right answer and why.' : 'One quick question, any time before you clock out.') + '</p><button class="btn" id="fsgo">' + (f.state === 'wrong' ? 'See the answer' : 'Answer it') + '</button></div>';
+  }
+  function fsHomeWire() { const b = document.getElementById('fsgo'); if (b) b.onclick = () => fsOpen(); }
+  /* Your own answers; for a manager anybody's, and what to go over in person. */
+  async function showSafety(num, said) {
+    if (isViewer() || stationOn()) return showHome(); const who = num || st.number;
+    frame('safety', 'Food safety answers', (said ? '<div class="note ok">' + esc(said) + '</div>' : '') + '<div id="sfbox"><p class="status">Loading…</p></div>');
+    let r; try { r = await call({ action: 'safetylist', staff: who }); } catch (e) { const b = document.getElementById('sfbox'); if (b && current === 'safety') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    const box = document.getElementById('sfbox'); if (!box || current !== 'safety') return;
+    const one = x => '<b>' + esc(x.q) + '</b><div class="status">' + esc(when(x.when)) + ' · <b style="color:var(' + (x.ok ? '--green-dark' : '--bad') + ')">' + (x.ok ? 'Right' : 'Not right') + '</b></div><div>Picked: ' + esc(x.picked) + (x.ok ? '' : '<br>Right answer: <b>' + esc(x.right) + '</b><br>' + esc(x.why)) + '</div><div class="status">' + esc(x.src) +
+      (x.follow ? '<br>' + esc(x.follow) + ', ' + esc(x.followBy.replace(/^\S+\s+/, '')) + ', ' + esc(when(x.followAt)) : '') + '</div>';
+    const go = r.goOver || [];
+    box.innerHTML = (go.length ? '<div class="card" id="sfgo"><b>Go over in person (' + go.length + ')</b><p class="status">The same question missed twice in a row. Go over it together, then mark it done.</p>' +
+        go.map(x => '<div class="cuprow" data-sfgo="' + esc(x.id) + '"><div><b>' + esc(x.name) + '</b></div>' + one(x) + '<label for="sfn-' + esc(x.id) + '">Note <span class="hint">optional</span></label><input id="sfn-' + esc(x.id) + '" type="text" maxlength="200" autocomplete="off"><button class="btn" data-sfdone="' + esc(x.id) + '" style="margin-top:8px">We went over it</button></div>').join('') + '<div class="err" id="sferr" role="alert"></div></div>' : '') +
+      (isMgr() ? '<label for="sfwho">Whose answers</label><select id="sfwho">' + (st.home.staff || []).filter(x => x.number).map(x => '<option value="' + esc(x.number) + '"' + (x.number === who ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' : '') +
+      '<div class="card" id="sflist"><b>' + (who === st.number ? 'Your answers' : esc(staffName(who))) + '</b>' + (r.answers.length ? r.answers.map(x => '<div class="cuprow">' + one(x) + '</div>').join('') : '<p class="status">No answers yet.</p>') + '</div>' + (isMgr() ? '' : '<p class="status">Only you and the managers see your answers.</p>');
+    cupCss(); elOr('sfwho').onchange = e => showSafety(e.target.value);
+    box.querySelectorAll('[data-sfdone]').forEach(b => { b.onclick = async () => { b.disabled = true;
+      try { const o = await call({ action: 'safetydone', id: b.dataset.sfdone, note: (document.getElementById('sfn-' + b.dataset.sfdone) || {}).value || '', clientId: uid() }); st.home.safetyGo = (o.goOver || []).length; save(); showSafety(who, 'Marked done, with your name and today’s date.'); }
+      catch (e) { b.disabled = false; (document.getElementById('sferr') || {}).textContent = e.offline ? 'This needs signal. Try again in a moment.' : e.message; } }; });
+  }
+
+  /* ================= v245 (backend 219): the Yield Cup =================
+     cupV is the server's answer; every change is sent at once and its answer is the page. No one person's yield or answers are ever sent here. */
+  let cupV = null, cupTab = '', cupAt = 0;
+  const cupMay = () => !!S().cupOn && !!st.pin && !isViewer() && !stationOn();
+  function cupCss() {
+    if (document.getElementById('hgcupcss')) return; const c = document.createElement('style'); c.id = 'hgcupcss';
+    c.textContent = '.cuptabs{display:flex;gap:6px;margin:10px 0 12px}.cuptabs button{flex:1;min-height:52px;font:inherit;font-size:17px;font-weight:700;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink,inherit);cursor:pointer}.cuptabs button.on{background:var(--green-dark);color:#fff;border-color:var(--green-dark)}' +
+      '.cupintro p{font-size:18px;line-height:1.45;margin:0 0 12px}.cupprize{background:#FFF4D6;border:1px solid #E0B54A;border-radius:12px;padding:12px;font-size:18px;margin:0 0 14px}.cupbtns .btn{display:block;width:100%;min-height:56px;margin:0 0 10px;font-size:18px}' +
+      '.cuprow{border-top:1px solid var(--line);padding:12px 0}.cuprow .btn{margin:8px 6px 0 0}.cuprow.first{border-top:0}.cuptot{font-size:20px;margin:4px 0;font-variant-numeric:tabular-nums}.cuprank{display:inline-block;padding:3px 12px;border-radius:99px;background:#F2C14E;color:#2b2000;font-weight:800;margin:0 0 6px}.cuprank.off{background:#e6e9df;color:#46503c;font-weight:600}' +
+      '.cupbar{height:22px;border-radius:99px;background:#e6e9df;overflow:hidden;margin:8px 0}.cupbar i{display:block;height:100%;background:var(--green-dark);border-radius:99px;min-width:4px}.cupaw{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:17px}.cupaw b{text-align:right}' +
+      '.hgfs{position:fixed;inset:0;z-index:930;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;padding:12px;box-sizing:border-box}.hgfs .fsin{background:#fff;color:#1F2613;width:100%;max-width:460px;max-height:100%;overflow:auto;border-radius:18px;padding:18px;box-sizing:border-box;box-shadow:0 10px 40px rgba(0,0,0,.4)}' +
+      '.hgfs .fsk{font-size:16px;font-weight:700;color:#55604a}.hgfs .fsq{font-size:22px;font-weight:800;line-height:1.3;margin:6px 0 14px}.hgfs .fsq.small{font-size:17px;font-weight:600;margin:8px 0 10px}.hgfs .fsa{display:block;width:100%;min-height:66px;margin:0 0 10px;padding:12px 16px;font:inherit;font-size:19px;font-weight:700;text-align:left;border:2px solid var(--green-dark);border-radius:14px;background:#fff;color:#1F2613;cursor:pointer}' +
+      '.hgfs .fsa:active{background:#EEF0E0}.hgfs #fslater,.hgfs #fsdone{width:100%;min-height:56px;margin:6px 0 0;font-size:19px}.hgfs #fsdone{margin-top:14px}.hgfs .fsr{font-size:30px;font-weight:900;border-radius:12px;padding:10px 14px}.hgfs .fsr.right{background:#dff0d8;color:#1f5a22}.hgfs .fsr.wrong{background:#FFF0CF;color:#7a4b00}' +
+      '.hgfs .fsans{border-left:5px solid var(--green-dark);padding:2px 0 2px 12px;font-size:20px}.hgfs .fsans small{display:block;font-size:15px;color:#55604a}.hgfs .fswhy{font-size:18px;line-height:1.4;margin:12px 0 8px}';
+    document.head.appendChild(c);
+  }
+  function cupHomeHtml(h) {
+    const c = h.cup; if (!cupMay() || !c) return ''; cupCss();
+    return (c.invites || []).map(x => '<div class="card" data-cupinv="' + esc(x.id) + '"><b>Yield Cup: ' + esc(first(x.by)) + ' wants you on ' + esc(x.team) + '</b><p class="status">The spot is held for 3 days.</p><button class="btn" data-cupopen="team">See the invite</button></div>').join('') +
+      (c.intro && !c.team && !(c.invites || []).length ? '<div class="card" id="cuphome"><b>The Yield Cup</b><p class="status">Every pound we save feeds somebody on this island. This winter, let’s see which team does it best.</p><button class="btn" data-cupopen="about">See how it works</button> <button class="btn ghost" id="cupnot">Not now</button></div>' : '');
+  }
+  function cupNotNow() { if ((st.home || {}).cup) { st.home.cup.intro = false; save(); } call({ action: 'cupdo', op: 'notnow', clientId: uid() }).catch(() => { /* it is asked again next time Home is read */ }); }
+  function cupHomeWire() {
+    $app.querySelectorAll('[data-cupopen]').forEach(b => { b.onclick = () => showCup(b.dataset.cupopen); });
+    const n = document.getElementById('cupnot'); if (n) n.onclick = () => { cupNotNow(); showHome('The Yield Cup is under More whenever you want it.'); };
+  }
+  const f1 = x => Number(x).toFixed(1), cupPl = (k, w) => k + ' ' + w + (Number(k) === 1 ? '' : w === 'person' ? '' : 's');
+  const cupDate = d => { const m = String(d || '').match(/^(\d+)\/(\d+)\/\d+$/); return m ? ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][Number(m[1]) - 1] + ' ' + Number(m[2]) : ''; };
+  async function showCup(tab) {
+    if (!cupMay()) return showHome(); if (tab) cupTab = tab; cupCss(); const t0 = cupAt = Date.now();
+    if (cupV) cupDraw(); else frame('cup', 'The Yield Cup', '<p class="status">Loading…</p>');
+    try { const r = await call({ action: 'cup' }); if (cupAt !== t0) return; cupV = r.cup; if (current === 'cup' && !ycForm()) cupDraw(); }
+    catch (e) { if (current === 'cup' && !cupV) frame('cup', 'The Yield Cup', '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'); }
+  }
+  async function cupDo(op, o, tab, said, btn) {
+    if (btn) btn.disabled = true; const er = m => { if (btn) btn.disabled = false; const e = document.getElementById('cuperr'); if (e) { e.textContent = m; e.scrollIntoView({ block: 'nearest' }); } };
+    er(''); if (btn) btn.disabled = true;
+    try {
+      const r = await call(Object.assign({ action: 'cupdo', op: op, clientId: uid() }, o || {})); cupAt = Date.now(); cupV = r.cup || cupV; const h = (st.home || {}).cup, v = cupV;
+      if (h && v) { h.team = !!v.team; if (v.team) h.intro = false; h.invites = v.invites.map(x => ({ id: x.id, team: x.team, by: x.by })); save(); }
+      if (current === 'cup') { cupTab = tab || cupTab; cupDraw(said); }
+    } catch (e) {
+      if (e.ask === 'sure') { if (btn) btn.disabled = false; return sureAsk('Are you sure?', e.message, 'Stay on my team', 'Yes, leave it', () => cupDo(op, Object.assign({}, o, { sure: true }), tab, said, btn)); }
+      er(e.offline ? 'This needs signal. Try again in a moment.' : e.message);
+    }
+  }
+  function cupDraw(said) {
+    const v = cupV, S1 = v.standings, tabs = ['about', 'team', 'standings', 'start', 'join', 'invite'], tab = cupTab = tabs.indexOf(cupTab) >= 0 ? cupTab : v.team || v.invites.length ? 'team' : v.closed || v.house ? 'standings' : 'about';
+    const open = !v.closed, may = open && v.can && !v.house, on = tab === 'start' || tab === 'join' || tab === 'invite' ? 'team' : tab;
+    const start = cupDate(v.starts), names = l => l.map(esc).join(', ');
+    const btns = '<div class="cupbtns"><button class="btn" data-cupgo="start">Start a team</button><button class="btn alt" data-cupgo="join">Join a team</button><button class="btn ghost" id="cupfind"' + (v.looking ? ' disabled' : '') + '>' + (v.looking ? 'The managers know you want a team' : 'Find me a team') + '</button></div>';
+    const invites = v.invites.map(x => '<div class="card" data-cupi="' + esc(x.id) + '"><b>' + esc(first(x.by)) + ' invited you to ' + esc(x.team) + '</b><p class="status">The spot is held until ' + esc(when(x.until)) + '.</p><button class="btn" data-cupyes="' + esc(x.id) + '">Accept</button> <button class="btn ghost" data-cupno="' + esc(x.id) + '">No thanks</button></div>').join('');
+    let b = '';
+    if (tab === 'about') b = '<div class="card cupintro"><p><b>The Yield Cup.</b> Every pound we save feeds somebody on this island. This winter, let’s see which team does it best.</p>' +
+      '<p>Pick your team: ' + v.min + ' or ' + v.max + ' people and a name. Changed your mind? Switch freely until sign-ups close.</p>' +
+      '<p>Cut clean, not fast: the Cup goes to the best team yield, not the most deer.</p>' +
+      (v.food ? '<p id="cupfood">Know your food safety: right answers on the daily question add up to ' + cupPl(S1.most, 'point') + ' to your team’s score.</p>' : '') +
+      '<p>Everyone starts at zero on ' + esc(start) + '. New to the knife? Most Improved could be yours.</p>' +
+      '<p>Safety beats yield: always trim wounds generously. Shot-damaged deer won’t count against you.</p><p>We’re on the honor system. Weigh it right, call it straight.</p>' +
+      '<p>Your numbers stay yours: standings show teams, never individuals.</p><p>Joining is optional and never affects your pay or shifts.</p></div>' +
+      (v.prize ? '<div class="cupprize" id="cupprize"><b>The prize:</b> ' + esc(v.prize) + '</div>' : '') + invites +
+      (open && v.closes ? '<p class="status" id="cupcloses">Sign-ups close ' + esc(cupDate(v.closes)) + '.</p>' : '') +
+      (v.team ? '<p class="status">You’re on ' + esc(v.team.name) + '.</p>' : v.house ? '<p class="status">You are The House: your deer show on the standings, for information only.</p>' : may ? btns + (v.notNow || !((st.home || {}).cup || {}).intro ? '' : '<button class="plain" id="cupnn">Not now</button>') : v.closed ? '<p class="status">Sign-ups have closed. A manager can add you to a team.</p>' : '');
+    else if (tab === 'start') b = '<div class="card"><label for="cupname">Team name</label><input id="cupname" type="text" maxlength="30" autocomplete="off"><p class="status">Who’s on it? Pick 2 or 3. Each gets an invite, and is on the team once they accept.</p>' + cupPeople(v, v.max - 1) + '</div><div class="cupbtns"><button class="btn" id="cupstart">Start the team</button><button class="btn ghost" data-cupgo="team">Cancel</button></div>';
+    else if (tab === 'invite') b = '<div class="card"><b>Invite to ' + esc((v.team || {}).name) + '</b><p class="status">Room for ' + ((v.team || {}).room || 0) + ' more. An invite holds the spot for 3 days.</p>' + cupPeople(v, (v.team || {}).room || 0) + '</div><div class="cupbtns"><button class="btn" id="cupinvite">Send the invite</button><button class="btn ghost" data-cupgo="team">Cancel</button></div>';
+    else if (tab === 'join') b = '<div class="card"><b>Join a team</b>' + (v.teams.length ? v.teams.map(x => '<div class="cuprow"><b>' + esc(x.name) + '</b><div class="status">' + names(x.members) + '</div>' + ((v.team || {}).id === x.id ? '<div class="status">Your team</div>' : x.room > 0 ? '<button class="btn" data-cupjoin="' + esc(x.id) + '">Join</button> <span class="status">' + cupPl(x.room, 'open spot') + '</span>' : '<div class="status">Full</div>') + '</div>').join('') : '<p class="status">No teams yet. Start the first one.</p>') + '</div>' + '<div class="cupbtns"><button class="btn ghost" data-cupgo="team">Back</button></div>';
+    else if (tab === 'team') { const t = v.team;
+      b = invites + (t ? '<div class="card" id="cupteam"><h2 style="margin:0 0 6px">' + esc(t.name) + '</h2>' + t.members.map(x => '<div class="cuprow">' + esc(x.name) + (x.number === st.number ? ' <span class="status">you</span>' : '') + '</div>').join('') +
+          t.invites.map(x => '<div class="cuprow">' + esc(x.name) + ' <span class="status">invited, held until ' + esc(when(x.until)) + '</span></div>').join('') + '<div class="cuprow status" id="cuproom">' + (t.room ? cupPl(t.room, 'open spot') : t.members.length < v.max ? 'Every spot is taken or held' : 'The team is full') + (t.members.length < v.min ? ' · a team needs ' + v.min : '') + '</div></div>' +
+          (open ? '<div class="cupbtns">' + (t.room ? '<button class="btn" data-cupgo="invite">Invite someone</button>' : '') + '<button class="btn ghost" data-cupgo="join">Switch teams</button><button class="btn ghost" id="cupleave">Leave the team</button></div>' + cupRename(t)
+            : '<p class="status">Sign-ups have closed. A manager makes any change now, once a person.</p>') : (invites ? '' : '<p class="status">' + (v.house ? 'You are The House, so you can’t join a team.' : v.closed ? 'You’re not on a team. Sign-ups have closed: a manager can add you to one.' : 'You’re not on a team yet.') + '</p>') + (may ? btns : '')) +
+        '<div class="card" id="cupteams"><b>The teams</b>' + (v.teams.length ? v.teams.map(x => '<div class="cuprow"><b>' + esc(x.name) + '</b><div class="status">' + (names(x.members) || 'Nobody') + (x.room && open ? ' · ' + cupPl(x.room, 'open spot') : '') + '</div>' + (isMgr() && (v.team || {}).id !== x.id ? cupRename(x) : '') + '</div>').join('') : '<p class="status">No teams yet.</p>') + '</div>' +
+        (isMgr() && v.team && !open ? cupRename(v.team) : '') +
+        (isMgr() && (v.finders || []).length ? '<div class="card" id="cupfinders"><b>Looking for a team</b><p class="status">' + names(v.finders) + '</p></div>' : '') +
+        (isMgr() && !open && !v.ended ? '<div class="card" id="cupmove"><b>Move somebody</b><p class="status">One move a person after sign-ups close. Deer and answers already counted stay with the old team. A new hire’s count from the day they join.</p><label for="cmwho">Who</label><select id="cmwho"><option value="">Choose…</option>' + v.people.map(x => '<option value="' + esc(x.number) + '"' + (x.moved ? ' disabled' : '') + '>' + esc(x.name) + (x.team ? ' · ' + esc(x.team) : ' · no team') + (x.moved ? ' · moved already' : '') + '</option>').join('') + '</select>' +
+          '<label for="cmto">To</label><select id="cmto"><option value="?">Choose…</option>' + v.teams.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>').join('') + '<option value="">Off the team</option></select><label for="cmwhy">Why</label><input id="cmwhy" type="text" maxlength="200" autocomplete="off"><button class="btn" id="cmgo" style="margin-top:10px">Save the move</button></div>' : ''); }
+    else b = cupStand(v, start);
+    frame('cup', 'The Yield Cup', '<div class="cuptabs" role="tablist">' + [['about', 'About'], ['team', v.team ? 'My team' : 'Teams'], ['standings', 'Standings']].map(x => '<button type="button" role="tab" data-cupgo="' + x[0] + '" aria-selected="' + (on === x[0]) + '"' + (on === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>').join('') + '</div>' +
+      (said ? '<div class="note ok" id="cupsaid">' + esc(said) + '</div>' : '') + '<div class="err" id="cuperr" role="alert"></div>' + b);
+    $app.querySelectorAll('[data-cupgo]').forEach(x => { x.onclick = () => { cupTab = x.dataset.cupgo; cupDraw(); window.scrollTo(0, 0); }; });
+    const picked = () => Array.from($app.querySelectorAll('[data-cupp]')).filter(x => x.checked).map(x => x.dataset.cupp), err = m => { elOr('cuperr').textContent = m; elOr('cuperr').scrollIntoView({ block: 'nearest' }); };
+    $app.querySelectorAll('[data-cupp]').forEach(x => { x.onchange = () => { const mx = Number(x.dataset.max); if (picked().length > mx) { x.checked = false; err('Room for ' + mx + ' more, that’s all.'); } else err(''); }; });
+    elOr('cupstart').onclick = e => { const nm = document.getElementById('cupname').value.trim(); if (!nm) return err('Give the team a name.'); cupDo('start', { name: nm, invite: picked() }, 'team', 'Your team is on.' + (picked().length ? ' The invites are sent.' : ''), e.target); };
+    elOr('cupinvite').onclick = e => { if (!picked().length) return err('Pick somebody to invite.'); cupDo('invite', { who: picked() }, 'team', 'Invite sent.', e.target); };
+    elOr('cupfind').onclick = e => cupDo('find', {}, '', 'The managers have been told you’re looking for a team.', e.target);
+    elOr('cupnn').onclick = () => { cupNotNow(); showHome('The Yield Cup is under More whenever you want it.'); };
+    elOr('cupleave').onclick = e => sureAsk('Leave ' + v.team.name + '?', 'Your deer and food safety answers since ' + start + ' go with you.', 'Stay', 'Leave the team', () => cupDo('leave', { sure: true }, 'team', 'You’ve left the team.', e.target));
+    const leaving = (go, say) => (v.team ? sureAsk('Are you sure?', 'You’ll leave ' + v.team.name + '. Your deer and food safety answers since ' + start + ' go with you.', 'Stay on ' + v.team.name, say, go) : go());
+    $app.querySelectorAll('[data-cupjoin]').forEach(x => { x.onclick = () => leaving(() => cupDo('join', { team: x.dataset.cupjoin, sure: true }, 'team', 'You’re on the team.', x), 'Switch teams'); });
+    $app.querySelectorAll('[data-cupyes]').forEach(x => { x.onclick = () => leaving(() => cupDo('accept', { invite: x.dataset.cupyes, sure: true }, 'team', 'You’re on the team.', x), 'Switch teams'); });
+    $app.querySelectorAll('[data-cupno]').forEach(x => { x.onclick = () => cupDo('decline', { invite: x.dataset.cupno }, 'team', 'Thanks for saying. The spot is open again.', x); });
+    $app.querySelectorAll('[data-cuprn]').forEach(x => { x.onclick = () => { const i = x.parentElement.querySelector('input'); if (i.hidden) { i.hidden = false; i.focus(); x.textContent = 'Save the name'; return; } cupDo('rename', { team: x.dataset.cuprn, name: i.value }, 'team', 'Renamed.', x); }; });
+    elOr('cmgo').onclick = e => { const g = i => document.getElementById(i).value; if (!g('cmwho')) return err('Pick who is moving.'); if (g('cmto') === '?') return err('Pick the team.'); if (!g('cmwhy').trim()) return err('Say why. The reason goes on the record.'); cupDo('move', { who: g('cmwho'), team: g('cmto'), reason: g('cmwhy').trim() }, 'team', 'Moved, and on the record.', e.target); };
+  }
+  const cupRename = t => '<div class="cupbtns" style="margin-top:8px"><input type="text" maxlength="30" aria-label="New name for ' + esc(t.name) + '" value="' + esc(t.name) + '" hidden style="margin-bottom:8px"><button class="btn ghost" data-cuprn="' + esc(t.id) + '">Rename ' + esc(t.name) + '</button></div>';
+  const cupPeople = (v, max) => v.people.filter(x => x.number !== st.number && !(v.team && x.team === v.team.name && cupTab === 'invite')).map(x => '<label class="choice"><input type="checkbox" data-cupp="' + esc(x.number) + '" data-max="' + max + '"' + (x.invited && cupTab === 'invite' ? ' disabled' : '') + '> <span>' + esc(x.name) + (x.invited && cupTab === 'invite' ? ' <span class="hint">invited already</span>' : x.team ? ' <span class="hint">on ' + esc(x.team) + ' now</span>' : '') + '</span></label>').join('');
+  function cupStand(v, start) {
+    const s = v.standings, pct = s.goal > 0 ? Math.min(100, Math.round(s.meals / s.goal * 100)) : 0, aw = (l, x) => '<div class="cupaw"><span>' + l + '</span><b>' + x + '</b></div>';
+    const total = t => t.ranked ? (t.bonus !== null ? f1(t.yield) + ' + ' + f1(t.bonus) + ' safety = <b>' + f1(t.total) + '</b>' : '<b>' + f1(t.yield) + '</b>') : t.n < s.rankAt ? t.n + ' of ' + s.rankAt + ' deer' : 'Ranked once 2 people have deer in it';
+    const row = t => '<div class="card" data-cupt="' + esc(t.id) + '"><span class="cuprank' + (t.rank ? '' : ' off') + '">' + (t.rank ? (t.tie ? 'Tied for 1st' : t.rank === 1 ? '1st' : t.rank === 2 ? '2nd' : t.rank === 3 ? '3rd' : t.rank + 'th') : 'Not ranked yet') + '</span><div><b style="font-size:20px">' + esc(t.name) + '</b>' + (t.mine ? ' <span class="status">your team</span>' : '') + '</div><div class="cuptot">' + total(t) + '</div>' +
+      '<div class="status">' + (t.ranked ? 'Median yield ' + f1(t.yield) + '% · ' : '') + t.n + ' deer · ' + f1(t.per) + ' a member</div>' + (s.bonusOn && t.bonus === null ? '<div class="status">Food safety: ' + (t.answers < s.answersAt ? t.answers + ' of ' + s.answersAt + ' answers' : 'counts once 2 people have answered') + '</div>' : '') + '<div class="status">' + t.members.map(esc).join(', ') + '</div></div>';
+    return (v.ended ? '<div class="cupprize" id="cupwon"><b>The Yield Cup is over.</b>' + ((s.won || []).length ? s.won.map(x => '<br>' + ((s.won.length > 1) ? 'Tied for first: ' : 'The winner: ') + '<b>' + esc(x.name) + '</b>' + (x.people.length ? ' · ' + x.people.map(esc).join(', ') : '')).join('') : '<br>No team was ranked.') + '</div>'
+        : !v.started ? '<div class="note ok">Everyone starts at zero on ' + esc(start) + '.</div>' : '') +
+      '<div class="card" id="cupgoal"><b>Crew goal: ' + fmt(s.goal) + ' meals</b><div class="cupbar" role="img" aria-label="' + pct + '% of the crew goal"><i style="width:' + pct + '%"></i></div><div class="status">' + fmt(s.meals) + ' meals donated this season · ' + pct + '%</div></div>' +
+      (s.teams.length ? s.teams.map(row).join('') : '<p class="status">No teams yet.</p>') +
+      (s.house ? '<div class="card" id="cuphouse"><b>The House</b> <span class="status">for information only, never ranked</span><div class="cuptot">' + f1(s.house.yield) + (s.house.bonus !== null ? ' + ' + f1(s.house.bonus) + ' safety' : '') + '</div><div class="status">' + s.house.n + ' deer</div></div>' : '') +
+      (s.mostDeer.length || s.cleanBench.length ? '<div class="card" id="cupawards"><b>Also in the running</b>' + (s.mostDeer.length ? aw('Most Deer <span class="hint">per member</span>', s.mostDeer.map(x => esc(x.name) + ' · ' + f1(x.per)).join('<br>')) : '') +
+        (s.cleanBench.length ? aw('Clean Bench <span class="hint">fewest missed weights and failed close-outs</span>', s.cleanBench.map(x => esc(x.name) + ' · ' + x.slips + ' in ' + x.of + ' deer').join('<br>')) : '') + '</div>' : '') +
+      (isMgr() && s.improved ? '<div class="card" id="cupimp"><b>Most Improved</b> <span class="status">managers only</span>' + (s.improved.length ? s.improved.map(x => aw(esc(x.name) + ' <span class="hint">' + f1(x.was) + '% to ' + f1(x.is) + '%, ' + esc(x.basis) + '</span>', (x.up > 0 ? '+' : '') + f1(x.up))).join('') : '<p class="status">Nobody has enough deer yet.</p>') + '</div>' : '') +
+      '<p class="status">Best team median yield' + (s.bonusOn ? ', plus up to ' + cupPl(s.most, 'point') + ' for food safety' : '') + '. A total within 1 point of first is a tie. Never affects pay or shifts.</p>';
+  }
+
+  const GO = { cup: () => { if (redrawing && current === 'cup') return; showCup(); }, safety: () => { if (redrawing && current === 'safety') return; showSafety(); },   // v245
+    startmany: () => { if (redrawing && current === 'startmany') return; showStartMany(); }, stops: () => { if (redrawing && current === 'stops') return; showHome(); },   // v174; v228: the Refusals list is gone, one refusal still opens from its alert
     approve: () => { if (redrawing && current === 'approve') return; showApprove(); },   // v225 (backend 199)
     tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), oldnames: () => showOldNames(), yieldhigh: () => showYieldHigh(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(hboxWhich), /* v225: a redraw keeps the list */ shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
@@ -18238,7 +18511,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let host = document.getElementById('bohprint'); if (!host) { host = document.createElement('div'); host.id = 'bohprint'; document.body.appendChild(host); }
     let c = document.getElementById('bohprint-css'); if (!c) { c = document.createElement('style'); c.id = 'bohprint-css'; document.head.appendChild(c); }
     c.textContent = '#bohprint{display:none}@media print{@page{size:letter;margin:0.5in}body.bohprinting>*:not(#bohprint){display:none!important}' +
-      'body.bohprinting #bohprint{display:block!important;color:#000;font:11pt Arial,Helvetica,sans-serif}' +
+      'body.bohprinting #bohprint{display:block!important;color:#000;font:11pt Arial,Helvetica,sans-serif}body.bohprinting #bohprint,body.bohprinting #bohprint *{visibility:visible}#bohprint table th,#bohprint table td{white-space:normal;overflow-wrap:break-word}' +   // v245: index.html hides everything but a label in print, so these pages came out blank
       '#bohprint .bp-page{break-after:page;page-break-after:always}#bohprint .bp-page:last-child{break-after:auto;page-break-after:auto}' +
       '#bohprint h1{font-size:15pt;margin:0 0 4pt}#bohprint h2{font-size:12.5pt;margin:12pt 0 4pt}#bohprint h3{font-size:11pt;margin:8pt 0 3pt}' +
       '#bohprint table{border-collapse:collapse;width:100%;margin:2pt 0 6pt}#bohprint th,#bohprint td{border:1px solid #000;padding:2pt 4pt;text-align:left;vertical-align:top;font-size:9.5pt}' +
@@ -18354,7 +18627,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function picAskShow() {
     try {
       const a = ((st.home || {}).boh || {}).picAsk;
-      if (!a || picAskSeen === a.version || current !== 'home' || isViewer() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
+      if (!a || picAskSeen === a.version || current !== 'home' || isViewer() || fsUp() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
       picAskSeen = a.version;
       const w = openSheet('<h2 id="picaskh">' + esc(first(a.owner)) + ' has named you a person in charge designee. Read and accept.</h2>' +
         '<div style="white-space:pre-wrap;font-size:16px;line-height:1.4;max-height:50vh;overflow:auto;border:1px solid var(--line);padding:8px;margin:0 0 10px">' + esc(a.text) + '</div>' +
@@ -18453,6 +18726,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       bohTable(['Line', 'Status', 'Note'], f.lines.map(l => [e(l.item), e(l.status), e([l.note, l.released === true ? 'released' : ''].filter(Boolean).join('; '))]))).join('');
     out.push(page('Pre-op and operational sanitation records', (r.ssop || []).length ? (r.ssop || []).map(d => '<h2>' + e(d.date) + '</h2>' + recs(d.preop || [], 'Pre-op') + recs(d.op || [], 'Operational')).join('') : none));
     out.push(page('Corrective actions', cols(r.corrective || [], ['Form date', 'Form time', 'Staff', 'Kind', 'What was found', 'What was done', 'Status'])));
+    // v245 (backend 219): sent only while the card is on, or once somebody has answered.
+    if (r.cards) out.push(page('Daily food safety questions', '<p>Ongoing refresher questions. Signed hygiene and HACCP training records are listed separately.</p>' + (r.cards.length ?
+      bohTable(['Date', 'Name', 'Question', 'First answer', 'Right or wrong', 'Correction shown', 'Source', 'Manager follow-up'], r.cards.map(x => { const right = /^right/i.test(x['First try']); return [e(x.When), e(x.Name), e(x.Question), e(x['Answer picked']),
+        right ? 'Right' : 'Wrong', right ? '' : e(x['Right answer'] + '. ' + x.Why) + (x['Got it at'] ? '<br>Read ' + e(x['Got it at']) : ''), e(x.Source), x['Follow-up'] ? e(x['Follow-up'] + ', ' + String(x['Follow-up by']).replace(/^\S+\s+/, '') + ', ' + x['Follow-up at']) : '']; })) : none)));
     out.push(page('MHU-2 dry-erase board photos', (r.board || []).length ? (r.board || []).map(x => '<h3>' + e(x.date + ' · ' + x.at + ' · ' + x.by + (x.fresh ? '' : ' · taken before a later board entry')) + '</h3>' +
       (imgs['b' + x.id] ? '<img src="' + imgs['b' + x.id] + '">' : '<p>(photo on file)</p>')).join('') : none));
     return out.join('');
