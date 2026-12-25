@@ -3430,7 +3430,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : boardTile + (seesCounter() ? deskTile
           : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt')) + colorsTile) +
       /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
-      big('scan', 'Scan a band', 'Point the camera at a band · what the deer needs, and where it is', 'view') +
+      scanTile() +   // v238: its own look
       big('lugs', 'Lugs', 'Which deer is in each meat lug, and which are empty', 'view') +   // v165
       // v228: Lugs in use, Who's clocked in and In process are gone from Home; the Lugs screen has the stages
       // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
@@ -3708,6 +3708,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.trow[data-out]:active,.trow[data-pay]:active{background:var(--ok-bg,#EEF0E0)}' +
       '.big,.btn,.submit,.plain,.morebtn,.seasonline{transition:transform .06s ease,filter .06s ease,opacity .06s ease}' +
       '.big.view{background:var(--card);color:var(--green-dark);border:2px solid var(--green)}.big.view small{opacity:.8}' +
+      /* v238 (Joe, 12/24/2026): Scan a band stands out. Its own class, so no other tile changes. No animation, and no red:
+         red means a problem here. A dark tile pressed gets lighter, since darker would not show. */
+      '.big.scanband{display:flex;align-items:center;gap:14px;padding:16px;background:var(--green-dark);color:#fff;border:4px solid var(--brown);box-shadow:0 4px 14px rgba(54,60,23,.32);font-size:23px;line-height:1.2}' +
+      '.big.scanband small{font-size:16px;line-height:1.35;opacity:1;margin-top:4px}' +
+      '.big.scanband .sbi{flex:none;width:46px;height:46px}.big.scanband .sbi path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}.big.scanband .sbi .sbl{stroke:var(--brown)}' +
+      '.big.scanband .sbt{flex:1;min-width:0}' +
+      '.big.scanband:active{filter:none;transform:scale(.975);background:#59622A;box-shadow:0 1px 3px rgba(54,60,23,.35)}' +
       'input.bad{outline:3px solid var(--bad,#B3261E);outline-offset:1px}.droperr:empty{display:none}.hrow{margin-top:6px}' +   // v169
       // v162: the drop-off line and the Band colors screen
       '.dropline{margin:-4px 0 6px;text-align:center}' +
@@ -3740,6 +3747,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.morebtn span{display:inline-block;width:18px;color:var(--muted)}';
     document.head.appendChild(c); })();
   const big = (go, title, sub, cls) => '<button class="big' + (cls ? ' ' + cls : '') + '" data-go="' + go + '">' + esc(title) + '<small>' + esc(sub) + '</small></button>';
+  /* v238: the Scan a band tile. The picture is a scan frame with a line across it; a screen reader skips it and reads the words. */
+  const scanTile = () => '<button class="big scanband" data-go="scan">' +
+    '<svg class="sbi" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M5 16V9a4 4 0 0 1 4-4h7M32 5h7a4 4 0 0 1 4 4v7M43 32v7a4 4 0 0 1-4 4h-7M16 43H9a4 4 0 0 1-4-4v-7"/><path class="sbl" d="M9 24h30"/></svg>' +
+    '<span class="sbt">Scan a band<small>Point the camera at a band · what the deer needs, and where it is</small></span></button>';
 
   function alertsHtml() {
     return (st.home.alerts || []).map(a => '<div class="card alert' + (/injury|food-safety|full/i.test(a.reason) ? ' red' : ' amber') + '">' +
