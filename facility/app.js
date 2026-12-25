@@ -16624,11 +16624,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
 
   /* --- the cold chain log: what is asked of a person --- */
+  /* v240 (Joe, 12/25/2026): "1430 min" reads as "23 h 50 min". The server writes the sentence, so the minutes in it are put right here. */
+  const minsTxt = m => { const n = Math.round(Number(m) || 0), h = Math.floor(n / 60); return n < 60 ? n + ' min' : h + ' h' + (n % 60 ? ' ' + n % 60 + ' min' : ''); };
+  const coldSay = t => String(t == null ? '' : t).replace(/\b(\d+) min\b/g, (a, n) => minsTxt(n));
   function coldOwedHtml(h) {
     const list = ((h || {}).boh || {}).coldOwed || [];
     if (!list.length || isViewer()) return '';
     return list.map(x => '<div class="note ' + (x.kind === 'manual' ? 'warn' : 'bad') + '" data-coldowed="' + esc(x.id) + '" data-coldkind="' + esc(x.kind) + '" style="display:flex;gap:10px;align-items:center;justify-content:space-between">' +
-      '<span><b>Cold chain log.</b> ' + esc(x.say) + '</span><button class="btn" data-coldgo="' + esc(x.id) + '" style="margin:0;white-space:nowrap">' + (x.kind === 'manual' ? 'Enter it' : 'Record it') + '</button></div>').join('');
+      '<span><b>Cold chain log.</b> ' + esc(coldSay(x.say)) + '</span><button class="btn" data-coldgo="' + esc(x.id) + '" style="margin:0;white-space:nowrap">' + (x.kind === 'manual' ? 'Enter it' : 'Record it') + '</button></div>').join('');
   }
   function showColdAnswer(id) {
     id = id || coldArg;
@@ -16638,7 +16641,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const man = x.kind === 'manual', lim = Number(x.limit);
     const yn = '<div class="yn" id="caaff"><button type="button" data-v="Yes">Yes</button><button type="button" data-v="No">No</button></div>';
     frame('coldanswer', '', '<div class="card">' + masthead('Daily Cold Chain Management Log') +
-      '<p style="font-size:18px;margin:8px 0 2px"><b>' + esc(x.unit) + '</b> · ' + esc(x.day) + '</p><p id="casay" style="margin:0 0 6px">' + esc(x.say) + '</p>' +
+      '<p style="font-size:18px;margin:8px 0 2px"><b>' + esc(x.unit) + '</b> · ' + esc(x.day) + '</p><p id="casay" style="margin:0 0 6px">' + esc(coldSay(x.say)) + '</p>' +
       (man ? '<label for="caf">Reading (°F) <span class="hint">limit ' + esc(x.limit) + '°F</span></label><input id="caf" type="number" step="0.1" inputmode="decimal" style="width:130px">' +
           '<div class="yn" id="camode" style="margin-top:8px"><button type="button" data-v="off">Not in use that day</button><button type="button" data-v="none">No reading was taken</button></div>' +
           '<div id="cawhybox" hidden><label for="cadone" id="cadonel">What was done about it?</label><textarea id="cadone" maxlength="300"></textarea>' +
@@ -16771,10 +16774,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return '<div class="bp-page"><h1>Home Ground Inc. · Daily Cold Chain Management Log</h1><p>' + esc(d.date) +
       ' · Limits (HACCP plan v2): receiving cooler, MHU-1 and MHU-2 41°F or below; freezers never above 10°F. ' +
       'Each space is read by its Temp Stick sensor all day; a manual reading is entered only for a day its sensor was offline.</p>' +
-      bohTable(['Space', 'Limit', 'Low', 'High', 'Average', 'Minutes over', 'Longest run over (min)', 'Manual reading', 'In range', 'Recorded by', 'Initials'],
-        daily.map(r => [esc(r.unit), f(r.limit), f(r.low), f(r.high), f(r.avg), man(r) ? '' : esc(r.minsOver), man(r) ? '' : esc(r.runOver), man(r) ? f(r.reading) : '',
+      bohTable(['Space', 'Limit', 'Low', 'High', 'Average', 'Time over', 'Longest run over', 'Manual reading', 'In range', 'Recorded by', 'Initials'],
+        daily.map(r => [esc(r.unit), f(r.limit), f(r.low), f(r.high), f(r.avg), man(r) || r.minsOver === '' || r.minsOver == null ? '' : minsTxt(r.minsOver), man(r) || r.runOver === '' || r.runOver == null ? '' : minsTxt(r.runOver), man(r) ? f(r.reading) : '',
           esc(r.inRange || (man(r) ? 'Not entered yet' : '')), esc(man(r) ? 'Manual (sensor offline)' : 'Temp Stick (automatic)'), esc(r.initials)])) +
-      '<h2>Corrective actions</h2>' + (cas.length ? '<ul>' + cas.map(r => '<li>' + esc(r.unit + (r.inRange === 'No' ? ' over ' + r.limit + '°F' + (Number(r.minsOver) > 0 ? ' for ' + r.minsOver + ' min' : '') +
+      '<h2>Corrective actions</h2>' + (cas.length ? '<ul>' + cas.map(r => '<li>' + esc(r.unit + (r.inRange === 'No' ? ' over ' + r.limit + '°F' + (Number(r.minsOver) > 0 ? ' for ' + minsTxt(r.minsOver) : '') +
         (r.high || r.reading ? ' (high ' + (r.high || r.reading) + '°F)' : '') : r.inRange ? ' (' + r.inRange.toLowerCase() + ')' : '') + ': ' + (r.ca || 'not recorded yet') +
         (r.affected ? ' Product affected: ' + r.affected + '.' : '') + (r.initials ? ' (' + r.initials + (r.enteredBy ? ', ' + bohWho(r.enteredBy) : '') + ')' : '')) + '</li>').join('') + '</ul>' : '<p>None.</p>') +
       (hand.length ? '<h2>Checks entered by hand</h2>' + bohTable(['Check', 'Space', 'Reading', 'In range', 'Initials'], hand.map(r => [esc(r.check), esc(r.unit), r.inRange === 'Not in use' ? '' : f(r.reading), esc(r.inRange), esc(r.initials)])) : '') +
@@ -18262,9 +18265,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
 
 
   /* ---------- Temp Stick sensors ----------
-   * Three Temp Stick Pro units with external probes (Joe ordered them 1 Nov 2026): one in cold
-   * storage and one in each MHU. No freezer sensors — the freezers are not sited yet, so freezer
-   * temperatures stay hand-logged in the Log book until they are.
+   * Six (Joe, 12/25/2026): the three Pro units with external probes are in freezers F1, F2 and F3, and
+   * three newer ones with no probe are in the deer cooler and each MHU. Those read the air around the
+   * sensor itself, which is the air in the room, so "no probe reading" is a fault only on a Pro (its ID starts EX).
    *
    * The sensors send their own texts and emails, and those stay on: they are the fast path. This
    * screen exists for the three things the sensors cannot do for themselves — say which physical
@@ -18286,7 +18289,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       tile(s.humidity === null ? '—' : s.humidity + '%', 'Humidity') +
       tile(s.battery === null ? '—' : s.battery + '%', 'Battery') +
       tile(mins(s.minsAgo), 'Last heard') + '</div>' +
-      (s.reads === 'Body' ? '<div class="note warn"><b>No probe reading.</b> This is reporting the air around the sensor body, not inside the unit. Check the probe is plugged in and switched on in the Temp Stick app.</div>' : '') +
+      (s.reads === 'Body' && /^EX/.test(s.id) ? '<div class="note warn"><b>No probe reading.</b> This is reporting the air around the sensor body, not inside the unit. Check the probe is plugged in and switched on in the Temp Stick app.</div>' : '') +
       (s.lowBattery ? '<div class="note warn">Battery at ' + s.battery + '%. Change it before the sensor stops reporting.</div>' : '') +
       (s.silent && !s.offline ? '<div class="note bad">Nothing heard for ' + mins(s.minsAgo) + '. Log temperatures by hand until it is back.</div>' : '') +
       (out.manager ? '<div style="margin-top:8px"><label>Where is it?</label>' +
@@ -18327,7 +18330,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const row = r => '<div class="trow' + (r.runOver >= 240 ? ' bad' : r.minsOver ? ' warnrow' : '') + '">' +
       '<div><b>' + esc(r.space) + '</b><div class="status">' +
       r.readings + ' readings · low ' + r.low + '° · average ' + r.avg + '°' +
-      (r.minsOver ? ' · <b>' + r.minsOver + ' min above ' + r.limit + '°</b>' + (r.runOver ? ' (longest run ' + (r.runOver >= 60 ? Math.round(r.runOver / 60 * 10) / 10 + ' h' : r.runOver + ' min') + ')' : '') : ' · never above ' + r.limit + '°') +
+      (r.minsOver ? ' · <b>' + minsTxt(r.minsOver) + ' above ' + r.limit + '°</b>' + (r.runOver ? ' (longest run ' + minsTxt(r.runOver) + ')' : '') : ' · never above ' + r.limit + '°') +
       (r.offline ? ' · ' + r.offline + ' uploaded late' : '') + '</div></div>' +
       '<div class="tval">' + r.high + '°</div></div>';
     (document.getElementById('tr') || {}).innerHTML =
