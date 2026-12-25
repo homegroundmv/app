@@ -1479,7 +1479,7 @@
       if (!held && !r.none) tagImgKeep(d.Band, kind, r);
       out.innerHTML = r.none ? '<div class="status">No photo on this deer.</div>'
         : '<div class="tagbox"><img class="tagpic" alt="' + (kind === 'tag' ? 'Tag photo' : 'Hunter\u2019s phone') + '" src="data:' + esc(r.mime) + ';base64,' + r.data + '"></div>';
-    } catch (e) { out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; }
+    } catch (e) { out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
   }
   /* v168 (backend 145): who may change a deer's photos after check-in. */
   const photoLocked = d => d.Status === 'Released' || d.Status === 'Discarded';
@@ -1539,7 +1539,7 @@
         slot.innerHTML = '<div class="status">Loading the photo\u2026</div>';
         try { const r = await call({ action: 'tagimg', band: d.Band, kind: b.dataset.phkind, hist: b.dataset.phshow });
           slot.innerHTML = '<img class="tagpic" alt="An earlier photo" src="data:' + esc(r.mime) + ';base64,' + r.data + '">'; }
-        catch (e) { slot.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; }
+        catch (e) { slot.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
       });
     } catch (e) { box.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The earlier photos need signal.' : e.message) + '</div>'; }
   }
@@ -1561,7 +1561,7 @@
       out.innerHTML = r.none ? '<div class="status">No photo on this note.</div>'
         : '<img class="tagpic" alt="Photo on this deer’s record" src="data:' + esc(r.mime) + ';base64,' + r.data + '">';
       if (!r.none) b.remove();
-    } catch (e) { b.disabled = false; out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; }
+    } catch (e) { b.disabled = false; out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
   });
   async function showDeerNotes(d, box, said, got) {
     tagCss();
@@ -2046,7 +2046,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       'Signs of illness: lesions, abscesses, very thin or sick-looking', 'Hung past the maximum hold'],
   };
   const chips = (kind, inputId) => '<div class="chips" data-chips="' + inputId + '" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px">' +
-    WHY_PRESETS[kind].map(r => '<button type="button" class="btn ghost" data-chip style="padding:12px 14px;min-height:48px;font-size:15px;font-weight:600">' + esc(r) + '</button>').join('') + '</div>';
+    WHY_PRESETS[kind].map(r => '<button type="button" class="btn ghost" data-chip style="padding:12px 14px;min-height:52px;font-size:16px;font-weight:600">' + esc(r) + '</button>').join('') + '</div>';
   const paintChips = box => { const inp = document.getElementById(box.dataset.chips); if (!inp) return;
     box.querySelectorAll('[data-chip]').forEach(c => { const on = c.textContent === inp.value.trim();
       c.style.background = on ? 'var(--green)' : ''; c.style.color = on ? 'var(--on-green)' : ''; c.setAttribute('aria-pressed', on ? 'true' : 'false'); }); };
@@ -2829,6 +2829,28 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   /* v197: never asked on open; the header's "change" link is the only way to this sheet. */
   window.__hgUnit = { get: () => devUnit(), set: u => setDevUnit(u) };
+  /* v239 (Joe, 12/24/2026): a small "?" on the screens a new person meets first. It opens three short steps at most, and
+     only when it is tapped: nothing is forced on anybody. Every step says what the screen does today; no rule is new. */
+  const SCREEN_HELP = {
+    board: ['Tap a list to open it: Cooler, MHU-2, MHU-1 and the rest.', 'Tap a deer. Its card opens under it, with the buttons for its next step.', 'Looking for one deer? Type in the “Find a deer” box.'],
+    scan: ['Hold the band flat in the square, about 4 to 6 inches away.', 'The deer opens by itself. There is no button to press.', 'Not reading? Tap “Take a photo” or “Type the number”.'],
+    lugs: ['The top line says how many lugs are in use and how many are empty.', 'Each lug shows the deer in it. An empty lug says “Empty”.', 'Tap a deer to open it.'],
+    intake: ['Start at the top: where the deer came from, and what is happening to it.', 'Fill in the hunter and the deer. Anything missing is marked when you finish.', 'Last, photograph the tag. Then tap “Check in and print band”.'],
+    preop: ['If it asks, tap the unit: MHU-1 or MHU-2.', 'Walk the room. Mark each line A (acceptable) or U (unacceptable). A U line asks what was wrong.', 'Tap “Sign and save the record”.'],
+    opssop: ['Walk the floor. Mark each line C (compliant), N (noncompliant) or N/A (does not apply).', 'An N line asks what you found.', 'Tap “Sign and save the record”.'],
+    closeout: ['If it asks, pick which close-out this is.', 'Do each job, then mark it Done, No or N/A. A No needs a reason.', 'Tick who did the close-out. Then tap “Sign and close out”.'],
+    coldchain: () => (bohH() || {}).coldAuto
+      ? ['The sensors fill this log every night. Most days there is nothing to enter.', 'If something is waiting on you, tap “Enter it” or “Record it”, fill it in and tap “Save to the log”.', 'To print a day, pick the date and tap “Print that day”.']
+      : ['Pick the check: Opening, Midday or Close.', 'Enter a reading for each space, or tick “Not in use”.', 'Add your initials and save the check.'] };
+  SCREEN_HELP.closelate = SCREEN_HELP.closeout;
+  function showScreenHelp(name) {
+    const h = SCREEN_HELP[name], steps = (typeof h === 'function' ? h() : h) || [];
+    if (!steps.length) return;
+    const w = openSheet('<h2 id="helph" style="margin-top:0">How this screen works</h2><ol class="helpsteps">' + steps.slice(0, 3).map(x => '<li><span>' + esc(x) + '</span></li>').join('') + '</ol>' +
+      '<button class="btn" id="helpok" style="width:100%">Got it</button>');
+    w.dataset.sheet = 'screenhelp';
+    qsOr(w, '#helpok').onclick = () => closeSheet();
+  }
   function frame(name, title, body, noBack, ident) {
     stopThread();
     setTimeout(boardResume, 0);   // v183: a board card not yet tapped
@@ -2841,6 +2863,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     navHere = { name: name, ident: ident == null ? null : ident, key: key };
     frameKey = key;
     current = name;
+    $app.dataset.screen = name;   // v239: which screen this is, for the styles and the suites
     $app.toggleAttribute('data-seq', FORM_SCREENS.indexOf(name) >= 0);   // v202: the whole screen is one form
     honestNav(name);
     touchedEl = null;   // a screen being drawn is a save, a cancel or a navigation: nothing entered yet
@@ -2854,11 +2877,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       /* v130: two real buttons, side by side, that stay at the top of the screen while it scrolls.
          It was one underlined word, "Home", that scrolled away with the page. */
       (noBack ? '' : '<nav class="navrow"><button class="navb" id="back-btn">← Back</button><button class="navb" id="home-btn">⌂ Home</button></nav>') +
-      (title ? '<h1>' + title + '</h1>' : '') +
+      (SCREEN_HELP[name] ? '<div class="helpqrow' + (title ? '' : ' solo') + '">' + (title ? '<h1>' + title + '</h1>' : '<span>How this screen works</span>') +
+        '<button type="button" class="helpq" id="helpq" aria-label="Help: how this screen works">?</button></div>'   // v239
+        : title ? '<h1>' + title + '</h1>' : '') +
       (st.staff && st.staff.demo ? '<div class="note warn"><b>Demo sign-in.</b> Practice data: nothing here goes into the real Facility Log.</div>' : '') +
       '<div id="sync" class="status"></div><div id="msg"></div>' + body;
     wireDropLine();
     { const uc = document.getElementById('unitchange'); if (uc) uc.onclick = () => unitSheet(true); }   // v196; v197: anybody, from a small link
+    { const hq = document.getElementById('helpq'); if (hq) hq.onclick = () => showScreenHelp(name); }   // v239
     const hb = document.getElementById('home-btn');
     if (hb) hb.onclick = () => showHome();
     const bb = document.getElementById('back-btn');
@@ -3160,14 +3186,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const skinBtn = (d, attr) => d['Skinning started']
     ? '<button class="btn alt" data-' + attr + '="skindone"' + confOff(d) + '>Finished skinning</button> '
     : '<button class="btn alt" data-' + attr + '="skin"' + confOff(d) + '>Skin it</button> ';
-  function leadCard(lead) {
+  /* v239: when this deer is the next step, the card says so in one sentence above the band. The card, its buttons
+     and what they do are unchanged. No deer is ever named to START (v174): only the one already on this person's table. */
+  function leadCard(lead, isNext) {
     const d = lead.d;
     const donatedNoPack = d.Type === 'Donated' && !d['First pack #'], owed = weighOwedD(d);   // v174: the lugs are weighed before packaging
     const act = (owed ? '<button class="btn" data-la="weigh" data-bddone>Done breaking down: meat is in lugs</button> ' : '') +   // v176
       (donatedNoPack ? '<button class="btn alt" data-la="grind"' + weighOff(d) + '>Start packaging (get package numbers)</button> ' : '') +
       (bdDoneD(d) ? '<button class="btn" data-la="finish">Finish packaging</button>' : '');
-    return '<div class="lead on" data-band="' + esc(d.Band) + '">' +
-      '<div class="lh">On your table</div>' +
+    const say = owed ? 'Break down deer ' + d.Band + ' into lugs.' : donatedNoPack ? 'Start packaging deer ' + d.Band + '.' : bdDoneD(d) ? 'Finish deer ' + d.Band + '.' : 'Deer ' + d.Band + ' is on your table.';
+    return '<div class="lead on" data-band="' + esc(d.Band) + '"' + (isNext ? ' id="nextstep" data-next="lead"' : '') + '>' +
+      '<div class="lh">' + (isNext ? 'Next step · ' : '') + 'On your table</div>' +
+      (isNext ? '<div class="nss">' + esc(say) + '</div>' : '') +
       '<div class="lb">' + esc(d.Band) + ' <span class="tag ' + (d.Type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span></div>' +
       '<div class="ls">' + esc(d.Deer || 'Deer') + ' · ' + Math.floor(hoursHung(d)) + ' hours hung' +
       (d['Processing started'] ? ' · started ' + esc(when(d['Processing started'])) : '') +
@@ -3189,6 +3219,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (note) homeNote = { text: note, until: Date.now() + 20000 };
     else if (homeNote && Date.now() < homeNote.until) note = homeNote.text;
     const h = st.home, s = S(), m = h.mine || {}, inC = coolerCount();
+    tipPick(isViewer() ? ['board', 'records'] : isMgr() ? ['glance', 'board', 'desk', 'scan', 'lugs'] : atDoor() ? ['desk', 'scan', 'board', 'bandcolors', 'daily']
+      : ['board', 'scan', 'lugs', 'raisedrop', 'bandcolors'], current !== 'home');   // v239: this visit's first-time tip
     const next = (h.myShifts || [])[0];
     const here = (h.onSite || []).filter(x => x.number !== st.staff.number);
     const alone = !!h.clockedIn && !here.length;
@@ -3198,17 +3230,24 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const processing = deerList().some(d => d.Status === 'Processing');
 
     if (isViewer()) {
-      frame('home', '', '<div class="note ok">View-only sign-in: you can look at everything below, but nothing can be changed from this sign-in.</div>' +
+      /* v239: the same two tiles, with a greeting and a picture each. No Scan a band and no Need help here: the server
+         lets a view-only sign-in read Home and the board and nothing else, so either one would only be refused. */
+      frame('home', '', greetHtml(h, false) + '<div class="note ok">View-only sign-in: you can look at everything below, but nothing can be changed from this sign-in.</div>' +
         group('Check on things') +
-        big('board', 'Deer Board', inC + ' of ' + s.coolerCap + ' in the cooler' + (inC >= s.coolerCap ? ' · ' + (inC > s.coolerCap ? 'OVER' : 'AT') + ' CAPACITY' : ''), 'view') +
-        big('records', 'Sanitation records', 'Pre-op, operational and corrective actions signed today', 'view'), true);
+        homeTile('board', 'Deer Board', inC + ' of ' + s.coolerCap + ' in the cooler' + (inC >= s.coolerCap ? ' · ' + (inC > s.coolerCap ? 'OVER' : 'AT') + ' CAPACITY' : ''), 'view') +
+        homeTile('records', 'Sanitation records', 'Pre-op, operational and corrective actions signed today', 'view'), true);
       $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
+      homeTipWire();
       return;
     }
 
     const lead = h.clockedIn ? leadDeer() : null;
     // v137: said beside the heading while a clock tap is on its way, and the button waits for the answer.
     const pend = clockPending ? ' <span class="pill wait" id="clockpend">sending…</span>' : '', pendOff = clockPending ? ' disabled' : '';
+    // v239: what the Clock in button will meet first, said before it is tapped. The same checks the tap runs, in the same order.
+    const needBook = !h.clockedIn && bookNeed(), cmOwed = h.clockedIn ? null : (h.closeOwed || []).find(x => x.mine) || null;
+    const hygFirst = !h.clockedIn && !!(h.boh && h.boh.on && !h.boh.floor && h.boh.hyg && h.boh.hyg.need && st.hygAck !== h.boh.hyg.version);
+    const outToday = (() => { try { const d = h.lastOut && parse(h.lastOut); return !!d && workDayIso(d.getTime()) === workDayIso(); } catch (e) { return false; } })();
     const clockStrip = darkNote() + (h.clockedIn   // v237
       ? '<div class="card strip"><div class="deer"><div><b>Clocked in' + (isMgr() ? ' · ' + (h.clockKind === 'Other' ? (h.clockReason === 'Management' ? 'management' : 'other: ' + esc(String(h.clockReason || 'no reason given').toLowerCase())) : 'processing') : '') + '</b>' + pend +
         '<div class="status">Since ' + esc(when(h.clockedIn)) +
@@ -3234,17 +3273,22 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             '<button type="button" data-kind="Other" data-reason="' + esc(r) + '"' + pendOff + (h.clockKind === 'Other' && h.clockReason === r ? ' class="on"' : '') + '>' + esc(r) + '</button>').join('') +
           '</div>' : '') +
         '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>'
-      : '<div class="card"><div class="deer"><div><b>' + (clockPending === 'out' ? 'Clocked out' : 'Not clocked in') + '</b>' + pend +
-        '<div class="status">Clock in when you start work, including cleaning and training time.</div>' +
+      /* v239: clocked out, this card IS the next step: one sentence and the one big button. What the button does is
+         unchanged (an approved shift first, then a close-out nobody signed, then the hygiene program, then the time). */
+      : '<div class="card nextstep" id="nextstep" data-next="' + (needBook ? 'book' : cmOwed ? 'closeowed' : 'clockin') + '"><div class="nsk">Next step</div>' +
+        '<div class="nss">' + (clockPending === 'out' ? 'Saving your clock-out.' : needBook ? 'Book a shift for today. Then you can clock in.' : cmOwed ? 'Sign the close-out first. Then you can clock in.'
+          : hygFirst ? 'Clock in to start. You read the hygiene program first.' : outToday ? 'You are clocked out. Clock in again if you start work.' : 'Clock in to start.') + '</div>' +
+        (needBook ? bookNeedTile() : '') +
+        '<button class="btn nsb' + (needBook ? ' ghost' : '') + '" id="clock"' + pendOff + '>' + (cmOwed && !needBook ? 'Sign the close-out' : 'Clock in') + '</button>' +   // the button right under the sentence, so it is on the first screen
+        '<div class="status" style="margin-top:8px"><b>' + (clockPending === 'out' ? 'Clocked out' : 'Not clocked in') + '</b>' + pend + ' · Clock in when you start work, including cleaning and training time.</div>' +
         (next ? '<div class="status">Next booking: ' + esc(dayName(next.date)) + ', ' + t12(next.starts) + '–' + t12(next.ends) + (next.kind === 'Skinning' ? ' (skinning)' : '') + '</div>' : '') +
-        '</div><button class="btn" id="clock"' + pendOff + '>Clock in</button></div>' +
         '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>');
 
     const mine = '<button class="seasonline" data-go="numbers"><span>Your season: <b>' + esc(m.deer || 0) + '</b> deer · <b>' +
       esc(m.skinned || 0) + '</b> skinned · <b>' + esc(fmt(m.packagedLb || 0)) + '</b> lb</span><span class="ch">›</span></button>';
 
     // Pre-op is a gate, so it says what to do. It only turns red once a deer is on the table without it.
-    const preopCls = held ? 'red' : preop.done ? 'view' : processing ? 'red' : '';
+    // v239: that is the next step's red border now, and a held line is the row's "Fix it".
     /* The close-out reads like the pre-op record: a tick when it is signed, the time and initials
        underneath, and red with the lines named when something was left. Without this nobody can
        tell from the home screen whether the place was closed out, which was the point of having
@@ -3257,16 +3301,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       ? (closeoutLeft
           ? closeoutLeft + ' not done: ' + (closeout.notDone || []).join(', ')
           : 'Closed out ' + (closeout.time || '') + ' by ' + (closeout.initials || ''))
-      : 'Waste out, drains clear. The last thing before you lock up';
-    const closeoutCls = closeoutLeft ? 'red' : closeout.done ? 'view' : '';
+      : 'Before you lock up · waste out, drains clear';   // v239: the row says WHEN; red and the tick are the row's "Fix it" and "Done"
     // Unsigned pre-op moves to the top of Now and out of Today, so it is never below the work it
     // has to come before. A held line is a different problem and stays where it is, in red.
     const preopFirst = !preop.done && !held;
     const od = h.opsDuty || {};
     const preopSub = preop.done
       ? (preop.unit ? preop.unit + ': ' : '') + (held ? held + ' line' + (held === 1 ? '' : 's') + ' still not released — do not use it' : 'Signed ' + esc(preop.time || '') + ' by ' + esc(preop.initials || ''))
-      : processing ? 'A deer is on the table — sign this now'
-      : 'Start here — sign it before the first deer. Sixteen lines, A or U';
+      : processing ? 'A deer is on the table. Sign this now'
+      : 'Do this first · sign it before the first deer';   // v239: the row says WHEN, as the heading over the tile did
 
     /* ---- the home screen, in the order the day actually runs ----
 
@@ -3287,17 +3330,23 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        Board, and a deer's own card still offers "Scan another band". */
 
     const doorFirst = atDoor() && !isMgr();      // Intake: the counter IS the job
-    const boardTile = big('board', 'Deer Board',
-      (preop.done ? '' : 'After pre-op · ') + inC + ' of ' + s.coolerCap + ' in the cooler' +
-      (inC >= s.coolerCap ? ' · ' + (inC > s.coolerCap ? 'over' : 'at') + ' capacity' : '') + ' · skin, start, package, finish');
+    /* v239: no more than five main tiles for each role, each with a picture, a short name and one short line. Scan a band
+       is always one of them and keeps its v238 look. What a role's five leave out is under More, in "Floor tools". */
+    const colorsMain = !isMgr();   // managers reach Band colors from More; from 3 PM the "Tomorrow's band" line opens it too
+    const boardTile = homeTile('board', 'Deer Board',
+      (preop.done ? '' : 'After pre-op · ') + 'Skin, start, package, finish · ' + inC + ' of ' + s.coolerCap + ' in the cooler' +
+      (inC >= s.coolerCap ? ' · ' + (inC > s.coolerCap ? 'over' : 'at') + ' capacity' : ''));
     /* The door is one job even though it is four actions, so it gets one tile and holds all four.
        Whoever is covering the counter should not have to work out which of four screens the hunter
        standing in front of them belongs to. */
-    const deskTile = big('desk', 'Front desk',
-      'Deer in, deer out, drop-offs and money — everything at the counter' +
+    const deskTile = homeTile('desk', 'Front desk',
+      'Deer in, deer out, drop-offs and money' +
       (h.storage && h.storage.hanging ? ' · ' + h.storage.hanging + ' to collect' : '') +
-      (bandColour(new Date()) ? ' · today’s band: ' + bandColour(new Date()) : ''), 'alt');
-    const colorsTile = big('bandcolors', 'Band colors', 'Today ' + (bandDay(0).name || '?') + ' · tomorrow ' + (bandDay(1).name || '?') + ' · the past and next week', 'view');
+      (!colorsMain && bandColour(new Date()) ? ' · today’s band: ' + bandColour(new Date()) : ''), 'alt');
+    const colorsSub = 'Today ' + (bandDay(0).name || '?') + ' · tomorrow ' + (bandDay(1).name || '?');
+    const colorsTile = colorsMain ? homeTile('bandcolors', 'Band colors', colorsSub, 'view') : big('bandcolors', 'Band colors', colorsSub + ' · the past and next week', 'view');
+    const lugsSub = 'Which deer is in each meat lug, and which are empty';
+    const lugsTile = doorFirst ? big('lugs', 'Lugs', lugsSub, 'view') : homeTile('lugs', 'Lugs', 'Which deer is in each lug', 'view');   // v165
 
     /* v155: this box is "Booking". Book skinning time went (Book a shift has a Skinning tab),
        Speed test went, and the two print screens are one, under Managers.
@@ -3308,7 +3357,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       big('shifts', 'Book a shift', 'Processing or skinning · every booking is approved by Joe or Graham' +
         (h.skinRoom ? ' · hanging space to skin ' + h.skinRoom.room + ' more' : ''));   // v228: On call is gone from Home (nobody is on call); its settings and data stay
     const numbers =
-      '<button class="morebtn" id="numbtn"><span id="numarrow">' + (st.numOpen ? '▾' : '▸') + '</span> Numbers and records</button>' +
+      '<button class="morebtn" id="numbtn" aria-expanded="' + !!st.numOpen + '"><span id="numarrow">' + (st.numOpen ? '▾' : '▸') + '</span> Numbers and records</button>' +
       '<div id="numbox"' + (st.numOpen ? '' : ' hidden') + '>' +
       big('records', 'Today\'s records', 'Read back what has been signed today', 'view') +
       (S().handbookVer && !isViewer() ? big('handbook', 'Employee Handbook', 'How the facility runs, how you are paid, and the rules', 'view') : '') +   // v233 (backend 206)
@@ -3327,7 +3376,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const bandTile = big('printstation', 'Band printing', stationOn() ? 'Print station: on for this device · ' + (st.station.queued || 0) + ' waiting'
       : 'The print station, and every band sent to the printer', 'view');
     const office = isMgr()
-      ? '<button class="morebtn" id="mgrbtn"><span id="mgrarrow">' + (st.mgrOpen ? '▾' : '▸') + '</span> Managers</button>' +
+      ? '<button class="morebtn" id="mgrbtn" aria-expanded="' + !!st.mgrOpen + '"><span id="mgrarrow">' + (st.mgrOpen ? '▾' : '▸') + '</span> Managers</button>' +
         '<div id="mgrbox"' + (st.mgrOpen ? '' : ' hidden') + '>' +
         // v171 (backend 148)
         big('day', 'Day', 'What happened on a day: who did what, every deer, the logs, and what needs your eye', 'view') +
@@ -3358,7 +3407,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         logTile + bandTile +
         // v183: Team numbers is a tab of Numbers now.
         big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') + '</div>'   // v228: This device is gone from Home
-      : (isIntake || stationOn() ? group('Office') + (isIntake ? logTile : '') + (stationOn() ? bandTile : '') : '');
+      : (stationOn() ? group('Office') + bandTile : '');   // v239: intake's Log book is one of its five main tiles now
 
     /* The tiles whose job is to reach another person, behind one tap so the work above them is not
        buried. The count rides on the header, because a group that hides an unread message is worse
@@ -3375,12 +3424,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const htWait = (htAdj() || {}).unanswered || 0;   // v224
     // v155: the unread counts left this button with the two message tiles; they are on the icons.
     const tellBadge = h.openSupplies ? ' (' + h.openSupplies + ' to order)' : '';
+    /* v239 (Joe, 12/24/2026): Need help is out in the open again: "always visible on Home without scrolling or opening a
+       group". It is the red button beside the greeting, at the top of Home, and it is the only one (v158: no second Need
+       help), so the tile that was first in this group is gone and the group no longer carries the word. Its screen and
+       its confirmation are unchanged. This reverses 8 November's move into the group. */
     const tell =
-      '<button class="morebtn" id="tellbtn"><span id="tellarrow">' + (st.tellOpen ? '▾' : '▸') + '</span> Need help, supplies, corrective action' + tellBadge + '</button>' +
+      '<button class="morebtn" id="tellbtn" aria-expanded="' + !!st.tellOpen + '"><span id="tellarrow">' + (st.tellOpen ? '▾' : '▸') + '</span> Supplies and corrective action' + tellBadge + '</button>' +
       '<div id="tellbox"' + (st.tellOpen ? '' : ' hidden') + '>' +
-      /* First, always. See the note above: position and the button label are what replace being
-         out in the open. */
-      big('help', 'Need help', 'Sends a notification to everyone on the team', 'red') +
       big('supplies', 'Running low on something?', h.openSupplies
         ? h.openSupplies + (h.openSupplies === 1 ? ' thing waiting' : ' things waiting') + ' · tell the managers what we need'
         : 'Bags, gloves, sanitizer — two taps and the managers know', h.openSupplies ? 'red' : 'alt') +
@@ -3391,81 +3441,138 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       big('corrective', 'Corrective action', 'Write up a problem and what you did about it', 'alt') +
       '</div>';
 
+    /* ---------- v239 (Joe, 12/24/2026): the new Home, top to bottom ----------
+       1. The greeting, with Need help beside it.
+       2. What always stays out on its own: help requests (injury and food safety among them) and deer coming in, a
+          refusal that wants a manager, a close-out nobody signed, what the cold chain log asks, an equipment issue that
+          stops processing or puts product at risk. Entries not sent or refused are above all of this, on every screen.
+       3. Needs attention: every other banner, in one card.
+       4. The next step: one sentence and one big button.
+       5. No more than five main tiles.
+       6. Today's checklist: the four records in one list.
+       7. More: everything else, in groups. Nothing is deleted. */
+
+    /* Today's checklist. The headings used to say WHEN ("Do this first", "Do this mid shift", "Before you lock up":
+       Joe, 9 November) and the tiles carried the records' names. Joe asked for one compact list by record (12/24/2026),
+       so each row keeps its WHEN in the line under the name. Not "before leaving": the close-out is the lock-up, once a
+       day, and a processor knocking off at two in the afternoon should not think it is theirs. Each row opens the form
+       it always opened. */
+    const cmToday = ((h.closeMissing || []).filter(x => x.iso === workDayIso() && !(h.closeOwed || []).some(o => o.iso === x.iso && (o.unit || '') === (x.unit || ''))))[0] || null;
+    const rows = [{ go: 'preop', name: 'Pre-op sanitation', state: held ? 'fix' : preop.done ? 'done' : 'due', line: preopSub }];
+    /* When the duty is on this person the row has to say so before they meet it as a block at the bench. */
+    rows.push({ go: 'opssop', name: 'Operational sanitation', state: od.done ? 'done' : od.mine && od.active ? 'due' : 'later',
+      line: od.done ? 'Signed today by ' + (od.signedBy || 'someone on the crew')
+        : od.mine && od.active ? 'Yours today, since ' + t12(od.from || '') + '. No deer starts until it is signed'
+        : od.mine ? 'Yours today, from ' + t12(od.from || '')
+        : od.chosen ? 'Mid shift · with ' + (od.name || 'someone on the crew') + ' today'
+        : 'Mid shift · at least once a day' });
+    { const c = coldRow(h); if (c) rows.push({ go: 'coldchain', name: 'Cold chain log', state: c.state, line: c.line }); }   // v212 (backend 186); shown to whoever saw its tile
+    rows.push({ go: 'closeout', name: 'Close-out', state: closeoutLeft ? 'fix' : closeout.done ? 'done' : cmToday ? 'due' : 'later', line: closeoutSub });
+
+    /* Needs attention, most urgent first: pay that is not final, then what waits on a manager, then the rest. Only
+       what was already a banner or a tile out on Home is in it: nothing new was added. */
+    const attn = [], A = (key, title, html, go) => { if (html) attn.push({ key: key, title: title, html: html, go: go || null }); };
+    { const k = isMgr() ? Number(h.payQs) || 0 : 0; A('payq', 'Pay not final: ' + k + ' pay question' + (k === 1 ? '' : 's'), payqBanHtml(), () => showPayQs()); }   // v186
+    { const k = coBoss() ? Number(h.coChecks) || 0 : 0; A('cocheck', 'Pay not final: ' + k + ' close-out check' + (k === 1 ? '' : 's'), coCheckBanHtml(), () => GO.cochecks()); }   // v233 (backend 206)
+    A('approve', 'Shifts to approve (' + approveCount() + ')', approveTile(), () => GO.approve());   // v225 (backend 199)
+    A('conf', 'Deer that owe a confirmation number (' + ((h.conf || {}).owed || 0) + ')', confTile(), () => GO.confowed());
+    A('notice', 'New to read: ' + noticeSay(noticesLeft()), noticeBanHtml(), h.clockedIn ? () => GO.notices() : null);   // v233 (backend 206)
+    A('proccap', 'Your processing hours this week', procCapHtml());   // v179: a manager on a weekly wage, near or past the week's processing hours
+    (h.issues || []).filter(x => !(x.stop || x.risk)).forEach(x => A('issue-' + x.id, x.affected + ': ' + String(x.impact || '').toLowerCase(), issueHtml(x), () => showIssues()));
+    (isMgr() ? h.tasks || [] : []).forEach(x => A('task-' + x.id, x.task, taskHtml(x)));
+    A('haccpconf', 'HACCP training to confirm (' + (((h.boh || {}).toConfirm || []).length) + ')', bohHomeHtml(h, 'conf'));
+    A('picnotyet', 'Person in charge: not accepted yet', bohHomeHtml(h, 'picnotyet'), () => GO.picform());
+    A('quickowed', 'Check-in details owed (' + deerList().filter(quickOwed).length + ')', quickTile(), () => GO.quickowed());
+    A('oldnames', 'Deer under an old name', oldNamesTile(), () => GO.oldnames());   // v228: Places to confirm, Weight Reviews, Deer without a lug and Missed texts are gone
+    A('site', 'Away check is off', siteBannerHtml());   // v184 (backend 161)
+    A('nopush', 'Phones with notifications off (' + ((isMgr() ? h.noPush || [] : []).length) + ')', noPushHtml(h));
+    A('private', 'Private processing is paused', s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
+      '. Donated deer and cold storage are open as usual.</div>' : '');
+    A('eye', 'Needs your eye (' + (isMgr() ? (h.eye || []).filter(eyeLive).length : 0) + ')', eyeHtml());   // v213 (backend 187)
+
+    /* The next step, from what Home already knows. Only one, and in this order: something to read before floor work;
+       the pre-op gate; the deer already on this person's table; the operational sanitation duty when it is theirs and
+       live; processing stopped; today's close-out when Home says it is missing; then the door for this person's job.
+       Clocked out, the clock card is the next step. It never names a deer to start (v174), and no warning is hidden
+       to make room for it: it sits under them. */
+    const nsCard = (key, say, btn, urgent) => '<div class="card nextstep' + (urgent ? ' urgent' : '') + '" id="nextstep" data-next="' + key + '"><div class="nsk">Next step</div><div class="nss">' + esc(say) + '</div>' + btn + '</div>';
+    const nsBtn = (attrs, label) => '<button class="btn nsb" ' + attrs + '>' + esc(label) + '</button>';
+    let nextStep = '', leadIsNext = false;
+    if (h.clockedIn) {
+      const nl = noticesLeft(), fl = floorToDo(), si = stopIssue();
+      if (nl.length || fl.length) nextStep = nsCard('read', nl.length ? 'Read ' + noticeSay(nl) + (nl.some(x => x.hold !== false) ? ' before you start floor work.' : ' when you get a minute.')
+        : (fl[0] === 'hygiene' ? 'Read the Employee Hygiene Program' : 'Tick that you had your HACCP training') + (floorHold().indexOf(fl[0]) >= 0 ? ' before any floor work.' : '.'),
+        nsBtn('id="nsread"', nl.length || fl[0] === 'hygiene' ? 'Read it now' : 'Open it'));
+      else if (preopFirst) nextStep = nsCard('preop', processing ? 'A deer is on the table. Sign the pre-op check now.' : 'Sign the pre-op check before the first deer.', nsBtn('data-go="preop"', 'Sign the pre-op check'), processing);
+      else if (lead) leadIsNext = true;
+      else if (od.mine && od.active && !od.done) nextStep = nsCard('opssop', 'Do the operational sanitation check. No deer starts until it is signed.', nsBtn('data-go="opssop"', 'Open the sanitation check'));
+      else if (si) nextStep = nsCard('stop', 'Processing is stopped: ' + si.affected + '.', nsBtn('data-issue="' + esc(si.id) + '"', 'See the issue'), true);
+      else if (cmToday) nextStep = nsCard('closeout', 'Do the close-out before you lock up.', nsBtn('data-closemiss="' + esc(cmToday.iso) + '"' + (cmToday.unit ? ' data-cmunit="' + esc(cmToday.unit) + '"' : ''), 'Do the close-out'));
+      else if (isMgr() && h.clockKind === 'Other') nextStep = nsCard('glance', 'See how the day is going.', nsBtn('data-go="glance"', 'Open At a glance'));
+      else if (doorFirst) nextStep = nsCard('desk', 'Check deer in and out at the Front desk.', nsBtn('data-go="desk"', 'Open the Front desk'));
+      else nextStep = nsCard('board', 'Pick your next deer on the Deer Board.', nsBtn('data-go="board"', 'Open the Deer Board'));
+    }
+
+    /* The five. A processor gets no Front desk (v97, with backend 76 behind it): that screen is the
+       collection list, with hunters' names and what each owes, and the counter is not his job
+       (Joe, 9 November). The one thing on it that IS anybody's job is saying a deer is on its
+       way, because a hunter may text or ring anyone, so that takes the tile's place.
+       v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. v238: its own look. */
+    const scanT = scanTile() + tipHtml('scan');
+    const raiseTile = homeTile('raisedrop', 'Deer coming in', 'A hunter called or texted · tell the team', 'alt');
+    const mainTiles = isMgr() ? glanceTile() + boardTile + deskTile + scanT + lugsTile   // v228: At a glance, for managers and the owner, first as it was
+      : doorFirst ? deskTile + scanT + boardTile + colorsTile + homeTile('daily', 'Log book', 'Sanitizer, thermometer, complaints, cash')
+      : boardTile + scanT + lugsTile + raiseTile + colorsTile;
+    /* What the five leave out for this role, one tap further in, under More. v173: the tally, for the people who see
+       the Front desk. */
+    const floorMore = (colorsMain ? '' : colorsTile) + (doorFirst ? lugsTile : '') +
+      (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
+      (glanceMay() && !isMgr() ? glanceTile() : '');
+    const floorOpen = st.floorOpen == null ? !HOME_FOLD : !!st.floorOpen;
+
     frame('home', '',
+      greetHtml(h, true) +
       (note ? '<div class="note ok">' + note + '</div>' : '') +
       '<div id="alerts">' + alertsHtml() + dropCardsHtml() + '</div><div id="push"></div>' +
-      siteBannerHtml() + noPushHtml(h) +   // v184 (backend 161)
       stopsHtml() +   // v174: a refusal somebody wants a manager for
-      payqBanHtml() +   // v186: pay questions open, so pay is not final
-      coCheckBanHtml() + noticeBanHtml() +   // v233 (backend 206)
-      procCapHtml() +   // v179: a manager on a weekly wage, near or past the week's processing hours
       closeOwedHtml() + closeMissHtml() + coldOwedHtml(h) +   // v175: a day with no close-out signed; v228: one missing past 1 am, and what the cold chain log asks
-      issuesHtml() + tasksHtml() + eyeHtml() +   // v213 (backend 187): Needs your eye
-      (s.privateOpen === false && seesCounter() ? '<div class="note warn"><b>Private processing is paused</b>' + (s.privateNote ? ' (' + esc(s.privateNote) + ')' : '') +
-        '. Donated deer and cold storage are open as usual.</div>' : '') +
-      (lead ? leadCard(lead) : '') + hoursCardsHtml(h) + clockStrip +   // v184
-      bohHomeHtml(h) +   // v212 (backend 186): the Board of Health plan
+      (h.issues || []).filter(x => x.stop || x.risk).map(issueHtml).join('') +
+      (h.clockedIn ? bookNeedTile() : '') +   // clocked out, it is inside the next step; clocked in with no shift for today, it stays where it was
+      /* The next step comes first, right under the warnings that stand on their own, and Needs attention is the card
+         straight after it. Clocked out the next step is the clock card, so a manager's Clock in is on the first screen
+         as it was, with a deer-coming-in card open too. */
+      nextStep + (lead ? leadCard(lead, leadIsNext) : '') + (h.clockedIn ? attnHtml(attn) : '') + hoursCardsHtml(h) + clockStrip +   // v184
+      (h.clockedIn ? '' : attnHtml(attn)) +
+      bohHomeHtml(h, 'own') +   // v212 (backend 186): the Board of Health plan
       /* One slim red button, on the first screen (Joe, 12 November). Need help went into the
          "Need help, supplies, messages" group on 8 November and stays first in it; but that made
          it a scroll and two taps at the one moment nobody has time for either. This is a single
          line, not the big tile coming back, so the work below it is not pushed down a screen. */
       /* v158 (Joe, 28 November): that button is gone. It was a second Need help; the one that is
          first in its group below is the one, and what it sends is unchanged. */
-      mine + glanceTile() +   // v228: At a glance, for managers and the owner
+      /* v239 (Joe, 12/24/2026): Need help is the red button beside the greeting now, and still the only one. */
 
-      // Pre-op is a gate: until it is signed it IS the start of the day, and it sits above the
-      // work it has to come before. Once signed it drops into the day's run, ticked.
-      (preopFirst ? group('Do this first') + big('preop', 'Pre-op sanitation', preopSub, preopCls) : '') +
-
-      group('On the Floor') +
-      backlogCard() +   // v199 (backend 174): the backlog, never pushed
-      /* A processor gets no Front desk (v97, with backend 76 behind it): that screen is the
-         collection list, with hunters' names and what each owes, and the counter is not his job
-         (Joe, 9 November). The one thing on it that IS anybody's job is saying a deer is on its
-         way, because a hunter may text or ring anyone, so that takes the tile's place. */
-      // v162: from 3 PM, tomorrow's band; and Band colors right under the Front desk.
+      // v162: from 3 PM, tomorrow's band.
       tomorrowLine() +
-      bookNeedTile() + approveTile() +   // v225 (backend 199)
-      (doorFirst ? deskTile + colorsTile + boardTile
-        : boardTile + (seesCounter() ? deskTile
-          : big('raisedrop', 'A deer is coming in', 'A hunter texted or called · tells everyone on the team', 'alt')) + colorsTile) +
-      /* v158: the scanner, where the work is. Anybody on staff: it opens a deer, it changes nothing. */
-      scanTile() +   // v238: its own look
-      big('lugs', 'Lugs', 'Which deer is in each meat lug, and which are empty', 'view') +   // v165
+      '<div id="hometiles">' + mainTiles + '</div>' +
+      backlogCard() +   // v199 (backend 174): the backlog, never pushed
+      mine +
       // v228: Lugs in use, Who's clocked in and In process are gone from Home; the Lugs screen has the stages
-      // v173: the tally, for the people who see the Front desk; and the manager's one-time cleanup.
-      (atDoor() ? big('tally', 'Deer tally', 'Scan every band in the Cooler or an MHU · finds what the app has wrong', 'view') : '') +
-      confTile() + quickTile() + oldNamesTile() +   // v228: Places to confirm, Weight Reviews, Deer without a lug and Missed texts are gone
 
-      /* The three headings say WHEN, which is the question somebody actually has at seven in the
-         morning; "Pre-op / Operational / Close-out" are the names of the records, which answers a
-         different one (Joe, 9 Nov). "Do this first" is also what the hoist above is called, so the
-         unsigned gate and the signed, ticked version read as the same thing in two places.
-         Not "before leaving": the close-out is the lock-up, once a day, and a processor knocking
-         off at two in the afternoon should not think it is theirs. */
-      (preopFirst ? '' : group('Do this first') +
-        big('preop', 'Pre-op sanitation' + (preop.done && !held ? ' ✓' : ''), preopSub, preopCls)) +
-      group('Do this mid shift') +
-      /* When the duty is on this person the tile has to say so before they meet it as a block at
-         the bench. Red once it is live, amber while it is still coming. */
-      big('opssop', 'Operational sanitation' + (od.done ? ' ✓' : ''),
-        od.done ? 'Signed today by ' + (od.signedBy || 'someone on the crew')
-          : od.mine && od.active ? 'Yours today, since ' + t12(od.from || '') + '. No deer starts until it is signed'
-          : od.mine ? 'Yours today, from ' + t12(od.from || '')
-          : od.chosen ? 'With ' + (od.name || 'someone on the crew') + ' today'
-          : 'Every line C, N or N/A. At least once a day',
-        od.done ? 'view' : od.mine && od.active ? 'red' : od.mine ? 'alt' : '') +
-      bohColdTile(h) +   // v212 (backend 186): the daily cold chain log
-      group('Before you lock up') +
-      big('closeout', 'Close-out' + (closeout.done && !closeoutLeft ? ' \u2713' : ''), closeoutSub, closeoutCls) +
+      checklistHtml(rows) +
 
-      /* v158: Booking sits directly under Close-out. Need help, supplies and corrective action
-         come after it, then Managers, then Numbers and records. */
-      '<button class="morebtn" id="morebtn"><span id="morearrow">' + (st.moreOpen ? '▾' : '▸') + '</span> Booking</button>' +
+      /* v239: everything else is under More, in groups that each open with one tap, so nothing that was two taps
+         from Home is three now. v158: Booking first, then supplies and corrective action, then Managers, then
+         Numbers and records. */
+      '<div class="moresec" id="moresec"><h2 class="moreh" id="moreh">More</h2>' +
+      (floorMore ? '<button class="morebtn" id="floorbtn" aria-expanded="' + floorOpen + '"><span id="floorarrow">' + (floorOpen ? '▾' : '▸') + '</span> Floor tools</button>' +
+        '<div id="floorbox"' + (floorOpen ? '' : ' hidden') + '>' + floorMore + '</div>' : '') +
+      '<button class="morebtn" id="morebtn" aria-expanded="' + !!st.moreOpen + '"><span id="morearrow">' + (st.moreOpen ? '▾' : '▸') + '</span> Booking</button>' +
       '<div id="morebox"' + (st.moreOpen ? '' : ' hidden') + '>' + more + '</div>' +
       tell +
       office +
       numbers +
+      bohHomeHtml(h, 'plan') + '</div>' +
       /* The last thing on Home, full width, and two taps (v99). The first says what signing out
          costs (signal and a PIN to get back in, and anything not yet sent) and arms the button;
          the second signs out. Same "sure?" pattern as Forfeit and the W-9. */
@@ -3488,22 +3595,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     wireHomeExtras();
     bohHomeWire();   // v212
     celPreSoon();   // v210: the next celebration made ready, once Home is up
-    const tb = document.getElementById('tellbtn');
-    if (tb) tb.onclick = () => { st.tellOpen = !st.tellOpen; save();
-      document.getElementById('tellbox').hidden = !st.tellOpen;
-      (document.getElementById('tellarrow') || {}).textContent = st.tellOpen ? '▾' : '▸'; };
-    const gb = document.getElementById('mgrbtn');
-    if (gb) gb.onclick = () => { st.mgrOpen = !st.mgrOpen; save();
-      document.getElementById('mgrbox').hidden = !st.mgrOpen;
-      (document.getElementById('mgrarrow') || {}).textContent = st.mgrOpen ? '▾' : '▸'; };
-    const nb = document.getElementById('numbtn');
-    if (nb) nb.onclick = () => { st.numOpen = !st.numOpen; save();
-      document.getElementById('numbox').hidden = !st.numOpen;
-      (document.getElementById('numarrow') || {}).textContent = st.numOpen ? '▾' : '▸'; };
-    const mb = document.getElementById('morebtn') || {};   // v177: guarded
-    mb.onclick = () => { st.moreOpen = !st.moreOpen; save();
-      document.getElementById('morebox').hidden = !st.moreOpen;
-      (document.getElementById('morearrow') || {}).textContent = st.moreOpen ? '▾' : '▸'; };
+    // v239: one handler for every group under More. Each still opens and closes on one tap, and remembers which way it was left.
+    [['floorbtn', 'floorbox', 'floorarrow', 'floorOpen'], ['morebtn', 'morebox', 'morearrow', 'moreOpen'], ['tellbtn', 'tellbox', 'tellarrow', 'tellOpen'],
+      ['mgrbtn', 'mgrbox', 'mgrarrow', 'mgrOpen'], ['numbtn', 'numbox', 'numarrow', 'numOpen']].forEach(g => {
+      const b = document.getElementById(g[0]), box = document.getElementById(g[1]);
+      if (!b || !box) return;
+      b.onclick = () => { const open = box.hidden; st[g[3]] = open; save(); box.hidden = !open;
+        (document.getElementById(g[2]) || {}).textContent = open ? '▾' : '▸'; b.setAttribute('aria-expanded', String(open)); }; });
+    attnWire(); homeTipWire();
+    { const nr = document.getElementById('nsread'); if (nr) nr.onclick = () => floorNext(); }   // the next step, when it is something to read
 
     if (lead) {
       const card = $app.querySelector('.lead'), box = card.querySelector('.form');
@@ -3631,7 +3731,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       fixc.disabled = true;
       let shifts = [];
       try { shifts = (await call({ action: 'shiftlog', days: 7 })).shifts || []; }
-      catch (e) { fixc.disabled = false; return clockErr('<div class="err">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'); }
+      catch (e) { fixc.disabled = false; return clockErr('<div class="err">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'); }
       fixc.disabled = false;
       if (!shifts.length) return clockErr('<div class="status">No shifts in the last 7 days to correct.</div>');
       clockErr('<div class="form"><div class="card" id="ctq" data-keep style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">Correct my times</b>' +
@@ -3669,7 +3769,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (out.week) { st.home.week = out.week; save(); }
           showHome(out.owner ? 'Changed and approved (owner)' + (out.asked ? ': ' + esc(out.asked) : '') + '.' : out.waiting ? 'Sent to a manager: ' + esc(out.asked) + '. Your shift keeps its times until one of them approves it.'
             : 'Clock-out changed to ' + t12(hhmm(out.clockOut)) + ' — ' + out.hours + ' h.');
-        } catch (x) { b2.disabled = false; e2(x.offline ? 'Needs signal.' : x.message); }
+        } catch (x) { b2.disabled = false; e2(x.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : x.message); }
       };
     };
     wireAlerts();
@@ -3680,11 +3780,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   (() => { const c = document.createElement('style');
     c.textContent = '.kindsw{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 2px}' +
       '.kindsw>span{margin-right:2px}' +
-      '.kindsw button{font:inherit;font-size:14px;padding:7px 13px;border-radius:99px;border:1px solid var(--line);' +
+      '.kindsw button{font:inherit;font-size:16px;min-height:52px;padding:7px 15px;border-radius:99px;border:1px solid var(--line);' +
       'background:var(--card,transparent);color:var(--ink,inherit);cursor:pointer}' +
       '.kindsw button.on{background:var(--green-dark);color:#fff;border-color:var(--green-dark);font-weight:700}' +
       '.kindsw button:disabled{opacity:.5}' +
-      '.grp{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:20px 2px 4px}' +
+      '.grp{font-size:16px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:20px 2px 4px}' +
       /* Buttons inside a card need room of their own. Without this they butt straight up against
          the text above and below them, which on a phone reads as one covering the other. */
       '.deskrow{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}' +
@@ -3715,6 +3815,40 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.big.scanband .sbi{flex:none;width:46px;height:46px}.big.scanband .sbi path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}.big.scanband .sbi .sbl{stroke:var(--brown)}' +
       '.big.scanband .sbt{flex:1;min-width:0}' +
       '.big.scanband:active{filter:none;transform:scale(.975);background:#59622A;box-shadow:0 1px 3px rgba(54,60,23,.35)}' +
+      /* v239 (Joe, 12/24/2026): a simpler Home. The greeting with Need help beside it, the next step, tiles with a picture,
+         today's checklist, Needs attention, and More. Nothing new moves for longer than a second, and nothing new moves
+         at all on a phone set to reduce motion. */
+      '.hgreet{display:flex;align-items:center;gap:12px;margin:0 0 10px}.hgt{flex:1;min-width:0}.hgt b{display:block;font-size:20px;line-height:1.2}.hgt span{display:block;font-size:16px;color:var(--muted);line-height:1.3;margin-top:2px}' +
+      '.helpbtn{flex:none;display:flex;align-items:center;gap:8px;min-height:56px;padding:10px 16px;border:0;border-radius:12px;background:var(--bad);color:#fff;font:inherit;font-size:17px;font-weight:800;cursor:pointer;touch-action:manipulation}' +
+      '.helpbtn .hbi{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#fff;color:var(--bad);font-weight:900}.helpbtn:active{transform:scale(.97);filter:brightness(.88)}' +
+      '.nextstep{border:3px solid var(--green-dark);border-radius:16px;padding:14px 16px 16px}.nextstep.urgent{border-color:var(--bad)}' +
+      '.nsk{font-size:16px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--green-dark)}.nextstep.urgent .nsk{color:var(--bad)}' +
+      '.nss{font-size:22px;font-weight:800;line-height:1.2;margin:2px 0 6px}' +
+      '.nsb{display:block;width:100%;min-height:60px;margin:12px 0 0;font-size:20px}.nextstep .big{margin:12px 0 0}.lead .nss{margin:4px 0 2px}' +
+      '.big.tl{display:flex;align-items:center;gap:14px;padding:16px;font-size:21px;line-height:1.2}.big.tl small{font-size:16px;line-height:1.35;opacity:1;margin-top:3px}' +
+      '.big.tl .tli{flex:none;width:42px;height:42px}.big.tl .tli path,.big.tl .tli circle{fill:none;stroke:currentColor;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}.big.tl .tlt{flex:1;min-width:0}' +
+      '.tip{display:flex;align-items:center;gap:10px;margin:-6px 10px 12px;padding:6px 6px 6px 12px;border:1px solid var(--green);border-radius:0 0 12px 12px;background:var(--ok-bg);color:var(--green-dark);font-size:16px;line-height:1.3;animation:tipin .4s ease-out}' +
+      '.tip span{flex:1}.tipx{flex:none;min-height:52px;min-width:76px;border:2px solid var(--green-dark);border-radius:10px;background:#fff;color:var(--green-dark);font:inherit;font-size:16px;font-weight:700;cursor:pointer;touch-action:manipulation}' +
+      '@keyframes tipin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}' +
+      '.chkl{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:6px 0 12px;overflow:hidden}' +
+      '.chk{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 12px;background:none;border:0;border-top:1px solid var(--line);text-align:left;font:inherit;color:var(--ink);cursor:pointer;touch-action:manipulation}' +
+      '.chk:first-child{border-top:0}.chk:active{background:var(--ok-bg)}' +
+      '.chks{flex:none;display:flex;align-items:center;justify-content:center;gap:5px;width:98px;padding:6px 4px;border-radius:99px;font-size:16px;font-weight:700;white-space:nowrap}' +
+      '.chk[data-chk=done] .chks{background:var(--ok-bg);color:var(--green-dark)}.chk[data-chk=due] .chks{background:var(--brown);color:var(--on-brown)}' +
+      '.chk[data-chk=later] .chks{background:#EEE7DA;color:var(--ink)}.chk[data-chk=fix] .chks{background:var(--bad);color:#fff}' +
+      '.chkt{flex:1;min-width:0}.chkt b{display:block;font-size:17px;line-height:1.25}.chkt small{display:block;font-size:16px;line-height:1.3;color:var(--muted)}.chk .ch{flex:none;font-size:22px;color:var(--muted)}' +
+      '.chk.justdone .chks{animation:chkpop .7s ease-out}@keyframes chkpop{0%{transform:scale(.6);opacity:.4}55%{transform:scale(1.2);opacity:1}100%{transform:scale(1)}}' +
+      '.attn{border:2px solid #B8600F;border-radius:14px;background:var(--card);padding:6px 12px 10px;margin:12px 0}' +
+      '.attnh{display:flex;align-items:center;gap:8px;width:100%;min-height:52px;padding:0;background:none;border:0;font:inherit;text-align:left;color:var(--ink);cursor:pointer}.attnh b{flex:1;font-size:18px}' +
+      '.attnh .tog{font-size:16px;font-weight:700;color:var(--green-dark);text-decoration:underline}' +
+      '.attnrow{display:flex;align-items:center;gap:8px;width:100%;min-height:52px;padding:8px 2px;background:none;border:0;border-top:1px solid var(--line);font:inherit;font-size:16px;font-weight:600;text-align:left;color:var(--ink);cursor:pointer;touch-action:manipulation}' +
+      '.attnrow span:first-child{flex:1}.attnrow .ch{font-size:22px;color:var(--muted)}.attnfull>.big,.attnfull>.note,.attnfull>.card,.attnfull>.htban{margin:6px 0}' +
+      '.moreh{font-size:20px;margin:26px 2px 8px}.moresec .morebtn{margin:0;min-height:52px}.moresec .grp{margin-top:14px}' +
+      '.helpq{flex:none;width:52px;height:52px;border:2px solid var(--green);border-radius:50%;background:var(--card);color:var(--green-dark);font:inherit;font-size:24px;font-weight:800;line-height:1;cursor:pointer;touch-action:manipulation}' +
+      '.helpqrow{display:flex;align-items:center;gap:10px;margin:4px 0 12px}.helpqrow h1{flex:1;margin:0}.helpqrow.solo{justify-content:flex-end;margin:0 0 4px}.helpqrow.solo span{font-size:16px;color:var(--muted)}' +
+      '.helpsteps{margin:0 0 14px;padding:0;list-style:none;counter-reset:hs}.helpsteps li{counter-increment:hs;display:flex;gap:12px;align-items:flex-start;font-size:18px;line-height:1.35;margin:0 0 12px}' +
+      '.helpsteps li::before{content:counter(hs);flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background:var(--green-dark);color:#fff;font-weight:800}' +
+      '@media (prefers-reduced-motion:reduce){.tip,.chk.justdone .chks{animation:none}}' +
       'input.bad{outline:3px solid var(--bad,#B3261E);outline-offset:1px}.droperr:empty{display:none}.hrow{margin-top:6px}' +   // v169
       // v162: the drop-off line and the Band colors screen
       '.dropline{margin:-4px 0 6px;text-align:center}' +
@@ -3723,24 +3857,24 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.droplinemenu{display:flex;gap:8px;justify-content:center;padding:8px 0 2px}.droplinemenu[hidden]{display:none}.droplinemenu .btn{flex:0 1 140px;margin:0;text-align:center;text-decoration:none}' +
       '.bcrow{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px}.bcrow+.bcrow{border-top:1px solid var(--line,#E4E0D4)}' +
       '.bcrow .bcday{flex:0 0 7.2em;font-weight:600}.bcrow .bcsw{flex:0 0 28px;height:28px;border-radius:7px;border:1px solid rgba(0,0,0,.25)}' +
-      '.bcrow .bcmid{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:3px}.bcrow.past{opacity:.62}.bcrow.today{background:var(--ok-bg,#EEF0E0);font-weight:700}' +
-      '.bcrow.tmr{background:#FFF4D6;border:2px solid #B8600F;font-weight:700}.bcrow .bctag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--green-dark);color:#fff;white-space:nowrap}' +
-      '.bcrow.tmr .bctag{background:#B8600F}' +
-      '.tmrband{display:flex;align-items:center;gap:8px;width:100%;text-align:left;margin:4px 0 8px;padding:8px 10px;border:1px solid #B8600F;border-radius:10px;background:#FFF4D6;color:inherit;font-size:15px}' +
+      '.bcrow .bcmid{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:3px}.bcrow.past .bcsw{opacity:.55}.bcrow.past{color:var(--muted)}.bcrow.today{background:var(--ok-bg,#EEF0E0);font-weight:700}' +
+      '.bcrow.tmr{background:#FFF4D6;border:2px solid #B8600F;font-weight:700}.bcrow .bctag{font-size:16px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--green-dark);color:#fff;white-space:nowrap}' +
+      '.bcrow.tmr .bctag{background:#A5540B}' +
+      '.tmrband{display:flex;align-items:center;gap:8px;width:100%;text-align:left;margin:4px 0 8px;padding:8px 10px;border:1px solid #B8600F;border-radius:10px;background:#FFF4D6;color:inherit;font-size:16px}' +
       // the lead card: the one thing to do now, with its own button, so the commonest action is one tap
       '.lead{background:#fff;border:3px solid var(--green);border-radius:16px;padding:14px 16px 16px;margin:12px 0}' +
       '.lead.on{border-color:var(--brown)}' +
-      '.lead .lh{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}' +
+      '.lead .lh{font-size:16px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}' +
       '.lead .lb{font-size:26px;font-weight:800;line-height:1.15;margin:2px 0 2px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}' +
-      '.lead .ls{font-size:15px;color:var(--muted);line-height:1.35}' +
+      '.lead .ls{font-size:16px;color:var(--muted);line-height:1.35}' +
       '.lead .actions button{margin-top:12px;width:100%;padding:16px;font-size:18px}' +
       '.lead .actions button+button{margin-top:8px}' +
       '.card.strip{padding:12px 14px}' +
       // the season line: a piece-rate worker should see their count, but not above the work
-      '.seasonline{display:flex;align-items:center;width:100%;text-align:left;background:none;border:0;' +
-      'padding:10px 2px;margin:2px 0 0;font:inherit;font-size:15px;color:var(--muted);cursor:pointer}' +
+      '.seasonline{display:flex;align-items:center;width:100%;min-height:52px;text-align:left;background:none;border:0;' +
+      'padding:10px 2px;margin:2px 0 0;font:inherit;font-size:16px;color:var(--muted);cursor:pointer}' +
       '.seasonline b{color:var(--green-dark);font-size:17px}' +
-      '.seasonline .ch{margin-left:auto;font-size:20px;color:var(--line)}' +
+      '.seasonline .ch{margin-left:auto;font-size:20px;color:var(--muted)}' +
       // everything else: one tap down, not a second screen
       '.morebtn{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);' +
       'margin:22px 0 0;padding:16px 2px;font:inherit;font-size:16px;font-weight:700;color:var(--green-dark);cursor:pointer}' +
@@ -3751,6 +3885,94 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const scanTile = () => '<button class="big scanband" data-go="scan">' +
     '<svg class="sbi" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M5 16V9a4 4 0 0 1 4-4h7M32 5h7a4 4 0 0 1 4 4v7M43 32v7a4 4 0 0 1-4 4h-7M16 43H9a4 4 0 0 1-4-4v-7"/><path class="sbl" d="M9 24h30"/></svg>' +
     '<span class="sbt">Scan a band<small>Point the camera at a band · what the deer needs, and where it is</small></span></button>';
+
+  /* ---------- v239 (Joe, 12/24/2026): a simpler, friendlier Home ----------
+     "Somebody on their first shift can open the app and know what to do next without asking. Experienced crew must not
+     lose anything or need more taps for everyday jobs." Front end only: every number and rule here was already on Home.
+     HOME_FOLD: false (the suites written before this) opens Needs attention and the Floor tools group; HOME_TIPS: false
+     leaves the first-time tips out. The live config.js names neither. */
+  const HOME_FOLD = CFG.HOME_FOLD !== false, HOME_TIPS = CFG.HOME_TIPS !== false;
+  /* A main tile: a picture, a one to three word name, one short line. The picture is drawn in the tile's own text
+     color, so it passes wherever the words do, and a screen reader skips it. */
+  const TILE_ICON = {
+    board: '<path d="M10 7h28a3 3 0 0 1 3 3v28a3 3 0 0 1-3 3H10a3 3 0 0 1-3-3V10a3 3 0 0 1 3-3z"/><path d="M14 17h20M14 24h20M14 31h12"/>',
+    desk: '<path d="M13 42V8a2 2 0 0 1 2-2h18a2 2 0 0 1 2 2v34M6 42h36M29 24v3"/>',
+    lugs: '<path d="M7 17h34l-3 21a3 3 0 0 1-3 3H13a3 3 0 0 1-3-3zM4 17h40M17 26h14"/>',
+    bandcolors: '<path d="M7 9h15l19 19-13 13L7 22z"/><circle cx="16" cy="18" r="3"/>',
+    raisedrop: '<path d="M24 6a12 12 0 0 0-12 12v9l-4 7h32l-4-7v-9A12 12 0 0 0 24 6zM19 39a5 5 0 0 0 10 0"/>',
+    daily: '<path d="M24 12a5 5 0 0 0-5-4H7v28h12a5 5 0 0 1 5 4 5 5 0 0 1 5-4h12V8H29a5 5 0 0 0-5 4zM24 12v28"/>',
+    glance: '<path d="M4 24s7-13 20-13 20 13 20 13-7 13-20 13S4 24 4 24z"/><circle cx="24" cy="24" r="6"/>',
+    records: '<path d="M12 6h17l9 9v25a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM17 28l5 5 9-10"/>' };
+  /* A first-time tip under each main tile: shown until "Got it" or until the tile is used, then never again for that
+     person on that phone. It is beside the tile, not over it, so it never takes a tap. One tip at a time, so Home stays
+     short: the first tile whose tip has not been seen has it, and the next one's shows the next time Home is opened. */
+  const TIPS = { board: 'Tap a list to open it. Tap a deer to see its card.', scan: 'Hold the band in the square. The deer opens by itself.',
+    desk: 'A hunter at the counter? Start here.', lugs: 'Tap a deer in a lug to open it.', bandcolors: 'Each day has its own band color.',
+    raisedrop: 'A hunter says a deer is on the way? Tell the team here.', daily: 'Sanitizer, thermometer, complaints and cash go in here.',
+    glance: 'The whole day on one screen.', records: 'Read back what was signed today.' };
+  const tipKey = () => 'hg-fac-tips-' + String((st.staff && st.staff.number) || '');
+  const tipsSeen = () => { try { return JSON.parse(localStorage.getItem(tipKey()) || '{}') || {}; } catch (e) { return {}; } };
+  function tipDone(k) { const t = tipsSeen(); if (!TIPS[k] || t[k]) return; t[k] = 1; try { localStorage.setItem(tipKey(), JSON.stringify(t)); } catch (e) { /* shown again next time, that is all */ } }
+  let tipNow = '';
+  function tipPick(keys, fresh) { const seen = HOME_TIPS ? tipsSeen() : null; tipNow = !seen ? '' : fresh ? keys.filter(k => TIPS[k] && !seen[k])[0] || '' : tipNow && !seen[tipNow] ? tipNow : ''; }
+  const tipHtml = k => k === tipNow && TIPS[k] ? '<div class="tip" data-tip="' + k + '"><span><b>Tip:</b> ' + esc(TIPS[k]) + '</span>' +
+    '<button type="button" class="tipx" data-tipx="' + k + '" aria-label="Got it: hide this tip">Got it</button></div>' : '';
+  const homeTile = (go, title, sub, cls) => '<button class="big tl' + (cls ? ' ' + cls : '') + '" data-go="' + go + '">' +
+    '<svg class="tli" viewBox="0 0 48 48" aria-hidden="true" focusable="false">' + (TILE_ICON[go] || '') + '</svg>' +
+    '<span class="tlt">' + esc(title) + '<small>' + esc(sub) + '</small></span></button>' + tipHtml(go);
+  function homeTipWire() {
+    $app.querySelectorAll('[data-tipx]').forEach(b => b.onclick = () => { tipDone(b.dataset.tipx); const t = b.closest('.tip'); if (t) t.remove(); });
+    $app.querySelectorAll('.big[data-go]').forEach(b => { if (!TIPS[b.dataset.go]) return; const go = b.onclick; b.onclick = e => { tipDone(b.dataset.go); return go && go.call(b, e); }; });
+  }
+  /* The greeting, the crew's day in one line when Home already has the number (deer packaged this work day), and Need
+     help. Need help is here, at the top of Home, so it shows without a scroll and without opening a group, whatever
+     else is on the screen. It is the only one: the tile that was first in its group is this button now. */
+  const greetWord = () => { const hr = new Date().getHours(); return hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'; };
+  function greetHtml(h, help) {
+    const nm = first(st.staff && st.staff.name), p = Number(((h || {}).closeDay || {}).packed) || 0;
+    return '<div class="hgreet"><div class="hgt"><b id="hgreetb">' + greetWord() + (nm ? ', ' + esc(nm) : '') + '.</b>' +
+      (p > 0 ? '<span id="crewline">The crew has finished ' + p + ' deer today.</span>' : '') + '</div>' +
+      (help ? '<button type="button" class="helpbtn" data-go="help"><span class="hbi" aria-hidden="true">!</span>Need help</button>' : '') + '</div>';
+  }
+  /* Needs attention: the banners that used to stack, in one card. The most urgent one is shown whole; each of the
+     rest is one row with its count, and a tap on the row opens what it is about, so a manager is still one tap from
+     anything waiting. "Show all" puts every banner back as it was. One item alone is shown as itself, with no card. */
+  let attnOpen = null, attnList = [];
+  const attnIsOpen = () => (attnOpen == null ? !HOME_FOLD : attnOpen);
+  function attnHtml(L) {
+    attnList = L;
+    if (!L.length) return '';
+    if (L.length === 1) return '<div id="attn" data-attnn="1"><div class="attni" data-attn="' + esc(L[0].key) + '">' + L[0].html + '</div></div>';
+    const open = attnIsOpen();
+    return '<div class="attn" id="attn" data-attnn="' + L.length + '" data-open="' + (open ? 1 : 0) + '">' +
+      '<button type="button" class="attnh" id="attnbtn" aria-expanded="' + open + '"><b>Needs attention (' + L.length + ')</b><span class="tog">' + (open ? 'Show less' : 'Show all') + '</span></button>' +
+      L.map((x, i) => '<div class="attni" data-attn="' + esc(x.key) + '">' +
+        '<button type="button" class="attnrow" data-attnrow="' + i + '"' + (open || !i ? ' hidden' : '') + '><span>' + esc(x.title) + '</span><span class="ch" aria-hidden="true">›</span></button>' +
+        '<div class="attnfull"' + (open || !i ? '' : ' hidden') + '>' + x.html + '</div></div>').join('') + '</div>';
+  }
+  function attnWire() {
+    const ab = document.getElementById('attnbtn');
+    if (ab) ab.onclick = () => { attnOpen = !attnIsOpen(); showHome(); };
+    $app.querySelectorAll('[data-attnrow]').forEach(b => b.onclick = () => { const x = attnList[+b.dataset.attnrow];
+      if (x && x.go) return x.go();
+      attnOpen = true; showHome();
+      const e = x && $app.querySelector('[data-attn="' + x.key + '"]'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'center' }); });
+  }
+  /* Today's checklist: the four records in one list, each row saying done, due now or later in words as well as color.
+     A row that has just turned done pops once. */
+  const CHK_WORD = { done: 'Done', due: 'Due now', later: 'Later', fix: 'Fix it' }, CHK_MARK = { done: '\u2713', due: '\u25CF', later: '\u25CB', fix: '!' };
+  let chkSeen = null, chkPop = {};
+  function checklistHtml(rows) {
+    const day = workDayIso() + '|' + String((st.staff && st.staff.number) || ''), now = Date.now();
+    if (chkSeen && chkSeen.day === day) rows.forEach(r => { if (r.state === 'done' && chkSeen.s[r.go] && chkSeen.s[r.go] !== 'done') chkPop[r.go] = now + 900; });
+    chkSeen = { day: day, s: {} }; rows.forEach(r => { chkSeen.s[r.go] = r.state; });
+    const done = rows.filter(r => r.state === 'done').length;
+    return '<div class="grp" id="chkh">Today\u2019s checklist \u00B7 ' + done + ' of ' + rows.length + ' done</div><div class="chkl" id="chkl">' +
+      rows.map(r => '<button type="button" class="chk' + (chkPop[r.go] > now ? ' justdone' : '') + '" data-go="' + r.go + '" data-chk="' + r.state + '">' +
+        '<span class="chks"><span aria-hidden="true">' + CHK_MARK[r.state] + '</span>' + CHK_WORD[r.state] + '</span>' +
+        '<span class="chkt"><b>' + esc(r.name) + '</b><small>' + esc(r.line) + '</small></span><span class="ch" aria-hidden="true">\u203A</span></button>').join('') + '</div>' +
+      (rows.length && done === rows.length ? '<div class="note ok" id="chkall"><b>All done for today.</b> Nice work.</div>' : '');
+  }
 
   function alertsHtml() {
     return (st.home.alerts || []).map(a => '<div class="card alert' + (/injury|food-safety|full/i.test(a.reason) ? ' red' : ' amber') + '">' +
@@ -3766,7 +3988,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('[data-ack],[data-done]').forEach(b => b.onclick = async () => {
       b.disabled = true;
       try { const out = await call(b.dataset.ack ? { action: 'helpack', id: b.dataset.ack } : { action: 'helpdone', id: b.dataset.done }); st.home.alerts = out.alerts; save(); box.innerHTML = alertsHtml(); wireAlerts(); }
-      catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+      catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
     });
   }
   // If notifications aren't on, at least buzz and show one when a new request arrives while the app is open.
@@ -3997,9 +4219,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.bigtick{display:flex;align-items:center;gap:14px;font-size:22px;font-weight:800;padding:16px 14px;border:2px solid var(--line);border-radius:12px;margin:8px 0}' +
       '.bigtick input{width:30px;height:30px;flex:none;margin:0}.bigtick.on{border-color:var(--green);background:#eef6ee}' +
       '.btn:disabled{opacity:.45}' +
-      '.missnote{color:var(--bad,#B3261E);font-weight:700;font-size:14px;margin:2px 0 6px}' +
+      '.missnote{color:var(--bad,#B3261E);font-weight:700;font-size:16px;margin:2px 0 6px}' +
       '.missgroup{outline:3px solid var(--bad,#B3261E);outline-offset:3px;border-radius:8px}' +
-      '#missban{position:sticky;top:0;z-index:5}#missban button{font-weight:800;color:inherit;padding:0 2px}' +
+      '#missban{position:sticky;top:0;z-index:5}#missban button{font-weight:800;color:inherit;padding:0 2px;min-height:0}' +
       '.tlyrow{display:flex;gap:8px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line)}.tlyrow>div{flex:1}.tlymark{flex:none;width:26px;font-size:20px;font-weight:800;text-align:center}' +
       '.selbox{width:26px;height:26px;flex:none;margin:0 10px 0 0}';
     document.head.appendChild(c);
@@ -4253,7 +4475,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const right = note != null ? note : (list.length ? 'oldest ' + oldest + ' h' : 'empty');
     return '<details class="drop" data-drop="' + esc(key) + '"' + (open ? ' open' : '') + '><summary><span><b>' + esc(title) + '</b> · ' +
       list.length + (cap ? ' of ' + cap : '') + '</span><span class="status">' + esc(right) + '</span></summary>' +
-      '<div class="dropin">' + (inner != null ? inner : (list.length ? byAge(list).map(deerRow).join('') : '<p class="status">Nothing here.</p>')) + '</div></details>';
+      '<div class="dropin">' + (inner != null ? inner : (list.length ? byAge(list).map(deerRow).join('') : '<p class="status">Nothing here right now. A deer shows in this list when it reaches this step.</p>')) + '</div></details>';
   }
 
   function showBoard() {
@@ -4281,7 +4503,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       drop('Cooler/Private', 'Private', ofType('Private')) +
       /* v155: what is owed and who to call sits above the cold-storage deer. It had a screen. */
       (cold => drop('Cooler/Cold storage', 'Cold storage only', cold,
-        coldFeesBox() + (cold.length ? byAge(cold).map(deerRow).join('') : '<p class="status">Nothing here.</p>')))(ofType('Cold storage'));
+        coldFeesBox() + (cold.length ? byAge(cold).map(deerRow).join('') : '<p class="status">Nothing here right now. A deer shows in this list when it reaches this step.</p>')))(ofType('Cold storage'));
     frame('board', 'Deer Board',
       /* One line, and only for the people whose duty it is — the backend sends coolerDuty as null
          to anybody not on the counter, so a processor never sees this (Joe, 10 November). It lives
@@ -4291,7 +4513,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="card"><b>In the cooler: ' + n + ' of ' + s.coolerCap + '</b>' + coolerBanner() +
       (() => {
         const up = hanging.filter(d => d.Type !== 'Cold storage')[0];
-        if (!up) return '<div class="status">Nothing waiting to be processed.</div>';
+        if (!up) return '<div class="status">Nothing waiting to be processed. The next deer shows here when one is ready.</div>';
         return '<div class="note' + (urgentDeer(up) || skinFirstD(up) ? ' bad' : ' ok') + '"><b>Next up: ' + esc(up['Hunter name'] || up.Band) + '</b> ' + skinFirstTag(up) + (skinFirstD(up) ? ' <b>Skin and hang it next.</b>' : '') + ' · ' +
           esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung' +
           (urgentDeer(up) ? ' — <b>near the maximum hold, so it goes first whatever its priority</b>'
@@ -4326,12 +4548,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       drop('Cooler', 'Cooler', cooler, coolerInner) +
       drop('MHU-2', 'MHU-2', m2, null, placeCap('MHU-2')) +   // v177: from Settings, no number of ours
       drop('MHU-1', 'MHU-1', m1, null, placeCap('MHU-1')) +
-      drop('Ready to grind', 'Ready to grind', readyGrind, readyGrind.length ? readyGrind.map(deerRow).join('') : '<p class="status">Nothing is waiting for the grinder.</p>', null, readyGrind.length ? 'in lugs, oldest first' : 'none') +   // v176
+      drop('Ready to grind', 'Ready to grind', readyGrind, readyGrind.length ? readyGrind.map(deerRow).join('') : '<p class="status">Nothing is waiting for the grinder. A deer shows here once its meat is in lugs.</p>', null, readyGrind.length ? 'in lugs, oldest first' : 'none') +   // v176
       drop('In lugs', 'In lugs', inLugs, null, null, inLugs.length ? 'broken down, off the rail' : 'none') +
       drop('Ready', 'Ready for pickup or delivery', ready) +
       drop('Released', 'Released', released,
         released.length ? released.slice(0, RELEASED_SHOWN).map(d => deerRow(d)).join('')
-          : '<p class="status">Nothing has gone out yet.</p>',
+          : '<p class="status">Nothing has gone out yet. A deer shows here once it is released.</p>',
         null,
         released.length > RELEASED_SHOWN ? 'last ' + RELEASED_SHOWN + ' of ' + released.length
           : released.length ? 'most recent first' : 'none yet') +
@@ -4570,7 +4792,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (redrawing && current === 'hoursflags' && document.getElementById('hfover')) return;   // a background redraw leaves the list, and a reason half typed, alone
     frame('hoursflags', 'Flagged shifts and hours', '<div id="hfbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('hfbox');
-    const fail = e => { const x = document.getElementById('hferr'); const m = e.offline ? 'This needs signal.' : e.message; if (x) x.textContent = m; else toast(m); };
+    const fail = e => { const x = document.getElementById('hferr'); const m = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; if (x) x.textContent = m; else toast(m); };
     const draw = (out, note) => {
       if (current !== 'hoursflags') return;
       const reasons = out.reasons || [], over = out.over || [], shifts = out.shifts || [];
@@ -4631,7 +4853,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (!why) return e2('Say why it is being corrected. The reason is the record.');
           const body = { action: 'hourscheck', staff: x.number, clockIn: x.clockIn, reason: why, kind: k[0], otherReason: k[1] || '' };
           if (t.value && t.value !== t.dataset.was) body.out = t.value;
-          try { draw(await call(body), 'Corrected: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { e2(e.offline ? 'This needs signal.' : e.message); }
+          try { draw(await call(body), 'Corrected: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
         };
       });
       // v182: the change is applied as asked, or declined with a reason; the person is told either way.
@@ -4649,13 +4871,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           const why = (document.getElementById('askwhy').value || '').trim(), e2 = m => { (document.getElementById('askerr') || {}).textContent = m; };
           if (!why) return e2('Say why it is declined. The reason is the record.');
           try { draw(await call({ action: 'hourscheck', staff: x.number, clockIn: x.clockIn, ask: 'decline', reason: why }), 'Declined: ' + x.name + ', ' + x.asked.say + '. Nothing changed on the shift.'); refresh(true); }
-          catch (e) { e2(e.offline ? 'This needs signal.' : e.message); }
+          catch (e) { e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
         };
       });
       hfWire(out, box, draw, fail);   // v175
     };
     try { draw(await call({ action: 'hoursflags' }), said); }
-    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</div>'; }
+    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
   }
 
   /* ---------- v171: the Day view (managers) ----------
@@ -4669,23 +4891,23 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (document.getElementById('day-css')) return;
     const c = document.createElement('style'); c.id = 'day-css';
     c.textContent = '.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}' +
-      '.cal .wd{font-size:12px;color:var(--muted);text-align:center;font-weight:700}' +
-      '.cal button{position:relative;border:1px solid var(--line);background:#fff;border-radius:9px;height:44px;font-size:16px;font-weight:700;color:inherit;cursor:pointer;padding:0}' +
+      '.cal .wd{font-size:16px;color:var(--muted);text-align:center;font-weight:700}' +
+      '.cal button{position:relative;border:1px solid var(--line);background:#fff;border-radius:9px;height:52px;font-size:16px;font-weight:700;color:inherit;cursor:pointer;padding:0}' +
       '.cal button.sel{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
       '.cal button.today{outline:2px solid var(--brown);outline-offset:-2px}' +
       '.cal button:disabled{opacity:.35;cursor:default}' +
       '.ddot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#8A8372}.ddot.eye{background:var(--bad)}' +
       '.cal button .ddot{position:absolute;left:50%;bottom:4px;margin-left:-3.5px}' +
       '.calhead{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
-      '.calhead button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:44px;height:40px;font-size:18px;font-weight:800;color:inherit;cursor:pointer}' +
+      '.calhead button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:52px;height:52px;font-size:18px;font-weight:800;color:inherit;cursor:pointer}' +
       '.calhead button:disabled{opacity:.35}' +
       '.dchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}' +
-      '.dchips button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:8px 12px;font-size:14px;font-weight:700;color:var(--muted);cursor:pointer}' +
+      '.dchips button{border:1px solid var(--line);background:#fff;border-radius:99px;min-height:52px;padding:8px 14px;font-size:16px;font-weight:700;color:var(--muted);cursor:pointer}' +
       '.dchips button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
       '.dtabs{display:flex;gap:6px;margin:10px 0}' +
-      '.dtabs button{flex:1;border:1px solid var(--line);background:#fff;border-radius:9px;height:44px;font-size:15px;font-weight:800;color:var(--muted);cursor:pointer}' +
+      '.dtabs button{flex:1;border:1px solid var(--line);background:#fff;border-radius:9px;height:52px;font-size:16px;font-weight:800;color:var(--muted);cursor:pointer}' +
       '.dtabs button.on{background:var(--brown);color:var(--on-brown);border-color:var(--brown)}' +
-      '.dline{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:15px;line-height:1.35}' +
+      '.dline{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:16px;line-height:1.35}' +
       '.dline .tm{flex:none;width:96px;color:var(--muted);font-weight:700;font-size:13px}' +
       '.dline .tx{flex:1;min-width:0;overflow-wrap:anywhere}' +
       '.dline.eye .tx{color:var(--bad)}' +
@@ -6733,7 +6955,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       el.addEventListener('input', drawLost); el.addEventListener('change', drawLost);
     });
     if (!document.getElementById('mrow-css')) { const c = document.createElement('style'); c.id = 'mrow-css';
-      c.textContent = '.mrow{width:100%;table-layout:fixed;border-collapse:collapse;margin:10px 0;font-size:15px}.mrow th{text-align:left;font-weight:600;font-size:14px;color:var(--muted);padding:7px 8px 7px 0;width:45%;vertical-align:top;white-space:normal}.mrow td{padding:7px 0;border-bottom:1px solid var(--line);text-align:left;white-space:normal;overflow-wrap:anywhere}.mrow th{border-bottom:1px solid var(--line)}';
+      c.textContent = '.mrow{width:100%;table-layout:fixed;border-collapse:collapse;margin:10px 0;font-size:16px}.mrow th{text-align:left;font-weight:600;font-size:16px;color:var(--muted);padding:7px 8px 7px 0;width:45%;vertical-align:top;white-space:normal}.mrow td{padding:7px 0;border-bottom:1px solid var(--line);text-align:left;white-space:normal;overflow-wrap:anywhere}.mrow th{border-bottom:1px solid var(--line)}';
       document.head.appendChild(c); }
     const iapNow = () => (document.querySelector('input[name=iap]:checked') || {}).value;
     const showId = () => { (document.getElementById('genid') || {}).textContent = genId(); };
@@ -7589,7 +7811,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (tg) tg.onclick = async () => {
       tg.disabled = true;
       try { await stationSwitch(!on); stationPaint(); if (current === 'printstation') drawStation(); }
-      catch (e) { tg.disabled = false; const p2 = document.getElementById('pserr2'); if (p2) p2.textContent = e.offline ? 'Needs signal.' : errSay(e, 'station switch'); }   // v177
+      catch (e) { tg.disabled = false; const p2 = document.getElementById('pserr2'); if (p2) p2.textContent = e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'station switch'); }   // v177
     };
     const now = document.getElementById('psnow'); if (now) now.onclick = async () => { now.disabled = true; try { await stationBeat(); } catch (e) {} await stationDrain(); };
   }
@@ -7615,13 +7837,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const act2 = (sel, key, action) => box.querySelectorAll(sel).forEach(b => b.onclick = async () => {
         b.disabled = true;
         try { draw(await call({ action: action, id: b.dataset[key] })); }
-        catch (e) { b.disabled = false; const p3 = document.getElementById('pqerr'); if (p3) p3.textContent = e.offline ? 'Needs signal.' : errSay(e, 'print queue'); }   // v177
+        catch (e) { b.disabled = false; const p3 = document.getElementById('pqerr'); if (p3) p3.textContent = e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'print queue'); }   // v177
       });
       act2('[data-pclear]', 'pclear', 'printclear');
       act2('[data-preprint]', 'preprint', 'printreprint');
     };
     try { draw(await call({ action: 'printqueue' })); }
-    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The print queue needs signal.' : errSay(e, 'print queue')) + '</div>'; }   // v177
+    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The print queue needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'print queue')) + '</div>'; }   // v177
   }
 
   async function printBandHere(d, withAntler) {
@@ -7687,7 +7909,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return '<div class="card" style="background:' + (keep ? '#000;color:#fff' : '#fff;color:#000') + ';border:4px solid #000;text-align:center;padding:18px 12px">' +
       '<div style="font-size:34px;font-weight:900;letter-spacing:2px;line-height:1.1">' + (keep ? 'SAVE FOR HUNTER' : 'OK TO DISCARD') + '</div>' +
       '<div style="font-size:18px;font-weight:700;margin-top:6px">' + esc(d['Hunter name'] || '') + (d['Antler points'] ? ' · ' + esc(d['Antler points']) + ' points' : '') + '</div>' +
-      '<div style="font-size:15px;margin-top:6px">' + esc(where) + '</div></div>';
+      '<div style="font-size:16px;margin-top:6px">' + esc(where) + '</div></div>';
   }
 
   async function printAntlerHere(d) {
@@ -7803,7 +8025,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const c = document.createElement('style'); c.id = 'att-css';
     c.textContent = '.attrow{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}' +
       '.attrow>div{flex:1}.attrow.bad>div{color:var(--bad);font-weight:700}.attrow.warn>div{color:var(--warn);font-weight:600}' +
-      '.attrow .btn{flex:none;padding:10px 12px;font-size:15px}';
+      '.attrow .btn{flex:none;padding:10px 12px;font-size:16px}';
     document.head.appendChild(c);
   }
   /* The deer scanned this session, newest first, so any of them is one tap back. */
@@ -7877,7 +8099,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const head = u ? '<div class="card" style="background:' + u.colour + ';color:#fff;text-align:center;padding:18px 12px">' +
         '<div style="font-size:34px;font-weight:800;letter-spacing:2px">' + u.level.toUpperCase() + '</div>' +
         '<div style="font-size:17px;margin-top:4px">' + Math.floor(u.hours) + ' hours hung' + (d.Type === 'Donated' ? ' · donated: goes first' : '') + '</div>' +
-        '<div style="font-size:14px;opacity:.9;margin-top:4px">' + (u.i >= 4 ? 'Over the maximum hold: tell a manager now.' : u.i === 3 ? 'Past the start-by time: process next.' : u.i === 2 ? 'Process today.' : u.i === 1 ? 'Process when there\'s room.' : 'Let it hang at least overnight.') + '</div></div>'
+        '<div style="font-size:16px;opacity:.9;margin-top:4px">' + (u.i >= 4 ? 'Over the maximum hold: tell a manager now.' : u.i === 3 ? 'Past the start-by time: process next.' : u.i === 2 ? 'Process today.' : u.i === 1 ? 'Process when there\'s room.' : 'Let it hang at least overnight.') + '</div></div>'
       : '<div class="card"><b>' + esc(d.Status === 'Processing' ? 'Being processed' : d.Status === 'Ready' ? 'Processed: ready for pickup or delivery' : d.Status) + '</b></div>';
     /* The band is the screen's identity, so moving from one deer to another is a navigation and
        lands at the top, while redrawing the same deer keeps the scroll. */
@@ -8044,16 +8266,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     /* v169 (Joe: "The Scan a band screen is too tall and makes us scroll"): the camera is 40% of the
        screen's height, the three ways in are one row, the number box opens only when asked for,
        and the deer scanned are one line. Fits 390 x 844 and an iPad without scrolling. */
-    frame('scan', 'Scan a band', '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:40vh;height:40svh;min-height:220px">' +
+    /* v239: the buttons under the camera are 52px tall now and the words 16px, so the camera gives up 48px to keep
+       the screen on one screen. */
+    frame('scan', 'Scan a band', '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:calc(40vh - 48px);height:calc(40svh - 48px);min-height:200px">' +
       '<video id="sv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
       '<canvas id="sfreeze" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></canvas>' +
       '<div id="sbox" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
       '<p class="status center" id="stip" style="margin:6px 0 0">Hold the band flat, about 4 to 6 inches away.</p><div id="sm"></div>' +
       '<div id="snoread" hidden></div>' +
       '<div class="srow" style="display:flex;gap:6px;margin-top:6px">' +
-        '<label class="btn alt" for="sphoto" id="sphotobtn" style="flex:1;margin:0;text-align:center;padding:10px 6px;font-size:15px">Take a photo</label>' +
-        '<button type="button" class="btn ghost" id="stype" style="flex:1;margin:0;padding:10px 6px;font-size:15px">Type the number</button>' +
-        '<button type="button" id="storch" hidden class="btn ghost" style="flex:1;margin:0;padding:10px 6px;font-size:15px">Flashlight</button></div>' +
+        '<label class="btn alt" for="sphoto" id="sphotobtn" style="flex:1;margin:0;text-align:center;padding:10px 6px;font-size:16px">Take a photo</label>' +
+        '<button type="button" class="btn ghost" id="stype" style="flex:1;margin:0;padding:10px 6px;font-size:16px">Type the number</button>' +
+        '<button type="button" id="storch" hidden class="btn ghost" style="flex:1;margin:0;padding:10px 6px;font-size:16px">Flashlight</button></div>' +
       '<input id="sphoto" type="file" accept="image/*" capture="environment" hidden>' +
       '<div id="sbrow" hidden style="display:flex;gap:6px;margin-top:6px"><label for="sb" class="sr-only" style="position:absolute;left:-9999px">Band number</label>' +
         '<input id="sb" type="text" placeholder="Band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="go" style="flex:1;margin:0">' +
@@ -8150,14 +8374,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (document.getElementById('book-css')) return;
     const st_ = document.createElement('style'); st_.id = 'book-css';
     st_.textContent = '.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;margin:0 -2px}' +
-      '.chips button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 10px;font-size:14px;cursor:pointer;color:var(--ink);text-align:center;line-height:1.2}' +
-      '.chips button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}.chips button small{display:block;font-size:11px;opacity:.8}' +
+      '.chips button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 10px;font-size:16px;cursor:pointer;color:var(--ink);text-align:center;line-height:1.2}' +
+      '.chips button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}.chips button small{display:block;font-size:16px}' +
       '.tl{position:relative;height:34px;border-radius:8px;overflow:hidden;display:flex;border:1px solid var(--line);margin-top:6px}.tl i{flex:1;display:block}' +
       '.tl .win{position:absolute;top:0;bottom:0;border:3px solid var(--ink);border-radius:6px;pointer-events:none}' +
       '.tlx{position:relative;height:16px;font-size:11px;color:var(--muted)}.tlx span{position:absolute;transform:translateX(-50%)}' +
       '.key{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}.key b{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px}' +
       '.who{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}' +
-      '.who .btn{padding:8px 12px;font-size:14px}.pickrow{display:flex;gap:10px}.pickrow label{flex:1}' +
+      '.who .btn{padding:8px 12px;font-size:16px}.pickrow{display:flex;gap:10px}.pickrow label{flex:1}' +
       '.sugg .btn{display:block;width:100%;margin:8px 0;text-align:left}#bk-go:disabled{opacity:.35;cursor:default}';
     document.head.appendChild(st_);
   }
@@ -8210,7 +8434,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             ' · room for ' + room.room + ' more.') + '</div>' : '') +
       '<div class="card"><b>Your bookings</b>' + (mine.length ? mine.map(x => '<div class="who" data-myshift="' + esc(x.id) + '"><div>' + esc(dayName(x.date)) + ' · ' + t12(x.starts) + '–' + t12(x.ends) +
         (x.kind === 'Skinning' ? ' <span class="tag">SKINNING</span>' : '') + shiftPill(x) + '</div>' +
-        '<button class="btn ghost" data-cancel="' + esc(x.id) + '">Cancel</button></div>').join('') : '<div class="status">None booked.</div>') +
+        '<button class="btn ghost" data-cancel="' + esc(x.id) + '">Cancel</button></div>').join('') : '<div class="status">None booked. Your shifts show here once you book one.</div>') +
       '<div class="status" style="margin-top:6px">Pick your own start and end time. First come, first served: no more than ' + max + ' ' +
       (skinning ? 'skinners' : 'processors') + ' booked at the same moment' +
       (skinning ? ', and skinning places are separate from processing places' : '') +
@@ -8241,7 +8465,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const go = async (b, body, done) => {
       if (b) b.disabled = true;
       try { const out = await call(body); if (done) done(out); }
-      catch (e) { if (b) b.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+      catch (e) { if (b) b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
     };
     const book = (b, pick) => go(b, { action: 'book', date: pick.date, start: pick.start, end: pick.end, kind: bookKind }, out => {
       if (out.conflict) {   // someone got there first: show the server's view and its alternatives
@@ -8407,7 +8631,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.rxbar{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.rxbar button{font-size:24px;line-height:1;min-width:46px;min-height:46px;border:1px solid var(--line);border-radius:23px;background:#fff;cursor:pointer;padding:0}' +
       '.rxbadges{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0 2px}.rxbadge{display:inline-flex;align-items:center;gap:4px;font-size:16px;line-height:1.3;background:#fff;color:#222;border:1px solid var(--line);border-radius:12px;padding:1px 8px}' +
       '.rxbadge small{font-size:12px;color:#666}[data-rxkey]{-webkit-touch-callout:none}' +
-      '.empick{margin:4px 0 6px}.emopen{font-size:15px;padding:4px 0;text-decoration:none}' +
+      '.empick{margin:4px 0 6px}.emopen{font-size:16px;padding:4px 0;text-decoration:none}' +
       '.emgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:4px;margin:6px 0;max-height:224px;overflow:auto}' +
       '.emgrid button{font-size:24px;line-height:1;min-height:44px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0;cursor:pointer}';
     document.head.appendChild(c);
@@ -8471,7 +8695,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : (inq ? 'Questions hunters texted to the Home Ground line: hours, pickups, anything that is not a deer on its way. '
           : 'Hunters who texted the Home Ground line about a deer coming in. ') + 'A reply goes out from that number, never from your own. ' +
       'A conversation stays with whoever started it, and the hunter’s texts go to that one person.') + '</p>' +
-      '<p class="status" id="hboxupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="hbox" class="card"><span class="status">Loading…</span></div>' +
+      '<p class="status" id="hboxupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="hbox" class="card"><span class="status">Loading…</span></div>' +
       (inq && isMgr() && !nAp ? '<button class="plain" id="hbox-n" style="display:block;margin:14px auto 0;padding:10px">Numbers to approve</button>' : '') +
       (inq && atDoor() ? '<button class="plain" id="hbox-o" style="display:block;margin:14px auto 0;padding:10px">Non-hunters</button>' : '') +
       (other ? '<button class="btn ghost" id="hbox-back" style="width:100%;margin-top:10px">Back to Inquiry</button>' : ''));
@@ -8539,7 +8763,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      that list, and nothing was reachable only from this button. */
   async function showMessages() {
     frame('messages', 'Messages',
-      '<p class="status">Messages stay on the facility record. Keep them about the work.</p><p class="status" id="thupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="threads"><div class="card"><span class="status">Loading…</span></div></div>' +
+      '<p class="status">Messages stay on the facility record. Keep them about the work.</p><p class="status" id="thupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="threads"><div class="card"><span class="status">Loading…</span></div></div>' +
       (isMgr() ? '<button class="btn ghost" id="grpman" style="width:100%">Make or change groups</button>' : '') +
       (atDoor() ? '<button class="btn ghost" id="ctopen" style="width:100%;margin-top:8px">Contacts</button>' : ''));   // v224 (backend 198)
     nonHunters();   // v225 (backend 199)
@@ -8675,7 +8899,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="tabs" id="cttabs"><button data-ct="hunters"' + (ctTab === 'hunters' ? ' class="on"' : '') + '>Hunters</button><button data-ct="others"' + (ctTab === 'others' ? ' class="on"' : '') + '>Non-hunters</button></div>' +
       '<input id="ctq" type="search" placeholder="Search by name or number" autocomplete="off" value="' + esc(ctQ) + '" style="margin:8px 0">' +
       '<button class="btn alt" id="ctadd" style="width:100%;margin:0 0 8px">Add a contact</button><div id="ctform"></div>' +
-      '<p class="status" id="ctupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="ctlist" class="card"><span class="status">Loading…</span></div>' +
+      '<p class="status" id="ctupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="ctlist" class="card"><span class="status">Loading…</span></div>' +
       '<button class="btn ghost" id="ctback" style="width:100%;margin-top:8px">Back to messages</button>');
     elOr('ctback').onclick = () => showMessages();
     const ask = { action: 'contacts' }, dig = v => String(v || '').replace(/\D/g, '').slice(-10);
@@ -8745,7 +8969,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   async function showThread(ch) {
     rxCss();   // v224
-    frame('thread', '<span id="th-title">Messages</span>', '<p class="status" id="th-who"></p><p class="status" id="th-upd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="msgs" class="card msgs"><span class="status">Loading…</span></div>' +
+    frame('thread', '<span id="th-title">Messages</span>', '<p class="status" id="th-who"></p><p class="status" id="th-upd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="msgs" class="card msgs"><span class="status">Loading…</span></div>' +
       '<textarea id="msg-text" maxlength="1000" placeholder="Write a message"></textarea>' + emPickHtml('msg-text') +   // v224
       '<label class="choice" style="margin-top:8px"><input type="checkbox" id="needsreply"> <span><b>Needs a reply</b><div class="hint">Anybody who has not tapped Got it after a while gets one reminder, and you get a list of who has not.</div></span></label>' +
       '<div id="err" class="err"></div><button class="submit" id="send">Send</button>' +
@@ -8775,7 +8999,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       let h = '';
       if (m.receipt && !m.mine) h += m.receipt.got
         ? '<div class="status rcpt" data-gotdone="' + esc(m.id) + '">You confirmed you read this at ' + at12(m.receipt.got) + '.</div>'
-        : '<div class="rcpt" data-gotwrap="' + esc(m.id) + '"><button class="btn ghost" data-got="' + esc(m.id) + '" style="padding:8px 14px;font-size:15px">Got it</button> ' +
+        : '<div class="rcpt" data-gotwrap="' + esc(m.id) + '"><button class="btn ghost" data-got="' + esc(m.id) + '" style="padding:8px 14px;font-size:16px">Got it</button> ' +
           '<span class="status">Tap Got it so ' + esc(first(m.from || '')) + ' knows you\'ve read this.</span></div>';
       const s3 = m.status;
       if (s3 && s3.total) {
@@ -8823,7 +9047,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const box = document.getElementById('msgs'); if (!box) return;
       // v207 (backend 182): only the last 30 days are read; the rest is one tap away.
       const older = lastOut && lastOut.older && !olderDone ? '<p class="center" style="margin:0 0 8px"><button class="plain" id="msgolder" style="padding:6px 10px">Load older messages</button></p>' : '';
-      box.innerHTML = older + ((lastHtml || pending.length) ? lastHtml + pendHtml() : '<span class="status">No messages yet.</span>');
+      box.innerHTML = older + ((lastHtml || pending.length) ? lastHtml + pendHtml() : '<span class="status">No messages yet. Messages show here as they are sent.</span>');
       const ob = document.getElementById('msgolder');
       if (ob) ob.onclick = async () => {
         ob.disabled = true; ob.textContent = 'Loading older messages…';
@@ -9122,7 +9346,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (readWas) { row0.fresh = 0; save(); }
     /* v224 (backend 198): titled by the saved name, else what kind of number it is. */
     const title0 = byPhone ? ((tHave && tHave.out && tHave.out.title) || 'Message from a hunter') : '';
-    frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? '<span id="dttitle">' + esc(title0) + '</span>' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status" id="dtupd" hidden style="margin:0 0 6px;font-size:14px"></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
+    frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? '<span id="dttitle">' + esc(title0) + '</span>' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status" id="dtupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
     const box = document.getElementById('dtx');
     let t = null;   // v203: fetched below, after the saved copy is drawn
     /* v207 (backend 182): what has been tapped and not yet answered, drawn under the conversation
@@ -9153,7 +9377,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (m.movedBy ? '<span class="status">moved by ' + esc(m.movedBy) + '</span>' : '') +
       (t.canMove && m.ref ? '<span class="status">Move to:</span>' + MOVE_CATS.filter(c => c !== m.cat).map(c =>   // v224: never to Staff
         '<button type="button" class="btn ghost" data-mv="' + esc(c) + '" data-ref="' + esc(m.ref) + '" data-was="' + esc(m.cat) + '" ' +
-        'style="padding:6px 12px;min-height:38px;font-size:14px;width:auto">' + CAT_WORD[c] + '</button>').join('') : '') + '</div>';
+        'style="padding:6px 12px;min-height:52px;font-size:16px;width:auto">' + CAT_WORD[c] + '</button>').join('') : '') + '</div>';
     /* v224 (backend 198): reactions. A hunter's iPhone reaction ("Liked “…”", `tap`) and our own
        quick reactions (`react`: the ref of the text) are badges on the text they are about, not
        texts. One whose text is not in the list is drawn as it came. */
@@ -9196,7 +9420,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="dtremname">Name <span class="hint">shown wherever this number shows</span></label><input id="dtremname" type="text" maxlength="80" autocomplete="off" value="' +
         esc((t.contact && t.contact.name) || '') + '" placeholder="' + esc(t.hunter || 'Name') + '">' +
         '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' +
-        REM.map(x => '<button type="button" class="btn ' + (x[0] === remHint ? 'alt' : 'ghost') + '" data-rem="' + x[0] + '" style="padding:8px 12px;min-height:40px;width:auto">' + x[1] + '</button>').join('') +
+        REM.map(x => '<button type="button" class="btn ' + (x[0] === remHint ? 'alt' : 'ghost') + '" data-rem="' + x[0] + '" style="padding:8px 12px;min-height:52px;width:auto">' + x[1] + '</button>').join('') +
         '<button type="button" class="plain" id="dtremno">Not now</button></div></div>'
       : '<button class="btn ghost" id="dtremopen" style="width:100%;margin:0 0 8px">Remember this number as…</button>';
     /* v224: a number with no name at all gets "Save name". The type stays what Contacts has; with no
@@ -9357,14 +9581,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           marked = true;
           draw(out && out.texts ? merge(out) : t, 'Marked handled. Nothing was sent.'); refresh(true);
         }
-        catch (e) { waitSettle(false); none.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+        catch (e) { waitSettle(false); none.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
       };
       const take = document.getElementById('dttake');
       if (take) take.onclick = async () => {
         take.disabled = true;
         const was = t.owner || 'The owner';
         try { draw(merge(await call(Object.assign({ action: 'huntertake' }, ref()))), 'This conversation is yours now. ' + was + ' has been told.'); refresh(true); }
-        catch (e) { take.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+        catch (e) { take.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
       };
       // v207: a quick reply shows at once too; a tap on one still being sent sends nothing.
       box.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => {
@@ -9526,7 +9750,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         st.home.drops = out; save();
         showHome('It\'s yours. Check the deer in when it arrives and this closes itself.');
         refresh(true);
-      } catch (e) { if (er) er.textContent = (e.offline ? 'Not taken: there is no signal.' : 'Not taken: ' + e.message); else toast(e.offline ? 'Needs signal.' : e.message); }
+      } catch (e) { if (er) er.textContent = (e.offline ? 'Not taken: there is no signal.' : 'Not taken: ' + e.message); else toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
     });
   }
 
@@ -9610,7 +9834,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('oncall', 'On call', '<div id="oc"><p class="status">Loading…</p></div>');
     let d;
     try { d = await call({ action: 'oncall' }); }
-    catch (e) { (document.getElementById('oc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('oc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const box = document.getElementById('oc');
     const gaps = d.gaps === undefined ? d.days.filter(x => !x.number).length : d.gaps;
     const sb = Number(d.standby) > 0, cf = Number(d.calloutFee) > 0;   // v182 (backend 159): said only while there is a rate
@@ -9640,7 +9864,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('select[data-oc]').forEach(sel => sel.onchange = async () => {
       sel.disabled = true;
       try { await call({ action: 'setoncall', date: sel.dataset.oc, number: sel.value }); showOnCall(); }
-      catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+      catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
     });
   }
 
@@ -9756,7 +9980,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('desk', 'Front desk', '<div id="dk"><p class="status">Loading…</p></div>');
     let d;
     try { d = await call({ action: 'desk' }); }
-    catch (e) { (document.getElementById('dk') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('dk') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     drawDesk(d, d.fromCache || 0);
   }
 
@@ -9788,8 +10012,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const sel = d.collect.filter(x => deskSel.has(x.band));
       const also = sel.length ? d.collect.filter(x => !deskSel.has(x.band) && sel.some(y => deskSame(x, y))) : [];
       return (also.length ? '<div class="note" id="alsohis"><b>Also his:</b> ' +
-          also.map(x => '<button type="button" class="btn ghost" data-also="' + esc(x.band) + '" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">' + esc(x.band) + ' · ' + esc(x.deer || 'deer') + ' · ' + (x.kind === 'private' ? 'processing' : 'cold storage') + '</button>').join('') +
-          (also.length > 1 ? '<button type="button" class="btn" id="alsoall" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Add all ' + also.length + '</button>' : '') + '</div>' : '') +
+          also.map(x => '<button type="button" class="btn ghost" data-also="' + esc(x.band) + '" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">' + esc(x.band) + ' · ' + esc(x.deer || 'deer') + ' · ' + (x.kind === 'private' ? 'processing' : 'cold storage') + '</button>').join('') +
+          (also.length > 1 ? '<button type="button" class="btn" id="alsoall" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Add all ' + also.length + '</button>' : '') + '</div>' : '') +
         '<button class="btn" id="relsel" style="width:100%;margin-top:8px"' + (sel.length ? '' : ' disabled') + '>Release selected (' + sel.length + ')</button>';
     };
     box.innerHTML =
@@ -9864,7 +10088,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             : 'Tap the deer they came for \u2014 cold storage and finished processing together, longest waiting first.') + '</div>' +
           (d.collect.length > 1 || deskSel ? '<div class="deskrow"><button class="btn ghost" id="selseveral">' + (deskSel ? 'Stop selecting' : 'Select several') + '</button></div>' : '') +
           d.collect.map(row).join('') + (deskSel ? selFoot() : '')
-        : '<p class="status">Nothing waiting to be collected.</p>') +
+        : '<p class="status">Nothing waiting to be collected. A deer shows here when it is ready to go out.</p>') +
       '<div class="deskrow"><button class="btn ghost" data-go2="scan">Scan a band instead</button></div></div>' +
 
       '<div class="card"><b>What things cost</b><div class="status">' +
@@ -10137,7 +10361,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const go = async (fields, action) => {
       const e = document.getElementById('serr'); e.textContent = '';
       try { await call({ action: action, fields: fields }); done(); }
-      catch (err) { const e2 = document.getElementById('serr'); if (e2) e2.textContent = err.offline ? 'Needs signal.' : err.message; }
+      catch (err) { const e2 = document.getElementById('serr'); if (e2) e2.textContent = err.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : err.message; }
     };
     elOr('sc').onclick = () => go({ band: band, how: 'called' }, 'storagecontact');
     const sp = document.getElementById('sp');
@@ -10230,7 +10454,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function numTabs(cur) {
     const tabs = [['numbers', 'My numbers']].concat(isMgr() ? [['team', 'Team numbers']] : []);   // v228: In process is on the Lugs screen
     return '<div id="numtabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">' + tabs.map(t => '<button type="button" class="btn' + (t[0] === cur ? '' : ' ghost') + '" data-numtab="' + t[0] + '"' +
-      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:42px">' + t[1] + '</button>').join('') + '</div>';
+      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:52px">' + t[1] + '</button>').join('') + '</div>';
   }
   function numTabsWire() { $app.querySelectorAll('[data-numtab]').forEach(b => b.onclick = () => { if (b.getAttribute('aria-current')) return; (GO[b.dataset.numtab] || showHome)(); }); }
 
@@ -10786,7 +11010,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('lugsinuse', 'Lugs in use', '<div class="note warn" data-lugcheck style="font-size:18px"><b>Check this against the board.</b> Anything different: tell a manager now.</div>' +
       '<div class="card scroll"><table id="liutable"><thead><tr><th>Lug</th><th>Band</th><th>Hunter</th><th>Stage</th></tr></thead><tbody>' +
       (L.length ? L.map(x => '<tr data-liu="' + esc(band(x.d.Band)) + '" style="cursor:pointer"><td><b>' + esc(lugTxt(x.lugs)) + '</b></td><td>' + esc(band(x.d.Band)) + '</td><td>' + esc(boardName(x.d)) + '</td><td>' + esc(x.stage) + '</td></tr>').join('')
-        : '<tr><td colspan="4">No lug is in use.</td></tr>') + '</tbody></table></div>');
+        : '<tr><td colspan="4">No lug is in use. A lug shows here once a deer’s meat goes into it.</td></tr>') + '</tbody></table></div>');
     $app.querySelectorAll('[data-liu]').forEach(r => r.onclick = () => showDeer(r.dataset.liu));
   }
   /* v216 (backend 190, Joe 12/17/2026): the close-out's one list. Only the deer whose meat is still in a
@@ -10887,7 +11111,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (said ? '<div class="note ok" id="doorsaid">' + esc(said) + '</div>' : '') + '<div id="doorbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('doorbox');
     let out;
-    try { out = await call({ action: 'doorlist' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : e.message) + '</div>'; return; }
+    try { out = await call({ action: 'doorlist' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     if (current !== 'door') return;
     doorDraw(out.door || [], box);
     clearInterval(doorT);
@@ -10901,7 +11125,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.innerHTML = list.length ? list.map(x => '<div class="card" data-doorrow="' + esc(x.number) + '"><div style="font-size:24px;font-weight:800">' + esc(x.name) + '</div>' +
       '<div class="status">In since ' + esc(t12(hhmm(x.since))) + '</div>' +
       '<button class="btn alt" data-doorout="' + esc(x.number) + '" style="width:100%;font-size:22px;padding:18px;margin-top:10px">Clock out</button><div data-doorpad="' + esc(x.number) + '"></div></div>').join('')
-      : '<div class="card"><p class="status" style="margin:0">Nobody is clocked in.</p></div>';
+      : '<div class="card"><p class="status" style="margin:0">Nobody is clocked in. People show here when they clock in.</p></div>';
     box.querySelectorAll('[data-doorout]').forEach(b => b.onclick = () => {
       box.querySelectorAll('[data-doorpad]').forEach(p => { p.innerHTML = ''; });
       const num = b.dataset.doorout, x = list.find(y => y.number === num) || { name: num }, host = box.querySelector('[data-doorpad="' + CSS.escape(num) + '"]');
@@ -10924,7 +11148,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           showDoor(r.said); refresh(true).catch(() => {});
           try { yourDayDoor(x, r); } catch (e) { /* v192: never in the way */ }
           celClockOut('d:' + num + ':' + ((r && r.at) || stamp()), { door: true });   // v204
-        } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal.' : e.message); }
+        } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
       };
       elOr('doorgo').onclick = go;
       pin.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } };
@@ -10953,7 +11177,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (st.home && st.home.settings) { st.home.settings.site = r.site; save(); }
         msg('Home Ground is set (accurate to about ' + feetTxt(acc) + ' ft' + (r.moved != null ? ', moved ' + feetTxt(r.moved) + ' ft' : '') + '). The check starts with the next reading.');
         if (done) done();
-      } catch (e) { msg(e.offline ? 'This needs signal.' : e.message); }
+      } catch (e) { msg(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
       if (btn) btn.disabled = false;
     }, () => { if (btn) btn.disabled = false; msg('Location is off or was refused for this app. Turn it on and try again.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   }
@@ -10983,7 +11207,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const send = async (body, btn) => {
       btn.disabled = true;
       try { const r = await call(Object.assign({ action: 'clockqs', clockIn: h.clockQs.clockIn }, body)); st.home.clockQs = r.clockQs || null; save(); showHome(body.skip ? '' : 'Thanks. Saved.'); }
-      catch (e) { btn.disabled = false; const z = document.getElementById('cqerr'); if (z) z.textContent = e.offline ? 'This needs signal.' : e.message; }
+      catch (e) { btn.disabled = false; const z = document.getElementById('cqerr'); if (z) z.textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; }
     };
     const cs = document.getElementById('cqsave');
     if (cs) cs.onclick = () => {
@@ -11006,7 +11230,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let out;
     try { out = await call(Object.assign({ action: 'stats' }, numWeek ? { week: numWeek } : {})); }
     catch (e) { if (numWeek) { numWeek = ''; return showNumbers(); }
-      out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; } }
+      out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; } }
     if (current !== 'numbers') return;
     const m = out.mine, s = S(), wsun = numWeek && out.week && out.week.weekOf ? out.week.weekOf : '';
     box.innerHTML = '<button class="seasonline" id="mhlink" data-go="myhours"><span><b>My hours</b>: any day this season, each shift and how it ended</span><span class="ch">›</span></button>' +   // v200
@@ -11064,7 +11288,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           '<td' + (p.week.otherTapHours ? ' class="warn"' : '') + '>' + (p.week.otherTapHours ? one(p.week.otherTapHours) : '') + '</td></tr>').join('') +
         '</tbody></table></div><p class="status">Week: pay is processing, skinning' + (door ? ', the door' : '') + ' and the close-out. Nobody is paid by the hour. Minimum-wage top-up (required by law): what\'s owed to bring the week up to minimum wage for every hour clocked. Overtime (required by law): hours over 40. The full split is on the Processor Totals tab.</p>';
       const pk = document.getElementById('teamweek'); if (pk) pk.onchange = () => showTeam(pk.value);   // v219
-    } catch (e) { if (teamWeek) { teamWeek = ''; return showTeam(); } box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; }
+    } catch (e) { if (teamWeek) { teamWeek = ''; return showTeam(); } box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
   }
 
   /* ---------- daily log ---------- */
@@ -11284,7 +11508,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       box.querySelectorAll('[data-sup]').forEach(sel => sel.onchange = async () => {
         sel.disabled = true;
         try { const r = await call({ action: 'setsupply', id: sel.dataset.sup, status: sel.value }); draw(Object.assign({ quick: quick }, r)); }
-        catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+        catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
       });
     };
     const rowHtml = x => '<div class="trow"><div><span><b>' + esc(x.item) + '</b>' +
@@ -11415,7 +11639,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('lugs', 'Lugs', '<div id="lugbox"><div class="card"><span class="status">Loading…</span></div></div>');
     let out;
     try { out = await call({ action: 'lugs' }); }
-    catch (e) { const bx = document.getElementById('lugbox'); if (bx) bx.innerHTML = '<div class="card"><div class="note warn">' + esc(e.offline ? 'The lug board needs signal.' : e.message) + '</div></div>'; return; }
+    catch (e) { const bx = document.getElementById('lugbox'); if (bx) bx.innerHTML = '<div class="card"><div class="note warn">' + esc(e.offline ? 'The lug board needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div></div>'; return; }
     drawLugs(out, said);
   }
   function drawLugs(out, said) {
@@ -11587,7 +11811,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div class="err" id="qherr"></div></div>' +
       qd.deer.map((x, i) => '<div class="card qdeer" data-qi="' + i + '">' +
         (qd.deer.length > 1 ? '<button class="plain qx" data-qdel="' + i + '" aria-label="Remove deer ' + (i + 1) + '">Remove</button>' : '') +
-        '<h3>Deer ' + (i + 1) + ' <span class="status" style="font-size:15px">· band <b class="qband">' + esc(bands[i]) + '</b></span></h3>' +
+        '<h3>Deer ' + (i + 1) + ' <span class="status" style="font-size:16px">· band <b class="qband">' + esc(bands[i]) + '</b></span></h3>' +
         '<label for="qcf' + i + '">Confirmation number <span class="hint">or the number on the state’s metal tag. Blank if he has none yet: the deer owes it</span></label>' +
         '<input id="qcf' + i + '" data-qf="cf" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(x.cf) + '">' +
         // v164: cold storage, and private only while it is open; the note from Settings in its place when paused.
@@ -11878,10 +12102,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           draw(await call({ action: 'confreject', id: b.dataset.cfno }), confSay('Rejected. Nothing was written to the deer; it still owes its number.'));
         }
         refresh(true);
-      } catch (x) { err(x.offline ? 'This needs signal.' : x.message); }
+      } catch (x) { err(x.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : x.message); }
     };
     try { draw(await call({ action: 'confowed' }), said); }
-    catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal.' : e.message) + '</span></div>'; }
+    catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</span></div>'; }
   }
   /* ---------- v173: a refused check-in jumps to what is missing ----------
      items: { el } for a box, or { els: [...] } for a radio group or a tick box (outlined as a
@@ -11914,8 +12138,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       els.forEach(e => { if (it.els) e.classList.add('missgroup'); else { e.classList.add('bad'); e.setAttribute('data-missbad', '1'); } });
       const note = document.createElement('div'); note.className = 'missnote'; note.setAttribute('data-miss', '1'); note.textContent = it.note;
       last.insertAdjacentElement('afterend', note);
-      const fixed = () => { if (it.done) return; it.done = true; note.remove();
-        els.forEach(e => { e.classList.remove('missgroup'); if (!it.els) { e.classList.remove('bad'); e.removeAttribute('data-missbad'); } }); drawBan(); };
+      /* v239: the banner can lose a line when a name leaves it, and the page above the cursor gets shorter. The field being
+         typed in stays where it is on the screen (v169), on a phone that does not hold the page still by itself too. */
+      const fixed = () => { if (it.done) return; it.done = true;
+        const a = document.activeElement, held = a && a !== document.body && a.getBoundingClientRect ? a : null, t0 = held ? held.getBoundingClientRect().top : 0;
+        note.remove();
+        els.forEach(e => { e.classList.remove('missgroup'); if (!it.els) { e.classList.remove('bad'); e.removeAttribute('data-missbad'); } }); drawBan();
+        if (held) { const d = held.getBoundingClientRect().top - t0; if (Math.abs(d) > 1) { try { window.scrollBy(0, d); } catch (e) {} } } };
       els.forEach(e => { e.addEventListener('input', fixed); e.addEventListener('change', fixed); });
     });
     drawBan();
@@ -12140,7 +12369,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     el.innerHTML = list.length ? list.map(x => { const k = tallyKnows(x.band, t.place);
       return '<div class="tlyrow" data-tly="' + esc(x.band) + '" data-tlyok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
         (k.who ? ' ' + esc(k.who) : '') + (k.deer ? ' <span class="status">' + esc(k.deer) + '</span>' : '') + (k.ok ? '' : '<div class="status">' + esc(k.why) + (x.typed ? ' · typed by hand' : '') + '</div>') + '</div></div>'; }).join('')
-      : '<p class="status">Nothing scanned yet.</p>';
+      : '<p class="status">Nothing scanned yet. Each band you scan shows here.</p>';
     tallyStatus();
   }
   /* Where a tally starts, and where it comes back to between places. */
@@ -12248,7 +12477,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   async function tallyOpen(sid) {
     frame('tally', 'Deer tally', '<div id="tlybox"><p class="status">Loading…</p></div>', false, 'read|' + sid);
     try { const out = await call({ action: 'tally', session: sid }); if (current !== 'tally') return; tallyResults(out.session, ''); }
-    catch (e) { const b = document.getElementById('tlybox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The tally needs signal.' : e.message) + '</div>'; }
+    catch (e) { const b = document.getElementById('tlybox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The tally needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
   }
   async function tallyFinish() {
     const t = tallyMine(); if (!t) return;
@@ -12282,10 +12511,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div style="margin-top:10px"><b>The app says here, not scanned (' + p.notScanned.length + ')</b>' + (p.notScanned.length ? '<div class="status">Not changed. Most likely first.</div>' : '') +
           p.notScanned.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="notscanned"><span class="tlymark" style="color:var(--bad,#B3261E)">?</span><div>' + head(x) + whys(x.why) + did(x) +
             (live ? '<div class="tlyacts" style="margin-top:6px">' +
-              '<button class="btn ghost" data-tlyact="moved" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Moved elsewhere</button>' +
-              '<button class="btn ghost" data-tlyact="lugs" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Broken down into lugs</button>' +
-              '<button class="btn ghost" data-tlyact="released" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Released</button>' +
-              '<button class="btn ghost" data-tlyact="here" style="margin:4px 6px 0 0;padding:8px 10px;font-size:15px">Still here (scan missed)</button>' +
+              '<button class="btn ghost" data-tlyact="moved" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Moved elsewhere</button>' +
+              '<button class="btn ghost" data-tlyact="lugs" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Broken down into lugs</button>' +
+              '<button class="btn ghost" data-tlyact="released" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Released</button>' +
+              '<button class="btn ghost" data-tlyact="here" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Still here (scan missed)</button>' +
               '<button class="plain" data-tlyact="later" style="margin:4px 6px 0 0">Leave for later</button>' +
               '<div data-tlywhere hidden style="margin-top:6px"><b>Where is it?</b> ' + TALLY_PLACES.filter(q => q !== p.place).map(q => '<button class="btn" data-tlyto="' + q + '" style="margin:4px 6px 0 0;padding:8px 12px">' + q + '</button>').join('') + '</div>' +
               '<div class="err"></div></div>' : '') + '</div></div>').join('') + '</div>' +
@@ -12312,14 +12541,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const why = u.querySelector('[data-tlyundowhy]').value.trim(), er = u.querySelector('.err');
         if (!why) { er.textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
         try { const out = await call({ action: 'tallyundo', session: view.id, place: place, reason: why }); redraw(out, 'Undone: ' + out.undone.length + ' deer put back where the app had them.'); }
-        catch (e) { er.textContent = e.offline ? 'Undoing needs signal.' : e.message; }
+        catch (e) { er.textContent = e.offline ? 'Undoing needs signal. Move to where your phone has signal, then try again.' : e.message; }
       };
     });
     $app.querySelectorAll('[data-tlyres="notscanned"]').forEach(row => {
       const b = row.dataset.tlyrow, place = row.closest('[data-tlyp]').dataset.tlyp, er = row.querySelector('.err');
       const item = ((view.places.find(p => p.place === place) || {}).notScanned || []).find(x => x.band === b) || {};
       const note = didText => call({ action: 'tallynote', session: view.id, place: place, band: b, did: didText });
-      const fail = e => { if (er) er.textContent = e.offline ? 'This needs signal.' : e.message; };
+      const fail = e => { if (er) er.textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; };
       const live1 = (action, fields) => call({ action: action, fields: fields, at: stamp(), clientId: uid() });
       row.querySelectorAll('[data-tlyact]').forEach(a => a.onclick = async () => {
         const k = a.dataset.tlyact; if (er) er.textContent = '';
@@ -12366,7 +12595,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.hgstopin .stoph{font-size:44px;font-weight:900;line-height:1;letter-spacing:.02em}' +
       '.hgstopin .stopl{font-size:24px;font-weight:800;line-height:1.2;margin:10px 0 12px}' +
       '.hgstopin .stopwhy{font-size:19px;line-height:1.35;background:rgba(0,0,0,.2);border-radius:10px;padding:12px}' +
-      '.hgstopin .stopwhat{font-size:15px;margin:8px 0 0}' +
+      '.hgstopin .stopwhat{font-size:16px;margin:8px 0 0}' +
       '.hgstopin .stopsaid{font-size:18px;font-weight:700;margin:14px 0 0}.hgstopin .stopsaid:empty{display:none}' +
       '.hgstopin label{color:#fff}.hgstopin a{color:#fff}' +
       '.stopbtn{display:block;width:100%;margin:16px 0 0;padding:20px;font:inherit;font-size:22px;font-weight:800;border:0;border-radius:14px;background:#fff;color:#8C1D18;cursor:pointer}' +
@@ -12469,7 +12698,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (!why) { stopSaid('Say why it is approved. The reason is the record.'); return; }
       ap.disabled = true;
       try { const out = await callRaw({ action: 'yieldapprove', id: o.id, reason: why, clientId: uid() }); stopState(out.refusal); }
-      catch (e) { ap.disabled = false; stopSaid(e.offline || e.busy ? 'Approving it needs signal.' : esc(e.message)); }
+      catch (e) { ap.disabled = false; stopSaid(e.offline || e.busy ? 'Approving it needs signal. Move to where your phone has signal, then try again.' : esc(e.message)); }
     };
     // The second refusal in 15 minutes told the managers as it was written down.
     if (o.told && o.told.length) { stopSaid('<span id="stopsent">The managers were told as this was refused: ' + esc(o.told.join(' and ')) + '.</span> Waiting for one of them to open it…'); get.disabled = true; get.textContent = 'A manager has been told'; stopWatch(); }
@@ -12506,7 +12735,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '</div>' : '') +
       '<div class="card" id="stoplist"><b>The last 24 hours</b>' + (list.length ? list.map(v => '<button type="button" class="stoprow" data-stoprow="' + esc(v.id) + '"><b>' + esc(v.who) + '</b> <span class="status">' + esc(when(v.when)) + '</span>' +
         '<div>' + line(v) + '</div><div class="status">' + esc(String(v.message || '').slice(0, 140)) + '</div><div class="status">' + fate(v) + '</div></button>').join('')
-        : '<p class="status" id="stopnone">Nothing was refused in the last day.</p>') +
+        : '<p class="status" id="stopnone">Nothing was refused in the last day. A refused step shows here when it happens.</p>') +
       (dupN ? '<p class="status" id="stopdup">' + dupN + ' closed as "Duplicate tap, already saved": the same person tapping again on something already saved.</p>' : '') + '</div>';
     box.querySelectorAll('[data-stoprow]').forEach(b => b.onclick = () => showStop(b.dataset.stoprow));
     const dz = document.getElementById('stopdeer'); if (dz) dz.onclick = () => showDeer(one.band);
@@ -12516,7 +12745,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (!why) { er.textContent = 'Say why it is approved. The reason is the record.'; return; }
       ap.disabled = true;
       try { await callRaw({ action: 'yieldapprove', id: one.id, reason: why, clientId: uid() }); showStop(one.id, 'Approved. ' + first(one.who) + ' has been told to save it again.'); }
-      catch (e) { ap.disabled = false; er.textContent = e.offline ? 'Approving it needs signal.' : e.message; }
+      catch (e) { ap.disabled = false; er.textContent = e.offline ? 'Approving it needs signal. Move to where your phone has signal, then try again.' : e.message; }
     };
   }
 
@@ -12614,7 +12843,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const box = document.getElementById('wrbox');
     let out = null;
     try { out = await call({ action: 'weightreviews' }); }
-    catch (e) { if (box && current === 'weightreviews') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Weight Reviews needs signal.' : errSay(e, 'Weight Reviews')) + '</div>'; return; }
+    catch (e) { if (box && current === 'weightreviews') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Weight Reviews needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'Weight Reviews')) + '</div>'; return; }
     if (current !== 'weightreviews' || !box) return;
     wrDraw(box, out);
   }
@@ -12811,7 +13040,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (said || sm.said ? '<div id="smmsg">' + (said || sm.said) + '</div>' : '<div id="smmsg"></div>') +
       '<p class="status">Tick the deer being broken down together, or scan their bands one after another. Each is saved as its own start, with its own time, lug and Log row.</p>' +
       '<div class="card"><button class="btn" id="smscan">Scan bands</button> <span class="status" id="smcount" style="margin-left:8px">' + n + ' ticked</span></div>' +
-      '<div class="card" id="smlist"><b>Hanging, in the order they should go</b>' + (hanging.length ? hanging.map(row).join('') : '<p class="status" id="smnone">Nothing is hanging and waiting to be processed.</p>') + '</div>' +
+      '<div class="card" id="smlist"><b>Hanging, in the order they should go</b>' + (hanging.length ? hanging.map(row).join('') : '<p class="status" id="smnone">Nothing is hanging and waiting to be processed. A deer shows here once it is checked in.</p>') + '</div>' +
       (n ? '<div class="card" id="smcrewbox"><b>The breakdown crew, for all ' + n + '</b>' +
           crewPick('bcrew', '<span class="hint">everyone breaking these deer down; they share each deer’s $' + esc(ratesAt().b) + ' breakdown rate evenly</span>', sm.crew ? sm.crew.join(', ') : '', { stage: 'breakdown' }) + '</div>' +
         '<div id="smeach">' + picked.map(d => { const b = band(d.Band), r = sm.rows[b], L = smLugList(r.lugs);
@@ -13212,7 +13441,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     el.innerHTML = list.length ? list.map(x => { const k0 = skullKnows(x.band), k = x.result ? { ok: x.result === 'seen', who: x.who || k0.who, why: x.why || 'not expected' } : k0;
       return '<div class="tlyrow" data-sk="' + esc(x.band) + '" data-skok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
         (k.who ? ' ' + esc(k.who) : '') + (k.ok ? '' : '<div class="status">' + esc(k.why) + (x.typed ? ' · typed by hand' : '') + '</div>') + '</div></div>'; }).join('')
-      : '<p class="status">Nothing scanned yet.</p>';
+      : '<p class="status">Nothing scanned yet. Each band you scan shows here.</p>';
     const sy = document.getElementById('sksync'); if (sy) { const un = t.scans.filter(x => !x.sent).length; sy.textContent = un ? un + ' not sent yet · kept on this phone, sent when there is signal' : 'All scans saved.'; sy.dataset.unsent = un; }
   }
   const skState = x => x.forfeited ? 'forfeited' : x.notFound ? 'notfound' : x.firstText ? 'texted' : !x.lastSeen ? 'unseen' : x.canText ? 'ready' : 'cant';
@@ -13235,7 +13464,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (note !== undefined) skullNote = note || '';
     frame('skulls', 'Skull trailer check', '<div id="skbox"><p class="status">Loading…</p></div>', false, 'start');
     try { skullView = await call({ action: 'skulls' }); }
-    catch (e) { const b = document.getElementById('skbox'); if (b && current === 'skulls') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The skull list needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('skbox'); if (b && current === 'skulls') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The skull list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     if (current !== 'skulls' || skullAt.k !== 'start') return;
     skullDraw();
   }
@@ -13263,7 +13492,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         v.unexpected.map(u => '<div class="trow" data-skunexp="' + esc(u.band) + '" style="display:block"><b>' + esc(u.band) + '</b> <span class="status">' + esc(when(u.at)) + '</span><div class="status">' + esc(u.why) + '</div>' +
           (mgr ? '<button class="btn ghost" data-sknote="' + esc(u.id) + '" style="margin:6px 0 0">Seen</button>' : '') + '</div>').join('') + '</div>' : '');
     const err = m => { const e = document.getElementById('skerr'); if (e) { e.textContent = m; if (m && e.scrollIntoView) e.scrollIntoView({ block: 'center' }); } };
-    const fail = e => err(e.offline ? 'This needs signal.' : e.message);
+    const fail = e => err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message);
     /* A tap that cannot be taken back is tapped twice: the button says what the second tap does. */
     const twice = (b, words, go) => { b.onclick = () => { if (b.dataset.armed) { b.disabled = true; go(); return; } b.dataset.armed = '1'; b.textContent = words; setTimeout(() => { if (b.isConnected && !b.disabled) { delete b.dataset.armed; skullDraw(); } }, 6000); }; };
     elOr('skstart').onclick = () => { if (!skullMine()) skullNew(); skullScan(); };
@@ -13389,7 +13618,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (cell) cell.innerHTML = skAnsHtml(bd, r.done);
         err(''); wire();
         if (what === 'pickedup') refresh(true).catch(() => {});
-      } catch (e) { $app.querySelectorAll('[data-skdo][data-b="' + CSS.escape(bd) + '"]').forEach(x => { x.disabled = false; }); err(e.offline ? 'This needs signal.' : e.message); }
+      } catch (e) { $app.querySelectorAll('[data-skdo][data-b="' + CSS.escape(bd) + '"]').forEach(x => { x.disabled = false; }); err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
     });
     wire();
     elOr('sktolist').onclick = () => showSkulls('');
@@ -13777,7 +14006,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       };
       elOr('mlwho').onchange = draw; elOr('mlweek').onchange = draw;
       draw();
-    } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The management log needs signal.' : errSay(e, 'management log')) + '</div>'; }
+    } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The management log needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'management log')) + '</div>'; }
   }
 
   /* ---------- v200 (backend 175; Joe, 12/14/2026): My hours, and Hours by day ----------
@@ -13795,11 +14024,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const hbdSay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'numeric', day: 'numeric', year: 'numeric' });
   const hbdMd = iso => usDate(iso).replace(/\/\d{4}$/, '');
   const hbdFlags = list => (list || []).map(f => '<span class="hbdflag" data-flag="' + esc(f) + '">' + esc(HBD_FLAG[f] || f) + '</span>').join('');
-  const hbdErr = e => (e && e.offline ? 'Needs signal.' : (e && e.message) || 'That did not save.');
+  const hbdErr = e => (e && e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : (e && e.message) || 'That did not save.');
   function hbdCss() {
     if (document.getElementById('hbdcss')) return;
     const c = document.createElement('style'); c.id = 'hbdcss';
-    c.textContent = '.hbdpick{display:flex;gap:8px;align-items:center;margin:0 0 6px}.hbdpick input{flex:1;min-height:44px;font:inherit;font-size:18px}' +
+    c.textContent = '.hbdpick{display:flex;gap:8px;align-items:center;margin:0 0 6px}.hbdpick input{flex:1;min-height:52px;font:inherit;font-size:18px}' +
       '.hbdpick .btn{width:auto;min-width:52px;padding:8px 14px}.hbdday{font-weight:800;font-size:18px;margin:0 0 10px}' +
       '.hbdpaid{font-size:13px;font-weight:700;background:#eee;border-radius:8px;padding:2px 8px}' +
       '.hbdshift{border-top:1px solid #e3e3e3;padding:10px 0}.hbdgone{opacity:.65}.hbdgone>.hbdrow b{text-decoration:line-through}' +
@@ -13810,8 +14039,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.hbdwrap{overflow-x:auto}.hbdweek{width:100%;border-collapse:collapse;font-size:14px}.hbdweek th,.hbdweek td{padding:4px 3px;text-align:center;border-bottom:1px solid #eee}' +
       '.hbdweek td:first-child,.hbdweek th:first-child{text-align:left}.hbdweek tr.over td{background:#fde8e8}' +
       '.hbdwd{border:0;background:none;font:inherit;font-weight:700;color:var(--green-dark);cursor:pointer;padding:2px}' +
-      '.hbdtabs{display:flex;gap:6px;margin:0 0 10px}.hbdtabs .btn{width:auto;padding:8px 14px;min-height:42px}' +
-      '.hbdbtn{width:auto!important;padding:6px 12px;min-height:40px;margin:6px 6px 0 0}' +
+      '.hbdtabs{display:flex;gap:6px;margin:0 0 10px}.hbdtabs .btn{width:auto;padding:8px 14px;min-height:52px}' +
+      '.hbdbtn{width:auto!important;padding:6px 12px;min-height:52px;margin:6px 6px 0 0}' +
       '.hbdchip{border:1px solid var(--green-dark);background:none;border-radius:14px;padding:4px 10px;font:inherit;color:var(--green-dark);cursor:pointer;margin:2px}' +
       '.hbdreqs{border:2px solid var(--brown)}.hbdreq{border-top:1px solid #eee;padding:8px 0}';
     document.head.appendChild(c);
@@ -14214,7 +14443,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.hgyd .ydc{position:relative;z-index:935;background:var(--paper);color:var(--ink);transition:transform .55s cubic-bezier(.2,.8,.2,1)}' +
       '.hgyd.ydon .ydc{transform:translateY(110vh)}.hgyd.ydon .ydc.up{transform:none}' +
       '.ydc .ydh{color:var(--green-dark);font-size:30px;padding-right:56px}.ydc .ydmeta{color:var(--muted);font-size:16px;margin:6px 0 10px}' +
-      '.hgyd .ydsnd,.hgyd .ydskip{position:fixed;top:calc(12px + env(safe-area-inset-top));z-index:940;height:48px;border-radius:24px;cursor:pointer;font:inherit;font-weight:800}' +
+      '.hgyd .ydsnd,.hgyd .ydskip{position:fixed;top:calc(12px + env(safe-area-inset-top));z-index:940;height:52px;border-radius:26px;cursor:pointer;font:inherit;font-weight:800}' +
       '.hgyd .ydsnd{right:12px;width:48px;border:2px solid var(--green);background:var(--card);color:var(--green-dark);display:flex;align-items:center;justify-content:center;padding:0}' +
       '.hgyd .ydsnd svg{width:26px;height:26px}.hgyd .ydskip{left:12px;padding:0 20px;border:2px solid #F2C14E;background:rgba(0,0,0,.55);color:#F7E7B0;font-size:18px}' +
       '.ydc .ydsaving{margin:6px 0 10px}' +
@@ -15564,7 +15793,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div id="pbdays" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0"></div></div><div id="pbout"></div>');
     let out;
     try { out = await call({ action: 'paybreak' }); }
-    catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     if (current !== 'paybreak') return;
     (document.getElementById('pbcardbox') || {}).innerHTML = pbCardHtml(out.card || {});
     const who = document.getElementById('pbwho'), wsel = document.getElementById('pbweek'), days = document.getElementById('pbdays'), res = document.getElementById('pbout');
@@ -15587,7 +15816,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       res.innerHTML = '<p class="status">Working it out…</p>';
       let r;
       try { r = await call(Object.assign({ action: 'paybreak', mode: pbPick.day ? 'day' : 'week', date: pbPick.day || pbPick.week }, mgr ? { staff: pbPick.who } : {})); }
-      catch (e) { if (mine === ask) res.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+      catch (e) { if (mine === ask) res.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
       if (mine !== ask || current !== 'paybreak') return;
       const L = Object.assign({}, r.look, { own: !!r.own });
       res.innerHTML = pbLookHtml(L);
@@ -15641,7 +15870,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="status">' + (k.state === 'notdone' ? (k.moved ? 'The ' + usd(k.pool) + ' pool went to the pre-op crew: ' + names(k.preCrew) + '. Fail recorded.' : 'Fail recorded. That week was already paid, so the pool did not move.') : 'The close-out crew keeps its pool: ' + names(k.crew) + '. No fail recorded.') + '</div>' +
       Array.from({ length: k.photos }, (_, i) => '<button type="button" class="plain" data-ckpic="' + esc(k.id) + '" data-i="' + i + '">Photo ' + (i + 1) + '</button>').join(' ') + '<div data-ckshow></div></div>';
     box.innerHTML = (ckSaid ? '<div class="note ok" id="cksaid">' + esc(ckSaid) + '</div>' : '') + (out.waiting.length ? '<div class="note warn"><b>Pay not final</b> until these are decided. If a week is paid first, the close-out crew is paid as usual.</div>' + out.waiting.map(open).join('')
-      : '<p class="status" id="cknone">No close-out is waiting for a check.</p>') + (out.decided.length ? '<h3>Decided</h3>' + out.decided.map(done).join('') : '');
+      : '<p class="status" id="cknone">No close-out is waiting for a check. One shows here when a close-out needs a manager to look at it.</p>') + (out.decided.length ? '<h3>Decided</h3>' + out.decided.map(done).join('') : '');
     ckSaid = '';
     out.waiting.filter(k => k.can).forEach(k => {
       const card = box.querySelector('[data-ck="' + CSS.escape(k.id) + '"]'), d = ckDraft[k.id], err = m => { card.querySelector('[data-ckerr]').textContent = m; }, sure = card.querySelector('[data-cksure]'), btns = card.querySelector('[data-ckbtns]');
@@ -15673,7 +15902,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     });
     box.querySelectorAll('[data-ckpic]').forEach(b => b.onclick = async () => { const to = b.parentNode.querySelector('[data-ckshow]'); to.innerHTML = '<p class="status">Loading the photo…</p>';
       try { const p = await call({ action: 'cocheckimg', id: b.dataset.ckpic, i: Number(b.dataset.i) }); to.innerHTML = '<img class="tagpic" alt="Photo from the check" src="data:' + esc(p.mime) + ';base64,' + p.data + '">'; }
-      catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal.' : e.message) + '</div>'; } });
+      catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; } });
     if (ckAt) { const at = box.querySelector('[data-ck="' + CSS.escape(ckAt) + '"], [data-ckdone="' + CSS.escape(ckAt) + '"]'); if (at) at.scrollIntoView({ block: 'start' }); ckAt = ''; }
   }
 
@@ -15776,7 +16005,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div class="err" id="noerr" role="alert"></div><button class="submit" id="nosave">Save my tick</button></div>';
       noticeWire(x); };
     if (card) return draw(card);
-    call({ action: 'paybreak' }).then(o => draw(o.card || {})).catch(e => { const b = document.getElementById('nobox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : e.message) + '</div>'; });
+    call({ action: 'paybreak' }).then(o => draw(o.card || {})).catch(e => { const b = document.getElementById('nobox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; });
   }
   function noticeWire(x) {
     elOr('nosave').onclick = () => {
@@ -15821,7 +16050,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('noticestaff', 'Pay notice and handbook', '<div id="nsbox"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'notices' }); }
-    catch (e) { const b = document.getElementById('nsbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('nsbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const b = document.getElementById('nsbox'); if (!b || current !== 'noticestaff') return;
     const on = out.notices.filter(x => x.version), left = x => out.people.filter(p => p.items[x.id] && !p.items[x.id].done).length;
     b.innerHTML = (on.length ? '' : '<p class="status">Both notices are off.</p>') + on.map(x => '<p data-nscount="' + x.id + '"><b>' + esc(x.title) + '</b>, version ' + esc(x.version) + ': ' + (left(x) ? left(x) + ' of ' + out.people.length + ' still to read it' : 'everybody has read it') + '</p>').join('') +
@@ -15836,7 +16065,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('payqs', 'Pay questions', (said ? '<div class="note ok" id="pqsaid">' + esc(said) + '</div>' : '') + '<div id="pqbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('pqbox');
     let out;
-    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     if (st.home) { st.home.payQs = (out.open || []).length; save(); }
     const me = st.staff.number, staff = ((st.home || {}).staff || []).slice();
     const what = q => (q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (ydStageWord[q.stage] || q.stage).replace(/^./, c => c.toUpperCase()) + ' of band ' + q.band + (q.hunter ? ' · ' + q.hunter : ''));
@@ -15855,7 +16084,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const doneHtml = q => '<div class="card" data-pqdone="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' · ' + esc(q.by) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
       '<div>' + esc(what(q)) + '</div><div class="status">Was: ' + esc((q.crewWas || []).join(', ') || '—') + (q.status !== 'Rejected' ? ' · Now: ' + esc((q.crewAfter || []).join(', ') || '—') : '') + '</div>' +
       '<div class="status">' + esc(String(q.decidedBy || '').replace(/^\S+\s/, '')) + (q.decidedAt ? ' · ' + esc(q.decidedAt) : '') + (q.decision ? ' · ' + esc(q.decision) : '') + '</div></div>';
-    box.innerHTML = ((out.open || []).length ? '<div class="note warn" id="pqfinal"><b>Pay not final</b> until these are settled.</div>' + out.open.map(openHtml).join('') : '<p class="status" id="pqnone">No pay questions waiting.</p>') +
+    box.innerHTML = ((out.open || []).length ? '<div class="note warn" id="pqfinal"><b>Pay not final</b> until these are settled.</div>' + out.open.map(openHtml).join('') : '<p class="status" id="pqnone">No pay questions waiting. A question shows here when someone asks about their pay.</p>') +
       ((out.done || []).length ? '<h3 style="margin-top:18px">Answered in the last 14 days</h3>' + out.done.map(doneHtml).join('') : '');
     const send = async (id, approve) => {
       const q = out.open.find(x => x.id === id), e = box.querySelector('[data-pqerr="' + CSS.escape(id) + '"]'), note = (document.getElementById('pqn-' + id) || {}).value || '';
@@ -15866,7 +16095,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try {
         const r = await call(Object.assign({ action: 'payanswer', id: id, approve: approve, note: note.trim() }, approve && changed ? { crew: crew } : {}));
         showPayQs(r.status === 'Approved' ? 'Approved: ' + what(q) + ' is now ' + (r.crew || []).join(', ') + '. Everyone affected was told.' : 'Not approved. ' + q.by + ' was told why.');
-      } catch (x) { if (e) e.textContent = x.offline ? 'This needs signal.' : x.message; }
+      } catch (x) { if (e) e.textContent = x.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : x.message; }
     };
     box.querySelectorAll('[data-pqok]').forEach(b => b.onclick = () => send(b.dataset.pqok, true));
     box.querySelectorAll('[data-pqno]').forEach(b => b.onclick = () => send(b.dataset.pqno, false));
@@ -15881,7 +16110,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     elOr('pqask').onclick = () => { showNumbers(''); toast('Pick the day, then tap “If any of this is wrong, press here to edit” and the line that is wrong.', true); };
     const box = document.getElementById('pqbox');
     let out;
-    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     if (current !== 'payqs') return;
     const what = q => q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (q.stageWord || ydStageWord[q.stage] || q.stage || '').replace(/^./, c => c.toUpperCase()) + (q.band ? ' of band ' + q.band : '') + (q.hunter ? ' · ' + q.hunter : '');
     const card = q => '<div class="card" data-pqmine="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
@@ -15889,7 +16118,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (q.status === 'Open' ? '<div class="status">Waiting for a manager. Pay is not final until it is settled.</div>'
         : '<div class="status" data-pqdecided>Decided by ' + esc(q.decidedBy || 'a manager') + (q.decidedAt ? ' · ' + esc(q.decidedAt) : '') + '</div>' +
           (q.decision ? '<div data-pqnote style="margin:4px 0">Manager’s note: “' + esc(q.decision) + '”</div>' : '')) + '</div>';
-    box.innerHTML = ((out.open || []).length ? '<h3>Open</h3>' + out.open.map(card).join('') : '<p class="status" id="pqnone">You have no open pay questions.</p>') +
+    box.innerHTML = ((out.open || []).length ? '<h3>Open</h3>' + out.open.map(card).join('') : '<p class="status" id="pqnone">You have no open pay questions. One shows here after you ask about your pay.</p>') +
       ((out.done || []).length ? '<h3 style="margin-top:18px">Decided</h3>' + out.done.map(card).join('') : '');
   }
 
@@ -16319,7 +16548,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!glanceMay()) return '';
     const tabs = [['glance', 'Today'], ['hoursday', 'Hours'], ['closeouts', 'Close-outs']];
     return '<div id="gltabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">' + tabs.map(t => '<button type="button" class="btn' + (t[0] === cur ? '' : ' ghost') + '" data-gltab="' + t[0] + '"' +
-      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:42px">' + t[1] + '</button>').join('') + '</div>';
+      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:52px">' + t[1] + '</button>').join('') + '</div>';
   }
   function glTabsWire() {
     $app.querySelectorAll('[data-gltab]').forEach(b => b.onclick = () => {
@@ -16336,8 +16565,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let n = -1;
     try { const c = (st.screens || {})[cacheKey({ action: 'glance', date: workDayIso() })];
       if (c && c.d && c.d.glance && Date.now() - (c.at || 0) < 30 * 6e4) n = (c.d.glance.attention || []).length; } catch (e) { n = -1; }
-    return big('glance', 'At a glance', (n > 0 ? n + (n === 1 ? ' thing needs' : ' things need') + ' attention · ' : n === 0 ? 'Nothing needs attention · ' : '') +
-      'The day in plain words: who is in, what got done, what is coming up · Hours · Close-outs', n > 0 ? 'alt' : 'view');
+    return homeTile('glance', 'At a glance', (n > 0 ? n + (n === 1 ? ' thing needs' : ' things need') + ' attention · ' : n === 0 ? 'Nothing needs attention · ' : '') +
+      'The day in plain words · Hours · Close-outs', n > 0 ? 'alt' : 'view');   // v239: a main tile, with its picture
   }
   async function showGlance(date) {
     if (!glanceMay()) return showHome();
@@ -16466,7 +16695,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<p>The Temp Stick sensors record every cold space all day. Each night at 11:59 pm the app writes one row for each space: low, high and average, the limit, minutes over and the longest run over. ' +
       '<b>Nobody takes or types a reading while the sensors are reporting.</b></p>' +
       '<p class="status">A space that went over its limit asks the person in charge that day for the corrective action. A sensor that is offline asks for a reading for that space only.</p></div>' +
-      (owed.length ? coldOwedHtml({ boh: b }) : '<div class="note ok" id="ccnone">Nothing is waiting on you.</div>') +
+      (owed.length ? coldOwedHtml({ boh: b }) : '<div class="note ok" id="ccnone">Nothing is waiting on you. If the log needs something from you, it shows here.</div>') +
       '<div class="card"><label for="ccday">Print a day’s log</label><input id="ccday" type="date" max="' + isoDate(new Date()) + '" value="' + yest + '" style="width:auto">' +
       '<button class="btn ghost" id="ccprint" style="width:100%;margin-top:8px">Print that day</button></div>' +
       (isMgr() ? big('sensors', 'Sensors', 'Live temperatures and the record behind the log', 'view') : ''));
@@ -16558,7 +16787,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const L = inProcessLists(), lim = ipHours(), n = L.bd.length + L.ready.length + L.held.length + L.packing.length;
     const sec = (id, title, sub, list) => list.length ? '<div id="' + id + '" style="margin-top:12px"><b>' + title + ' (' + list.length + ')</b><div class="status">' + sub + '</div>' + list.map(ipRow).join('') + '</div>' : '';
     return '<div class="card" id="lugstages"><b style="font-size:18px">By stage: ' + n + ' deer</b>' +
-      '<div class="status">' + (n ? 'How long each has been in its stage. Amber after ' + lim[0] + ' hours, red after ' + lim[1] + '. Tap a deer to open it.' : 'No deer is holding a lug.') + '</div>' +
+      '<div class="status">' + (n ? 'How long each has been in its stage. Amber after ' + lim[0] + ' hours, red after ' + lim[1] + '. Tap a deer to open it.' : 'No deer is holding a lug. A deer shows here once its meat is in lugs.') + '</div>' +
       sec('ipbd', 'Breaking down', 'Processing started, lugs not weighed yet', L.bd) +
       sec('ipready', 'Ready to grind', 'Lugs weighed, no package numbers yet · oldest first', L.ready) +
       sec('ipheld', 'Skinned, lug held', 'A lug is assigned but breakdown hasn’t started', L.held) +
@@ -16652,31 +16881,31 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     c.textContent =
       '.mast{display:flex;align-items:center;gap:12px;padding:0 0 12px;border-bottom:2px solid var(--green);margin-bottom:4px}' +
       '.mast img{width:46px;height:46px;flex:none}' +
-      '.mast .co{font-size:15px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--green-dark);line-height:1.2}' +
+      '.mast .co{font-size:16px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--green-dark);line-height:1.2}' +
       '.mast .ft{font-size:16px;font-weight:700;line-height:1.25;margin-top:1px}' +
-      '.mast .pl{font-size:13px;color:var(--muted);margin-top:1px}' +
+      '.mast .pl{font-size:16px;color:var(--muted);margin-top:1px}' +
       '.line{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}' +
       '.line .nm{flex:1;font-weight:600;font-size:16px;line-height:1.25}' +
       '.seg{display:flex;gap:5px;flex:none}' +
-      '.seg button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:44px;height:42px;' +
-      'font-size:15px;font-weight:800;color:var(--muted);cursor:pointer;padding:0 6px}' +
+      '.seg button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:48px;height:52px;' +
+      'font-size:16px;font-weight:800;color:var(--muted);cursor:pointer;padding:0 6px}' +
       '.seg button.on.good{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
       '.seg button.on.bad{background:var(--bad);color:#fff;border-color:var(--bad)}' +
       '.seg button.on.na{background:#8A8372;color:#fff;border-color:#8A8372}' +
       '.fix{background:var(--bad-bg);border-radius:10px;padding:6px 12px 12px;margin:0 0 8px}' +
       '.fix .fl{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px}' +
-      '.fix .fl label{display:flex;align-items:center;gap:6px;margin:4px 0;font-weight:600;font-size:15px}' +
+      '.fix .fl label{display:flex;align-items:center;gap:6px;margin:4px 0;font-weight:600;font-size:16px}' +
       '.fix .fl input{width:22px;height:22px;margin:0}' +
       '.fix input[type=text]{margin-top:6px}' +
       '.sign{display:grid;grid-template-columns:1fr 1fr;gap:10px}' +
-      '.tally{font-size:15px;color:var(--muted);margin:10px 0 2px}' +
+      '.tally{font-size:16px;color:var(--muted);margin:10px 0 2px}' +
       '.part{border:1px solid var(--line);border-radius:12px;padding:0 14px 12px;margin:12px 0;background:#fff}' +
-      '.part>h3{font-size:17px;margin:14px 0 2px}.part>p.why{font-size:14px;color:var(--muted);margin:2px 0 0}' +
+      '.part>h3{font-size:17px;margin:14px 0 2px}.part>p.why{font-size:16px;color:var(--muted);margin:2px 0 0}' +
       '.yn{display:flex;gap:8px;margin:8px 0 0}' +
-      '.yn button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:64px;height:42px;font-size:16px;font-weight:700;color:var(--muted);cursor:pointer}' +
+      '.yn button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:64px;height:52px;font-size:16px;font-weight:700;color:var(--muted);cursor:pointer}' +
       '.yn button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
       '.rec{border-top:1px solid var(--line);padding:10px 0}.rec b{font-size:16px}' +
-      '.rec .ln{font-size:15px;color:var(--muted)}.rec .ln.n{color:var(--bad);font-weight:700}';
+      '.rec .ln{font-size:16px;color:var(--muted)}.rec .ln.n{color:var(--bad);font-weight:700}';
     document.head.appendChild(c);
   }
 
@@ -17187,12 +17416,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const stopIssue = () => ((st.home || {}).issues || []).filter(x => x.stop)[0] || null;
   const stopText = () => { const x = stopIssue(); return x ? 'Processing is stopped until this is fixed: ' + x.affected + '. Mark the issue fixed in the Log book, or a manager can clear the stop.' : ''; };
   /* Home: one banner an open issue, until it is fixed. */
-  function issuesHtml() {
-    const l = (st.home || {}).issues || [];
-    return l.map(x => '<button class="note ' + (x.stop || x.risk ? 'bad' : 'warn') + '" data-issue="' + esc(x.id) + '" style="display:block;width:100%;text-align:left;border:0;font:inherit;cursor:pointer">' +
+  // v239: one issue's banner. Home keeps a stop or product at risk out on its own, and puts the rest in Needs attention.
+  const issueHtml = x => '<button class="note ' + (x.stop || x.risk ? 'bad' : 'warn') + '" data-issue="' + esc(x.id) + '" style="display:block;width:100%;text-align:left;border:0;font:inherit;cursor:pointer">' +
       '<b>' + esc(x.affected) + ': ' + esc(String(x.impact || '').toLowerCase()) + '</b>' + (x.stop ? ' · <b>no deer can be started</b>' : '') + (x.risk ? ' · product at risk' : '') +
-      '<div style="font-size:14px">Since ' + esc(x.started) + (x.by ? ' · logged by ' + esc(x.by) : '') + ' · tap to see it or mark it fixed</div></button>').join('');
-  }
+      '<div style="font-size:16px">Since ' + esc(x.started) + (x.by ? ' · logged by ' + esc(x.by) : '') + ' · tap to see it or mark it fixed</div></button>';
+  function issuesHtml() { return ((st.home || {}).issues || []).map(issueHtml).join(''); }
   /* Home, managers: the outside parties somebody has to tell. The app tells nobody outside. */
   /* ---------- v213 (backend 187; Joe, 12/16/2026): Needs your eye ----------
      What a manager used to be pushed about and need not be right now: newest first, a tap opens what
@@ -17228,7 +17456,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div data-eyeopen="' + esc(x.id) + '" role="button" tabindex="0" style="flex:1;cursor:pointer;min-width:0"><b>' + esc(x.title) + '</b>' + (x.n > 1 ? ' <span class="status">×' + x.n + '</span>' : '') +
         '<div class="status">' + esc(x.cat) + (eyeWhen(x.at) ? ' · ' + esc(eyeWhen(x.at)) : '') + (x.body ? ' · ' + esc(x.body) : '') + '</div></div>' +
         (/^cofailca-/.test(x.tag || '') ? '<div data-cofailca="' + esc(x.tag.slice(9)) + '" style="flex:0 0 auto;display:flex;flex-direction:column;gap:4px">' +   // v221: record what was done; never Done
-          ['Retraining', 'Written warning', 'Final warning', 'Termination'].map(o => '<button class="btn ghost" data-cofo="' + o + '" style="margin:0;padding:6px 8px;font-size:14px">' + o + '</button>').join('') + '</div>'
+          ['Retraining', 'Written warning', 'Final warning', 'Termination'].map(o => '<button class="btn ghost" data-cofo="' + o + '" style="margin:0;padding:6px 8px;font-size:16px">' + o + '</button>').join('') + '</div>'
           : /^cocheck-/.test(x.tag || '') ? '<button class="btn" data-eyeopen="' + esc(x.id) + '" style="flex:0 0 auto">Open</button>'   // v233: decided, never cleared
           : '<button class="btn" data-eyedone="' + esc(x.id) + '" style="flex:0 0 auto">Done</button>') + '</div>').join('') +
       (l.length > show.length ? '<button class="btn ghost" id="eyemore" style="width:100%;margin-top:8px">Show all ' + l.length + '</button>' : '') + '</div>';
@@ -17252,11 +17480,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try { const out = await call({ action: 'eyedone', id: id }); st.home.eye = out.eye || []; save(); showHome(id === 'all' ? 'All cleared.' : 'Done.'); }
     catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
   }
-  function tasksHtml() {
-    const l = isMgr() ? ((st.home || {}).tasks || []) : [];
-    return l.map(x => '<div class="card alert amber" data-task="' + esc(x.id) + '"><b>' + esc(x.task) + '</b><div class="status">' + esc(x.about) + (x.by ? ' · raised by ' + esc(x.by) : '') + '</div>' +
-      '<button class="btn" data-taskdone="' + esc(x.id) + '" style="margin-top:8px">Done: ' + esc(x.party) + ' has been told</button></div>').join('');
-  }
+  const taskHtml = x => '<div class="card alert amber" data-task="' + esc(x.id) + '"><b>' + esc(x.task) + '</b><div class="status">' + esc(x.about) + (x.by ? ' · raised by ' + esc(x.by) : '') + '</div>' +
+      '<button class="btn" data-taskdone="' + esc(x.id) + '" style="margin-top:8px">Done: ' + esc(x.party) + ' has been told</button></div>';   // v239: one task's card
+  function tasksHtml() { return (isMgr() ? ((st.home || {}).tasks || []) : []).map(taskHtml).join(''); }
   /* ---------- v212 (backend 186; Joe, 12/16/2026): the Board of Health corrective action plan ----------
      The West Tisbury Board of Health asked for a written corrective action plan, due Monday 12/21/2026.
      Every record shows who did it, when and what they saw, and prints for the Board. Graham
@@ -17285,9 +17511,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
 
   const trainerSay = b => (b.floor && b.floor.words) || b.trainerWords || 'a trainer';   // v235: never the person themselves
   const floorWhen = k => floorHold().indexOf(k) >= 0 ? ' before any floor work.' + ((st.home || {}).clockedIn ? '' : ' It opens after you clock in, so reading it is paid time.') : ' when you get a minute. From your next shift it comes before floor work.';
-  function bohHomeHtml(h) {
+  /* v239: Home takes this in parts. 'own' is what stays out on its own (the hygiene program, HACCP training, who is in
+     charge, the designation to sign); 'picnotyet' and 'conf' go in Needs attention; 'plan' goes under More. With no part
+     named it is all of them, as it was. */
+  function bohHomeHtml(h, part) {
     const b = h.boh; if (!b || isViewer()) return '';
-    let o = '';
+    let o = '', pny = '', conf = '', plan = '';
     if (b.hyg && b.hyg.need && st.hygAck !== b.hyg.version && (b.on || !bohLater))
       o += b.floor ? (hygTicked() ? '' : '<div class="note bad" id="bohhyg"><b>Employee Hygiene Program</b>: read and acknowledge it' + floorWhen('hygiene') + ' <button class="plain" data-go="hygiene">Read it</button></div>')   // v235
         : '<div class="note ' + (b.on ? 'bad' : 'warn') + '" id="bohhyg"><b>Employee Hygiene Program</b>: read and acknowledge it' + (b.on ? ' before you clock in.' : '.') +
@@ -17299,18 +17528,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     o += picLineHtml(b);
     // v226 (backend 200): somebody named who has not accepted is not in charge yet; managers are told.
     if (isMgr() && (b.picNotYet || []).length) { const nm = b.picNotYet.map(x => first(x.name));
-      o += '<div class="note warn" id="picnotyet">' + esc(nm.join(' and ')) + (nm.length > 1 ? ' are' : ' is') + ' clocked in but ' + (nm.length > 1 ? 'have' : 'has') +
+      pny = '<div class="note warn" id="picnotyet">' + esc(nm.join(' and ')) + (nm.length > 1 ? ' are' : ' is') + ' clocked in but ' + (nm.length > 1 ? 'have' : 'has') +
         ' not accepted the person in charge designation, so ' + (nm.length > 1 ? 'they do' : 'does') + ' not count as person in charge yet. <button class="plain" data-go="picform">Open it</button></div>'; }
     if (b.picSign) o += big('picform', 'Sign the person in charge designation', b.picSign.status || 'Not signed yet', 'red');
     if ((b.toConfirm || []).length)
-      o += '<div class="card" id="haccpconf"><b>HACCP training to confirm</b><p class="status">They ticked that you trained them. Confirm under your own sign-in.</p>' +
+      conf = '<div class="card" id="haccpconf"><b>HACCP training to confirm</b><p class="status">They ticked that you trained them. Confirm under your own sign-in.</p>' +
         b.toConfirm.map(x => '<div class="deer" style="margin-top:8px"><span>' + esc(x.name) + '</span><button class="btn alt" data-hconf="' + esc(x.number) + '">Confirm</button></div>').join('') + '</div>';
     if (b.plan) {   // v228: Scheduled checks is gone (pre-op, op SSOP and close-out cover them)
-      o += group('Board of Health plan');
+      plan += group('Board of Health plan');
       if (b.plan) { const left = b.plan.filter(p => !p.done).length;
-        o += big('bohplan', 'Plan checklist: due Mon 12/21', left + ' of ' + b.plan.length + ' still to do', left ? 'alt' : 'view'); }
+        plan += big('bohplan', 'Plan checklist: due Mon 12/21', left + ' of ' + b.plan.length + ' still to do', left ? 'alt' : 'view'); }
     }
-    return o;
+    return part === 'own' ? o : part === 'picnotyet' ? pny : part === 'conf' ? conf : part === 'plan' ? plan : o + pny + conf + plan;
   }
   function checksTile(list) {
     const over = list.filter(c => c.state === 'overdue').length, due = list.filter(c => c.state === 'due').length;
@@ -17339,7 +17568,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (why.length < 3) return err('Say why.');
       try { const out = await call({ action: 'picoverride', reason: why }); if (st.home.boh) st.home.boh.picOver = out.override; save();
         toast('Override recorded. Joe and Graham have been told.', true); done(); }
-      catch (e) { err(e.offline ? 'This needs signal.' : e.message); }
+      catch (e) { err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
     };
   }
   function bohHomeWire() {
@@ -17356,7 +17585,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         .map(x => '<button class="btn alt" data-picto="' + esc(x.number) + '" style="margin:6px 6px 0 0">' + esc(x.name) + '</button>').join('') + '<div class="err" id="picerr"></div></div>';
       box.querySelectorAll('[data-picto]').forEach(t => t.onclick = async () => {
         try { const out = await call({ action: 'pichand', to: t.dataset.picto }); if (st.home.boh) st.home.boh.pic = out.pic; save(); showHome(esc(out.pic.name) + ' is the person in charge.'); }
-        catch (e) { (document.getElementById('picerr') || {}).textContent = e.offline ? 'This needs signal.' : e.message; }
+        catch (e) { (document.getElementById('picerr') || {}).textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; }
       }); };
     const po = document.getElementById('picover');
     if (po && box) po.onclick = () => { box.innerHTML = picOverHtml(); picOverWire(() => showHome()); };
@@ -17504,7 +17733,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function approveDraw(days) {
     const box = document.getElementById('apbox'); if (!box) return;
     if (st.home) { st.home.toApprove = days; save(); }
-    if (!days.length) { box.innerHTML = '<div class="card"><span class="status" id="apnone">Nothing is waiting for approval.</span></div>'; return; }
+    if (!days.length) { box.innerHTML = '<div class="card"><span class="status" id="apnone">Nothing is waiting for approval. A shift shows here when someone books one.</span></div>'; return; }
     const ap = d => { const o = d.approved || {}; return 'Already approved: ' + (o.Processing || 0) + ' processing' + (o.Skinning ? ', ' + o.Skinning + ' skinning' : ''); };
     box.innerHTML = days.map(d => '<div class="card" data-apday="' + esc(d.date) + '"><b>' + esc(d.words || dayName(d.date)) + '</b>' +
       '<div class="status" data-apcount>' + esc(ap(d)) + '</div>' +
@@ -17523,7 +17752,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const out = await call(Object.assign({ action: 'shiftdecide' }, body));
         const m = document.getElementById('apmsg'); if (m) m.innerHTML = '<div class="note ok" id="apsaid">' + esc(word(out.decided || 0)) + '</div>';
         approveDraw(out.toApprove || []);
-      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal.' : e.message); }
+      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
     };
     box.querySelectorAll('[data-apok]').forEach(b => b.onclick = () => go(b, { id: b.dataset.apok, decision: 'Approved', note: note(b.dataset.apok) }, () => 'Approved. They have been told.'));
     box.querySelectorAll('[data-apno]').forEach(b => b.onclick = () => go(b, { id: b.dataset.apno, decision: 'Declined', note: note(b.dataset.apno) }, () => 'Declined. They have been told.'));
@@ -17602,19 +17831,20 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try { const out = await callRaw({ action: 'haccpconfirm', trainer: tn, tpin: pin, clientId: uid() });
         if (st.home.boh && out.haccp) st.home.boh.haccp = out.haccp; if (out.haccp && out.haccp.ok) floorDone('haccp'); save();   // v235
         showHome('HACCP training confirmed by ' + esc(out.by || 'the trainer') + '.'); }
-      catch (e) { cf.disabled = false; err(e.offline ? 'This needs signal.' : e.message); }
+      catch (e) { cf.disabled = false; err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
     };
   }
 
   /* The daily cold chain log. */
-  function bohColdTile(h) {
-    const b = h.boh; if (!b || isViewer()) return '';
+  /* v239: its row in today's checklist, for whoever saw its tile: { state, line }, or null. */
+  function coldRow(h) {
+    const b = h.boh; if (!b || isViewer()) return null;
     if (b.coldAuto) { const n = (b.coldOwed || []).length;   // v228 (backend 202): it fills itself from the Temp Sticks
-      return n || isMgr() || b.lead ? big('coldchain', 'Daily cold chain log' + (n ? '' : ' \u2713'), n ? n + (n === 1 ? ' entry is' : ' entries are') + ' waiting on you'
-        : 'Fills itself from the Temp Stick sensors every night. Nothing to enter', n ? 'red' : 'view') : ''; }
+      return n || isMgr() || b.lead ? { state: n ? 'due' : 'done', line: n ? n + (n === 1 ? ' entry is' : ' entries are') + ' waiting on you'
+        : 'Fills itself from the Temp Stick sensors every night. Nothing to enter' } : null; }
     const c = b.cold || {}, out = COLD_CHECKS.some(k => c[k] && c[k].out), all = COLD_CHECKS.every(k => c[k]);
-    return big('coldchain', 'Daily cold chain log' + (all && !out ? ' ✓' : ''),
-      COLD_CHECKS.map(k => k + (c[k] ? ' ✓ ' + t12(c[k].at) + (c[k].out ? ' (' + c[k].out + ' out of range)' : '') : '')).join(' · '), out ? 'red' : all ? 'view' : '');
+    return { state: out ? 'fix' : all ? 'done' : b.coldNow && !c[b.coldNow] ? 'due' : 'later',
+      line: COLD_CHECKS.map(k => k + (c[k] ? ' ✓ ' + t12(c[k].at) + (c[k].out ? ' (' + c[k].out + ' out of range)' : '') : '')).join(' · ') };
   }
   function showColdChain(check) {
     const b = bohH() || {}, units = S().coldUnits || [], c = b.cold || {};
@@ -17798,7 +18028,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (!a || picAskSeen === a.version || current !== 'home' || isViewer() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
       picAskSeen = a.version;
       const w = openSheet('<h2 id="picaskh">' + esc(first(a.owner)) + ' has named you a person in charge designee. Read and accept.</h2>' +
-        '<div style="white-space:pre-wrap;font-size:15px;line-height:1.4;max-height:50vh;overflow:auto;border:1px solid var(--line);padding:8px;margin:0 0 10px">' + esc(a.text) + '</div>' +
+        '<div style="white-space:pre-wrap;font-size:16px;line-height:1.4;max-height:50vh;overflow:auto;border:1px solid var(--line);padding:8px;margin:0 0 10px">' + esc(a.text) + '</div>' +
         '<div class="err" id="picaskerr"></div><button class="btn" id="picaskok" style="width:100%;margin:0 0 8px">Accept</button><button class="btn ghost" id="picasklater" style="width:100%">Later</button>');
       w.dataset.sheet = 'picask';
       qsOr(w, '#picasklater').onclick = () => closeSheet();
@@ -17823,7 +18053,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     $app.querySelectorAll('[data-plantick]').forEach(x => x.onclick = async () => {
       try { const out = await call({ action: 'bohplan', id: x.dataset.plantick, done: x.dataset.done === '1' }), all = (out.plan || []).every(p => p.done);
         if (st.home.boh) st.home.boh.plan = all ? null : out.plan; save(); all ? showHome('Every item on the Board of Health plan is done.') : showBohPlan(); }
-      catch (e) { toast(e.offline ? 'This needs signal.' : e.message); }
+      catch (e) { toast(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
     });
     $app.querySelectorAll('[data-go="picform"]').forEach(x => x.onclick = () => showPicForm());   // v226
   }
@@ -17851,9 +18081,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (x.hyg.need || !x.haccp.ok ? '<button class="btn alt" data-rem="' + esc(x.number) + '" data-what="' + (x.hyg.need ? 'hygiene' : 'haccp') + '">Send reminder</button>' : '') + '</div>').join('');
       box.querySelectorAll('[data-rem]').forEach(x => x.onclick = async () => {
         try { const r = await call({ action: 'bohremind', staff: x.dataset.rem, what: x.dataset.what }); toast(r.say || 'Reminder sent.', true); x.disabled = true; }
-        catch (e) { toast(e.offline ? 'This needs signal.' : e.message); }
+        catch (e) { toast(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
       });
-    } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal.' : errSay(e, 'board of health')) + '</div>'; }
+    } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'board of health')) + '</div>'; }
   }
   async function printBohRecords(from, to) {
     const err = m => { const e = document.getElementById('brerr'); if (e) e.textContent = m; };
@@ -17959,7 +18189,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       } catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
     };
     let data;
-    try { data = await call({ action: 'issues' }); } catch (e) { const b = document.getElementById('iqlist'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The list needs signal.' : e.message) + '</div>'; return; }
+    try { data = await call({ action: 'issues' }); } catch (e) { const b = document.getElementById('iqlist'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const draw = d2 => {
       const box = document.getElementById('iqlist'); if (!box || current !== 'issues') return;
       st.home.issues = d2.open || []; save();
@@ -17974,7 +18204,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           : '<div class="status">Fixed ' + esc(x.fixedAt) + (x.fixedBy ? ' by ' + esc(x.fixedBy) : '') + ': ' + esc(x.done) + '</div>' +
             '<button class="btn ghost" data-iqcost="' + esc(x.id) + '" style="margin-top:8px">Add a cost or invoice note</button>') +
         '<div class="form" data-iqf="' + esc(x.id) + '"></div></div>';
-      box.innerHTML = '<h2>Open (' + d2.open.length + ')</h2>' + (d2.open.length ? d2.open.map(x => row(x, true)).join('') : '<p class="status" id="iqnone">Nothing is open.</p>') +
+      box.innerHTML = '<h2>Open (' + d2.open.length + ')</h2>' + (d2.open.length ? d2.open.map(x => row(x, true)).join('') : '<p class="status" id="iqnone">Nothing is open. An equipment issue shows here once it is logged.</p>') +
         (d2.fixed.length ? '<h2>Fixed lately</h2>' + d2.fixed.map(x => row(x, false)).join('') : '');
       const send = async (fields, er) => { try { draw(await call({ action: 'issueupdate', fields: fields })); refresh(true); } catch (e) { (er || toast)(e.offline ? 'This needs signal. Try again in a moment.' : e.message); } };
       box.querySelectorAll('[data-iqclear]').forEach(b => b.onclick = () => send({ id: b.dataset.iqclear, unblock: true }));
@@ -18006,7 +18236,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('records', 'Sanitation records', '<div id="rc"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'ssop' }); }
-    catch (e) { (document.getElementById('rc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('rc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const lines = (f, showFix) => f.lines.map(l => '<div class="ln' + (/^(U|N|No)$/.test(l.status) ? ' n' : '') + '">' +
       esc(l.status) + ' · ' + esc(l.item) + (l.note ? ' — ' + esc(l.note) : '') +
       (showFix && /^U$/.test(l.status) ? ' [' + FIXES.filter(x => l[x[0]]).map(x => x[1]).join(', ') + (l.released ? '' : ' — NOT RELEASED') + ']' : '') + '</div>').join('');
@@ -18021,9 +18251,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="card">' + masthead('Pre-Operational Sanitation Record') +
       (out.preop.length ? out.preop.map(f => form(f, true)).join('') : '<div class="note bad">No pre-op record today. Nothing should be on the table until there is one.</div>') + '</div>' +
       '<div class="card">' + masthead('Processing Operational Sanitation Record') +
-      (out.op.length ? out.op.map(f => form(f, false)).join('') : '<p class="status">No record yet today.</p>') + '</div>' +
+      (out.op.length ? out.op.map(f => form(f, false)).join('') : '<p class="status">No record yet today. It shows here once it is signed.</p>') + '</div>' +
       '<div class="card">' + masthead('End-of-Shift Close-Out Record') +
-      ((out.closeout && out.closeout.length) ? out.closeout.map(f => form(f, false)).join('') : '<p class="status">Not closed out yet today.</p>') + '</div>' +
+      ((out.closeout && out.closeout.length) ? out.closeout.map(f => form(f, false)).join('') : '<p class="status">Not closed out yet today. The close-out shows here once it is signed.</p>') + '</div>' +
       '<div class="card">' + masthead('Sanitation Corrective Action Form') +
       (out.corrective.length ? out.corrective.map(corr).join('') : '<p class="status">None today.</p>') + '</div>' +
       (out.board ? bpRecordsHtml(out.board) : '');   // v211 (backend 185): managers
@@ -18044,7 +18274,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('sensors', 'Sensors', '<div id="sn"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'sensors' }); }
-    catch (e) { (document.getElementById('sn') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('sn') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const box = document.getElementById('sn');
     const chip = (s) => s.offline ? '<span class="tag prv">OFFLINE</span>' : s.silent ? '<span class="tag prv">QUIET</span>'
       : s.over ? '<span class="tag prv">OVER LIMIT</span>' : '<span class="tag don">OK</span>';
@@ -18090,7 +18320,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('temprecord', 'Temperature record', '<div id="tr"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'temprecord', days: n }); }
-    catch (e) { (document.getElementById('tr') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('tr') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const byDate = {};
     (out.rows || []).forEach(r => { (byDate[r.date] = byDate[r.date] || []).push(r); });
     const dates = Object.keys(byDate).sort().reverse();
