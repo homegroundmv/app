@@ -8072,7 +8072,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const noTag = d['Has tag photo'] === 'No' || (d['Has tag photo'] === undefined && !d['Tag photo']);
     if (noTag && !pendingPhoto(d.Band, 'tag')) add(3, d['Tag lost'] === 'Yes' ? 'The hunter did not have his tag, and nothing has been added since.' : 'No tag photo' + (d['Tag photo note'] ? ': ' + d['Tag photo note'] : '.'), 'tagadd', 'Add the tag photo');
     if (d['Has hunter phone'] === 'No') add(4, 'No mobile number: we cannot text the hunter.', 'edit', 'Add a number');
-    else if (d['Text consent'] !== undefined && !String(d['Text consent'] || '').trim()) add(4, 'The hunter has not agreed to texts, so none will go.', 'edit', 'Correct the record');
+    else if (d['Text consent'] !== undefined && !String(d['Text consent'] || '').trim()) add(4, 'The hunter has not agreed to automatic texts, so none will go. You can still text them with Message hunter.', 'edit', 'Correct the record');
     return out.sort((a, b) => a.sev - b.sev);
   }
   function attentionHtml(d) {
@@ -9439,7 +9439,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const pend = PENDING[tkey] = PENDING[tkey] || [];
     let cur = null, lastQueued = 0;
     const outBody = b => (/^home ground\b/i.test(b) ? b : 'Home Ground: ' + b);
-    const inList = (tt, p) => (tt.texts || []).some(m => m.dir === 'out' && (p.react ? m.react === p.react && m.body === p.body : m.body === (p.quick ? p.body : outBody(p.body))));   // v224: a reaction
+    const inList = (tt, p) => (tt.texts || []).some(m => m.dir === 'out' && (p.react ? m.react === p.react && m.body === p.body : (m.cid && m.cid === p.cid) || m.body === (p.quick ? p.body : outBody(p.body))));   // v224: a reaction; v246: cid
     const pendHtml = tt => {
       // Gone once the server's own bubble has it, or a minute after it was answered.
       for (let i = pend.length - 1; i >= 0; i--) {
@@ -9620,7 +9620,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (received(t) ? '<button class="btn alt" id="dtnone" style="width:100%;margin:0 0 8px">Mark handled<small style="display:block;font-weight:400">Conversation over. Nothing is sent to the hunter</small></button>' : '') +
         (t.canTake ? '<button class="btn alt" id="dttake" style="width:100%;margin:0 0 8px">Take over<small style="display:block;font-weight:400">Their texts come to you from now on. ' +
           esc(t.owner || 'The owner') + ' is told</small></button>' : '') +
-        /* v183 (backend 160): the two quick replies, only in reply to a hunter who has texted us. */
+        /* v183 (backend 160): the two quick replies; v246 (backend 220): to any hunter with a mobile number. */
         (t.canReply && t.quick && t.quick.ok ? '<div class="card" id="dtquick"><b>Quick replies</b><div class="status">One tap sends it from ' + esc(t.line || 'the Home Ground line') + '.</div>' +
             '<button class="btn alt" data-quick="dropoff" style="width:100%;margin:8px 0 0">Drop-off: text 30 min ahead<small style="display:block;font-weight:400">' + esc(t.quick.dropoff) + '</small></button>' +
             '<button class="btn alt" data-quick="pickup" style="width:100%;margin:8px 0 0">Pickup: text 30 min ahead<small style="display:block;font-weight:400">' + esc(t.quick.pickup) + '</small></button>' +
@@ -9630,6 +9630,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           ? '<div class="card"><label for="dtbody">' + (deerBack ? 'Your message' : 'Your reply') + ' <span class="hint">goes out as a text from ' + esc(t.line || 'the Home Ground line') + ', signed Home Ground. Your own number is never shown</span></label>' +
             '<textarea id="dtbody" maxlength="' + esc(t.max || 300) + '" rows="3" autocapitalize="sentences"></textarea>' + emPickHtml('dtbody') +   // v224
             // v182: characters and texts, live; past 480 characters a warning, never a block.
+            (t.optOut ? '<div class="status" id="dtopt">We have not texted this number in the last 30 days, so “Reply STOP to opt out.” is added to the end.</div>' : '') +   // v246
             '<div class="status" id="dtcount">' + esc(textCount('', t.max || 300).say) + '</div><div class="note warn" id="dtwarn" hidden></div><div class="err" id="dterr"></div>' +
             '<button class="btn" id="dtsend" style="width:100%">Send text</button></div>'
           : '<div class="note warn" id="dtwhy">' + esc(t.why || 'A text cannot be sent to this hunter.') + '</div>') +
@@ -9686,7 +9687,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       });
       const ta = document.getElementById('dtbody'), send = document.getElementById('dtsend');
       if (!ta) return;
-      ta.oninput = () => { const c = textCount(ta.value, t.max || 300), w = document.getElementById('dtwarn');
+      ta.oninput = () => { const c = textCount(ta.value, t.max || 300, t.optOut), w = document.getElementById('dtwarn');
         (document.getElementById('dtcount') || {}).textContent = c.say;
         if (w) { w.hidden = !(ta.value.length > (t.warnAt || 480)); w.textContent = 'This will send as ' + c.parts + ' texts.'; } };
       /* v207: in the conversation at once, and the box emptied for the next one. One id per text
@@ -13577,7 +13578,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (x.forfeited ? ' <span class="tag red">FORFEITED</span>' : '') + (x.notFound ? ' <span class="tag red">CAN’T FIND</span>' : '') +
       '<div class="status">' + (x.lastSeen ? 'Last seen in the trailer ' + esc(when(x.lastSeen)) : 'Not seen in a trailer check yet') + ' · ' +
       (x.firstText ? 'pickup text sent ' + esc(when(x.firstText)) + ', collect by <b>' + esc(x.pickupBy) + '</b>' + (x.reminder ? ' · reminder ' + esc(when(String(x.reminder).replace(/^Failed /, ''))) : '')
-        : x.canText ? 'not texted yet' : 'cannot be texted: ' + esc(x.cantWhy)) +
+        : x.canText ? 'not texted yet' : 'no pickup text: ' + esc(x.cantWhy)) +
       (x.lastTexted ? ' · <span data-sklast>last texted ' + esc(when(x.lastTexted)) + '</span>' : '') + '</div>' +
       '<div style="margin-top:6px"><button class="btn ghost" data-skpick="' + esc(x.band) + '" style="margin:0 6px 0 0">Picked up</button>' +
       (x.notFound ? '<button class="btn ghost" data-skfound="' + esc(x.band) + '" style="margin:0 6px 0 0">Found it</button>' : '') +
@@ -13607,7 +13608,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (ready.length ? '<div class="status" data-skready>Still in the trailer and not texted yet: ' + ready.map(x => '<b>' + esc(x.hunter || x.band) + '</b> (' + esc(x.band) + ')').join(', ') +
           '. The first text gives ' + esc(v.days || 7) + ' days to collect; one reminder goes on day ' + esc(v.remindDay || 5) + '.</div>'
         : '<div class="status" data-sknoready>Nobody is waiting for a first text.</div>') +
-      (cant.length ? '<div class="status" data-skcant>Cannot be texted: ' + cant.map(x => esc(x.hunter || x.band) + ' (' + esc(x.cantWhy) + ')').join(', ') + '. Ring them.</div>' : '') +
+      (cant.length ? '<div class="status" data-skcant>The pickup text cannot go to: ' + cant.map(x => esc(x.hunter || x.band) + ' (' + esc(x.cantWhy) + ')').join(', ') + '. Text them yourself from the deer’s card, or ring them.</div>' : '') +
       (unseen.length ? '<div class="status" data-skunseen>' + unseen.length + ' not seen in a check yet: no text until ' + (unseen.length === 1 ? 'it is' : 'they are') + ' scanned in the trailer.</div>' : '') +
       (mgr ? '<button class="btn" id="sktexts" style="margin-top:8px"' + (ready.length ? '' : ' disabled') + '>Send pickup texts (' + ready.length + ')</button>'
         : (ready.length ? '<div class="status" data-skmgr>A manager sends the pickup texts.</div>' : '')) + '</div>' +
@@ -13926,8 +13927,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const one = plain ? 160 : 70, each = plain ? 153 : 67;
     return { plain: plain, parts: !units ? 0 : units <= one ? 1 : Math.ceil(units / each) };
   }
-  const textAsSent = body => { const b = String(body || '').trim(); return !b ? '' : /^home ground(?![a-z0-9_])/i.test(b) ? b : 'Home Ground: ' + b; };
-  const textCount = (body, max) => { const p = smsParts(textAsSent(body)), n = v => Number(v).toLocaleString('en-US');
+  // v246 (backend 220): and with "Reply STOP to opt out." on the end when the backend will add it (staffText_).
+  const textAsSent = (body, opt) => { const b = String(body || '').trim(); return !b ? '' : (/^home ground(?![a-z0-9_])/i.test(b) ? b : 'Home Ground: ' + b) + (opt && !/reply stop\b/i.test(b) ? ' Reply STOP to opt out.' : ''); };
+  const textCount = (body, max, opt) => { const p = smsParts(textAsSent(body, opt)), n = v => Number(v).toLocaleString('en-US');
     return { parts: p.parts, plain: p.plain, say: n(String(body || '').length) + ' of ' + n(max) + ' characters' +
       (p.parts ? ' · ' + p.parts + (p.parts === 1 ? ' text' : ' texts') + (p.plain ? '' : ' (emoji or special characters: 70 a text)') : '') }; };
   window.__hgSmsParts = smsParts;   // for the suites
