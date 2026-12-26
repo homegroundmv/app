@@ -3543,7 +3543,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           s.privateOpen === false ? 'red' : 'view') +
         logTile + bandTile +
         // v183: Team numbers is a tab of Numbers now.
-        big('sensors', 'Sensors', 'Cold storage and both MHUs · live temperatures and the record', 'view') + '</div>'   // v228: This device is gone from Home
+        big('sensors', 'Sensors', 'The cooler, the freezers and both MHUs · live temperatures and the record', 'view') + '</div>'   // v228: This device is gone from Home
       : (stationOn() ? group('Office') + bandTile : '');   // v239: intake's Log book is one of its five main tiles now
 
     /* The tiles whose job is to reach another person, behind one tap so the work above them is not
@@ -11532,9 +11532,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     // how long ago it last spoke, because a stale sensor reading looks exactly like a good one.
     const sago = m => (m === null || m === undefined) ? '' : m < 2 ? 'just now' : m < 90 ? m + ' min ago' : ago(m / 60);
     const temp = (t, limit) => {
-      const bad = t.over || t.silent || t.offline;
+      const bad = t.over || t.silent || t.offline || t.noProbe;
       if (t.sensor) return '<div class="trow' + (t.over ? ' bad' : bad ? ' warnrow' : '') + '"><div><b>' + esc(t.unit) + '</b><div class="status">' +
-        esc(sago(t.minsAgo === undefined ? null : t.minsAgo)) + ' · ' + esc(t.reads === 'Probe' ? 'probe' : 'sensor body') +
+        esc(sago(t.minsAgo === undefined ? null : t.minsAgo)) + ' · ' + (t.noProbe ? '<b>NO PROBE READING</b>, take one by hand' : esc(t.reads === 'Probe' ? 'probe' : 'sensor body')) +   // v248
         (t.humidity !== null && t.humidity !== undefined ? ' · ' + t.humidity + '% RH' : '') +
         (t.over ? ' · OVER ' + limit + '°F' : '') +
         (t.offline ? ' · SENSOR OFFLINE' : t.silent ? ' · SENSOR QUIET' : '') +
@@ -17179,7 +17179,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('coldchain', 'Daily cold chain log', '<div class="card" id="ccauto">' + masthead('Daily Cold Chain Management Log') +
       '<p>The Temp Stick sensors record every cold space all day. Each night at 11:59 pm the app writes one row for each space: low, high and average, the limit, minutes over and the longest run over. ' +
       '<b>Nobody takes or types a reading while the sensors are reporting.</b></p>' +
-      '<p class="status">A space that went over its limit asks the person in charge that day for the corrective action. A sensor that is offline asks for a reading for that space only.</p></div>' +
+      '<p class="status">A space that went over its limit asks the person in charge that day for the corrective action. A sensor that is offline, or whose probe gives no reading, asks for a reading for that space only.</p></div>' +
       (owed.length ? coldOwedHtml({ boh: b }) : '<div class="note ok" id="ccnone">Nothing is waiting on you. If the log needs something from you, it shows here.</div>') +
       '<div class="card"><label for="ccday">Print a day’s log</label><input id="ccday" type="date" max="' + isoDate(new Date()) + '" value="' + yest + '" style="width:auto">' +
       '<button class="btn ghost" id="ccprint" style="width:100%;margin-top:8px">Print that day</button></div>' +
@@ -17247,7 +17247,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!(((bohH() || {}).coldOwed) || []).some(y => y.id === id)) { try { await refresh(true); } catch (e) { /* the form says so */ } }
     showColdAnswer(id);
   }
-  /* A day of the log as it prints: one row a space from the sensors (or a manual reading while one was offline). */
+  /* A day of the log as it prints: one row a space from the sensors (or a manual reading while one was offline or had no probe reading). */
   function coldDayHtml(d) {
     const all = d.rows || [], daily = all.filter(r => r.check === 'Daily'), hand = all.filter(r => r.check !== 'Daily');
     if (!daily.length) return coldDayHandHtml(d);
@@ -17255,13 +17255,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const cas = daily.filter(r => r.ca || r.inRange === 'No');
     return '<div class="bp-page"><h1>Home Ground Inc. · Daily Cold Chain Management Log</h1><p>' + esc(d.date) +
       ' · Limits (HACCP plan v2): receiving cooler, MHU-1 and MHU-2 41°F or below; freezers never above 10°F. ' +
-      'Each space is read by its Temp Stick sensor all day; a manual reading is entered only for a day its sensor was offline.</p>' +
+      'Each space is read by its Temp Stick sensor all day; the freezers by the probe inside. A manual reading is entered only for a day the sensor was offline or its probe gave no reading.</p>' +
       bohTable(['Space', 'Limit', 'Low', 'High', 'Average', 'Time over', 'Longest run over', 'Manual reading', 'In range', 'Recorded by', 'Initials'],
         daily.map(r => [esc(r.unit), f(r.limit), f(r.low), f(r.high), f(r.avg), man(r) || r.minsOver === '' || r.minsOver == null ? '' : minsTxt(r.minsOver), man(r) || r.runOver === '' || r.runOver == null ? '' : minsTxt(r.runOver), man(r) ? f(r.reading) : '',
-          esc(r.inRange || (man(r) ? 'Not entered yet' : '')), esc(man(r) ? 'Manual (sensor offline)' : 'Temp Stick (automatic)'), esc(r.initials)])) +
+          esc(r.inRange || (man(r) ? 'Not entered yet' : '')), esc((man(r) ? r.by : 'Temp Stick (automatic)') + (r.fix ? ', corrected' : '')), esc(r.initials)])) +
       '<h2>Corrective actions</h2>' + (cas.length ? '<ul>' + cas.map(r => '<li>' + esc(r.unit + (r.inRange === 'No' ? ' over ' + r.limit + '°F' + (Number(r.minsOver) > 0 ? ' for ' + minsTxt(r.minsOver) : '') +
         (r.high || r.reading ? ' (high ' + (r.high || r.reading) + '°F)' : '') : r.inRange ? ' (' + r.inRange.toLowerCase() + ')' : '') + ': ' + (r.ca || 'not recorded yet') +
         (r.affected ? ' Product affected: ' + r.affected + '.' : '') + (r.initials ? ' (' + r.initials + (r.enteredBy ? ', ' + bohWho(r.enteredBy) : '') + ')' : '')) + '</li>').join('') + '</ul>' : '<p>None.</p>') +
+      (daily.some(r => r.fix) ? '<h2>Corrections to this record</h2><ul>' + daily.filter(r => r.fix).map(r => '<li>' + esc(r.unit + ': ' + r.fix) + '</li>').join('') + '</ul>' : '') +   // v248
       (hand.length ? '<h2>Checks entered by hand</h2>' + bohTable(['Check', 'Space', 'Reading', 'In range', 'Initials'], hand.map(r => [esc(r.check), esc(r.unit), r.inRange === 'Not in use' ? '' : f(r.reading), esc(r.inRange), esc(r.initials)])) : '') +
       '<p><small>Who entered a corrective action or a manual reading is on the record by their own sign-in.</small></p></div>';
   }
@@ -18948,7 +18949,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* ---------- Temp Stick sensors ----------
    * Six (Joe, 12/25/2026): the three Pro units with external probes are in freezers F1, F2 and F3, and
    * three newer ones with no probe are in the deer cooler and each MHU. Those read the air around the
-   * sensor itself, which is the air in the room, so "no probe reading" is a fault only on a Pro (its ID starts EX).
+   * sensor itself, which is the air in the room. v248 (backend 221): a unit with a probe, and whatever is in a
+   * freezer, is read by the probe and nothing else; when it gives nothing there is no reading.
    *
    * The sensors send their own texts and emails, and those stay on: they are the fast path. This
    * screen exists for the three things the sensors cannot do for themselves — say which physical
@@ -18961,23 +18963,24 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     catch (e) { (document.getElementById('sn') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const box = document.getElementById('sn');
     const chip = (s) => s.offline ? '<span class="tag prv">OFFLINE</span>' : s.silent ? '<span class="tag prv">QUIET</span>'
-      : s.over ? '<span class="tag prv">OVER LIMIT</span>' : '<span class="tag don">OK</span>';
+      : s.noProbe ? '<span class="tag prv">NO PROBE READING</span>' : s.over ? '<span class="tag prv">OVER LIMIT</span>' : '<span class="tag don">OK</span>';
     const mins = m => m === null ? 'never' : m < 2 ? 'just now' : m < 90 ? m + ' min ago' : Math.round(m / 60) + ' h ago';
-    const one = s => '<div class="card' + (s.over || s.offline || s.silent ? ' red' : '') + '">' +
+    const one = s => '<div class="card' + (s.over || s.offline || s.silent || s.noProbe ? ' red' : '') + '">' +
       '<b>' + esc(s.space || s.name) + '</b> ' + chip(s) +
-      '<div class="status">' + esc(s.name) + ' · ' + esc(s.id) + (s.space ? '' : ' · <b>not placed yet</b>') + '</div>' +
+      '<div class="status">' + esc(s.name) + ' · ' + esc(s.id) + (s.space ? (s.probe ? ' · read by its probe' : '') + (s.since ? ' · here since ' + esc(when(s.since)) : '') : ' · <b>not placed yet</b>') + '</div>' +
       '<div class="tiles">' + tile(s.f === null ? '—' : s.f + '°', 'Now' + (s.limit !== null ? ' (max ' + s.limit + '°)' : '')) +
       tile(s.humidity === null ? '—' : s.humidity + '%', 'Humidity') +
       tile(s.battery === null ? '—' : s.battery + '%', 'Battery') +
       tile(mins(s.minsAgo), 'Last heard') + '</div>' +
-      (s.reads === 'Body' && /^EX/.test(s.id) ? '<div class="note warn"><b>No probe reading.</b> This is reporting the air around the sensor body, not inside the unit. Check the probe is plugged in and switched on in the Temp Stick app.</div>' : '') +
+      (s.noProbe ? '<div class="note bad"><b>No probe reading.</b> ' + (/^EX/.test(s.id) ? 'The sensor is reporting but its probe is not, so nothing is being recorded for the inside. Check the probe is plugged in and switched on in the Temp Stick app.'
+        : 'This sensor has no probe, and a freezer is read only by a probe. Put a sensor with a probe on it.') + (s.space ? ' Take a reading by hand meanwhile.' : '') + '</div>' : '') +
       (s.lowBattery ? '<div class="note warn">Battery at ' + s.battery + '%. Change it before the sensor stops reporting.</div>' : '') +
       (s.silent && !s.offline ? '<div class="note bad">Nothing heard for ' + mins(s.minsAgo) + '. Log temperatures by hand until it is back.</div>' : '') +
-      (out.manager ? '<div style="margin-top:8px"><label>Where is it?</label>' +
+      (out.manager ? '<div style="margin-top:8px"><label>Where is it? <span class="hint">change it when you move it: readings count for the new space from then</span></label>' +
         '<select data-sid="' + esc(s.id) + '"><option value="">— not placed —</option>' +
         out.spaces.map(sp => '<option value="' + esc(sp.space) + '"' + (sp.space === s.space ? ' selected' : '') + (sp.covered && sp.space !== s.space ? ' disabled' : '') + '>' +
           esc(sp.space) + ' (never above ' + sp.limit + '°F)' + (sp.covered && sp.space !== s.space ? ' — taken' : '') + '</option>').join('') +
-        '</select></div>' : (s.space ? '' : '<div class="status">A manager needs to say where this one is.</div>'));
+        '</select></div>' : (s.space ? '' : '<div class="status">A manager needs to say where this one is.</div>')) + '</div>';   // v248: the card was never closed, so each sat inside the one above
     const waiting = out.spaces.filter(sp => !sp.covered);
     box.innerHTML =
       (!out.keySet ? '<div class="note bad"><b>No API key set.</b> Put the Temp Stick key in the script\'s properties as TEMPSTICK_KEY. Until then nothing is read automatically and temperatures have to be logged by hand.</div>'
@@ -19008,12 +19011,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const byDate = {};
     (out.rows || []).forEach(r => { (byDate[r.date] = byDate[r.date] || []).push(r); });
     const dates = Object.keys(byDate).sort().reverse();
-    const row = r => '<div class="trow' + (r.runOver >= 240 ? ' bad' : r.minsOver ? ' warnrow' : '') + '">' +
+    const row = r => '<div class="trow' + (r.runOver >= 240 ? ' bad' : r.minsOver || !r.readings ? ' warnrow' : '') + '">' +
       '<div><b>' + esc(r.space) + '</b><div class="status">' +
-      r.readings + ' readings · low ' + r.low + '° · average ' + r.avg + '°' +
+      (!r.readings ? '<b>No probe reading</b> that day (' + r.noProbe + ' checks with none)' :   // v248
+      r.readings + ' readings · low ' + r.low + '° · average ' + r.avg + '°' + (r.noProbe ? ' · <b>' + r.noProbe + ' with no probe reading</b>' : '') +
       (r.minsOver ? ' · <b>' + minsTxt(r.minsOver) + ' above ' + r.limit + '°</b>' + (r.runOver ? ' (longest run ' + minsTxt(r.runOver) + ')' : '') : ' · never above ' + r.limit + '°') +
-      (r.offline ? ' · ' + r.offline + ' uploaded late' : '') + '</div></div>' +
-      '<div class="tval">' + r.high + '°</div></div>';
+      (r.offline ? ' · ' + r.offline + ' uploaded late' : '')) + '</div>' + (r.fix ? '<div class="status" data-trfix>' + esc(r.fix) + '</div>' : '') + '</div>' +
+      '<div class="tval">' + (r.readings ? r.high + '°' : '—') + '</div></div>';
     (document.getElementById('tr') || {}).innerHTML =
       '<div class="card">' + masthead('Temperature Record') +
       '<div class="status">The high of each day is the number on the right. A day is flagged when any reading went above the space\'s limit, and flagged red when it stayed above it for four hours or more, which is the point the procedure says a manager decides what is kept.</div></div>' +
