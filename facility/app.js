@@ -535,7 +535,71 @@
   let frameN = 0, lastDown = { el: null, at: 0 };
   const Q_SCOPE = '.form, #hgsheet, [data-seq], [data-band]';
   let autoFocus = null;   // the field goNext put the cursor in
-  const typedFocus = () => { const a = document.querySelector('input:focus, select:focus, textarea:focus'); return a && a !== autoFocus ? a : null; };
+  /* v247 (Joe, 12/25/2026: "when clocking out tonight the screen kept jumping away from the text box").
+     ONE rule for every box that takes typing: while it has the cursor, the box and the buttons that go
+     with it stay in the part of the screen the keyboard leaves, and nothing in the background moves them.
+     typeShow() moves the view only as far as it must, when the box is entered and when the keyboard
+     comes up or changes size, and never again once a finger has scrolled away on purpose. */
+  const TYPE_SEL = 'textarea, input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=time]):not([type=date]):not([type=range]):not([type=color])';
+  const typeBox = () => { const a = document.activeElement; return a && a.matches && a.matches(TYPE_SEL) && !a.readOnly && !a.disabled ? a : null; };
+  const layoutH = () => document.documentElement.clientHeight || innerHeight;
+  const viewBox = () => { const v = window.visualViewport; return v && Math.abs((v.scale || 1) - 1) < 0.05 ? { top: v.offsetTop, bottom: v.offsetTop + v.height } : { top: 0, bottom: innerHeight }; };
+  const kbdUp = () => { const v = viewBox(); return layoutH() - (v.bottom - v.top) > 120; };
+  let typeMoved = false, typeLift = null, typeT = null, typePad = false;
+  const fixedOf = el => { for (let p = el; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p; return null; };
+  function typeDrop() { if (typePad) { typePad = false; $app.style.marginBottom = ''; } const l = typeLift; typeLift = null; if (l) { l.el.style.top = l.top; l.el.style.bottom = l.bottom; } }
+  function typeShow(el) {
+    if (!el || !el.isConnected || !shown(el) || typeMoved) return;
+    if (!kbdUp()) return typeDrop();   // no keyboard on the screen: nothing is hidden, and the next-step helper has the view
+    const v = viewBox(), fx = fixedOf(el);
+    /* A pop-up is pinned to the whole screen, keyboard included: it is fitted to what the keyboard leaves. */
+    if (typeLift && typeLift.el !== fx) typeDrop();
+    if (fx) {
+      if (!typeLift) typeLift = { el: fx, top: fx.style.top, bottom: fx.style.bottom, full: fx.getBoundingClientRect().height >= layoutH() * 0.95 };
+      if (typeLift.full) fx.style.top = v.top + 'px';
+      fx.style.bottom = Math.max(0, layoutH() - v.bottom) + 'px';
+    }
+    let sc = null; for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) { if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 1) { sc = p; break; } if (p === fx) break; }
+    if (fx && !sc) return;
+    let top = v.top, bottom = v.bottom;
+    if (sc) { const b = sc.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
+    else {
+      const nav = $app.querySelector('.navrow'); if (nav) { const b = nav.getBoundingClientRect(); if (b.top <= v.top + 2) top = Math.max(top, b.bottom); }
+      const note = document.getElementById('pendnote'); if (note) { const b = note.getBoundingClientRect(); if (b.height && b.top > top && b.top < bottom) bottom = b.top; }
+    }
+    top += 8; bottom -= 10;
+    const r = el.getBoundingClientRect(), lab = el.labels && el.labels[0] && !el.labels[0].contains(el) ? el.labels[0].getBoundingClientRect() : null;
+    if (r.height > bottom - top) { if (r.bottom < top || r.top > bottom) typeBy(sc, r.top - top); return; }   // taller than what is left: the phone follows the cursor
+    /* What goes with it: the buttons after the box, up to the next question, as many as fit beside it. */
+    let low = r.bottom;
+    const scope = el.closest('.form, .ydpanel, .fix, .card, [data-seq]') || fx || el.parentElement;
+    for (const x of scope.querySelectorAll('button, ' + TYPE_SEL + ', select, input[type=radio], input[type=checkbox]')) {
+      if (!(el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) || !shown(x)) continue;
+      if (!x.matches('button')) break;
+      const b = x.getBoundingClientRect(); if (b.bottom - r.top > bottom - top) break;
+      low = Math.max(low, b.bottom);
+    }
+    const high = lab && lab.top < r.top && low - lab.top <= bottom - top ? lab.top : r.top;
+    const dy = high < top ? high - top : low > bottom ? Math.min(low - bottom, high - top) : 0;
+    if (Math.abs(dy) > 1) typeBy(sc, dy);
+  }
+  function typeBy(sc, dy) {
+    if (sc) { sc.scrollTop += dy; return; }
+    /* A short page has no room to scroll the box clear of the keyboard: it is lent some until the keyboard goes. */
+    const de = document.documentElement;
+    if (dy > de.scrollHeight - layoutH() - scrollY) { $app.style.marginBottom = (layoutH() - (viewBox().bottom - viewBox().top)) + 'px'; typePad = true; }
+    window.scrollBy(0, dy);
+  }
+  function typeSoon(ms) { clearTimeout(typeT); typeT = setTimeout(() => { const a = typeBox(); if (a) typeShow(a); else typeDrop(); }, ms); }
+  document.addEventListener('focusin', e => { typeMoved = false; if (e.target === typeBox()) typeSoon(320); });   // the keyboard is on its way up
+  document.addEventListener('focusout', () => setTimeout(() => { if (!typeBox()) typeDrop(); }, 60));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', () => typeSoon(60));
+  document.addEventListener('touchmove', e => { const a = typeBox(); if (a && e.target !== a) typeMoved = true; }, { capture: true, passive: true });
+  document.addEventListener('wheel', () => { typeMoved = true; }, { capture: true, passive: true });
+  /* A box the next-step helper put the cursor in is the person's own once they tap it or type in it. */
+  ['pointerdown', 'keydown', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.isTrusted && autoFocus && e.target === autoFocus) autoFocus = null; }, true));
+  window.__hgType = { show: typeShow, view: viewBox, up: kbdUp };   // for the tests
+  const typedFocus = () => { const a = document.querySelector('input:focus, select:focus, textarea:focus'); return a && (a !== autoFocus || (typeBox() && kbdUp())) ? a : null; };
   const FORM_SCREENS = ['intake', 'quick', 'corrective'];
   const firstForm = () => [$app, ...$app.querySelectorAll('.form, [data-seq]')].find(x => x.matches('.form, [data-seq]') && openQ(x));
   const Q_TEXT = 'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=search]), select, textarea';
@@ -582,6 +646,7 @@
   /** In the middle of the screen. Inside the pop-up only the pop-up moves; the page stays put. */
   function centerOn(t, sheet) {
     if (!t || !t.isConnected) return;
+    if (t === typeBox() && kbdUp()) return typeShow(t);   // v247
     const y = window.scrollY;
     try { t.scrollIntoView({ block: t.getBoundingClientRect().height > innerHeight * 0.8 ? 'start' : 'center' }); } catch (e) { try { t.scrollIntoView(); } catch (x) { /* an older browser */ } }
     if (sheet) { if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y); return; }
@@ -603,7 +668,8 @@
       window.__hgNext = { at: Date.now(), id: t.id, q: true, unit: 1 };
       return t;
     }
-    centerOn(t, sheet);
+    /* v247: the keyboard was just put away and the next step is already on the screen: nothing moves. */
+    if (!(o.focus === 'nokbd' && inView(t) && !coveredNow(t))) centerOn(t, sheet);
     if (q && q.f && o.focus !== false && !(o.focus === 'nokbd' && kbdQ(q.f)) && document.activeElement !== q.f) { try { q.f.focus({ preventScroll: true }); autoFocus = q.f; } catch (e) { /* not focusable */ } }
     window.__hgNext = { at: Date.now(), id: t.id || (q && q.f && q.f.id) || '', q: !!q };   // for the tests
     return t;
@@ -611,6 +677,7 @@
   window.__hgGoNext = goNext;
   /* A bar pinned to the screen (the not-saved notice, the sticky Back and Home) must not sit over the
      control just brought into view: move it clear, by the bar's own height. */
+  function coveredNow(t) { const r = t.getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && !t.contains(h) && !h.contains(t); }   // v247
   function clearOfBars(t) {
     if (!t || !t.isConnected || !document.elementFromPoint) return;
     const r = t.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -723,6 +790,7 @@
     if (!scope) return;
     setTimeout(() => {
       if (Math.abs(scrollY - y0) > 2) return;
+      if (typed && (document.hidden || !document.hasFocus() || typeBox())) return;   // v247: off to another app or keyboard, or back in a box: they have not finished
       const s0 = frameN === n0 ? scope : frameKey === k0 && scope.isConnected ? scope : null;
       if (s0) goNext(s0, { focus: typed ? 'nokbd' : true });
     }, 40);
@@ -2023,7 +2091,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const els = document.querySelectorAll('.form input, .form select, .form textarea');
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
-      if (el === document.activeElement && el !== autoFocus) return true;   // v202: not where the next-step helper put it
+      if (el === document.activeElement && (el !== autoFocus || (el === typeBox() && kbdUp()))) return true;   // v247: nor one with the keyboard up   // v202: not where the next-step helper put it
       if (el.type === 'hidden') continue;
       if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked) return true; continue; }
       if ((el.value || '').trim() !== '') return true;
@@ -2220,7 +2288,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       /* A BACKGROUND redraw never rebuilds a screen the person has entered something on. A redraw
          they asked for (quiet is false: they tapped Refresh, or an action just finished) goes
          ahead as it always did. */
-      const held = !!quiet && !onCards && (busy || userEditing());
+      const held = !!quiet && !onCards && (busy || userEditing() || !!typedFocus());   // v247: or the cursor is in a box, typed in or not
       formPaused = (busy && onCards) || held;
       if (held) { /* leave it exactly as it is; status() below says why */ }
       else if (current === 'home') showHome();
@@ -2599,6 +2667,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener)
     navigator.serviceWorker.addEventListener('message', e => { if (e && e.data && e.data.hgTap) tapOpen(e.data.tag); });
 
+  let anchorT = null;
   function status() {
     pendDraw(true);   // v217: whatever took an item out of the queue, the notice follows
     paintMsgIcons();
@@ -2639,8 +2708,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (ht.unanswered > 1 ? ' and ' + (ht.unanswered - 1) + ' more' : '') + ' · tap to read and reply</span></button>' : '';
     setTimeout(() => { const u = document.getElementById('updnow'); if (u) u.onclick = () => { u.disabled = true; u.innerHTML = '<span class="status">Updating…</span>'; refresh(false).then(() => status(), () => status()); }; }, 0);
     /* v194: the line coming or going above where the person is reading must not move the page. */
-    { const h0 = el.offsetHeight; requestAnimationFrame(() => { const dh = el.offsetHeight - h0;
-        if (dh && el.isConnected && el.getBoundingClientRect().bottom < 0) window.scrollBy(0, dh); }); }
+    /* v247: a browser that also corrects for it by itself moved the page twice, away from the box being
+       typed in. Its own correction is off while ours is made, at once, and what is held still is the box
+       itself when there is one. Not on a screen only now being drawn (the line is still empty): frame()
+       puts that one back where it was. */
+    const held = !el.firstChild ? null : (() => { const a = typeBox(); if (a && $app.contains(a) && !fixedOf(a)) return a; return el.getBoundingClientRect().bottom < 0 ? [...$app.children].reverse().find(x => x !== el && x.offsetHeight) || null : null; })();   // the last thing on the page moves by exactly what the line grew
+    const heldTop = held ? held.getBoundingClientRect().top : 0, root = document.documentElement;
+    if (held) { root.style.overflowAnchor = 'none'; clearTimeout(anchorT); anchorT = setTimeout(() => { root.style.overflowAnchor = ''; }, 120); }
     el.innerHTML = htBan + stationPill() + queue +
       (storageFull ? '<div class="note bad" id="storagefull"><b>This phone’s storage is full.</b> What has not sent may be lost if the app is closed. Keep the app open until everything sends, and tell Joe.</div>' : '') +
       /* v116. Stays until somebody says the band on the carcass has been replaced: a toast is gone
@@ -2688,6 +2762,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           ' · connection ' + (Math.max(0, st.slow.total - st.slow.ms) / 1000).toFixed(1) + 's' +
           ((st.slow.steps || []).length ? ' <span id="slowsteps">· most of it: ' + st.slow.steps.map(x => esc(x[0]) + ' ' + (x[1] / 1000).toFixed(1) + 's').join(', ') + '</span>' : '') + '</div>'
         : '');
+    if (held && held.isConnected) { const dy = held.getBoundingClientRect().top - heldTop; if (Math.abs(dy) > 0.5) window.scrollBy(0, dy); }   // v247
     el.querySelectorAll('[data-rbprint]').forEach(b => b.onclick = () => {
       const r = (st.reband || []).find(x => x.id === b.dataset.rbprint);
       if (r && r.print) printBand(r.print, true);
@@ -2924,6 +2999,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     $app.dataset.screen = name;   // v239: which screen this is, for the styles and the suites
     $app.toggleAttribute('data-seq', FORM_SCREENS.indexOf(name) >= 0);   // v202: the whole screen is one form
     honestNav(name);
+    const y0 = window.scrollY;   // v247: read before the page is taken down: it is short for a moment, and the browser moves a view near the foot of it
     touchedEl = null;   // a screen being drawn is a save, a cancel or a navigation: nothing entered yet
     $app.innerHTML = sharedBarHtml() + dropLineHtml() +   // v216: who is signed in, on a shared device
       '<header class="top"><img src="icon-192.png" alt=""><div><div class="who">' + esc(st.staff && st.staff.name) + ' · ' + esc(st.staff && st.staff.number) + '</div>' +
@@ -2967,7 +3043,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        what it is showing as `ident`, so moving from one deer to another still counts as going
        somewhere and still lands at the top. A new screen that forgets to pass one degrades to
        keeping the scroll, which is the safe direction. */
-    if (redrawing || sameScreen) { const y = window.scrollY; requestAnimationFrame(() => window.scrollTo(0, y)); }
+    if (redrawing || sameScreen) requestAnimationFrame(() => window.scrollTo(0, y0));
     else window.scrollTo(0, 0);
   }
   // The cached front desk goes too: on a shared iPad the next person must not open to the last
