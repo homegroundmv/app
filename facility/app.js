@@ -81,11 +81,34 @@
   // Packaged pounds over the carcass weight: the yield the limits are set on.
   const packYield = d => { const cw = num(d['Carcass weight (lb)']), lb = num(d['Pounds packaged']); return cw > 0 && lb > 0 ? r1(lb / cw * 100) : null; };
   const yieldOut = p => { const l = S().yieldStop || [15, 55]; return p !== null && (p < l[0] || p > l[1]); };
-  const weighOff = d => weighOwedD(d) ? ' disabled aria-disabled="true" data-weighoff style="opacity:.38;filter:grayscale(1);cursor:not-allowed" title="Done breaking down comes first"' : '';
-  /* v176: broken down means every lug the deer holds has a weight (backend 153 stamps "Breakdown
-     finished" the first time that is so). A deer from before the weights owes nothing. */
-  const bdDoneD = d => { const cell = String((d && d['Lug weights (gross lb)']) || '').trim(); return !cell || (Object.keys(lugWeightsD(d)).length > 0 && !weighOwedD(d)); };
-  const readyGrindD = d => !!d && d.Status === 'Processing' && !!String(d['Lug weights (gross lb)'] || '').trim() && bdDoneD(d) && !String(d['First pack #'] || '').trim();
+  /* v251 (backend 224): breakdown ends with the cutter's own tap ("Done breaking down"), and packaging weighs the lugs. What a deer still owes before it
+     can be ground: 'bddone' (that tap), 'weigh' (a lug with no weight), 'steaks' (weighed before v251: only the steaks question), or '' (nothing).
+     A deer from before the lug weights (a blank cell) owes nothing. */
+  const lugCell = d => String((d && d['Lug weights (gross lb)']) || '').trim();
+  const bdOwedD = d => !!d && d.Status === 'Processing' && !!lugCell(d) && !String(d['Breakdown finished'] || '').trim() && !Object.keys(lugWeightsD(d)).length;
+  const packOwedD = d => bdOwedD(d) ? 'bddone' : weighOwedD(d) ? 'weigh' : d && d.Status === 'Processing' && lugCell(d) && !String(d['Steaks removed (gross lb)'] || '').trim() ? 'steaks' : '';
+  const weighOff = d => { const o = packOwedD(d); return o ? ' disabled aria-disabled="true" data-weighoff style="opacity:.38;filter:grayscale(1);cursor:not-allowed" title="' + (o === 'bddone' ? 'Done breaking down comes first' : 'Weigh the lugs first') + '"' : ''; };
+  const bdDoneD = d => !bdOwedD(d);
+  // { lug: its weight with the steaks out }; and the lugs in pounds: all the venison, what goes in the grinder, the steaks (the backend's lugMath_).
+  const steaksOutD = d => { const o = {}; String((d && d['Steaks removed (gross lb)']) || '').split(',').forEach(p => { const m = p.match(/(\d+)\s*:\s*([\d.]+)/); if (m) o[parseInt(m[1], 10)] = Number(m[2]); }); return o; };
+  const lugSum = (total, w, o) => { const steaks = Math.min(total, r1(Object.keys(o).reduce((t, k) => t + Math.max(0, (w[k] || 0) - o[k]), 0))), e = emptyLug(), per = {};
+    Object.keys(w).forEach(k => { per[k] = r1(Math.max(0, (o[k] || w[k]) - e)); }); return { total: total, steaks: steaks, ground: r1(Math.max(0, total - steaks)), per: per }; };
+  const lugMathD = d => lugSum(num(d && d['Net venison (lb)']), lugWeightsD(d), steaksOutD(d));
+  // What the cutter said: { lug: true or false }, or {} when nobody has said.
+  const steaksSaidD = d => { const v = String((d && d['Steaks in lugs']) || '').trim(), L = lugsOfD(d), o = {}; if (!v) return o;
+    const yes = /^yes/i.test(v) ? (v.match(/\d+/g) || []).map(Number) : []; if (/^yes/i.test(v) && !yes.length && L.length > 1) return o;
+    L.forEach(k => { o[k] = /^yes/i.test(v) && (L.length === 1 || yes.indexOf(k) >= 0); }); return o; };
+  /* How many packages the steaks make at the Settings size, and how they were packed (the backend's steakCheck_). */
+  const pkgLb = () => Number(S().pkgSize) || 2;
+  const steakPacks = lb => Math.max(1, Math.ceil(r1(lb) / pkgLb() - 1e-9));
+  const steakCheckD = (lb, k) => { if (!(lb > 0) || !(k > 0)) return null; const want = steakPacks(lb), avg = lb / k; return { want: want, avg: avg, word: k > want ? 'Under' : avg > Number(nz(S().steakMax, 2.25)) + 1e-9 ? 'Over' : 'OK' }; };
+  // The packages on the scale against what the lugs make: off by more than the larger limit (the backend's packageFit_).
+  const packageFitD = (got, want) => { const l = S().pkgOff || [1, 5], diff = r1(got - r1(want)); return { want: r1(want), diff: diff, off: Math.abs(diff) > Math.max(Number(l[0]), r1(want) * Number(l[1]) / 100) + 1e-9 }; };
+  const woundOkD = d => /^y/i.test(String((d && d['Wound trim confirmed']) || ''));
+  const woundWords = d => /archery/i.test(String((d && d['Taken with']) || '')) ? 'Wound channel trimmed out, and no broadhead fragments in the meat' : 'No meat within 6 inches of the wound channel went into the lug';
+  // Donated and packaged: finished for good. It has no release step.
+  const donatedPackedD = d => !!d && d.Type === 'Donated' && d.Status === 'Ready' && !!(String(d['First pack #'] || '').trim() || String(d['Last pack #'] || '').trim());
+  const readyGrindD = d => !!d && d.Status === 'Processing' && !!lugCell(d) && bdDoneD(d) && !String(d['First pack #'] || '').trim();
   const bdAt = d => parse(d['Breakdown finished'] || d['Lugs weighed at'] || d['Processing started']) || 0;
   // v176: a deer that cannot wait skin-on in the cooler, until it is skinned; and its red tag.
   const skinFirstD = d => !!d && d['Skin first'] === 'Yes' && d.Status === 'Hanging' && !d['Skinner'];
@@ -107,8 +130,8 @@
   // A private deer with cuts kept whole: the fat goes in the ground only, worked out once the cuts are out.
   const INTACT_RE = /\b(Backstraps|Tenderloins|Hindquarters|Shoulders): (?!Ground\b)/;
   const intactD = d => !!d && d.Type === 'Private' && INTACT_RE.test(String(d['Cuts'] || ''));
-  // Pounds of pork fat for the venison going to the grinder (the net venison when not given), to 0.1 lb.
-  const porkLbFor = (d, groundLb) => { const p = porkPctD(d), base = groundLb === undefined ? netVenD(d) : Number(groundLb) || 0; return p.pct > 0 && base > 0 ? r1(base * p.pct / 100) : 0; };
+  // Pounds of pork fat for the venison going to the grinder, to 0.1 lb. v251: the steaks are never in it.
+  const porkLbFor = (d, groundLb) => { const p = porkPctD(d), base = groundLb === undefined ? lugMathD(d).ground : Number(groundLb) || 0; return p.pct > 0 && base > 0 ? r1(base * p.pct / 100) : 0; };
   const capFirst = t => String(t || '').charAt(0).toUpperCase() + String(t || '').slice(1);
   // "M. Nickowal": the hunter as the crew writes him on the dry-erase board.
   const boardName = d => { let f = String((d && d['Hunter first name']) || '').trim(), l = String((d && d['Hunter last name']) || '').trim();
@@ -272,7 +295,7 @@
     landedIds.add(id); pendForget(id); delete waiters[id];
     if (g.k) {
       if (it.action === 'intake' && g.b && band(g.b) !== band((it.fields || {}).band)) rebanded(it, band(g.b));
-      try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
+      try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); if (it.action === 'bddone') brokenLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
       if (w) w.res({ ok: true, confirmed: true }); else if (it.saidOk) landedLate(it);
     } else { nsClose(id); if (w) { const e = new Error('Taken off this device in another window of the app.'); e.fatal = true; w.rej(e); } }
     status();
@@ -391,8 +414,8 @@
   const roomSay = r => String((((st.home || {}).settings || {}).roomSay || {})[r] || '');
   const devRooms = () => { const u = devUnit(); return u ? AREAS_ALL.filter(r => areaUnit(r) === u) : AREAS_ALL.slice(); };
   const roomFor = (kind, u) => normU(u) === 'MHU-1' ? 'MHU-1' : kind === 'grind' || kind === 'finish' ? AREA_PACK : AREA_CUT;
-  const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'lugweights', 'grind', 'finish'];
-  const UNIT_KINDS = ['skin', 'skindone', 'start', 'weigh', 'grind', 'finish'];   // v197: the card's taps that send them
+  const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'bddone', 'lugweights', 'grind', 'finish'];
+  const UNIT_KINDS = ['skin', 'skindone', 'start', 'bddone', 'weigh', 'grind', 'finish'];   // v197: the card's taps that send them
   const unitNeed = () => unitsOn() && unitDay(workDayIso()) && !isViewer();
   const withUnit = (action, fields) => (UNIT_ACTS.indexOf(action) >= 0 && fields && typeof fields === 'object' && !fields.unit && devUnit()) ? Object.assign({}, fields, { unit: devUnit() }) : fields;
   /* v147 (backend 132; Joe, 25 November): the people on the Settings row "Full record correction"
@@ -572,6 +595,7 @@
     'tally',                // v173
     'skulls',               // v176
     'weightreviews',        // v180
+    'steaklist',            // v251 (backend 224)
     'nolug',                // v181
     'refusalstate', 'refusals',   // v174
     'bohstaff', 'bohrecords', 'coldchainday', 'checkimg',   // v212 (backend 186)
@@ -1145,7 +1169,7 @@
   let pendAsking = false, pendTick = null;
   const pendAt = ms => { const d = new Date(ms); return t12(d.getHours() + ':' + pad(d.getMinutes())); };
   const pendMine = () => (st.outbox || []).filter(x => x.quiet && x.pendSay && (!x.by || x.by === st.number));
-  const pendKeep = x => x.action === 'lugweights' ? 'Keep the lug tag with the lug.' : 'Keep the lug tag with the packages.';
+  const pendKeep = x => x.action === 'lugweights' || x.action === 'bddone' ? 'Keep the lug tag with the lug.' : 'Keep the lug tag with the packages.';
   const pendIsOpen = x => pendOpen[x.clientId] !== undefined ? pendOpen[x.clientId] : (x.tries || 0) >= 3;
   const pendForget = id => { delete pendOpen[id]; delete pendMsg[id]; delete pendWhy[id]; delete pendRm[id]; };
   function pendLine(x) {
@@ -1266,7 +1290,7 @@
   function askSettled(it, doneSay) {
     outDone[it.clientId] = 1;   // v250
     st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); landedIds.add(it.clientId); pendForget(it.clientId);
-    try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
+    try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); if (it.action === 'bddone') brokenLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
     if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res({ ok: true, confirmed: true }); return; }
     ycLate(it);   // v242
     if (doneSay) { nsClose(it.clientId); toast('Saved: ' + (it.label || it.action) + ' is already on the record (' + doneSay + '). Nothing more to do.', true); }
@@ -1391,7 +1415,8 @@
           const out = await call(Object.assign({ action: it.action, fields: mv ? Object.assign({}, it.fields, { band: mv.to }) : it.fields, at: it.at, clientId: it.clientId }, it.retry ? { retry: true } : {}));   // v187: retry only when the person asked
           if (it.action === 'intake' && out && out.band && band(out.band) !== band((it.fields || {}).band)) rebanded(it, band(out.band));
           if (it.action === 'start') startedLocal(it.fields || {}, it.at);   // v175: it stays Processing on this phone until Home says so too
-          if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);   // v176: and in lugs, ready to grind
+          if (it.action === 'bddone') brokenLocal(it.fields || {}, it.at);   // v251: in lugs, ready to grind
+          if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);
           doneLocal(it);   // v194: the card shows the next step, never the same button again
           undoAfter(it, out);   // v219 (backend 193): and its Undo is the server's last step
           outDone[it.clientId] = it.action === 'intake' && out && out.band ? String(out.band) : 1;   // v250
@@ -1530,7 +1555,7 @@
           continue;
         }
         if (it.kind === 'shot') {   // v245 (backend 219): the photo of heavy shot damage, once its weights are in
-          if (st.outbox.some(x => x.action === 'lugweights' && band((x.fields || {}).band) === it.band)) continue;
+          if (st.outbox.some(x => (x.action === 'bddone' || x.action === 'lugweights') && band((x.fields || {}).band) === it.band)) continue;
           try {
             await call({ action: 'weighphoto', band: it.band, data: it.data, shot: true, clientId: it.id });
             await pDel(it.id); photoQ = photoQ.filter(x => x.id !== it.id);
@@ -3045,7 +3070,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (f.notWeighed === true && !(num(f.weight) > 0)) { d['Not weighed'] = 'Yes'; d['Not weighed reason'] = f.notWeighedReason || ''; }   // v180
         if (num(f.lug) >= 1) d['Lug'] = ('0' + Math.round(num(f.lug))).slice(-2);
         d.Location = ''; d['Broken down in'] = normU(f.unit) || d['Broken down in'] || ''; }   // v203 (backend 178): started is off the rail, lugs or not; v211: and its unit
-      if (x.action === 'finish') { d.Status = 'Ready'; d.Location = ''; d['Pounds packaged'] = f.total; d.Packages = num(f.groundPackages) + num(f.intactPackages); d['Packaged in'] = normU(f.unit) || d['Packaged in'] || ''; }   // v211: and its unit
+      if (d.Status === 'Processing' && x.action === 'bddone') brokenOn(d, f, x.at);   // v251
+      if (d.Status === 'Processing' && x.action === 'lugweights') weighedOn(d, f, x.at);   // v251: with no signal the next step shows too
+      if (x.action === 'finish') packedOn(d, f, x.at);   // v211: and its unit
       if (x.action === 'release') { d.Status = 'Released'; d.Released = x.at; d['Released to'] = f.to; d.Location = ''; }
     });
     return list;
@@ -3500,11 +3527,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      and what they do are unchanged. No deer is ever named to START (v174): only the one already on this person's table. */
   function leadCard(lead, isNext) {
     const d = lead.d;
-    const donatedNoPack = d.Type === 'Donated' && !d['First pack #'], owed = weighOwedD(d);   // v174: the lugs are weighed before packaging
-    const act = (owed ? '<button class="btn" data-la="weigh" data-bddone>Done breaking down: meat is in lugs</button> ' : '') +   // v176
+    const donatedNoPack = d.Type === 'Donated' && !d['First pack #'], owes = packOwedD(d), owed = owes === 'bddone';   // v251: the cutter's tap, then packaging's weights
+    const act = (owed ? '<button class="btn" data-la="bddone" data-bddone>Done breaking down: meat is in lugs</button> ' : owes ? '<button class="btn" data-la="weigh" data-weighbtn>' + weighWord(d) + '</button> ' : '') +
       (donatedNoPack ? '<button class="btn alt" data-la="grind"' + weighOff(d) + '>Start packaging (get package numbers)</button> ' : '') +
-      (bdDoneD(d) ? '<button class="btn" data-la="finish">Finish packaging</button>' : '');
-    const say = owed ? 'Break down deer ' + d.Band + ' into lugs.' : donatedNoPack ? 'Start packaging deer ' + d.Band + '.' : bdDoneD(d) ? 'Finish deer ' + d.Band + '.' : 'Deer ' + d.Band + ' is on your table.';
+      (!owes ? '<button class="btn" data-la="finish">Finish packaging</button>' : '');
+    const say = owed ? 'Break down deer ' + d.Band + ' into lugs.' : owes ? 'Deer ' + d.Band + ' is in lugs. Packaging weighs them first.' : donatedNoPack ? 'Start packaging deer ' + d.Band + '.' : 'Finish deer ' + d.Band + '.';
     return '<div class="lead on" data-band="' + esc(d.Band) + '"' + (isNext ? ' id="nextstep" data-next="lead"' : '') + '>' +
       '<div class="lh">' + (isNext ? 'Next step · ' : '') + 'On your table</div>' +
       (isNext ? '<div class="nss">' + esc(say) + '</div>' : '') +
@@ -3515,17 +3542,20 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (d['Carcass weight (lb)'] ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb carcass' + corrTag(d, 'Carcass weight (lb)') : '') +
       (notWeighedD(d) ? ' · <b data-notweighed>carcass not weighed</b>' : '') +   // v180
       (d['First pack #'] ? ' · packages from ' + esc(d['First pack #']) + corrTag(d, 'First pack #') : '') + '</div>' +
-      (owed ? '<div class="note bad" style="margin:8px 0 0">When the meat is in lugs, tap Done breaking down: it takes the lug weights. Packaging is locked until then.</div>'
+      (owed ? '<div class="note bad" style="margin:8px 0 0">When the meat is in lugs, tap Done breaking down. No scale: packaging weighs the lugs. Packaging is locked until then.</div>'
+        : owes ? '<div class="note warn" style="margin:8px 0 0">Packaging: weigh the lugs before any grinding.</div>'
         : donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Start packaging (get package numbers) before the grinder, so the package numbers run in order.</div>' : '') +
       // v132: the hunter of the deer in front of you, from Home as well as from its card.
       '<div class="actions">' + act + (isViewer() ? '' : ' <button class="btn ghost" data-la="msg">Message hunter</button>') + '</div><div class="form"></div></div>';
   }
 
+  const weighWord = d => packOwedD(d) === 'steaks' ? 'Steaks in the lugs?' : 'Weigh the lugs';   // v251: packaging's first step
   let homeNote = null;   // a confirmation stays on Home for 20 seconds, through background refreshes
   function showHome(note) {
     setTimeout(schedMorning, 0);   // v224: today's schedule card, once a day
     setTimeout(picAskShow, 0);   // v226 (backend 200): a designee reads and accepts the person in charge designation
     setTimeout(weighCardShow, 0);   // v226 (backend 200): lug weights packaging corrected, for whoever weighed them
+    setTimeout(yieldDueShow, 0);   // v251 (backend 224): the breakdown yield, once packaging has weighed the lugs
     if (note) homeNote = { text: note, until: Date.now() + 20000 };
     else if (homeNote && Date.now() < homeNote.until) note = homeNote.text;
     const h = st.home, s = S(), m = h.mine || {}, inC = coolerCount();
@@ -3713,6 +3743,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         // v207 (backend 182)
         big('hoursflags', 'Flagged shifts and hours', h.hoursFlags ? h.hoursFlags + ' to check: shifts closed automatically, or close-out answers not confirmed'
           : 'Auto-closed shifts, Other time with processing taps, clock-ins past 40 hours, close-out answers', h.hoursFlags ? 'red' : 'view') +
+        big('steaks', 'Steak packages', 'Every deer with steaks: pounds, packages, and how they were packed. Package weights that didn’t match', 'view') +   // v251 (backend 224)
         big('mgmtlog', 'Management log', 'What each manager said the management work was, day by day', 'view') +   // v179
         big('privpause', s.privateOpen === false ? 'Private processing: PAUSED' : 'Private processing: open',
           s.privateOpen === false ? (s.privateNote ? s.privateNote + ' · ' : '') + 'tap to resume' : 'Pause it when you can’t take private deer. The public pages follow within a minute',
@@ -4369,7 +4400,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       .sort((a, b) => sortKey(a) - sortKey(b));
   }
 
-  const undoName = step => ({ skin: 'skinning', skinbegin: 'start of skinning', start: 'start processing', grind: 'package numbers',
+  const undoName = step => ({ skin: 'skinning', skinbegin: 'start of skinning', start: 'start processing', bddone: 'done breaking down', weigh: 'lug weights', grind: 'package numbers',
     finish: 'finished', release: 'release' })[step] || step;
 
   /* Undo asks for a reason before it does anything, and says plainly what it is about to reverse.
@@ -4389,13 +4420,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     skinbegin: { 'Skinning started': '', 'Skinning by': '', 'Lug': '', 'Lugs': '' },
     skin: { 'Skinner': '', 'Skinner name': '', 'Skinned at': '', 'Skinned at station': '', 'Antimicrobial spray': '', 'Carcass weight (lb)': '', 'Skinned in': '' },
     start: { 'Status': 'Hanging', 'Processor number': '', 'Butcher': '', 'Confirmation checked': '', 'Carcass weight (lb)': '', 'Processing started': '', 'Breakdown crew': '', 'Packaging crew': '',
-      'Lug weights (gross lb)': '', 'Net venison (lb)': '', 'Lugs weighed at': '', 'Lugs weighed by': '', 'Breakdown finished': '', 'Breakdown finished by': '', 'Not weighed': '', 'Not weighed reason': '', 'Broken down in': '' },
+      'Lug weights (gross lb)': '', 'Net venison (lb)': '', 'Lugs weighed at': '', 'Lugs weighed by': '', 'Breakdown finished': '', 'Breakdown finished by': '', 'Not weighed': '', 'Not weighed reason': '', 'Broken down in': '',
+      'Steaks in lugs': '', 'Steaks cut to length': '', 'Steaks removed (gross lb)': '', 'Wound trim confirmed': '', 'Wound trim confirmed by': '', 'Wound trim confirmed at': '' },
+    // v251 (backend 224): the cutter's tap and packaging's weights are taken back one at a time
+    bddone: { 'Breakdown finished': '', 'Breakdown finished by': '', 'Steaks in lugs': '', 'Steaks cut to length': '', 'Shot damage': '', 'Wound trim confirmed': '', 'Wound trim confirmed by': '', 'Wound trim confirmed at': '' },
+    weigh: { 'Lug weights (gross lb)': 'not weighed yet', 'Net venison (lb)': '', 'Lugs weighed at': '', 'Lugs weighed by': '', 'Steaks removed (gross lb)': '' },
     grind: { 'First pack #': '' },
     finish: { 'Status': 'Processing', 'Processing finished': '', 'Minutes': '', 'Packaged in': '', 'Ground packages': '', 'Ground venison (lb)': '', 'Pork fat (lb)': '',
-      'Intact cut packages': '', 'Intact cuts (lb)': '', 'Pounds packaged': '', 'Packages': '', 'Venison yield (%)': '', 'Lot number': '', 'Last pack #': '' },
+      'Intact cut packages': '', 'Intact cuts (lb)': '', 'Pounds packaged': '', 'Packages': '', 'Venison yield (%)': '', 'Lot number': '', 'Last pack #': '',
+      'Steak pack #s': '', 'Ground pack #s': '', 'Package lugs (gross lb)': '', 'Package weight off (lb)': '', 'Released to': '' },
     release: { 'Released': '', 'Released to': '', 'Released by': '', 'Pounds out': '' }
   };
-  const UNDO_DROPS = ['skinbegin', 'skin', 'start', 'lugweights', 'setlugs', 'setcrew', 'grind', 'finish', 'release', 'checkout', 'offrail'];
+  const UNDO_DROPS = ['skinbegin', 'skin', 'start', 'bddone', 'lugweights', 'setlugs', 'setcrew', 'grind', 'finish', 'release', 'checkout', 'offrail'];
   function undoApply(rawBand, step, back) {
     const b = band(rawBand), list = (st.home && st.home.deer) || [], i = list.findIndex(x => band(x.Band) === b);
     const was = { row: i >= 0 ? Object.assign({}, list[i]) : null, packing: st.packing ? Object.assign({}, st.packing) : null,
@@ -4589,7 +4625,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (d.Status === 'Voided') return 'Voided' + (d['Void reason'] ? ': ' + d['Void reason'] : '');
     if (d.Status === 'Discarded') return 'Discarded ' + (d['Discarded'] || '') + (d['Discard reason'] ? ': ' + d['Discard reason'] : '');
     if (d.Status === 'Released') return 'Released ' + (d.Released || '') + (d['Released to'] ? ' to ' + d['Released to'] : '');
-    if (d.Status === 'Ready') return 'Packaged, ready for pickup or delivery' + (d['First pack #'] ? ' · packs ' + d['First pack #'] + '–' + (d['Last pack #'] || '') : '');
+    if (d.Status === 'Ready') return (donatedPackedD(d) ? 'Packaged' : 'Ready for pickup') + (d['First pack #'] ? ' · packs ' + d['First pack #'] + '–' + (d['Last pack #'] || '') : '');
     if (d.Status === 'Processing') return 'Being processed' + (d.Butcher ? ' by ' + d.Butcher : '') + ' · started ' + (d['Processing started'] || '');
     if (d.Type === 'Cold storage') return 'Cold storage only, waiting for the hunter';
     return (d['Skinner'] ? 'Skinned' + (d['Skinner name'] ? ' by ' + d['Skinner name'] : '') + ', waiting to be processed' : 'Checked in, skin on, waiting to be skinned');
@@ -4818,7 +4854,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const noPlace = inside.filter(d => d.Status === 'Hanging' && !placeOf(d));
     const hanging = all.filter(d => d.Status === 'Hanging').sort((a, b) => queueKey(a) - queueKey(b));   // v176: Skin first, then donated first and oldest first
     const readyGrind = inside.filter(readyGrindD).sort((a, b) => bdAt(a) - bdAt(b));   // v176: broken down and waiting for the grinder, oldest first
-    const ready = all.filter(d => d.Status === 'Ready');
+    const packed = all.filter(donatedPackedD), ready = all.filter(d => d.Status === 'Ready' && !donatedPackedD(d));   // v251: a packaged donated deer waits for nobody
     /* Everything that has gone out, most recently released first — not by age, which for a deer
        that has left the building only says how long it hung. Shown even when empty: a category
        that disappears reads as a category that does not exist (Joe, 7 November). */
@@ -4877,8 +4913,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       drop('MHU-2', 'MHU-2', m2, null, placeCap('MHU-2')) +   // v177: from Settings, no number of ours
       drop('MHU-1', 'MHU-1', m1, null, placeCap('MHU-1')) +
       drop('Ready to grind', 'Ready to grind', readyGrind, readyGrind.length ? readyGrind.map(deerRow).join('') : '<p class="status">Nothing is waiting for the grinder. A deer shows here once its meat is in lugs.</p>', null, readyGrind.length ? 'in lugs, oldest first' : 'none') +   // v176
-      drop('In lugs', 'In lugs', inLugs, null, null, inLugs.length ? 'broken down, off the rail' : 'none') +
-      drop('Ready', 'Ready for pickup or delivery', ready) +
+      drop('In lugs', 'In lugs', inLugs, null, null, inLugs.length ? 'off the rail' : 'none') +
+      drop('Ready', 'Ready for pickup', ready) +
+      drop('Packaged', 'Packaged', packed, null, null, packed.length ? 'donated, finished' : 'none') +
       drop('Released', 'Released', released,
         released.length ? released.slice(0, RELEASED_SHOWN).map(d => deerRow(d)).join('')
           : '<p class="status">Nothing has gone out yet. A deer shows here once it is released.</p>',
@@ -4968,7 +5005,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      tapping is ticked and cannot be unticked; anybody else on staff can be added. `had` is a crew
      already saved on the deer. `o.free` is the close-out, where nobody is fixed; `o.wage` marks
      the people on a weekly wage, who are listed and not paid the fee. */
-  const FLOOR_ACTIONS = ['start', 'finish', 'skinbegin', 'skin', 'setlugs', 'lugweights'];
+  const FLOOR_ACTIONS = ['start', 'finish', 'skinbegin', 'skin', 'setlugs', 'bddone', 'lugweights'];
   /* v176: nothing on a lug can be scanned, so the scan is gone. v183: nothing is written on a lug
      either: a tick that the dry-erase board puts this band in that lug takes its place. It can be switched off by config, for the browser suites
      written before it (tests/serve-ui.py sets LUG_TAG_TICK: false). The live config.js does not
@@ -5394,11 +5431,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const act = isViewer() ? '' : d.Status === 'Hanging' ? (isCold ? (counter ? '<button class="btn" data-a="release">Hunter collected it</button>' : getSomeone('Handing a deer back'))
       : (d['Skinner'] ? '' : skinBtn(d, 'a')) + '<button class="btn" data-a="start"' + confOff(d) + '>Start processing</button>' + confHold(d))
       // v171: anybody on staff; the packaging crew is often not who started it. v174: the lugs are weighed first.
-      // v176: "Done breaking down" is the big button until the lugs are weighed; Finish packaging is only here once they are.
-      : d.Status === 'Processing' ? ((weighOwedD(d) ? '<button class="btn" data-a="weigh" data-bddone style="font-size:20px;padding:16px 18px;flex-basis:100%">Done breaking down: meat is in lugs</button> ' : '') +
+      // v251: "Done breaking down" is the cutter's one button; then packaging's, in order: weigh the lugs, package numbers, finish.
+      : d.Status === 'Processing' ? ((o => (o === 'bddone' ? '<button class="btn" data-a="bddone" data-bddone style="font-size:20px;padding:16px 18px;flex-basis:100%">Done breaking down: meat is in lugs</button> '
+          : o ? '<button class="btn" data-a="weigh" data-weighbtn style="font-size:20px;padding:16px 18px;flex-basis:100%">' + weighWord(d) + '</button> ' : '') +
         (d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind"' + weighOff(d) + '>Start packaging (get package numbers)</button> ' : '') +
-        (bdDoneD(d) ? '<button class="btn" data-a="finish">Finish packaging</button>' : '') +
-        (weighOwedD(d) ? '' : ' <button class="btn ghost" data-a="weigh">' + (Object.keys(lugWeightsD(d)).length ? 'Re-weigh lugs' : 'Weigh lugs') + '</button>'))
+        (!o ? '<button class="btn" data-a="finish">Finish packaging</button>' + (lugsOfD(d).length ? ' <button class="btn ghost" data-a="weigh">' + (Object.keys(lugWeightsD(d)).length ? 'Re-weigh lugs' : 'Weigh lugs') + '</button>' : '') : ''))(packOwedD(d)))
+      : donatedPackedD(d) ? ''   // v251: its last step was Finish packaging
       : d.Status === 'Ready' ? (counter ? '<button class="btn alt" data-a="release">Release</button>' : getSomeone('Releasing a deer')) : '';
     // A duplicate or a mistaken entry is not deleted, it is voided: the row stays and says so.
     const moveBtn = !isViewer() && !isCold && d.Status === 'Hanging'   // v203: a deer being processed is in lugs, with no place to move
@@ -5464,18 +5502,24 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     // The lug weights, or that they are owed; and a finished deer's yield.
     const weighLine = (() => { const cell = String(d['Lug weights (gross lb)'] || '').trim(), w = lugWeightsD(d);
       if (!cell) return '';
-      if (weighOwedD(d)) { const miss = lugsOfD(d).filter(k => !(w[k] > 0));
-        return '<div class="note bad" data-weighowed style="font-size:17px"><b>When the meat is in lugs, tap Done breaking down.</b> It takes the lug weights. ' +
-          (miss.length && Object.keys(w).length ? 'Lug' + (miss.length > 1 ? 's ' : ' ') + esc(lugTxt(miss)) + (miss.length > 1 ? ' are' : ' is') + ' not weighed yet. ' : '') +
-          'Start packaging and Finish packaging stay locked until every lug on this deer is weighed.</div>'; }
-      if (!Object.keys(w).length) return '';
-      const cw = num(d['Carcass weight (lb)']), net = netVenD(d);
-      return (readyGrindD(d) ? '<div class="note ok" data-readygrind style="font-size:17px"><b>In lugs: ready to grind.</b>' +
-          (d['Breakdown finished'] ? ' Breakdown finished ' + esc(when(d['Breakdown finished'])) + (d['Breakdown finished by'] ? ' by ' + esc(String(d['Breakdown finished by']).replace(/^\S+\s+/, '')) : '') + '.' : '') + '</div>' + (nextUpFor === band(d.Band) ? '' : porkCardHtml(d)) : '') +
-        '<div class="status" data-weighed>Lugs weighed: ' + esc(cell) + ' · net venison <b>' + esc(d['Net venison (lb)']) + ' lb</b>' + (cw > 0 ? ' · ' + r1(net / cw * 100) + '% of the carcass' : notWeighedD(d) ? ' · carcass not weighed, so there is no yield to check' : '') +
-        (d['Lugs weighed by'] ? ' · ' + esc(String(d['Lugs weighed by']).replace(/^\S+\s+/, '')) : '') + '</div>'; })();
+      const owes = packOwedD(d);
+      if (owes === 'bddone') return '<div class="note bad" data-weighowed style="font-size:17px"><b>When the meat is in lugs, tap Done breaking down.</b> No scale: packaging weighs the lugs. ' +
+          'Start packaging and Finish packaging stay locked until then.</div>';
+      const by = v => esc(String(v || '').replace(/^\S+\s+/, '')), said = String(d['Steaks in lugs'] || '').trim(), miss = lugsOfD(d).filter(k => !(w[k] > 0));
+      const ready = readyGrindD(d) ? '<div class="note ok" data-readygrind style="font-size:17px"><b>In lugs: ready to grind.</b>' +
+          (d['Breakdown finished'] ? ' Breakdown finished ' + esc(when(d['Breakdown finished'])) + (d['Breakdown finished by'] ? ' by ' + by(d['Breakdown finished by']) : '') + '.' : '') +
+          (said && owes ? ' <span data-cuttersaid>' + (/^yes/i.test(said) ? 'Steaks in lug ' + esc(said.replace(/^yes:?\s*/i, '') || lugTxt(lugsOfD(d))) + (d['Steaks cut to length'] === 'No' ? ', not cut to length yet' : '') : 'No steaks') + '.</span>' : '') + '</div>' : '';
+      const next = owes === 'weigh' ? '<div class="note warn" data-weighnext style="font-size:17px"><b>Packaging: weigh the lugs before any grinding.</b>' + (miss.length && Object.keys(w).length ? ' Lug' + (miss.length > 1 ? 's ' : ' ') + esc(lugTxt(miss)) + (miss.length > 1 ? ' are' : ' is') + ' not weighed yet.' : '') + '</div>'
+        : owes === 'steaks' ? '<div class="note warn" data-weighnext style="font-size:17px"><b>Packaging: say if there are steaks in the lugs before any grinding.</b></div>' : '';
+      if (!Object.keys(w).length) return ready + next;
+      const cw = num(d['Carcass weight (lb)']), m = lugMathD(d);
+      return ready + next + (d.Status === 'Processing' && !owes ? porkCardHtml(d) : '') +
+        '<div class="status" data-weighed>Lugs weighed: ' + esc(cell) + ' · net venison <b>' + esc(d['Net venison (lb)']) + ' lb</b>' + (m.steaks > 0 ? ' (ground ' + esc(one(m.ground)) + ' lb, steaks ' + esc(one(m.steaks)) + ' lb)' : '') +
+        (cw > 0 ? ' · ' + r1(m.total / cw * 100) + '% of the carcass' : notWeighedD(d) ? ' · carcass not weighed, so there is no yield to check' : '') +
+        (d['Lugs weighed by'] ? ' · ' + by(d['Lugs weighed by']) : '') + '</div>'; })();
     const yieldLine = (() => { const p = d['Processing finished'] ? packYield(d) : null;
       if (p === null) return '';
+      if (d['Package lugs (gross lb)'] && num(d['Venison yield (%)']) > 0) return '<div class="status" data-yield="' + esc(d['Venison yield (%)']) + '">Venison yield: <b>' + esc(d['Venison yield (%)']) + '%</b> of the carcass, ground and steaks, no pork fat · ' + esc(d['Pounds packaged']) + ' lb of packages on the scale</div>';   // v251
       const out = yieldOut(p), seen = /\[yield [^\]]*(checked|approved)|\[weights reviewed /.test(String(d['Notes'] || '')),
         conf = /\[yield [^\]]*confirmed/.test(String(d['Notes'] || ''));   // v180: confirmed at the bench with a note
       return '<div class="' + (out ? 'note ' + (seen ? 'warn' : 'bad') : 'status') + '" data-yield="' + p + '">Yield: <b>' + p + '%</b> · ' + esc(d['Pounds packaged']) + ' lb packaged from a ' + esc(d['Carcass weight (lb)']) + ' lb carcass' +
@@ -5532,8 +5576,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : d['Lug'] ? '<div class="note ok"><b>Lug ' + esc(d['Lug']) + '</b> — where this deer\'s trim went</div>' : '') +   // v165
       crewLine(d) + packLine(d) +   // v171
       weighLine + yieldLine +       // v174
-      (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)</div>'
-        : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Number the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …</div>' : '') +
+      (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)' + (d['Steak pack #s'] ? '<br><span data-packruns>Steaks ' + esc(d['Steak pack #s']) + (d['Ground pack #s'] ? ', ground ' + esc(d['Ground pack #s']) : '') + '</span>' : '') + '</div>'
+        : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Number the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …' + (lugMathD(d).steaks > 0 ? ' <b>Steaks first</b>, then the ground.' : '') + '</div>' : '') +
+      (donatedPackedD(d) ? '<div class="note ok" data-packeddone style="font-size:17px"><b>Packaged.</b> This deer is finished.</div>' : '') +   // v251
       (d.Status === 'Released' ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
       quickNote(d, live) +   /* v163 */
       tagPhotoRow(d) +
@@ -5713,7 +5758,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
     if (FLOOR_KINDS.indexOf(kind) >= 0 && !isViewer() && (bookStop() || noticeStop())) return;   // v233: and the notices read; v225 (backend 199): an approved shift covering now
-    { const pk = { skindone: 'skin', weigh: 'breakdown', finish: 'packaging' }[kind]; if (pk) setTimeout(() => { try { celPreload(pk); } catch (e) { /* later, then */ } }, 0); }   // v210: this stage's celebration made ready
+    { const pk = { skindone: 'skin', bddone: 'breakdown', finish: 'packaging' }[kind]; if (pk) setTimeout(() => { try { celPreload(pk); } catch (e) { /* later, then */ } }, 0); }   // v210: this stage's celebration made ready
     // v194 (Joe, 12/12/2026): the same step this person already saved on this deer: Saved, nothing sent.
     { const al = mineDone(kind, d); if (al) { toast('Already saved: ' + al + '.', true); if (after) after(); return; } }
     // v179: at the week's processing hours, a manager on a weekly wage is asked before Start processing or Skin it. Never refused.
@@ -5721,8 +5766,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     // v212 (backend 186): from 12/21/2026, HACCP training before processing or packaging, and a person in charge before a start.
     if (['start', 'grind', 'finish'].indexOf(kind) >= 0 && !isViewer() && bohActGate(kind, box, () => act(kind, d, box, after))) return;
     if (kind === 'packclose') { delete st.packing; save(); toast('Packaging closed on this device for band ' + band(d.Band) + '.', true); if (after) after(); return; }   // v171
-    // v174: packaging waits for the lug weights. Any way into the two forms lands on the weights instead.
-    if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
+    // v251: packaging waits for the cutter's tap, then for its own weights. Any way into a later form lands on the step that is owed.
+    if ((kind === 'grind' || kind === 'finish' || kind === 'weigh') && bdOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until whoever broke this deer down taps it.'); kind = 'bddone'; }
+    if ((kind === 'grind' || kind === 'finish') && packOwedD(d)) { toast(packOwedD(d) === 'steaks' ? 'First, are there steaks in the lugs?' : 'Weigh the lugs first, before any grinding.'); kind = 'weigh'; }
     if (kind === 'grind' && d && !d['First pack #'] && lateAsk('grind', d, () => act(kind, d, box, after))) return;   // v237: the facility's hours
     // v171: one lug, one deer. v183: the dry-erase board is checked and ticked before package numbers or the finish form open.
     // v249 (backend 223): grinding and packaging wait for the packaging room's pre-op (MHU-1's on a device there).
@@ -5793,6 +5839,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     // is known and the count follows from it. Everything else is still counted.
     const firstPack = parseInt(d['First pack #'], 10) || 0;
     const byLast = d.Type === 'Donated' && firstPack > 0;
+    const lm = lugMathD(d), hasSt = lm.steaks > 0, hasNet = lm.total > 0, needWound = !woundOkD(d);   // v251: what packaging's weights said; and a deer broken down before v251 has no wound check yet
     // Donated, on the bench, and no number drawn yet. The one state the finish form cannot answer.
     const needsPack = d.Type === 'Donated' && !firstPack;
     const owe = owedOn(d), isCold = d.Type === 'Cold storage';
@@ -5828,8 +5875,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       ['processingFinished', 'Processing finished', 'time', 'Processing finished', 1], ['carcassWeight', 'Carcass weight (lb), or N/A', 'text', 'Carcass weight (lb)', 1],
       ['porkFat', 'Pork fat added', ['Yes', 'No', 'No (out of stock)'], 'Pork fat added'],
       ['groundPackages', 'Ground packages', 'int', 'Ground packages', 1], ['groundLb', 'Ground venison (lb)', 'num', 'Ground venison (lb)', 1],
-      ['porkLb', 'Pork fat (lb)', 'num', 'Pork fat (lb)', 1], ['intactPackages', 'Intact cut packages', 'int', 'Intact cut packages', 1],
-      ['intactLb', 'Intact cuts (lb)', 'num', 'Intact cuts (lb)', 1], ['poundsPackaged', 'Pounds packaged', 'num', 'Pounds packaged', 1],
+      ['porkLb', 'Pork fat (lb)', 'num', 'Pork fat (lb)', 1], ['intactPackages', 'Steak and intact cut packages', 'int', 'Intact cut packages', 1],   // v251: the steaks
+      ['intactLb', 'Steaks and intact cuts (lb)', 'num', 'Intact cuts (lb)', 1], ['poundsPackaged', 'Pounds packaged', 'num', 'Pounds packaged', 1],
       ['firstPack', 'First pack #', 'text', 'First pack #', 1], ['lastPack', 'Last pack #', 'text', 'Last pack #', 1],
       ['lot', 'Lot number', 'text', 'Lot number', 1],   // v227: no allergen labels
       ['grinderCleared', 'Grinder cleared', 'yn', 'Grinder cleared', 1], ['woundTrim', 'Wound trim confirmed', 'yn', 'Wound trim confirmed', 1],
@@ -6010,13 +6057,28 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
          matter, so it is gone rather than softened. */
       // v165: the Lugs button on the card. Also how a deer handed to another processor gets its lugs right.
       lugs: () => '<p class="status">Which lugs is ' + esc(d['Hunter name'] || band(d.Band)) + '\u2019s meat in? Leave none chosen to take every lug off this deer.</p>' + lugPick('llug', 'Lugs') + (d.Status === 'Processing' ? '<p class="status" data-lugboard>A lug added here goes on the dry-erase board next.</p>' : ''),
-      /* v174 (backend 151): every lug weighed full at the end of breakdown. The app takes the
-         empty lug off and shows the net and the yield before anything is saved. */
-      weigh: () => { const L = lugsOfD(d), w = lugWeightsD(d);
-        return (weighOwedD(d) ? '<b style="font-size:18px">Done breaking down: meat is in lugs</b>' : '') + '<p class="status">Weigh every lug of ' + esc(d['Hunter name'] || band(d.Band)) + '’s meat at the end of breakdown, <b>with the meat in it</b>. Enter the full weight: the app takes off the ' + esc(emptyLug()) + ' lb an empty lug weighs.</p>' +
-          (L.length ? L.map(k => '<label for="wl' + k + '">Lug ' + ('0' + k).slice(-2) + ': full weight (lb)</label><input id="wl' + k + '" data-wlug="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(w[k] > 0 ? w[k] : '') + '">').join('')
+      /* v251 (backend 224): the cutter's end of breakdown. No scale: what only the cutter saw. */
+      bddone: () => { const L = lugsOfD(d);
+        return '<b style="font-size:18px">Done breaking down: meat is in lugs</b><p class="status">' + esc(d['Hunter name'] || band(d.Band)) + (L.length ? ' · lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L)) : '') + '. No scale: packaging weighs the lugs.</p>' +
+          (L.length ? '' : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first.</div>') +
+          '<label class="choice"><input id="bw" type="checkbox" data-req> ' + esc(woundWords(d)) + '</label>' +
+          ynHtml('bs', 'Are there steaks in the lugs?') +
+          '<div id="bsbox" hidden>' + (L.length > 1 ? '<div class="kindsw" id="bl" data-q role="group" aria-label="Which lug are the steaks in?"><span style="flex:1 0 100%;width:100%"><b>Which lug are the steaks in?</b> <span class="hint">tap each one</span></span>' +
+              L.map(k => '<button type="button" data-k="' + k + '" aria-pressed="false">Lug ' + two(k) + '</button>').join('') + '</div>' : '') +
+            ynHtml('bt', 'Backstrap and other steaks cut to the same length as the bench scraper?') + '<div class="note warn" id="btsay" style="font-size:18px" hidden><b>Trim them to length now.</b></div></div>' +
+          (S().cupOn && L.length ? shotPick(d) : ''); },   // v245
+      /* v251 (backend 224): packaging's first step, before any grinding. The full weights come first and are checked while everything is still in
+         the lug; then the steaks, a lug at a time. A deer weighed before v251 is asked only about the steaks. */
+      weigh: () => { const L = lugsOfD(d), wt = lugWeightsD(d), only = packOwedD(d) === 'steaks', out = steaksOutD(d), said = steaksSaidD(d), was = String(d['Steaks removed (gross lb)'] || '').trim();
+        return '<b style="font-size:18px">' + (only ? 'Steaks in the lugs' : 'Weigh the lugs') + '</b><p class="status">' + esc(d['Hunter name'] || band(d.Band)) + ' · ' +
+            (only ? 'weighed already: ' + esc(lugCell(d)) + '.' : 'before any grinding, <b>with everything still in the lug</b>. Enter the full weight: the app takes off the ' + esc(emptyLug()) + ' lb an empty lug weighs.') + '</p>' +
+          (L.length ? '<div id="wfull"' + (only ? ' hidden' : '') + '>' + L.map(k => '<label for="wl' + k + '">Weight of lug ' + two(k) + ', full (lb)</label><input id="wl' + k + '" data-wlug="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(wt[k] > 0 ? wt[k] : '') + '">').join('') + '</div>'
             : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first, then weigh them.</div>') +
-          '<div class="calc" id="wcalc"></div>' + (S().cupOn && L.length ? shotPick(d) : ''); },   // v245
+          '<div class="calc" id="wcalc"></div>' +
+          '<div id="wst"' + (only ? '' : ' hidden') + '>' + L.map(k => { const a = was ? (out[k] ? 'Yes' : 'No') : said[k] === undefined ? '' : said[k] ? 'Yes' : 'No';
+            return ynHtml('ws' + k, (L.length > 1 ? 'Lug ' + two(k) + ': does' : 'Does') + ' this lug contain steaks' + (intactD(d) ? ' or whole cuts' : '') + '?', a, !was && said[k] !== undefined ? 'from breakdown: change it if it is wrong' : '') +
+              '<div id="wrb' + k + '"' + (a === 'Yes' ? '' : ' hidden') + '><label for="wr' + k + '">Weight of lug ' + two(k) + ' with steaks removed (lb)</label><input id="wr' + k + '" data-wrem="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(out[k] || '') + '"></div>'; }).join('') + '</div>' +
+          '<div id="wres"></div>'; },
       crewb: () => '<p class="status">Who is breaking ' + esc(d['Hunter name'] || band(d.Band)) + ' down? Tick or untick, and say why. The $' + esc(ratesAt(d['Processing started']).b) + ' breakdown rate is split across the crew as it is saved.</p>' +
         crewPick('ecrew', 'Breakdown crew', d['Breakdown crew'] || d['Processor number'], { free: true, stage: 'breakdown' }) +
         '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
@@ -6174,12 +6236,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             '<button class="btn" id="fgp">Start packaging (get package numbers)</button>' +
             '<p class="status">Then come back here and enter the last package number you wrote.</p>'
           : '') +
-        '<div class="grid2"' + (needsPack ? ' hidden' : '') + '><div>' + (byLast
-          ? '<label>Last package number <span class="hint">the last number you wrote on a package</span></label><input id="f1" type="number" inputmode="numeric" min="0" step="1" placeholder="' + esc(d['First pack #']) + '\u2026">'
-          : '<label>Ground packages (' + esc(s.pkgSize) + ' lb)</label><input id="f1" type="number" inputmode="numeric" min="0" step="1">') + '</div>' +
-        (d.Type === 'Donated' ? '<input id="f2" type="hidden" value="0"><input id="f3" type="hidden" value="0"></div><p class="status">Donated deer: all grind, to the state standard.</p>'
-          : '<div><label>Intact cut packages</label><input id="f2" type="number" inputmode="numeric" min="0" step="1" value="0"></div>' +
-          '<div><label>Intact cuts total (lb)</label><input id="f3" type="number" inputmode="decimal" min="0" step="0.1" value="0"></div></div>') +
+        '<div' + (needsPack ? ' hidden' : '') + '>' + (byLast
+          ? '<label for="f1">Last package number <span class="hint">the last number you wrote on a package</span></label><input id="f1" type="number" inputmode="numeric" min="0" step="1" placeholder="' + esc(d['First pack #']) + '\u2026">'
+          : '<label for="f1">Packages in all' + (hasSt ? ' <span class="hint">steaks and ground</span>' : ' (' + esc(s.pkgSize) + ' lb)') + '</label><input id="f1" type="number" inputmode="numeric" min="0" step="1">') +
+          // v251: the pounds are packaging's own lug weights; only the count is asked. Steaks are packaged first, so they take the first numbers.
+          (hasSt ? '<label for="fst">How many packages are steaks?</label><input id="fst" type="number" inputmode="numeric" min="0" step="1">' : '') + '</div>' +
+        '<div class="calc" id="calc"></div>' +
         /* Which numbered lug the trim went into. Asked at the bench, where the processor is
            standing next to it and can read the number off the side — not reconstructed afterwards
            from memory, which is how a deer's record came to say "in the third, untagged lug".
@@ -6188,41 +6250,33 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
            number is how a record gets stranded and then thrown away. */
         /* v174 (backend 151): where the lugs were weighed, the pork fat that went in is weighed
            too. It is the record, and the package count is checked against the two together. */
-        (fatOn && netVenD(d) > 0 ? '<div id="fporkbox"><div class="note warn" id="fporkadd" style="font-size:20px;font-weight:800">' + (intactD(d) ? '' : porkAddText(d, netVenD(d))) + '</div>' +
+        (fatOn && lm.ground > 0 ? '<div id="fporkbox"><div class="note warn" id="fporkadd" style="font-size:20px;font-weight:800">' + porkAddText(d, lm.ground) + '</div>' +
           // v227 (backend 201): filled from Weigh lugs; never asked. It changes only when somebody taps into it.
           '<label for="fpork">Pork fat used (lb) <span class="hint">from Weigh lugs: ' + esc(fatPct) + '% of the venison going to the grinder. Tap it only to change it</span></label>' +
-          '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1" data-porkauto="1" value="' + (intactD(d) ? '' : esc(one(porkLbFor(d)))) + '"></div>' : '') +
+          '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1" data-porkauto="1" value="' + esc(one(porkLbFor(d))) + '"></div>' : '') +
         '<label for="flug">Lug number <span class="hint">the number on the lug this deer’s trim went into</span></label>' +
         '<input id="flug" type="number" inputmode="numeric" min="1" step="1" max="' + esc(s.lugs || 35) +
         '" value="' + esc(String(d['Lug'] || '').replace(/^0+/, '')) + '" placeholder="1 to ' + esc(s.lugs || 35) + '">' +
-        '<div class="calc" id="calc"></div>' +
         (d.Type === 'Donated' && !d['First pack #'] ? '<div class="note bad">Tap <b>Start packaging (get package numbers)</b> before grinding, so the package numbers run in order.</div>' : '') +
-        '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>: a percentage of the venison, not of the finished blend.' : 'ok" data-nopork>All-venison grind: <b>no pork fat for this deer</b> (' + esc(porkP.why) + ').') + '</div>' +
+        (hasNet && !(lm.ground > 0) ? '' : '<div class="note ' + (fatOn ? 'warn">Grind with <b>' + esc(fatPct) + '% pork fat</b>: a percentage of the ground venison, not of the finished blend.' : 'ok" data-nopork>All-venison grind: <b>no pork fat for this deer</b> (' + esc(porkP.why) + ').') + '</div>') +
         (porkStockOut ? '<div class="note warn" data-porkout>Pork fat is out of stock: this hunter paid for it, so the $' + esc(nz(s.porkAddOn, 20)) + ' add-on comes off his price when this is saved.</div>' : '') +
         (fatOn && d.Type !== 'Donated' ? '<label class="choice"><input id="f7" type="checkbox"> Out of pork fat: grind all venison and take the $' + esc(nz(s.porkAddOn, 20)) + ' off the hunter\'s price</label>' : '') +
         // v227 (Joe, 12/19/2026): no allergen sticker step; Home Ground has none.
-        // CCP 4. The wording follows how the deer was taken, because a broadhead and a lead slug
-        // are not the same hazard and asking the same question about both teaches people to tick
-        // without reading.
-        '<label class="choice"><input id="fw" type="checkbox" data-req> ' +
-        (/archery/i.test(d['Taken with'] || '')
-          ? 'Wound channel trimmed out, and no broadhead fragments in the meat'
-          : 'No meat within 6 inches of the wound channel went into the grind') + '</label>' +   // v176: the ammunition is no longer asked
+        // CCP 4 is the cutter's now, at Done breaking down (v251). Asked here once, for a deer broken down before that.
+        (needWound ? '<label class="choice"><input id="fw" type="checkbox" data-req> ' + esc(woundWords(d)) + '</label>' : '') +
         (d.Type === 'Private' ? '<label class="choice"><input id="f6" type="checkbox" data-req> Grinder cleared before the next hunter\'s deer, so no meat is mixed</label>' : '') +
-        '<p class="status">Same food-safety steps for every deer. Full clean-down of the grinder and equipment at least once a day, signed off on the next morning\'s pre-op record.</p>',
-      release: () => mixedHtml([band(d.Band)]) + relCheckHtml(d) + (d['Skull kept'] === 'Yes'
+        '<p class="status">Same food-safety steps for every deer. Full clean-down of the grinder and equipment at least once a day, signed off on the next morning\'s pre-op record.</p>' +
+        // v251: the last thing asked, and the deer's pounds packaged: a scale weight, not a count times 2 lb.
+        '<div id="pkgbox"' + (needsPack ? ' hidden' : '') + '>' + pkgRow(0) + '</div>' + (needsPack ? '' : '<button type="button" class="btn ghost" id="pkgadd" style="margin-top:6px">Add another lug</button>') +
+        '<div class="calc" id="pkgcalc"></div><div id="pkgagain"></div>',
+      release: () => mixedHtml([band(d.Band)]) + relCheckHtml(d) + (d['Skull kept'] === 'Yes' && (isCold || !d['Processing finished'])   // v251: a processed deer's head is tracked on the skull list
           ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +
             'It is tagged ' + esc(band(d.Band)) + '. Do not let him leave without it.</div>' +
             (!d['Skull picked up'] && !d['Skull discarded'] ? '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') : '') +   // v176
         '<label>Released to</label><select id="f1"><option value="">Choose…</option><option' + (isCold ? ' selected' : '') + '>Hunter pickup</option>' +
         (s.pantries || []).map(p => '<option>' + esc(p) + '</option>').join('') + '<option value="other">Other…</option></select>' +
         '<input id="f3" type="text" placeholder="Who?" hidden style="margin-top:8px">' +
-        /* Nothing was packaged, so there is nothing to weigh out: a cold-storage hunter is handed
-           back the whole carcass he brought in. Hidden rather than removed, so the release still
-           posts a figure and the field cannot come back as undefined. */
-        (isCold
-          ? '<input id="f2" type="hidden" value="0">'
-          : '<label>Pounds out</label><input id="f2" type="number" inputmode="decimal" min="0" value="' + esc(d['Pounds packaged'] || '') + '">') +
+        // v251: no pounds here. A private deer's are the pounds packaged; nobody can say a donated deer's.
         /* Paid up front from 6 November, so by the time a private deer reaches this form the money
            is usually already in. Asking for it again is how a payment gets recorded twice. */
         (owe && owe.free ? '<div class="note ok"><b>No charge:</b> ' + esc(owe.free) + '. Nothing to collect.</div>'
@@ -6257,15 +6311,28 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       };
       pair('f1nw', 'nwbox', 'nwback', 'f1'); pair('kwna', 'kwnabox', 'kwback', 'kw');
       box.querySelectorAll('input[name="nwr"]').forEach(r => { r.onchange = () => { const o = document.getElementById('nwother'); if (!o) return; o.hidden = r.value !== 'Other'; if (!o.hidden) o.focus(); }; }); }
-    // v174: the weights as they are typed: each lug's net, the total, and what that is of the carcass.
+    const noErr = () => { const fe = document.getElementById('ferr'); if (fe) fe.textContent = ''; };   // v251: put right, the old message goes
+    if (kind === 'bddone') {   // v251
+      tagCss(); shotWire();
+      ynWire('bs', a => { const bx = document.getElementById('bsbox'); if (bx) bx.hidden = a !== 'Yes'; });
+      ynWire('bt', a => { const t = document.getElementById('btsay'); if (t) t.hidden = a !== 'No'; });
+      box.querySelectorAll('#bl [data-k]').forEach(b => { b.onclick = () => { const o = b.classList.toggle('on'); b.setAttribute('aria-pressed', String(o)); }; });
+    }
+    /* The weights as they are typed: each lug's net, the total, and what that is of the carcass; then, with the steaks answered, the pork fat, big. */
     if (kind === 'weigh') {
-      const wc = () => { const el = document.getElementById('wcalc'); if (!el) return;
-        const e = emptyLug(), cw = num(d['Carcass weight (lb)']); let net = 0, any = false;
-        const parts = lugsOfD(d).map(k => { const g = num(v('wl' + k)); if (!(g > 0)) return ''; any = true; const nt = Math.max(0, r1(g - e)); net += nt; return ('0' + k).slice(-2) + ': ' + one(nt) + ' lb net'; }).filter(String);
+      tagCss();
+      const L = lugsOfD(d), only = packOwedD(d) === 'steaks', kept = lugWeightsD(d);
+      if (!only && document.getElementById('fok')) document.getElementById('fok').textContent = 'Next';
+      const wc = () => { const el = document.getElementById('wcalc'), res = document.getElementById('wres'), stp = document.getElementById('wst'); if (!el || !res || !stp) return;
+        const e = emptyLug(), cw = num(d['Carcass weight (lb)']), W = {}, out = {}; let net = 0, all = L.length > 0;
+        const parts = L.map(k => { const g = only ? kept[k] : num(v('wl' + k)); if (!(g > 0)) { all = false; return ''; } W[k] = r1(g); const nt = Math.max(0, r1(g - e)); net += nt; return two(k) + ': ' + one(nt) + ' lb net'; }).filter(String);
         net = r1(net);
-        el.innerHTML = any ? parts.join(' · ') + '<br>Net venison: <b>' + one(net) + ' lb</b>' + (cw > 0 ? ' · <b>' + r1(net / cw * 100) + '%</b> of the ' + esc(d['Carcass weight (lb)']) + ' lb carcass' : ' · no carcass weight to compare it with') + (net > 0 ? porkLive(d, net) : '') : ''; };
-      box.querySelectorAll('[data-wlug]').forEach(i => i.addEventListener('input', wc)); wc();
-      shotWire();   // v245
+        el.innerHTML = parts.length ? (L.length > 1 ? parts.join(' · ') + '<br>' : '') + 'Total venison: <b>' + one(net) + ' lb</b>' + (cw > 0 ? ' · <b>' + r1(net / cw * 100) + '%</b> of the ' + esc(d['Carcass weight (lb)']) + ' lb carcass' : ' · no carcass weight to compare it with') : '';
+        L.forEach(k => { const a = ynVal('ws' + k); if (!a) all = false; if (a === 'Yes') { const g = num(v('wr' + k)); if (g >= e && g <= (W[k] || 0)) out[k] = r1(g); else all = false; } });
+        res.innerHTML = all && !stp.hidden ? porkSay(d, lugSum(net, W, out)) : ''; };
+      box.querySelectorAll('[data-wlug],[data-wrem]').forEach(i => i.addEventListener('input', wc));
+      L.forEach(k => ynWire('ws' + k, a => { const bx = document.getElementById('wrb' + k); if (bx) bx.hidden = a !== 'Yes'; wc(); }));
+      box.addEventListener('wcalc', wc); box.addEventListener('input', noErr); wc();
     }
     const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
     on('e_martin', 'onchange', e => { const sel = document.getElementById('e_type'); if (sel) sel.disabled = !e.target.checked; });
@@ -6290,42 +6357,30 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         action: 'paydeer', label: 'Processing payment', fields: { band: band(d.Band) } });
       if (!ok) (document.getElementById('ferr') || {}).textContent = 'Square is not set up on this device. Record it by hand instead.';
     });
+    /* v251: the packages counted, the steaks in them, and the packages on the scale. */
+    const pkgLugs = () => [...box.querySelectorAll('[data-pkglug]')].map(i => String(i.value || '').trim()).filter(String).map(x => Math.round(num(x) * 10) / 10);
     const calc = () => {
-      const drop = !!(document.getElementById('f7') || {}).checked, fr = drop ? 0 : fat;
-      const entered = Math.round(num(v('f1')));
+      const drop = !!(document.getElementById('f7') || {}).checked, entered = Math.round(num(v('f1')));
       // With the last number entered, the count is the span including both ends.
-      const pk = byLast ? (entered >= firstPack ? entered - firstPack + 1 : 0) : entered;
-      const il = num(v('f3')), groundLb = pk * s.pkgSize;
-      // v183: the pork fat weighed in the box when there is one, as the backend records it; else the old split.
-      const fpw = drop ? 0 : num((document.getElementById('fpork') || {}).value), pork = fpw > 0 ? r1(Math.min(fpw, groundLb)) : r1(groundLb * fr), ven = r1(groundLb - pork), total = r1(groundLb + il), carcass = num(d['Carcass weight (lb)']);
-      // v174: with no pork fat going in there is none to weigh; and the yield the limits are set on is said as it is typed.
+      const all = byLast ? (entered >= firstPack ? entered - firstPack + 1 : 0) : Math.max(0, entered), sp = hasSt ? Math.max(0, Math.round(num(v('fst')))) : 0, pk = Math.max(0, all - sp);
       { const fp = document.getElementById('fpork'); if (fp) { fp.disabled = drop; const fb = document.getElementById('fporkbox'); if (fb) fb.hidden = drop; } }
-      const el = document.getElementById('calc');
-      if (el) el.innerHTML = (byLast ? '<b>' + pk + ' package' + (pk === 1 ? '' : 's') + '</b> · ' : '') +
-        'Ground: <b>' + fmt(groundLb) + ' lb</b> (' + fmt(ven) + ' lb venison + ' + fmt(pork) + ' lb pork fat) · Intact: <b>' + fmt(il) + ' lb</b><br>' +
-        'Total packaged: <b>' + fmt(total) + ' lb</b>' + (carcass ? ' · Venison yield: <b>' + Math.round((ven + il) / carcass * 100) + '%</b> of ' + fmt(carcass) + ' lb carcass' : '') +
-        (d['First pack #'] && pk + num(v('f2')) > 0 ? '<br>Package numbers: <b>' + esc(d['First pack #']) + '–' + ('000' + (firstPack + pk + Math.round(num(v('f2'))) - 1)).slice(-4) + '</b>' : '') +
-        '';   // v226 (backend 200): no yield note for the packager: packages that do not fit the lugs are corrected on the server
-      return { pk, il, total };
+      const fpEl = document.getElementById('fpork'), raw = fpEl ? fpEl.value.trim() : '', typed = Math.round(num(raw) * 10) / 10, porkOn = fatOn && !drop && hasNet && pk > 0;
+      const porkAuto = raw === '' || !(typed >= 0) || !!(fpEl && fpEl.dataset.porkauto), pork = porkOn ? (porkAuto ? porkLbFor(d, lm.ground) : typed) : 0;
+      const p4 = k => ('000' + k).slice(-4), run = (a, k) => p4(a) + (k > 1 ? '–' + p4(a + k - 1) : ''), k = steakCheckD(lm.steaks, sp), el = document.getElementById('calc'), lb = r1(pkgLugs().reduce((t, g) => t + Math.max(0, g - emptyLug()), 0)), pe = document.getElementById('pkgcalc');
+      if (el) el.innerHTML = !(all > 0) ? (hasSt ? esc(one(lm.steaks)) + ' lb of steaks: about <b>' + steakPacks(lm.steaks) + ' package' + (steakPacks(lm.steaks) === 1 ? '' : 's') + '</b>.' : '')
+        : '<b>' + all + ' package' + (all === 1 ? '' : 's') + '</b>' + (sp > all ? '' : byLast ? ' · <span data-runs>' + (sp ? 'Steaks <b>' + run(firstPack, sp) + '</b>' + (pk ? ', ground ' : '') : '') + (pk ? '<b>' + run(firstPack + sp, pk) + '</b>' : '') + '</span>' : sp ? ' · ' + sp + ' steaks, ' + pk + ' ground' : '') +
+          (k && sp <= all ? '<div data-steakcheck="' + k.word + '" class="note ' + (k.word === 'OK' ? 'ok' : 'warn') + '" style="margin:8px 0 0">Steaks: ' + sp + ' package' + (sp === 1 ? '' : 's') + ' for ' + esc(one(lm.steaks)) + ' lb, average <b>' + k.avg.toFixed(2) + ' lb</b>. ' +
+            (k.word === 'OK' ? 'OK.' : (k.word === 'Over' ? '<b>Over-packed</b>' : '<b>Under-packed</b>') + ': this many pounds makes about ' + k.want + '.') + '</div>' : '');
+      if (pe) pe.innerHTML = lb > 0 ? 'Packages: <b>' + fmt(lb) + ' lb</b> without the lug' + (pkgLugs().length > 1 ? 's' : '') + '.' : '';
+      return { all: all, sp: sp, pk: pk, pork: pork, porkOn: porkOn, porkAuto: porkAuto, lb: lb, want: r1(lm.ground + lm.steaks + pork) };
     };
     if (kind === 'finish') {
-      ['f1', 'f2', 'f3'].forEach(id => on(id, 'oninput', calc));
+      ['f1', 'fst'].forEach(id => on(id, 'oninput', calc));
       on('f7', 'onchange', calc);
-      // v174: a figure confirmed after "Are you sure?" is confirmed for that figure only.
-      /* v183: the pork fat box follows the intact cuts until somebody types in it. With intact cuts
-         the amount is on what goes to the grinder, and shows once the cuts are weighed. */
-      { const fp = document.getElementById('fpork'), f3 = document.getElementById('f3'), add = document.getElementById('fporkadd');
-        if (fp) {
-          fp.addEventListener('input', () => { fp.dataset.porkauto = ''; });
-          const re = () => { const il = num((f3 || {}).value), gr = Math.max(0, r1(netVenD(d) - il));
-            if (intactD(d) && !(il > 0)) { if (add) add.innerHTML = 'Weigh the intact cuts first. The pork fat goes in the ground only: ' + esc(fatPct) + '% of what goes to the grinder.'; if (fp.dataset.porkauto) fp.value = ''; return; }
-            if (fp.dataset.porkauto) fp.value = one(porkLbFor(d, gr));
-            if (add) add.innerHTML = porkAddText(d, gr); calc(); };
-          if (f3) f3.addEventListener('input', re);
-          fp.addEventListener('input', calc);
-          re(); calc();
-        } }
-      ['f1', 'f2', 'f3', 'fpork'].forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener('input', () => { finSure = {}; }); });
+      box.addEventListener('input', noErr);
+      { const fp = document.getElementById('fpork'); if (fp) fp.addEventListener('input', () => { fp.dataset.porkauto = ''; calc(); }); }
+      const pkgWire = () => box.querySelectorAll('[data-pkglug]').forEach(i => { i.oninput = calc; }); pkgWire();   // v251
+      on('pkgadd', 'onclick', () => { const pb = document.getElementById('pkgbox'); pb.insertAdjacentHTML('beforeend', pkgRow(pb.querySelectorAll('[data-pkglug]').length)); pkgWire(); });
       /* Draw the number from inside the form and re-open it, so the processor never has to go
          looking for the button on another screen. */
       on('fother', 'onclick', () => { const g = (st.home.packs || {}).grinder; if (g && g.band) showDeer(band(g.band)); });
@@ -6356,6 +6411,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let roomSaid = '';   // v177: the place somebody has just confirmed there is room in
     let weighNote = {}, finNote = {};   // v180: the note that confirmed a yield outside the limits, and the figures it was for
     let weighSure = '', weighFirst = '', finSure = {}, relSure = false;
+    let pkFirst = null;   // v251: the package weight that did not match the lugs, before it was weighed again
     let rwFirst = null, rwReason = '', rwPhoto = '';   // v226 (backend 200): the first entry outside the range, the reason tapped, the shot damage photo   // v193: relSure, a release a manager confirmed   // v174: what was confirmed after "Are you sure?", and the first weights where they were re-entered
     elOr('fok').onclick = () => {
       const err = m => { (document.getElementById('ferr') || {}).textContent = m; };
@@ -6469,7 +6525,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
          second tap BEFORE anything is sent, and the success message is held by say() until the
          save has landed. */
       const fmk = navMark();   // v226: where this form was opened
-      const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null, ycPct = null, celFin = null;   // v201: celFin, the packages and pounds the celebration counts   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
+      const sent = []; let H = null, said = '', bdJust = false, boardFor = null, trL = null, trCrew = null, ycPct = null, firstW = false, celFin = null;   // v201: celFin, the packages and pounds the celebration counts   // v184: trL, the lugs a Lugs save gives the deer   // v183: boardFor, what goes on the dry-erase board once it is saved   // v176: bdJust, the lug weights that finish a breakdown
       const q = function () { if (!H) { H = pressOn(document.getElementById('fok'), d.Band); if (kind === 'start') H.say('Starting…'); }   // v175
         if (FLOOR_ACTIONS.indexOf(arguments[0]) >= 0) st.floorDay = workDayIso();   // v171: clock-out will ask about the station
         if (arguments[0] === 'start' || arguments[0] === 'skinbegin') Object.assign(arguments[1], lateWhy(kind, d));   // v237
@@ -6531,25 +6587,39 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         q('carcassweight', { band: d.Band, weight: v('cwv') }, 'Carcass weight ' + d.Band);
         say(d.Band + ': carcass weight ' + cw + ' lb.', true);
       }
-      if (kind === 'weigh') {   // v174
-        const L = lugsOfD(d), e = emptyLug(), W = {};
+      if (kind === 'bddone') {   // v251 (backend 224)
+        const L = lugsOfD(d), a = ynVal('bs'), t = ynVal('bt');
+        if (!L.length) return err('This deer has no lugs on its record. Tap Lugs on its card first.');
+        if (!(document.getElementById('bw') || {}).checked) return err(/archery/i.test(d['Taken with'] || '') ? 'Trim the wound channel out and check for broadhead fragments, then check the box.' : 'Keep meat within 6 inches of the wound channel out of the lug, then check the box. Fragments travel further than the damage you can see.');
+        if (!a) return err('Are there steaks in the lugs? Answer Yes or No.');
+        const sl = a !== 'Yes' ? [] : L.length === 1 ? L : [...box.querySelectorAll('#bl .on')].map(b => +b.dataset.k);
+        if (a === 'Yes' && !sl.length) return err('Which lug are the steaks in?');
+        if (a === 'Yes' && !t) return err('Are the backstrap and other steaks cut to the same length as the bench scraper? Answer Yes or No.');
+        const shotEl = document.querySelector('#wsd .on'), shot = shotEl ? shotEl.dataset.v : '', shotId = shot === 'Heavy' && shotData ? uid() : '';   // v245 (backend 219)
+        if (shot === 'Heavy' && !shotData && d['Shot damage'] !== 'Heavy') return err('Heavy shot damage needs a photo. Take one, then save.');
+        bdJust = true;   // the end of breakdown
+        q('bddone', Object.assign({ band: d.Band, wound: true, steaks: a, steakLugs: sl, length: a === 'Yes' ? t : '' }, shot ? { shot: shot } : {}, shotId ? { shotPhoto: shotId } : {}), 'Done breaking down ' + d.Band);
+        if (shotId) enqueuePhoto(d.Band, 'shot', shotData, shotId);   // goes once the tap is in
+        say('Band ' + d.Band + ': done breaking down. In lugs: ready to grind.', true);
+      }
+      if (kind === 'weigh') {   // v174; v251: packaging's
+        const L = lugsOfD(d), e = emptyLug(), W = {}, had = lugWeightsD(d), only = packOwedD(d) === 'steaks', stp = document.getElementById('wst');
         let net = 0;
         if (!L.length) return err('This deer has no lugs on its record. Tap Lugs on its card first, then weigh them.');
         for (const k of L) {
-          const raw = v('wl' + k).trim(), g = Math.round(num(raw) * 10) / 10, kk = ('0' + k).slice(-2);
+          const raw = only ? String(had[k]) : v('wl' + k).trim(), g = Math.round(num(raw) * 10) / 10, kk = ('0' + k).slice(-2);
           if (raw === '' || !(g > 0) || g < e) return err('Lug ' + kk + ': weigh the lug with the meat in it — enter the full weight.' + (g > 0 ? ' An empty lug alone is ' + e + ' lb.' : ''));
           if (g > 120) return err('Lug ' + kk + ': ' + g + ' lb is more than a lug holds. Check the scale.');
           W[k] = g; net += Math.max(0, g - e);
         }
         net = r1(net);
-        const shotEl = document.querySelector('#wsd .on'), shot = shotEl ? shotEl.dataset.v : '', shotId = shot === 'Heavy' && shotData ? uid() : '';   // v245 (backend 219)
-        if (shot === 'Heavy' && !shotData && d['Shot damage'] !== 'Heavy') return err('Heavy shot damage needs a photo. Take one, then save.');
         /* v226 (backend 200, Joe, 18 December 2026): the check is here, at the scale. Net venison
            outside the normal range for the carcass (S().yieldCheck) is weighed again, typed fresh.
            The same weight twice (within 0.5 lb a lug) asks why with one tap; a different second
            weight is the one used, and both go on Weight Reviews against the weigher. */
         const cw = num(d['Carcass weight (lb)']), pct = cw > 0 ? r1(net / cw * 100) : null, rg = s.yieldCheck || [12, 45];
-        const outR = pct !== null && (pct < rg[0] || pct > rg[1]);
+        // v251: weights already on the record are not checked again; and shot damage the cutter marked is the reason, so nobody is asked for one.
+        const outR = pct !== null && (pct < rg[0] || pct > rg[1]) && L.some(k => !(Math.abs((had[k] || 0) - W[k]) < 0.05)), shotSaid = /^(some|heavy)/i.test(String(d['Shot damage'] || ''));
         const lbLo = r1(cw * rg[0] / 100), lbHi = r1(cw * rg[1] / 100);
         const fresh = () => { L.forEach(k => { const i = document.getElementById('wl' + k); if (i) i.value = ''; }); const w0 = document.getElementById('wcalc'); if (w0) w0.innerHTML = '';
           const f0 = document.getElementById('wl' + L[0]); if (f0) { try { f0.focus({ preventScroll: true }); } catch (x) { f0.focus(); } } };
@@ -6563,17 +6633,30 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           rwFirst = W; rwReason = ''; rwBox(d, 'again', 'The second weight is not the same as the first (' + was + ' lb), and ' + net + ' lb is still outside the normal range for a ' + cw + ' lb carcass. Put the lug back on the scale and enter the weight again.');
           err(''); fresh(); return;
         }
-        if (outR && same && !rwReason) {
+        if (outR && same && !rwReason && !shotSaid) {
           rwBox(d, 'why', 'The same weight again: ' + net + ' lb of venison from a ' + cw + ' lb carcass is ' + pct + '%. Why is it outside the normal range?', (r, ph) => { rwReason = r; rwPhoto = ph || ''; const b = document.getElementById('fok'); if (b) b.click(); });
           err(''); return;
         }
-        bdJust = weighOwedD(d);   // v176: these weights are the end of breakdown
-        ycPct = pct;   // v242
-        const firstSent = rwFirst && (outR || !same) ? rwFirst : null;
-        q('lugweights', Object.assign({ band: d.Band, weights: W, done: true }, firstSent ? { first: firstSent } : {}, outR && rwReason ? { reason: rwReason } : {}, shot ? { shot: shot } : {}, shotId ? { shotPhoto: shotId } : {}), 'Lug weights ' + d.Band);
-        if (shotId) enqueuePhoto(d.Band, 'shot', shotData, shotId);   // v245: goes once the weights are in
+        /* v251: the full weights are good. Now the steaks come out, a lug at a time. */
+        if (stp && stp.hidden) {
+          stp.hidden = false; const fk = document.getElementById('fok'), rb = document.getElementById('rwbox'); if (fk) fk.textContent = 'Save the weights'; if (rb) rb.hidden = true;
+          err(''); box.dispatchEvent(new Event('wcalc')); goNext(box); return;
+        }
+        const steaks = {}, removed = {};
+        for (const k of L) {
+          const a = ynVal('ws' + k), kk = 'Lug ' + two(k); if (!a) return err(kk + ': does it contain steaks? Answer Yes or No.');
+          steaks[k] = a === 'Yes'; if (a !== 'Yes') continue;
+          const raw = v('wr' + k).trim(), g = Math.round(num(raw) * 10) / 10;
+          if (raw === '' || !(g > 0)) return err(kk + ': take the steaks out and enter what the lug weighs now.');
+          if (g > W[k]) return err(kk + ' cannot weigh more with its steaks removed (' + g + ' lb) than full (' + W[k] + ' lb). Check the scale.');
+          if (g < e) return err(kk + ': ' + g + ' lb is less than an empty lug (' + e + ' lb). Check the scale.');
+          removed[k] = g;
+        }
+        ycPct = pct; firstW = !(netVenD(d) > 0);   // v242; v251: a yield card only for the first weights, and only for somebody on the breakdown crew
+        const firstSent = rwFirst && (outR || !same) ? rwFirst : null, sm = lugSum(net, W, removed);
+        q('lugweights', Object.assign({ band: d.Band, pack: true, weights: W, steaks: steaks, removed: removed, done: true }, firstSent ? { first: firstSent } : {}, outR && rwReason ? { reason: rwReason } : {}), 'Lug weights ' + d.Band);
         if (outR && rwReason === RW_SHOT && rwPhoto) weighPhotoAfter = { band: d.Band, data: rwPhoto };
-        say('Band ' + d.Band + ': ' + net + ' lb of venison' + (pct !== null ? ', ' + pct + '% of the carcass' : '') + '. In lugs: ready to grind.' + (outR ? ' Weighed twice: on the record.' : ''), true);
+        say('Band ' + d.Band + ': ' + one(net) + ' lb of venison, ' + one(sm.ground) + ' ground and ' + one(sm.steaks) + ' steaks.' + (outR ? ' Weighed twice: on the record.' : ''), true);
       }
       if (kind === 'crewb' || kind === 'crewp') {   // v174
         const stage = kind === 'crewb' ? 'breakdown' : 'packaging', crew = crewRead('ecrew'), why = v('ecwhy').trim();
@@ -6654,14 +6737,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       }
       if (kind === 'finish') {
         if (needsPack) return err('Tap Start packaging first. A donated deer is numbered from the state\u2019s sequence, not from a bag count.');
-        const c = calc(), ip = Math.round(num(v('f2')));
+        const c = calc(), sp = c.sp;
         if (byLast && Math.round(num(v('f1'))) > 0 && Math.round(num(v('f1'))) < firstPack) {
           return err('The last package number can\'t be below ' + d['First pack #'] + ', which is where this deer started.');
         }
-        if (!(c.pk + ip > 0)) return err(byLast ? 'Enter the last package number you wrote.' : 'Enter the packages.');
+        if (!(c.all > 0)) return err(byLast ? 'Enter the last package number you wrote.' : 'Enter how many packages this deer made.');
+        if (hasSt && !(sp > 0)) return err('This deer has ' + one(lm.steaks) + ' lb of steaks. Enter how many packages are steaks. If they went in the grind, tap Re-weigh lugs on its card and answer No to steaks.');
+        if (sp > c.all) return err(sp + ' steak packages is more than the ' + c.all + ' packages this deer made. Check the two numbers.');
         if (d.Type === 'Donated' && !d['First pack #']) return err('Start packaging first (needs signal), so every package carries its MassWildlife number.');
-        if (ip && !(c.il > 0)) return err('Weigh the intact cuts and enter the total.');
-        if (!document.getElementById('fw').checked) return err(/archery/i.test(d['Taken with'] || '') ? 'Trim the wound channel out and check for broadhead fragments, then check the box.' : 'Trim 6 inches around the wound channel out of the grind, then check the box. Fragments travel further than the damage you can see.');
+        if (needWound && !document.getElementById('fw').checked) return err(/archery/i.test(d['Taken with'] || '') ? 'Check that the wound channel was trimmed out, with no broadhead fragments, then check the box.' : 'Check that no meat within 6 inches of the wound channel is in the lug, then check the box. Fragments travel further than the damage you can see.');
         if (d.Type === 'Private' && !document.getElementById('f6').checked) return err('Clear the grinder before the next hunter\'s deer goes through, then check the box.');
         const maxLug = Number(s.lugs) || 35, lug = Math.round(num(v('flug')));
         if (!(lug >= 1 && lug <= maxLug)) {
@@ -6669,27 +6753,26 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             ? 'Which lug did the trim go into? Read the number off the side of it.'
             : 'There is no lug ' + esc(v('flug').trim()) + '. The lugs are numbered 1 to ' + maxLug + '.');
         }
-        /* v174 (backend 151): the count and the pork fat against the weighed lugs. Each is asked
-           once ("Are you sure?"); a confirmation is sent with the finish and goes on its Log row.
-           Intact cuts are left out of the count. v180 (backend 157): a yield outside the limits
-           is asked below, once: count again, or say what you found. With the note it saves. */
-        const netV = netVenD(d), porkOn = fatOn && !(document.getElementById('f7') || {}).checked && netV > 0 && c.pk > 0;
-        let porkLb = '', porkAuto = false;
-        if (porkOn) {   // v227: never asked; a box left as filled, or cleared, is the Weigh lugs amount
-          const fpEl = document.getElementById('fpork'), raw = v('fpork').trim(), typed = Math.round(num(raw) * 10) / 10;
-          porkAuto = raw === '' || !(typed >= 0) || !!(fpEl && fpEl.dataset.porkauto);
-          porkLb = porkAuto ? porkLbFor(d, Math.max(0, r1(netV - (c.il || 0)))) : typed;
-        }
-        /* v226 (backend 200): the packaged pounds are the truth. No count or yield question for the
-           packager; packages that do not fit the lugs correct the lug net on the server, against
-           whoever weighed them, and the answer carries a small note. The pork fat is still checked. */
-        // v227 (backend 201): no "Are you sure of the pork fat?". The ratio is checked at Weigh lugs.
+        // v227 (backend 201): the pork fat is never asked; a box left as filled, or cleared, is packaging's own amount.
+        // v226 (backend 200): no count or yield question for the packager.
         if (!crewRead('fcrew').length) return err('Tick who is on the packaging crew. Nobody is ticked.');   // v186
+        /* v251 (backend 224): every package from this deer, on the scale. Off from what its lugs make by more than the Settings limits, it is weighed
+           again, once; then it saves either way, and a miss is on the managers' list. */
+        const pkg = pkgLugs(), e0 = emptyLug();
+        if (!pkg.length) return err('Weigh the lug with all the packages from this deer in it.');
+        for (const g of pkg) { if (!(g > e0)) return err('Weigh the lug with the packages in it. An empty lug alone is ' + e0 + ' lb.'); if (g > 120) return err(g + ' lb is more than a lug holds. Check the scale.'); }
+        const fit = hasNet ? packageFitD(c.lb, c.want) : null;
+        if (fit && fit.off && !pkFirst) {
+          pkFirst = pkg; const ab = document.getElementById('pkgagain'); err('');
+          if (ab) ab.innerHTML = '<div class="note bad" id="pkgsay" style="font-size:17px">These packages weigh <b>' + esc(one(c.lb)) + ' lb</b>; this deer’s lugs make <b>' + esc(one(c.want)) + ' lb</b> (' + esc(one(lm.ground)) + ' ground' + (hasSt ? ', ' + esc(one(lm.steaks)) + ' steaks' : '') + (c.pork > 0 ? ', ' + esc(one(c.pork)) + ' pork fat' : '') + '). Check that every package is in the lug, and nobody else’s. Put it back on the scale and enter the weight again.</div>';
+          box.querySelectorAll('[data-pkglug]').forEach(i => { i.value = ''; }); calc(); { const i0 = box.querySelector('[data-pkglug]'); if (i0) i0.focus(); } return;
+        }
         trCrew = crewRead('fcrew');
         const packHow = (st.packing && st.packing.band === band(d.Band)) ? st.packing.how : '';
         if (packHow) delete st.packing;   // v171: this device is free for the next deer's packaging
-        celFin = { n: (c.pk || 0) + (ip || 0), lb: num(c.total) };   // v201
-        q('finish', { band: d.Band, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: porkOn ? porkLb : '', porkAuto: porkOn && porkAuto, sure: finSure, groundPackages: c.pk, lastPack: byLast ? Math.round(num(v('f1'))) : '', intactPackages: ip, intactLb: c.il, total: c.total, woundTrim: true, lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, 'Finish ' + d.Band);
+        celFin = { n: c.all, lb: c.lb };   // v201
+        q('finish', Object.assign({ band: d.Band, pack: true, crew: crewRead('fcrew'), crewFree: true, board: !!packHow, porkLb: c.porkOn ? c.pork : '', porkAuto: c.porkOn && c.porkAuto, groundPackages: c.pk, steakPackages: sp, lastPack: byLast ? Math.round(num(v('f1'))) : '', pkgLugs: pkg, total: c.lb,
+          lug: lug, grinderCleared: d.Type === 'Private', noPork: !!(document.getElementById('f7') || {}).checked || porkStockOut }, pkFirst ? { pkgAgain: true, pkgFirst: pkFirst } : {}, needWound ? { woundTrim: true } : {}), 'Finish ' + d.Band);
       }
       if (kind === 'release') {
         const to = v('f1') === 'other' ? v('f3').trim() : v('f1');
@@ -6713,14 +6796,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (pay.paid === '' || !(Number(pay.paid) >= 0)) return err('Enter the amount collected.');
           if (Number(pay.paid) !== owe.owing && !pay.payNote) return err('That isn\'t the $' + owe.owing + ' owing. Say why in the note.');
         }
-        q('release', Object.assign({ band: d.Band, to, pounds: v('f2') }, (document.getElementById('skullwent') || {}).checked ? { skullWent: true } : {}, pay), 'Release ' + d.Band);
+        q('release', Object.assign({ band: d.Band, to }, (document.getElementById('skullwent') || {}).checked ? { skullWent: true } : {}, pay), 'Release ' + d.Band);
       }
       // v175: a start that lands goes straight to that deer's processing view, Finish showing, whatever screen it was tapped on.
       const go0 = kind === 'start' ? () => showDeer(d.Band, false, 'started')
         : bdJust ? () => { showDeer(d.Band, false, 'nextup'); setTimeout(() => { if (document.getElementById('nextupcard')) window.scrollTo(0, 0); }, 80); }   // v176: "Nice work. Next up:", at the top, in view
+        : kind === 'weigh' ? () => { showDeer(d.Band, false, 'weighed'); setTimeout(() => { const p = $app.querySelector('[data-pork]'); if (p) centerOn(p); }, 90); }   // v251: the pork fat, big, with Start packaging under it
+        : kind === 'finish' && !(after && after.closeOut) ? () => { showDeer(d.Band, false, 'packed'); setTimeout(() => { if (document.getElementById('packedcard')) window.scrollTo(0, 0); }, 80); }   // v251: into the freezer, and the next deer. Never the release
         : (after || showBoard);
       const go = boardFor ? () => { go0(); boardShow(boardFor); } : go0;   // v183: the board card goes up over the screen it lands on
-      const ycO = kind === 'weigh' && bdJust ? ycTap(d, sent[sent.length - 1], ycPct) : null;   // v242
+      const ycO = kind === 'weigh' && firstW ? ycTap(d, sent[sent.length - 1], ycPct) : null;   // v242
       if (!H) { if (kind === 'finish') bpLastDeer(d); return go(); }   // v211
       /* v210 (Joe, 12/16/2026): queued on this phone, so the stage is celebrated now, not when the
          server answers. The save goes on behind it; a refusal ends it and shows as before. */
@@ -6730,16 +6815,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       let moved = false;
       const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false);
         if (stillOn(fmk)) go(); else if (boardFor) boardShow(boardFor);   // v226: never pulled back to this deer from another
-        if (kind !== 'start' && !bdJust) setTimeout(() => stepNext(d.Band), 60); };   // v194: the next step on the card, in view
+        if (['start', 'weigh', 'finish'].indexOf(kind) < 0 && !bdJust) setTimeout(() => stepNext(d.Band), 60); };   // v194: the next step on the card, in view
       /* v184 (backend 161, Joe 12/9/2026): Start processing, the Lugs form, the lug weights and
          Finish packaging count as saved only when the server says so. The last thing queued carries
          its green message and its board card, so a save confirmed later still says so. */
-      const TRACE = CFG.NOT_SAVED_CARD !== false && !!{ start: 1, lugs: 1, weigh: 1, finish: 1 }[kind] && sent.length > 0;
+      const TRACE = CFG.NOT_SAVED_CARD !== false && !!{ start: 1, lugs: 1, bddone: 1, weigh: 1, finish: 1 }[kind] && sent.length > 0;
       const trLugs = kind === 'start' ? ((boardFor && boardFor[0] && boardFor[0].lugs) || lugsOfD(d)) : kind === 'lugs' ? (trL || []) : lugsOfD(d);
       const holds = L => L.length > 1 ? 'lugs ' + lugTxt(L) + ' hold' : 'lug ' + lugTxt(L) + ' holds';
       const okMsg0 = !TRACE ? '' : kind === 'finish' ? 'Saved: band ' + band(d.Band) + ' finished' + (trLugs.length ? '; ' + nsLugs(trLugs) + (trLugs.length > 1 ? ' are' : ' is') + ' free' : '') + '.'
         : !trLugs.length ? 'Saved: band ' + band(d.Band) + ' has no lug.'
-        : 'Saved: ' + holds(trLugs) + ' band ' + band(d.Band) + (kind === 'weigh' ? ', weighed' : '') + '.';
+        : 'Saved: ' + holds(trLugs) + ' band ' + band(d.Band) + (kind === 'weigh' ? ', weighed' : kind === 'bddone' ? ', broken down' : '') + '.';
       // v186: the crew it was saved with, said back: "Saved: lug 16 holds band 1124202603 · Crew: Lucia".
       const okMsg = okMsg0 && trCrew && trCrew.length && (kind === 'start' || kind === 'finish') ? okMsg0.replace(/\.$/, '') + ' · Crew: ' + crewSay(trCrew) : okMsg0;
       /* v191 (backend 168, Joe 12/11/2026): the red card only where meat is about to go into a lug.
@@ -6747,7 +6832,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const RED = !!{ start: 1, lugs: 1 }[kind];
       if (TRACE) { const it = st.outbox.find(x => x.clientId === sent[sent.length - 1]); if (it) { it.saidOk = okMsg; if (!RED) it.quiet = true; if (boardFor) it.board = boardFor; save(); saveOutbox(); } }
       const pendWord = kind === 'finish' ? 'Band ' + band(d.Band) + ': packages not saved yet, retrying. Keep the lug tag with the packages.'
-        : 'Band ' + band(d.Band) + ': lug weights not saved yet, retrying. Keep the lug tag with the lug.';
+        : 'Band ' + band(d.Band) + ': ' + (kind === 'bddone' ? 'done breaking down' : 'lug weights') + ' not saved yet, retrying. Keep the lug tag with the lug.';
       // Off the form, and nothing says it was saved: that comes when it lands. It keeps trying by itself.
       const offForm = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); if (stillOn(fmk)) (after || showBoard)(); pendKick(); };   // v226
       let tries = 0, checking = false, cycled = false, nsT = null;
@@ -6787,7 +6872,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         lastSaved = { band: band(d.Band), msg: TRACE ? okMsg : msg, at: Date.now(), shown: 0 };   // v194: Scan next comes after this
         H.tick(); toast((TRACE ? okMsg : msg) + (lugNote ? ' ' + lugNote : ''), true);
         ycSaved(ycO, outs && outs[outs.length - 1]);   // v242
-        if (kind === 'weigh') flushPhotos();   // v245
+        if (kind === 'bddone') flushPhotos();   // v245
         setTimeout(moveOn, TICK_MS);
       }, e => {
         if (nsT) clearTimeout(nsT);
@@ -6798,7 +6883,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         sent.forEach(id => { delete waiters[id]; });
         pressOff(H, false);
         weighPhotoAfter = null;
-        if (kind === 'weigh') { const gone = photoQ.filter(x => x.kind === 'shot' && x.band === band(d.Band)); photoQ = photoQ.filter(x => gone.indexOf(x) < 0); gone.forEach(x => pDel(x.id)); }   // v245: the form still has it
+        if (kind === 'bddone') { const gone = photoQ.filter(x => x.kind === 'shot' && x.band === band(d.Band)); photoQ = photoQ.filter(x => gone.indexOf(x) < 0); gone.forEach(x => pDel(x.id)); }   // v245: the form still has it
         // v226 (backend 200): the server's range asked for a re-weigh the phone's did not: weigh again, typed fresh.
         if (kind === 'weigh' && (e.ask === 'reweigh' || e.ask === 'reweighwhy')) {
           const L2 = lugsOfD(d), W2 = {}; L2.forEach(k => { W2[k] = Math.round(num(v('wl' + k)) * 10) / 10; });
@@ -8343,7 +8428,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const outAction = d => {
     if (!d || d.Status === 'Released' || d.Status === 'Voided') return '';
     if (d.Type === 'Cold storage') return d.Status === 'Hanging' ? 'release' : '';
-    if (d.Status === 'Ready') return 'release';
+    if (d.Status === 'Ready') return d.Type === 'Donated' && !d['Processing finished'] ? 'release' : '';   // v251: a packaged deer opens its card, not the form; one going out whole is as it was
     if (d.Status === 'Hanging') return 'move';   // v203: not a deer in lugs
     return '';
   };
@@ -8372,7 +8457,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (isCold && f.coldOverdue && f.coldText !== 'sent') add(3, 'The collection reminder text ' + (f.coldText === 'failed' ? 'failed to send' : 'has not gone') + '.', 'msg', 'Message hunter');
     const owe = owedOn(d);
     if (owe && !owe.settled && !owe.free) add(3, '$' + owe.owing + ' owing on this deer.', 'pay', 'Take payment');
-    if (d.Status === 'Ready' && d.Type === 'Donated' && !d['First pack #']) add(2, 'Finished, but it has no package numbers.', '', '');
+    if (d.Status === 'Ready' && d.Type === 'Donated' && !donatedPackedD(d)) add(2, 'Finished, but it has no package numbers.', '', '');
     if (d.Status === 'Ready' && d.Type === 'Donated' && !d['Sent to Martin']) add(3, 'Donated and not yet marked as on Martin\'s sheet. That is done outside the app.', '', '');
     if (d.Status === 'Ready' && d.Type === 'Private' && f.readyText !== 'sent') add(3, 'The ready-for-pickup text ' + (f.readyText === 'failed' ? 'failed to send' : 'has not gone') + ' to the hunter.', 'msg', 'Message hunter');
     if (d['Skull kept'] === 'Yes' && d['Skinner'] && !isCold) {
@@ -8435,7 +8520,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const c = $app.querySelector('[data-band]'); if (!c) return;
     if (goNext(c, { step: false })) return;
     const sn = document.getElementById('ds');
-    const t = sn && shown(sn) && sn.closest('#scanafter') ? sn : [...c.querySelectorAll('button[data-a]')].find(x => !x.disabled && !x.classList.contains('ghost') && shown(x));
+    const t = sn && shown(sn) && sn.closest('#scanafter') ? sn : [...c.querySelectorAll('button[data-a]')].find(x => !x.disabled && !x.classList.contains('ghost') && x.dataset.a !== 'release' && shown(x));   // v251: never the release
     if (t) { centerOn(t); window.__hgNext = { at: Date.now(), id: t.id || t.dataset.a || '', q: false }; }
   }
   const seenAdd = d => { const b = band(d.Band); scanSeen = [{ band: b, who: d['Hunter name'] || '', type: d.Type || '', at: Date.now() }].concat(scanSeen.filter(x => x.band !== b)).slice(0, 40); };
@@ -8454,7 +8539,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
 
   function showDeer(b, fromScan, why) {
     b = band(b); shownBand = b;
+    packedFor = why === 'packed' || (!why && !fromScan && packedFor === b) ? b : '';   // v251
     if (why === 'nextup') { nextUpFor = b; startedFor = ''; }   // v176
+    else if (why === 'weighed' || why === 'packed') { nextUpFor = ''; startedFor = ''; }   // v251
     else { if (fromScan || why) startedFor = b; else if (startedFor !== b) startedFor = '';   // v175: who started it stays up through a background redraw of this deer
       if (nextUpFor !== b) nextUpFor = ''; }
     if (rackView && rackView !== b) rackView = null;
@@ -8489,7 +8576,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div style="font-size:34px;font-weight:800;letter-spacing:2px">' + u.level.toUpperCase() + '</div>' +
         '<div style="font-size:17px;margin-top:4px">' + Math.floor(u.hours) + ' hours hung' + (d.Type === 'Donated' ? ' · donated: goes first' : '') + '</div>' +
         '<div style="font-size:16px;opacity:.9;margin-top:4px">' + (u.i >= 4 ? 'Over the maximum hold: tell a manager now.' : u.i === 3 ? 'Past the start-by time: process next.' : u.i === 2 ? 'Process today.' : u.i === 1 ? 'Process when there\'s room.' : 'Let it hang at least overnight.') + '</div></div>'
-      : '<div class="card"><b>' + esc(d.Status === 'Processing' ? 'Being processed' : d.Status === 'Ready' ? 'Processed: ready for pickup or delivery' : d.Status) + '</b></div>';
+      : '<div class="card"><b>' + esc(d.Status === 'Processing' ? 'Being processed' : donatedPackedD(d) ? 'Packaged' : d.Status === 'Ready' ? 'Processed: ready for pickup' : d.Status) + '</b></div>';
     /* The band is the screen's identity, so moving from one deer to another is a navigation and
        lands at the top, while redrawing the same deer keeps the scroll. */
     const rack = rackView === b && antlerBandFor(d);
@@ -8498,7 +8585,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        saved, under the green Saved line at the foot of the deer, outlined, and deaf for a second. */
     const after0 = lastSaved && lastSaved.band === b && scanSeen.some(x => x.band === b) && Date.now() - lastSaved.at < 30 * 60e3;
     if (after0 && !lastSaved.shown) lastSaved.shown = Date.now();
-    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + coBackHtml(b) + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
+    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + coBackHtml(b) + packedHtml(d, packedFor === b) + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
       (after0 ? '<div id="scanafter" style="margin-top:12px"><div class="note ok" id="savedok">' + esc(lastSaved.msg) + '</div>' +
         '<button class="btn ghost" id="ds" style="width:100%;margin:6px 0 0">Scan next</button></div>' : '') + seenHtml(band(d.Band)), false, band(d.Band));
     const c = $app.querySelector('[data-band]');
@@ -8959,7 +9046,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call(Object.assign({ action: 'grind', band: d.Band, unit: devUnit(), /* v249 */ clientId: cid, at: grindAt.at, ...lateWhy('grind', d), board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, unit: devUnit(), /* v249 */ clientId: cid, pack: true, at: grindAt.at, ...lateWhy('grind', d), board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
       st.floorDay = workDayIso();
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
@@ -10553,7 +10640,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       esc(x.hunter || 'no name') + ' · ' + esc(x.deer || 'deer') +
       (x.confirmation ? ' · ' + esc(x.confirmation) : '') +
       (priv ? ' · finished ' + esc(x.since) : ' · in ' + x.daysHeld + ' days') + '</div>' +
-      (x.skull ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +
+      (x.skull && !priv ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +   // v251: a processed deer's head is tracked on the skull list
         'It is tagged ' + esc(band) + ' at the skinning station. Do not let him leave without it.</div>' +
         '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') +   // v176
       breakdown +
@@ -10565,8 +10652,6 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (d.manager ? 'Enter it first (Owes a confirmation number), or say why it is going out without one.' : 'Enter it first (Owes a confirmation number), or ask a manager to release it.') + '</div>' +
           (d.manager ? '<input id="occr" type="text" maxlength="200" placeholder="Why it is going out without a number">' : '') : '') +
       '<label for="octo">Who is collecting it?</label><input id="octo" type="text" autocomplete="off" value="' + esc(x.hunter || '') + '" autocapitalize="words" autocorrect="off" spellcheck="false">' +
-      (priv ? '<label for="oclb">Pounds going out <span class="hint">Leave as is unless it was reweighed</span></label>' +
-        '<input id="oclb" type="number" inputmode="decimal" value="' + esc(x.lb || '') + '">' : '') +
       (owes
         ? (squareReady()
             ? '<button class="btn" id="ocsq">Take ' + money(x.owing) + ' on Square</button>' +
@@ -10597,8 +10682,6 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       }
       const nc = document.getElementById('ocnc');
       if (nc && nc.checked) f.callout = false;
-      const lb = document.getElementById('oclb');
-      if (lb && lb.value) f.pounds = lb.value;
       { const sw = document.getElementById('skullwent'); if (sw && sw.checked) f.skullWent = true; }   // v176
       return f;
     };
@@ -10873,7 +10956,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       packing: all.filter(d => d.Status === 'Processing' && ipPack(d)).map(d => row(d, 'pack')).sort(old) };
   }
   const ipAge = h => h < 1 ? Math.round(h * 60) + ' min' : Math.floor(h) + ' h ' + ('0' + Math.floor((h % 1) * 60)).slice(-2) + ' min';
-  const porkShort = d => { const p = porkPctD(d); return !(p.pct > 0) ? 'no pork fat' : intactD(d) ? 'pork fat at Finish packaging (intact cuts)' : 'add <b>' + esc(one(porkLbFor(d))) + ' lb pork fat</b>'; };
+  const porkShort = d => { const p = porkPctD(d); return !(p.pct > 0) ? 'no pork fat' : 'add <b>' + esc(one(porkLbFor(d))) + ' lb pork fat</b>'; };
   function ipRow(x) {
     const d = x.d, lim = ipHours(), timed = x.stage !== 'pack' && x.at > 0, lvl = timed && x.hrs >= lim[1] ? 'red' : timed && x.hrs >= lim[0] ? 'amber' : 'ok';
     const crew = crewNames(d['Breakdown crew'] || d['Processor number'] || ''), L = lugsOfD(d);
@@ -10881,7 +10964,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<span class="ipage">' + (x.stage === 'pack' ? 'packaging' : x.at ? ipAge(x.hrs) : '—') + '</span> ' +
       '<b>' + esc(band(d.Band)) + '</b> · ' + esc(boardName(d)) + '<br><span class="status">' + esc(d.Type || '') + (d['Deer'] ? ' · ' + esc(d['Deer']) : '') +
       ' · lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L) || 'none') + (crew ? ' · ' + esc(crew) : '') + '</span>' +
-      (x.stage === 'ready' ? '<div data-ippork>' + esc(one(netVenD(d))) + ' lb net venison · ' + porkShort(d) + '</div>' : '') + '</button>';
+      (x.stage === 'ready' ? '<div data-ippork>' + (packOwedD(d) ? (packOwedD(d) === 'steaks' ? esc(one(netVenD(d))) + ' lb net venison · steaks question still to answer' : 'Lugs not weighed yet: packaging weighs them first') : esc(one(netVenD(d))) + ' lb net venison · ' + porkShort(d)) + '</div>' : '') + '</button>';
   }
   function ipCss() {
     if (document.getElementById('ipcss')) return;
@@ -10899,8 +10982,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (list.length ? list.map(ipRow).join('') : '<p class="status">' + empty + '</p>') + '</div>';
     frame('inprocess', 'In process', numTabs('inprocess') +
       '<p class="status">Amber after ' + lim[0] + ' hours in the same stage, red after ' + lim[1] + '. Tap a deer to open it.</p>' +
-      sec('ipbd', 'Breaking down', 'Processing started, lugs not weighed yet', L.bd, 'Nothing is being broken down.') +
-      sec('ipready', 'Ready to grind', 'Lugs weighed, no package numbers yet · oldest first', L.ready, 'Nothing is waiting for the grinder.') +
+      sec('ipbd', 'Breaking down', 'Processing started, not done breaking down yet', L.bd, 'Nothing is being broken down.') +
+      sec('ipready', 'Ready to grind', 'Done breaking down, no package numbers yet · oldest first', L.ready, 'Nothing is waiting for the grinder.') +
       sec('ipheld', 'Skinned, lug held', 'A lug is assigned but breakdown hasn’t started', L.held, 'No hanging deer is holding a lug.') +
       (L.packing.length ? sec('ippack', 'Packaging', 'Package numbers drawn, not finished yet', L.packing, '') : ''));
     numTabsWire();
@@ -10935,31 +11018,29 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
 
   /* ---------- v183 (backend 160): the pork fat, said big ---------- */
-  const porkWhere = d => { const L = lugsOfD(d); return L.length > 1 ? 'lugs ' + lugTxt(L).replace(/, ([^,]*)$/, ' and $1') : L.length ? 'lug ' + lugTxt(L) : 'the grind'; };
-  function porkCardHtml(d) {
-    if (!d || isViewer()) return '';
-    const p = porkPctD(d), net = netVenD(d);
-    if (!(p.pct > 0)) return '<div class="note ok" data-pork="none" style="font-size:22px;font-weight:800;margin:0 0 10px">No pork fat for this deer<div class="status" style="font-weight:400">' + esc(capFirst(p.why)) + '.</div></div>';
-    if (intactD(d)) return '<div class="note warn" data-pork="intact" style="font-size:20px;font-weight:800;margin:0 0 10px">Pork fat goes in the ground only<div class="status" style="font-weight:400">This hunter wants intact cuts. ' +
-      esc(p.pct) + '% of what goes to the grinder: the amount shows at Finish packaging, once the intact cuts are out.</div></div>';
-    if (!(net > 0)) return '';
-    const L = lugsOfD(d), w = lugWeightsD(d), e = emptyLug();
-    const split = L.length > 1 ? '<div class="status" data-porksplit style="font-weight:400">' + L.map(k => (w[k] > 0 ? one(r1(Math.max(0, w[k] - e) * p.pct / 100)) : '?') + ' lb to lug ' + ('0' + k).slice(-2)).join(' · ') + '</div>' : '';
-    return '<div class="note warn" data-pork="add" data-porklb="' + esc(one(porkLbFor(d))) + '" style="margin:0 0 10px;border:3px solid #B8860B">' +
-      '<div style="font-size:30px;font-weight:900;line-height:1.15">Add ' + esc(one(porkLbFor(d))) + ' lb pork fat to ' + esc(porkWhere(d)) + '</div>' + split +
-      '<div class="status">' + esc(p.pct) + '% of ' + esc(one(net)) + ' lb net venison: a percentage of the venison, not of the finished blend.</div></div>';
+  /* v251: a Yes / No made of two buttons. `cur` is what it opens with. */
+  const ynHtml = (id, q, cur, hint) => '<div class="kindsw" id="' + id + '" data-q role="group" aria-label="' + esc(q) + '"><span style="flex:1 0 100%;width:100%"><b>' + esc(q) + '</b>' + (hint ? ' <span class="hint">' + esc(hint) + '</span>' : '') + '</span>' +
+    ['Yes', 'No'].map(x => '<button type="button" data-v="' + x + '"' + (cur === x ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + ' style="min-width:92px">' + x + '</button>').join('') + '</div>';
+  const ynVal = id => { const b = document.querySelector('#' + id + ' .on'); return b ? b.dataset.v : ''; };
+  const ynWire = (id, fn) => document.querySelectorAll('#' + id + ' [data-v]').forEach(b => { b.onclick = () => { document.querySelectorAll('#' + id + ' [data-v]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }); const fe = document.getElementById('ferr'); if (fe) fe.textContent = ''; fn(b.dataset.v); }; });
+  const pkgRow = i => '<label for="pkg' + i + '">' + (i ? 'Weight of lug ' + (i + 1) + ', with the rest of its packages (lb)' : 'Weight of lug with all packages from this deer (lb)') + '</label><input id="pkg' + i + '" data-pkglug type="number" inputmode="decimal" min="0" step="0.1">';
+  const porkCardHtml = d => !d || isViewer() || packOwedD(d) || !(netVenD(d) > 0) ? '' : porkSay(d, lugMathD(d));
+  /* v251: on the ground venison only; the ground and steak pounds under it, and about how many packages the steaks make. `m`: lugSum's. */
+  function porkSay(d, m) {
+    const p = porkPctD(d), lb = porkLbFor(d, m.ground), L = lugsOfD(d), fb = S().fatBand || [7, 13], g = r1(p.pct / (100 + p.pct) * 100), k = steakPacks(m.steaks);
+    const under = '<div data-porksum style="font-size:18px;font-weight:400;margin-top:6px">Ground venison <b>' + esc(one(m.ground)) + ' lb</b> · ' + (m.steaks > 0 ? 'steaks <b>' + esc(one(m.steaks)) + ' lb</b>' : 'no steaks') + '</div>' +
+      (m.steaks > 0 ? '<div data-steakexp style="font-size:18px;font-weight:400">' + esc(one(m.steaks)) + ' lb of steaks: about <b>' + k + ' package' + (k === 1 ? '' : 's') + '</b></div>' : '');
+    const box = (kind, cls, head, more) => '<div class="note ' + cls + '" data-pork="' + kind + '" data-porklb="' + esc(one(lb)) + '" style="margin:0 0 10px' + (kind === 'add' ? ';border:3px solid #B8860B' : '') + '"><div style="font-size:' + (kind === 'add' ? 32 : 22) + 'px;font-weight:900;line-height:1.15">' + head + '</div>' + under + more + '</div>';
+    if (!(m.ground > 0)) return box('none', 'ok', 'All steaks: nothing to grind', '');
+    if (!(p.pct > 0)) return box('none', 'ok', 'No pork fat for this deer', '<div class="status">' + esc(capFirst(p.why)) + '.</div>');
+    const split = L.length > 1 ? '<div class="status" data-porksplit>' + L.filter(x => m.per[x] > 0).map(x => one(r1(m.per[x] * p.pct / 100)) + ' lb to lug ' + two(x)).join(' · ') + '</div>' : '';
+    return box('add', 'warn', 'Add ' + esc(one(lb)) + ' lb pork fat', split + '<div class="status">' + esc(p.pct) + '% of the ground venison, never of the steaks.</div>' +
+      // v227 (backend 201): the ratio is checked here, at the weighing, not at Finish packaging.
+      (g < fb[0] || g > fb[1] ? '<div class="status"><b data-wporkflag>Check the Settings pork fat %: ' + esc(p.pct) + '% of the venison is ' + esc(g) + '% of the grind, outside ' + esc(fb[0]) + ' to ' + esc(fb[1]) + '%.</b></div>' : ''));
   }
   // The finish form's line: what goes in, on what goes to the grinder.
   const porkAddText = (d, groundLb) => { const p = porkPctD(d);
-    return 'Add <b>' + esc(one(porkLbFor(d, groundLb))) + ' lb pork fat</b> to the ground: ' + esc(p.pct) + '% of ' + esc(one(groundLb)) + ' lb ' + (intactD(d) ? 'going to the grinder, the intact cuts out.' : 'net venison.'); };
-  // The weigh form, as the lugs are typed.
-  const porkLive = (d, net) => { const p = porkPctD(d);
-    if (!(p.pct > 0)) return '<br><span data-wpork>No pork fat for this deer (' + esc(p.why) + ').</span>';
-    if (intactD(d)) return '<br><span data-wpork>Pork fat: worked out at Finish packaging, once the intact cuts are out.</span>';
-    // v227 (backend 201): the ratio is checked here, at Weigh lugs, not at packaging.
-    const fb = S().fatBand || [7, 13], g = r1(p.pct / (100 + p.pct) * 100);
-    const flag = g < fb[0] || g > fb[1] ? ' <b data-wporkflag>Check the Settings pork fat %: ' + esc(p.pct) + '% of the venison is ' + esc(g) + '% of the grind, outside ' + esc(fb[0]) + ' to ' + esc(fb[1]) + '%.</b>' : '';
-    return '<br><span data-wpork>Pork fat to add: <b>' + esc(one(r1(net * p.pct / 100))) + ' lb</b> (' + esc(p.pct) + '% of the net venison)' + flag + '</span>'; };
+    return 'Add <b>' + esc(one(porkLbFor(d, groundLb))) + ' lb pork fat</b> to the ground: ' + esc(p.pct) + '% of ' + esc(one(groundLb)) + ' lb ground venison.'; };
 
   /* ---------- v183 (backend 160, Joe 12/9/2026): the dry-erase board ----------
      Nothing on a lug can be written on, so each deer goes on the board under the day. A full-screen
@@ -11309,14 +11390,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const c = $app.querySelector('[data-band]'); if (!c) return;
     // act() calls this only once the finish is saved or queued (a refusal stays on the form), and the
     // phone's copy can still say Processing until Home answers: so it counts as finished here.
-    act('finish', d, c.querySelector('.form'), () => {
+    if (packOwedD(d)) return act(bdOwedD(d) ? 'bddone' : 'weigh', d, c.querySelector('.form'));   // v251: its weights, or the steaks question, come first
+    const done = () => {
       if (coLug) {
         coLug.going = '';
         had.forEach(k => { delete coLug.ans[k]; coLug.gone = coLug.gone.filter(y => y.lug !== k).concat({ lug: k, band: b, hunter: hunter, ans: 'finish' }); });
         return back.open();
       }
       showDeer(b);
-    });
+    };
+    done.closeOut = true;   // v251: back to the close-out, not to "Packaged"
+    act('finish', d, c.querySelector('.form'), done);
   }
   const coBackHtml = b => coLug && coLug.going === b ? '<div class="note warn" id="coback" style="font-size:17px"><b>From the close-out.</b> Finish packaging for this deer; once it is saved you go back to the close-out. ' +
     '<button type="button" class="btn ghost" id="cobackgo" style="display:block;margin-top:6px">Back to the close-out</button></div>' : '';
@@ -11804,11 +11888,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="card' + (fill ? ' ' + fill : '') + '"><b>Cooler: ' + c.inCooler + ' of ' + c.capacity + ' (' + c.pctFull + '% full)</b>' +
       '<div class="tiles">' + tile(c.donatedHanging, 'Donated hanging') + tile(c.privateHanging, 'Private hanging') +
       (c.coldStorage !== undefined ? tile(c.coldStorage, 'Cold storage') : '') +
-      tile(c.processing, 'Being processed') + tile(x.ready.deer, 'Packaged, waiting') + '</div>' +
+      tile(c.processing, 'Being processed') + tile(x.ready.deer, 'Private, ready for pickup') + '</div>' +
       (c.coldOverdue ? '<div class="note warn">' + c.coldOverdue + ' cold-storage deer past ' + c.coldDays + ' days. Call the hunters \u2014 the Society allows longer while there is room.</div>' : '') +
       (c.pastMaxHold ? '<div class="note bad">' + c.pastMaxHold + ' over the ' + c.maxHold + '-hour maximum hold. Tell Joe now.</div>' : '') +
       (c.pastStartBy - c.pastMaxHold > 0 ? '<div class="note warn">' + (c.pastStartBy - c.pastMaxHold) + ' past ' + c.startBy + ' hours: process next.</div>' : '') +
-      (x.ready.deer ? '<div class="status">' + fmt(x.ready.lb) + ' lb packaged and waiting for pickup or delivery (' + x.ready.donated + ' donated deer).</div>' : '') + '</div>' +
+      (x.ready.deer ? '<div class="status">' + fmt(x.ready.lb) + ' lb of private deer packaged and waiting for pickup.</div>' : '') + '</div>' +
       '<div class="card' + (x.oldest && x.oldest.hours >= c.maxHold ? ' red' : x.oldest && x.oldest.hours >= c.startBy ? ' amber' : '') + '"><b>Longest hanging</b>' +
       (x.oldest ? '<div class="deer"><div><span class="band">' + esc(x.oldest.band) + '</span> <span class="tag ' + (x.oldest.type === 'Donated' ? 'don">DONATED' : 'prv">PRIVATE') + '</span>' +
         '<div class="status">In ' + esc(when(x.oldest.intake)) + (x.oldest.deer ? ' · ' + esc(x.oldest.deer) : '') + '</div></div><div class="hrs">' + x.oldest.hours + ' h</div></div>' : '<div class="status">Nothing hanging.</div>') + '</div>' +
@@ -12628,8 +12712,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
               ? '<label class="choice"><input type="checkbox" data-mrover="' + b.k + '"> <span>' + (b.confirm ? '<b>Release it anyway</b>' : b.k === 'unpaid' ? 'Let it go <b>unpaid</b>' : 'Release it <b>without the number</b>') + ' <span class="hint">manager</span></span></label>' +
                 (b.confirm ? '' : '<input type="text" data-mrwhy="' + b.k + '" maxlength="200" placeholder="' + (b.k === 'unpaid' ? 'Why it is going out unpaid' : 'Why it is going out without a number') + '" hidden>')
               : '')).join('') +
-          (priv ? '<label>Pounds going out <span class="hint">leave as is unless it was reweighed</span></label><input type="number" inputmode="decimal" data-mrlb value="' + esc(x.lb || '') + '">' : '') +
-          (x.skull ? '<label class="choice"><input type="checkbox" data-mrskull> <span>The skull went with him</span></label>' : '') +   // v176
+          (x.skull && !priv ? '<label class="choice"><input type="checkbox" data-mrskull> <span>The skull went with him</span></label>' : '') +   // v176
           '</div></div>'; }).join('') +
       '<label for="mrto">Released to</label><input id="mrto" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(sel[0].hunter || '') + '">' +
       '<label for="mrby">Released by</label><select id="mrby">' + staff.map(p => '<option value="' + esc(p.number) + '"' + (p.number === st.staff.number ? ' selected' : '') + '>' + esc(p.name || p.number) + '</option>').join('') + '</select>' +
@@ -12658,7 +12741,6 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (!why) return err('Say why ' + x.band + ' is going out ' + (b.k === 'unpaid' ? 'unpaid.' : 'without a confirmation number.'));
           if (b.k === 'unpaid') { f.unpaid = true; f.unpaidReason = why; } else f.confReason = why;
         }
-        const lb = c.querySelector('[data-mrlb]'); if (lb && lb.value) f.pounds = lb.value;
         { const sw = c.querySelector('[data-mrskull]'); if (sw && sw.checked) f.skullWent = true; }   // v176
         jobs.push(f);
       }
@@ -12985,7 +13067,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      and Joe always. Every one is written down (the Refusals tab) whether or not the button is
      tapped. */
   const STOP_WORDS = { start: 'Start processing', finish: 'Finish packaging', grind: 'Start packaging', skinbegin: 'Skin it', skin: 'Finished skinning',
-    setlugs: 'Change the lugs', offrail: 'Take off the rail', move: 'Move to', carcassweight: 'Carcass weight', lugweights: 'Done breaking down', setcrew: 'Edit a crew',
+    setlugs: 'Change the lugs', offrail: 'Take off the rail', move: 'Move to', carcassweight: 'Carcass weight', bddone: 'Done breaking down', lugweights: 'Weigh the lugs', setcrew: 'Edit a crew',
     undo: 'Undo', checkout: 'Release', release: 'Release', freelug: 'Free a lug', intake: 'Check-in',
     lug: 'Choose a lug', scan: 'Scan a band', number: 'Enter a number' };   // v176: the new names; no lug label to scan
   let stopNow = null, stopTimer = null, stopQuiet = false, stopHeld = [], scanMissed = '';
@@ -13251,6 +13333,41 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       };
     } catch (e) { weighCardOpen = false; }
   }
+  /* v251 (backend 224): the breakdown crew's yield, the next time they are in the app after packaging weighed the lugs. One card at a time, oldest
+     first; Done says it was seen. With the card off in Settings, only a personal best comes, once. */
+  const ydSeen = {};
+  function yieldDueShow() {
+    try {
+      const list = ((st.home || {}).yieldDue || []).filter(k => k && k.band); if (!list.length || !ycOk() || current !== 'home') return;
+      const again = list.filter(k => ydSeen[k.band]).map(k => k.band); if (again.length) yieldSeenSend(again);
+      const k = list.find(x => !ydSeen[x.band]);
+      if (!k || yc || ycBusy() || weighCardOpen || fsUp() || document.getElementById('hgsched')) return;
+      const o = { id: 'due-' + k.band, by: st.number, band: k.band, pct: k.pct, due: 1 };
+      if (!ycCardOn()) { ydSeen[k.band] = 1; yieldSeenSend([k.band]); if (k.best) ycCel(k.best); return; }
+      ycGo(o, k);
+    } catch (e) { /* the figures are on My numbers */ }
+  }
+  function yieldSeenSend(bands) {
+    call({ action: 'yieldseen', bands: bands }).then(r => { if (st.home) { st.home.yieldDue = (r && r.yieldDue) || []; save(); } if (!bands.some(b => !ydSeen[b])) yieldDueShow(); }, () => { /* sent again from the next Home */ });
+  }
+  /* v251 (backend 224): managers. How the steaks were packed, deer by deer, and the packages whose weight did not match their lugs. */
+  async function showSteaks() {
+    if (!isMgr()) return showHome();
+    frame('steaks', 'Steak packages', '<div id="stbox"><p class="status">Loading…</p></div>');
+    const box = document.getElementById('stbox'); let r;
+    try { r = await call({ action: 'steaklist' }); }
+    catch (e) { if (box && current === 'steaks') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'steak packages')) + '</div>'; return; }
+    if (current !== 'steaks' || !box) return;
+    const t = r.totals || {}, lbs = v => esc(one(Number(v) || 0)) + ' lb', av = v => v === null || v === undefined ? '—' : Number(v).toFixed(2) + ' lb', row = (x, body, cls) => '<button type="button" class="card" data-stk="' + esc(x.band) + '" style="display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;margin:0 0 8px' + (cls ? ';border-left:6px solid #B8860B' : '') + '">' +
+      '<b>Band ' + esc(x.band) + '</b> <span class="status">' + esc(x.type || '') + ' · ' + esc(when(x.at)) + '</span>' + body + '<div class="status">Packaged by ' + esc((x.crew || []).join(', ') || 'nobody recorded') + '</div></button>';
+    box.innerHTML = '<p class="status">This season. A steak package is ' + esc(r.size) + ' lb: over-packed is an average above ' + esc(r.max) + ' lb, under-packed is more packages than the pounds make.</p>' +
+      '<div class="tiles" id="sttotals">' + tile(t.deer || 0, 'Deer with steaks') + tile(lbs(t.lb), 'Steaks') + tile(t.packages || 0, 'Packages') + tile(av(t.avg), 'Average') + tile(t.over || 0, 'Over-packed') + tile(t.under || 0, 'Under-packed') + tile(t.ok || 0, 'OK') + '</div>' +
+      ((r.steaks || []).length ? r.steaks.map(x => row(x, '<div data-stfig>' + lbs(x.lb) + ' in ' + esc(x.packages) + ' package' + (x.packages === 1 ? '' : 's') + ', average <b>' + av(x.avg) + '</b> · <b data-stcheck>' + esc(x.check) + '</b>' + (x.check === 'OK' ? '' : ' (about ' + esc(x.want) + ')') + (x.run ? ' · ' + esc(x.run) : '') + '</div>' +
+          (x.length === 'No' ? '<div class="status">The cutter said they were not cut to the bench scraper’s length.</div>' : ''), x.check !== 'OK')).join('') : '<div class="note ok" id="stnone"><b>No deer with steaks yet this season.</b></div>') +
+      '<h2 style="margin-top:18px">Package weights that didn’t match</h2><p class="status">Off from the lug weights by more than ' + esc((r.limit || [])[0]) + ' lb or ' + esc((r.limit || [])[1]) + '%, whichever is larger, after weighing again.</p>' +
+      ((r.off || []).length ? r.off.map(x => row(x, '<div data-stoff>Packages <b>' + lbs(x.packaged) + '</b>, lugs make ' + lbs(x.want) + ': <b>' + (x.off > 0 ? '+' : '') + esc(x.off) + ' lb</b></div>' + (x.weighedBy ? '<div class="status">Lugs weighed by ' + esc(x.weighedBy) + '</div>' : ''), 1)).join('') : '<div class="note ok"><b>None.</b></div>');
+    box.querySelectorAll('[data-stk]').forEach(b => { b.onclick = () => showDeer(b.dataset.stk); });
+  }
   async function showWeightReviews(said) {
     if (!isMgr()) return showHome();
     frame('weightreviews', 'Weight Reviews', (said ? '<div class="note ok" id="wrsaid">' + esc(said) + '</div>' : '') + '<div id="wrbox"><p class="status">Loading…</p></div>');
@@ -13270,12 +13387,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const head = x => '<b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + (x.type ? ' · ' + esc(x.type) : '') + (x.status ? ' · ' + esc(String(x.status).toLowerCase()) : '') + '</span>';
     const what = x => x.stage === 'Packaging'
       ? 'Lugs weighed <b>' + esc(x.net) + ' lb</b>' + (x.lugs ? ' (lug ' + esc(x.lugs) + ')' : '') + '; packaging showed <b>' + esc(x.corrected) + ' lb</b>' + (x.diff !== null && x.diff !== undefined ? ' (' + (x.diff > 0 ? '+' : '') + esc(x.diff) + ' lb)' : '') + (x.packager ? '. Packaged by ' + esc(x.packager) : '') + '.'
+      : x.stage === 'Packages' ? 'The packages did not match the lug weights: ' + esc(x.note || '') + '.'   // v251: a scale weight against a scale weight
       : x.stage === 'Weigh-in'
         ? 'Weighed twice: ' + esc(x.firstEntry || '—') + ' then ' + esc(x.secondEntry || '—') + ' lb · ' + esc(x.net) + ' lb net' + (x.carcass ? ' from a ' + esc(x.carcass) + ' lb carcass (' + esc(x.pct) + '%)' : '') + '.'
         : 'Yield ' + esc(x.pct) + '% (' + esc(x.stage === 'Finish' ? x.packaged + ' lb packaged' : x.net + ' lb net in the lugs') + ' from a ' + esc(x.carcass) + ' lb carcass), confirmed at the bench.';
     const card = x => x.stage !== 'Packaging' ? '' : '<div class="status" data-wrcard>' + (x.cardSeen ? (/^not sent/.test(x.cardSeen) ? 'Card: ' + esc(x.cardSeen) : 'Card seen ' + esc(when(x.cardSeen))) : 'Card not seen yet') + '</div>';
-    box.innerHTML = '<p class="status">Lug weights outside the normal range' + (rg.low ? ' (' + esc(rg.low) + ' to ' + esc(rg.high) + '% of the carcass)' : '') + ' that were weighed twice, and lug weights packaging showed were off. ' +
-      'Each is on the person who weighed the lugs. Nothing is waiting on you.</p>' +
+    box.innerHTML = '<p class="status">Lug weights outside the normal range' + (rg.low ? ' (' + esc(rg.low) + ' to ' + esc(rg.high) + '% of the carcass)' : '') + ' that were weighed twice, and package weights that did not match the lugs. ' +
+      'Each is on the person who did the weighing. Nothing is waiting on you.</p>' +
       (people.length ? '<div class="card" id="wrpeople"><b>By person</b>' + people.map(p => '<div class="trow" data-wrp="' + esc(p.number) + '" style="display:flex;justify-content:space-between"><span>' + esc(p.name) + '</span><span>' + esc(p.week) + ' this week · ' + esc(p.season) + ' this season</span></div>').join('') + '</div>' : '') +
       (list.length ? list.map(x => '<div class="card" data-wr="' + esc(x.id) + '"' + (x.reviewedAt ? ' data-wrdone="1"' : '') + '>' + head(x) +
           '<div class="status" data-wrwho><b>' + esc(x.who) + '</b> · ' + esc(x.stage === 'Packaging' ? 'packaging' : x.stage === 'Weigh-in' ? 'weigh-in' : String(x.stage || '').toLowerCase()) + ' · ' + esc(when(x.when)) + '</div>' +
@@ -13741,27 +13859,52 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* --- Done breaking down ---
      The lug weights landing is the end of breakdown. It is written onto the deer this phone holds,
      so the card says "In lugs: ready to grind" before the next Home answer comes back. */
-  function weighedLocal(f, at) {
-    const b = band((f || {}).band), W = (f || {}).weights || {}; if (!b || !st.home) return;
-    const e = emptyLug();
-    (st.home.deer || []).forEach(d => {
-      if (band(d.Band) !== b || d.Status !== 'Processing') return;
-      const L = lugsOfD(d), was = lugWeightsD(d), w = {};
-      L.forEach(k => { const g = num(W[k] !== undefined ? W[k] : W[('0' + k).slice(-2)]); w[k] = g > 0 ? g : was[k]; });
-      if (!L.length || L.some(k => !(w[k] > 0))) return;
-      d['Lug weights (gross lb)'] = L.map(k => ('0' + k).slice(-2) + ': ' + Number(w[k]).toFixed(1) + ' (' + (Math.round(Math.max(0, w[k] - e) * 10) / 10).toFixed(1) + ' net)').join(', ');
-      d['Net venison (lb)'] = Math.round(L.reduce((t, k) => t + Math.max(0, w[k] - e), 0) * 10) / 10;
-      if (!d['Breakdown finished']) { d['Breakdown finished'] = at || ''; d['Breakdown finished by'] = st.staff.number + ' ' + st.staff.name; }
-    });
-    save();
+  const onMine = (f, fn) => { const b = band((f || {}).band); if (!b || !st.home) return; (st.home.deer || []).forEach(d => { if (band(d.Band) === b && d.Status === 'Processing') fn(d); }); save(); };
+  const weighedLocal = (f, at) => onMine(f, d => weighedOn(d, f, at)), brokenLocal = (f, at) => onMine(f, d => brokenOn(d, f, at));
+  const meSay = () => st.staff.number + ' ' + st.staff.name;
+  /* v251 (backend 224): the three saves of a deer on the bench, written on the phone's copy as the server writes them. */
+  function brokenOn(d, f, at) {
+    if (!String(d['Breakdown finished'] || '').trim()) { d['Breakdown finished'] = at || ''; d['Breakdown finished by'] = meSay(); }
+    if (!woundOkD(d)) { d['Wound trim confirmed'] = 'Yes'; d['Wound trim confirmed by'] = meSay(); d['Wound trim confirmed at'] = at || ''; }
+    d['Steaks in lugs'] = f.steaks === 'Yes' ? 'Yes' + ((f.steakLugs || []).length ? ': ' + f.steakLugs.map(two).join(', ') : '') : 'No';
+    d['Steaks cut to length'] = f.length || ''; if (f.shot) d['Shot damage'] = f.shot;
+    if (normU(f.unit)) d['Broken down in'] = normU(f.unit);
+  }
+  function weighedOn(d, f, at) {
+    const W = f.weights || {}, e = emptyLug(), L = lugsOfD(d), was = lugWeightsD(d), wt = {}, of = (o, k) => (o || {})[k] !== undefined ? o[k] : (o || {})[two(k)];
+    L.forEach(k => { const g = num(of(W, k)); wt[k] = g > 0 ? g : was[k]; });
+    if (!L.length || L.some(k => !(wt[k] > 0))) return;
+    d['Lug weights (gross lb)'] = L.map(k => two(k) + ': ' + Number(wt[k]).toFixed(1) + ' (' + r1(Math.max(0, wt[k] - e)).toFixed(1) + ' net)').join(', ');
+    d['Net venison (lb)'] = r1(L.reduce((t, k) => t + Math.max(0, wt[k] - e), 0));
+    d['Lugs weighed at'] = at || ''; d['Lugs weighed by'] = meSay();
+    if (f.pack) { const o = L.filter(k => of(f.steaks, k) === true); d['Steaks removed (gross lb)'] = o.length ? o.map(k => 'lug ' + two(k) + ': ' + Number(of(f.removed, k)).toFixed(1)).join(', ') : 'None'; }
+    else if (!String(d['Breakdown finished'] || '').trim()) { d['Breakdown finished'] = at || ''; d['Breakdown finished by'] = meSay(); }   // saved by an app before v251
+  }
+  function packedOn(d, f, at) {
+    const p4 = k => ('000' + k).slice(-4), run = (a, k) => k > 0 ? p4(a) + (k > 1 ? '\u2013' + p4(a + k - 1) : '') : '', sp = num(f.steakPackages) || num(f.intactPackages), g = num(f.groundPackages), first = parseInt(d['First pack #'], 10) || 0;
+    d.Status = 'Ready'; d.Location = ''; d['Processing finished'] = at || ''; d['Pounds packaged'] = f.total; d.Packages = g + sp; d['Packaged in'] = normU(f.unit) || d['Packaged in'] || '';
+    if (d.Type === 'Donated' && first) { d['Last pack #'] = p4(first + g + sp - 1); d['Steak pack #s'] = run(first, sp); d['Ground pack #s'] = run(first + sp, g); d['Released to'] = 'MassWildlife'; }
   }
   let nextUpFor = '';   // the band whose "Nice work. Next up:" card is showing
   /* The next deer in the queue: a Skin first deer still to skin, then the board's own order. */
   const nextDeerUp = except => deerList().filter(x => x.Status === 'Hanging' && x.Type !== 'Cold storage' && band(x.Band) !== except).sort((a, b) => queueKey(a) - queueKey(b))[0] || null;
+  let packedFor = '';   // v251: the band whose "Packaged" card is showing
+  /* After Finish packaging: where the packages go, and the next deer to grind (else the next one to break down). */
+  function packedHtml(d, show) {
+    if (!show || !d || d.Status !== 'Ready' || isViewer()) return '';
+    const g = deerList().filter(x => readyGrindD(x) && band(x.Band) !== band(d.Band)).sort((a, b) => bdAt(a) - bdAt(b))[0], up = g || nextDeerUp(band(d.Band));
+    return '<div class="card" id="packedcard" style="border-left:5px solid var(--green)"><b style="font-size:22px">Packaged. Put the packages in the freezer.</b>' +
+      (up ? '<div style="font-size:18px;margin:8px 0 2px" data-nuband="' + esc(band(up.Band)) + '">Next: <b>' + esc(up['Hunter name'] || up.Band) + '</b> · band ' + esc(band(up.Band)) + '</div>' +
+          '<p class="status" style="margin:0 0 8px">' + (g ? 'In lug' + (lugsOfD(up).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(up))) + ': ready to grind' : (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up))) + '</p>' +
+          '<button class="btn" id="nuopen" data-next="' + esc(up.Band) + '">Open it</button> '
+        : '<p class="status" style="margin:6px 0 8px">Nothing is waiting to be packaged or processed.</p>') +
+      '<button class="btn ghost" id="nuboard">Back to the board</button></div>';
+  }
   function nextUpHtml(d, show) {
     if (!show || !d || isViewer()) return '';
     const up = nextDeerUp(band(d.Band));
-    return '<div class="card" id="nextupcard" style="border-left:5px solid var(--green)">' + porkCardHtml(d) + '<b style="font-size:20px">Nice work. Next up:</b>' +
+    return '<div class="card" id="nextupcard" style="border-left:5px solid var(--green)">' + (ycCardOn() && num(d['Carcass weight (lb)']) > 0 && !(netVenD(d) > 0) && String(d['Breakdown crew'] || d['Processor number'] || '').toUpperCase().split(/[,;\s]+/).indexOf(String(st.staff.number).toUpperCase()) >= 0
+        ? '<div class="note ok" id="yieldlater" style="margin:0 0 10px">Your yield shows once packaging weighs the lugs.</div>' : '') + '<b style="font-size:20px">Nice work. Next up:</b>' +
       (up ? '<div style="font-size:18px;margin:6px 0 2px" data-nuband="' + esc(band(up.Band)) + '"><b>' + esc(up['Hunter name'] || up.Band) + '</b> · band ' + esc(band(up.Band)) + ' ' + skinFirstTag(up) + '</div>' +
           '<p class="status" style="margin:0 0 8px">' + (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung</p>' +
           '<button class="btn" id="nuopen" data-next="' + esc(up.Band) + '">Open it</button> '
@@ -14090,6 +14233,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (num(f.weight) > 0) d['Carcass weight (lb)'] = f.weight; lugsOn(d);
         if (f.to) { d.Location = f.to; d['Moved at'] = at; d['Moved by'] = me.number + ' ' + me.name; } }
       if (a === 'move' && f.to && d.Status === 'Hanging') { d.Location = f.to; d['Moved at'] = at; d['Moved by'] = me.number + ' ' + me.name; }
+      if (a === 'finish' && d.Status === 'Processing') packedOn(d, f, at);   // v251
       if ((a === 'release' || a === 'checkout') && d.Status !== 'Released') { d.Status = 'Released'; d.Released = at; d['Released by'] = me.number + ' ' + me.name; d.Location = ''; }
       if (a === 'offrail') d.Location = '';
     });
@@ -14098,7 +14242,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v219 (backend 193, Joe 12/17/2026): the deer card's Undo is the server's last step, the moment
      a stage lands. Written onto the phone's copy, and the button on every card of that deer on
      screen is changed in place (added, or taken away). */
-  const UNDO_AFTER = ['skinbegin', 'skin', 'start', 'lugweights', 'setlugs', 'offrail', 'grind', 'finish', 'release', 'checkout'];
+  const UNDO_AFTER = ['skinbegin', 'skin', 'start', 'bddone', 'lugweights', 'setlugs', 'offrail', 'grind', 'finish', 'release', 'checkout'];
   const undoOf = u => u && u.step ? { step: u.step, label: u.label, undoes: u.undoes, allowed: !!u.allowed, heavy: !!u.heavy, why: u.why || '' } : null;
   function undoLocal(b0, u0) {
     const b = band(b0 || ''), u = undoOf(u0); if (!b) return;
@@ -14142,7 +14286,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       else if (f.notWeighed === true && !(num(d['Carcass weight (lb)']) > 0)) { d['Not weighed'] = 'Yes'; d['Not weighed reason'] = f.notWeighedReason || ''; }   // v180
       if (f.crew && f.crew.length) d['Breakdown crew'] = f.crew.join(', ');
       if (f.lugs && f.lugs.length) { d['Lugs'] = f.lugs.map(k => ('0' + k).slice(-2)).join(', '); d['Lug'] = ('0' + f.lugs[0]).slice(-2); }
-      if (f.weigh === true) d['Lug weights (gross lb)'] = 'not weighed yet';
+      if (f.weigh === true) Object.assign(d, UNDO_SETS.weigh, UNDO_SETS.bddone);   // a new start, a new breakdown
     });
     save();
   }
@@ -14164,15 +14308,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const t = clockPM(hhmm(d['Processing started'] || '')), at = t ? ' at ' + t : '', who = first(d.Butcher || staffName(d['Processor number']) || 'Somebody');
     if (onDeer(d)) return '<div class="card" id="startedby" data-mine="1" style="border-left:5px solid var(--green)"><b style="font-size:18px">' +
       (d['Processor number'] === st.staff.number ? 'You started this' + esc(at) + '.' : 'You are on the crew of this deer. ' + esc(who) + ' started it' + esc(at) + '.') + '</b>' +
-      '<p class="status" style="margin:4px 0 8px">' + (weighOwedD(d) ? 'When the meat is in lugs, tap Done breaking down.' : 'Finish packaging when it’s done.') + '</p><button class="btn" id="sbfin">' +
-      (weighOwedD(d) ? 'Done breaking down: meat is in lugs' : 'Finish packaging') + '</button></div>';   // v176: the next step by its name
+      '<p class="status" style="margin:4px 0 8px">' + (bdOwedD(d) ? 'When the meat is in lugs, tap Done breaking down.' : packOwedD(d) ? 'Packaging weighs the lugs before any grinding.' : 'Finish packaging when it’s done.') + '</p><button class="btn" id="sbfin">' +
+      (bdOwedD(d) ? 'Done breaking down: meat is in lugs' : packOwedD(d) ? weighWord(d) : 'Finish packaging') + '</button></div>';   // v176: the next step by its name
     return '<div class="card" id="startedby" data-mine="0" style="border-left:5px solid var(--brown)"><b style="font-size:18px">' + esc(who) + ' started this' + esc(at) + '.</b>' +
       '<p class="status" style="margin:4px 0 8px">It is already being processed. It cannot be started again, and ' + esc(who) + ' stays its processor.</p>' +
       '<button class="btn" id="sbjoin">Add me to the crew</button> <button class="btn ghost" id="sbback">Back</button></div>';
   }
   function startedWire(d, b) {
     const fin = document.getElementById('sbfin'), join = document.getElementById('sbjoin'), back = document.getElementById('sbback');
-    if (fin) fin.onclick = () => { const c = $app.querySelector('[data-band]'), t = c && ((weighOwedD(d) && c.querySelector('[data-a="weigh"]')) || c.querySelector('[data-a="finish"]'));
+    if (fin) fin.onclick = () => { const c = $app.querySelector('[data-band]'), t = c && c.querySelector('[data-a="' + (packOwedD(d) === 'steaks' ? 'weigh' : packOwedD(d) || 'finish') + '"]');
       if (t) { t.click(); goNext(c); } };   // v202
     if (back) back.onclick = () => showBoard();
     if (join) join.onclick = () => {
@@ -15292,7 +15436,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      it waits for nothing and nothing waits for it. See app-v201-celebrations.py. */
   const CEL_FS = { fsbubbles: 'Right!', fspass: 'Right!', fshero: 'Right!', fssuds: 'Not quite', fsballoon: 'Not quite', fswhistle: 'Not quite' };   // v245 (backend 219): the food safety card's six
   const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1, clockin: 1, best: 1, fsbubbles: 1, fspass: 1, fshero: 1, fssuds: 1, fsballoon: 1, fswhistle: 1 };   // v209: clockin; v242: best
-  const CEL_PRIME = { skin: 1, lugweights: 1, finish: 1, closeout: 1, clockout: 1, clockin: 1 };
+  const CEL_PRIME = { skin: 1, bddone: 1, lugweights: 1, finish: 1, closeout: 1, clockout: 1, clockin: 1 };
   const celLast = {};
   let celT = null, celTimers = [], celAC = null, celBus = null;
   /* v204: the lights-out and the clock-out card are a sequence (celSeq is the one up), never cut by
@@ -15806,7 +15950,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     fsballoon: { file: 'cel-fsballoon', line: 'Not quite', ms: 4000, sound: 'fsballoon', quiet: true }, fswhistle: { file: 'cel-fswhistle', line: 'Not quite', ms: 4000, sound: 'fswhistle', quiet: true },
     clockin: { file: 'cel-clockin', line: 'Clocked in!', sub: 'Let’s get to work.', ms: 4000, tune: 'clockin', quiet: true } };   // v209: no applause
   const CEL_HOLD = 1100, CEL_WAIT = 2500;
-  const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', lugweights: 'breakdown', finish: 'packaging', closeout: 'closeout', clockin: 'clockin' };
+  const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', bddone: 'breakdown', finish: 'packaging', closeout: 'closeout', clockin: 'clockin' };
   const celBlob = {}, celBlobP = {};
   let celFmts = null, celGif = '', celGifInfo = null, celUrls = [];
   /* v210 (Joe, 12/16/2026): the videos this phone plays, best first: WebM where it plays VP9, otherwise
@@ -16041,7 +16185,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try {   // never in the way of the next screen
       if (!d) return;
       if (kind === 'skindone') celPlay('skin', { band: d.Band });
-      else if (kind === 'weigh' && bd) celPlay('breakdown', { lugs: lugsOfD(d) });
+      else if (kind === 'bddone' && bd) celPlay('breakdown', { lugs: lugsOfD(d) });
       else if (kind === 'finish') celPlay('packaging', { n: fin ? fin.n : 0, lb: fin ? fin.lb : 0, donated: d.Type === 'Donated' });
     } catch (e) { celEnd(); }
   }
@@ -16108,6 +16252,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function ycWait() {
     clearTimeout(ycT); ycT = null; if (!yc) return;
     if (!ycOurs(yc.o) || Date.now() - yc.at > 90000) return ycClose();
+    if (yc.o.due && current !== 'home') return ycClose();   // v251: not over the work they went on to; it comes at the next Home
     if (ycBusy()) { ycT = setTimeout(ycWait, 200); return; }
     try { ycDraw(); } catch (e) { ycClose(); }
   }
@@ -16152,7 +16297,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     }
     w.dataset.state = yc.off ? 'phone' : yc.card.state; w.dataset.band = yc.o.band;
     w.innerHTML = '<div class="ycin">' + ycBody() + '</div>';
-    elOr('ycdone').onclick = () => ycClose();
+    elOr('ycdone').onclick = () => { const o = yc && yc.o; ycClose(); if (o && o.due) { ydSeen[o.band] = 1; yieldSeenSend([o.band]); } };   // v251
     try { elOr('ycdone').focus({ preventScroll: true }); } catch (e) { /* no focus, that is all */ }
   }
   // My numbers: the same figures, apart from the packaged yield.
@@ -17341,6 +17486,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     else if (k === 'cold') showColdChain();
     else if (k === 'lugs') showLugs();
     else if (k === 'yields') showYieldHigh();   // v242
+    else if (k === 'steaks') showSteaks();   // v251
     else if (k === 'deer') showBoard();
     else if (k === 'messages') showHunterInbox();
     else if (k === 'status') showStatus();
@@ -17516,8 +17662,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const sec = (id, title, sub, list) => list.length ? '<div id="' + id + '" style="margin-top:12px"><b>' + title + ' (' + list.length + ')</b><div class="status">' + sub + '</div>' + list.map(ipRow).join('') + '</div>' : '';
     return '<div class="card" id="lugstages"><b style="font-size:18px">By stage: ' + n + ' deer</b>' +
       '<div class="status">' + (n ? 'How long each has been in its stage. Amber after ' + lim[0] + ' hours, red after ' + lim[1] + '. Tap a deer to open it.' : 'No deer is holding a lug. A deer shows here once its meat is in lugs.') + '</div>' +
-      sec('ipbd', 'Breaking down', 'Processing started, lugs not weighed yet', L.bd) +
-      sec('ipready', 'Ready to grind', 'Lugs weighed, no package numbers yet · oldest first', L.ready) +
+      sec('ipbd', 'Breaking down', 'Processing started, not done breaking down yet', L.bd) +
+      sec('ipready', 'Ready to grind', 'Done breaking down, no package numbers yet · oldest first', L.ready) +
       sec('ipheld', 'Skinned, lug held', 'A lug is assigned but breakdown hasn’t started', L.held) +
       sec('ippack', 'Packaging', 'Package numbers drawn, not finished yet', L.packing) + '</div>';
   }
@@ -17731,6 +17877,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     day: () => showDay(), hoursflags: () => showHoursFlags(),   // v171
     hygiene: () => showHygiene(), haccp: () => showHaccp(), coldchain: () => showColdChain(), bohplan: () => showBohPlan(), boh: () => showBoh(), picform: () => showPicForm(),   // v212; v226: picform
     mgmtlog: () => showMgmtLog(),   // v179
+    steaks: () => showSteaks(),   // v251
     myhours: () => { if (redrawing && current === 'myhours') return; showMyHours(); },   // v200
     hoursday: () => { if (redrawing && current === 'hoursday') return; showHoursDay(); },   // v200
     payqs: () => showPayQs(),   // v186
@@ -18705,7 +18852,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const darkNote = () => (hoursAt() && isDark() ? '<div class="note warn" data-dark style="font-size:17px"><b>' + DARK_WORDS + '</b></div>' : '');
   const BOOK_WORDS = 'You need an approved shift for today before you can start. Book one in Book a shift; Joe or Graham approves it.';
   const SAME_DAY_WORDS = 'Same-day bookings aren’t guaranteed. Shifts booked a day ahead get priority.';
-  const FLOOR_KINDS = ['skin', 'skindone', 'start', 'grind', 'finish', 'weigh'];
+  const FLOOR_KINDS = ['skin', 'skindone', 'start', 'bddone', 'grind', 'finish', 'weigh'];
   const bookGateH = () => (st.home || {}).bookGate || null;
   const dayAtMs = (iso, hm) => { const d = String(iso).split('-').map(Number), t = String(hm || '0:00').split(':').map(Number); return new Date(d[0], d[1] - 1, d[2], t[0] || 0, t[1] || 0).getTime(); };
   /* v230: the last moment a shift on `iso` covers: the end of its work day, or its end plus the grace if later. */
@@ -19160,6 +19307,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     to.innerHTML = list.length ? '<p style="margin:14px 0 0"><b>Pre-op photo reports in these dates</b></p>' + list.map(x => '<div class="rec">' + esc(x.d + ' · ' + clockSay(x.f.time) + ' · ' + x.f.room) + '<div data-pdfout><button type="button" class="btn ghost" data-ppdf="' + esc(x.f.id) + '">Get the PDF</button></div></div>').join('') : '';
     ppWire(to);
   }
+  /* v251 (backend 224): the wound check (CCP 4), deer by deer, with whoever confirmed it and when. */
   function bohRecordsHtml(r, imgs) {
     const e = esc, rng = usDate(r.from) + (r.to !== r.from ? ' to ' + usDate(r.to) : '');
     const head = t => '<h1>Home Ground Inc. · ' + e(t) + '</h1><p>' + e(rng) + ' · printed ' + e(when(r.made)) + ' by ' + e(r.by) + '</p>';
@@ -19177,6 +19325,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     (r.cold || []).forEach(x => { (days[x.date] = days[x.date] || []).push(x); });
     Object.keys(days).sort((a, b) => new Date(a) - new Date(b)).forEach(d => out.push(coldDayHtml({ date: d, units: r.units, rows: days[d] })));
     if (!Object.keys(days).length) out.push(page('Daily cold chain logs', none));
+    if (r.wound) out.push(page('Wound check at breakdown, every deer', cols(r.wound, ['When', 'Band', 'Check', 'Confirmed', 'By'])));
     out.push(page('Scheduled checks: cooler floor, junctures, storage, pest control', cols(r.checks || [], ['When', 'Check', 'Area', 'Result', 'Sanitizer', 'Concentration (ppm)', 'Dead pests removed', 'Done by', 'Initials', 'Note']) +
       (r.checks || []).filter(x => imgs['c' + x.ID]).map(x => '<h3>' + e(x.Area + ', ' + x.When + ': ' + x.Result) + '</h3><img src="' + imgs['c' + x.ID] + '">').join('')));
     const recs = (list, title) => list.map(f => '<h3>' + e(title + (f.room ? ' · ' + f.room : '') + ' · ' + (f.time || '') + ' · ' + (f.initials || '') + ' · ' + bohWho(f.staff)) + '</h3>' +
