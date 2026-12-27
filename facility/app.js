@@ -288,6 +288,14 @@
   const isArea = v => { const a = normArea(v); return a === AREA_CUT || a === AREA_PACK; };
   const areaUnit = v => isArea(v) ? 'MHU-2' : normArea(v);
   const areaDay = iso => { const f = st.home && st.home.settings && st.home.settings.areasFrom; return unitDay(iso) && !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
+  /* v249 (backend 223, 12/26/2026): A PRE-OP AND AN OPERATIONAL RECORD FOR EACH ROOM. From Settings "Three pre-ops from"
+     the rooms are the three close-outs' own. The job says which room it is done in, so nobody is asked. */
+  const roomDay = iso => { const f = st.home && st.home.settings && st.home.settings.roomsFrom; return !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
+  const roomsOn = () => roomDay(workDayIso());
+  const roomOf = v => { const a = normArea(v); return AREAS_ALL.indexOf(a) >= 0 ? a : ''; };
+  const roomSay = r => String((((st.home || {}).settings || {}).roomSay || {})[r] || '');
+  const devRooms = () => { const u = devUnit(); return u ? AREAS_ALL.filter(r => areaUnit(r) === u) : AREAS_ALL.slice(); };
+  const roomFor = (kind, u) => normU(u) === 'MHU-1' ? 'MHU-1' : kind === 'grind' || kind === 'finish' ? AREA_PACK : AREA_CUT;
   const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'lugweights', 'grind', 'finish'];
   const UNIT_KINDS = ['skin', 'skindone', 'start', 'weigh', 'grind', 'finish'];   // v197: the card's taps that send them
   const unitNeed = () => unitsOn() && unitDay(workDayIso()) && !isViewer();
@@ -458,6 +466,7 @@
     'hunter', 'hunters', 'drops', 'oncall', 'fees', 'coldgate', 'priority', 'undostate', 'desk',
     'tocollect', 'shifts', 'shiftlog', 'deeredits', 'stats', 'team', 'threads', 'thread', 'supplies', 'ssop',
     'records', 'finddeer', 'tagimg', 'boardimg', 'prechecks', 'precheckimg', 'printqueue', 'stationbeat', 'dropthread',
+    'preopimg', 'preoppdf',   // v249 (backend 223)
     'deerthread', 'hunterinbox', 'hunterthread', 'deernotes', 'deernoteimg', 'printpending', 'confowed', 'correctiveopen', 'tasks', 'issues', 'groups', 'lugs', 'taghistory',
     'day', 'hoursflags',    // v171
     'glance',               // v228 (backend 202)
@@ -1348,6 +1357,7 @@
   function pdb() {
     return new Promise((ok, no) => {
       const r = indexedDB.open(PDB, 1);
+      setTimeout(() => no(new Error('The phone\u2019s photo storage did not open.')), 8000);   // v249: an older iPhone can leave this unanswered for good
       r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'id' });
       r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
     });
@@ -1356,10 +1366,11 @@
     const db = await pdb();
     return new Promise((ok, no) => {
       const t = db.transaction('q', mode), out = fn(t.objectStore('q'));
-      t.oncomplete = () => ok(out && out.result); t.onerror = () => no(t.error);
+      t.oncomplete = () => ok(out && out.result); t.onerror = () => no(t.error); t.onabort = () => no(t.error);   // v249: a full phone aborts
     });
   }
-  async function pAll() { try { return (await pTx('readonly', q => q.getAll())) || []; } catch (e) { return photoQ.slice(); } }
+  let pRead = false;   // v249: the last look at the phone's storage worked
+  async function pAll() { try { const l = (await pTx('readonly', q => q.getAll())) || []; pRead = true; return l; } catch (e) { pRead = false; return photoQ.slice(); } }
   async function pPut(it) { try { await pTx('readwrite', q => q.put(it)); } catch (e) { /* kept in memory */ } }
   async function pDel(id) { try { await pTx('readwrite', q => q.delete(id)); } catch (e) { /* ignore */ } }
   /* v150. A deer's photo, kept for as long as the app stays open, so drawing its card again does
@@ -1396,7 +1407,9 @@
     photoFlushing = true;
     try {
       photoQ = await pAll();
+      ppBack();   // v249
       for (const it of photoQ.slice().sort((a, b) => a.created - b.created)) {
+        if (it.kind === 'preop') { if (await ppSend(it) === false) break; continue; }   // v249: whoever is signed in: it belongs to the record, not to a sign-in
         if (it.by && it.by !== st.number) continue;
         const before = it.error || '';
         if (before) { if (photoRetried.has(it.id)) continue; photoRetried.add(it.id); }
@@ -1442,6 +1455,64 @@
         }
       }
     } finally { photoFlushing = false; }
+  }
+  /* ---------- v249 (backend 223): photos of what a pre-op marked Unacceptable ----------
+     A photo is stored on the phone the moment it is taken, by its own ID, and the form keeps the IDs. Nothing is sent until the
+     pre-op is signed: signing writes down which record each photo belongs to (ppRel), and from then on it goes by itself, after its
+     record and as often as it takes. A photo on a form nobody signed is thrown away after a day and a half. */
+  const PP_KEY = 'hg-pp', PP_MAX = 1100, ppKeep = {}, ppImg = {};   // ppKeep: what the phone could not store, held while the app is open
+  /* Read afresh each time, so two tabs do not write over each other. A phone that refuses this storage uses the copy in memory, and
+     each signed photo carries the same facts itself (`rel`), so nothing is lost when the app closes. */
+  let ppMem = {}, ppOff = false;
+  function ppRel() { if (ppOff) return ppMem; try { return JSON.parse(localStorage.getItem(PP_KEY) || '{}') || {}; } catch (e) { return ppMem; } }
+  function ppRelSave(rel) { ppMem = rel; if (ppOff) return; try { localStorage.setItem(PP_KEY, JSON.stringify(rel)); } catch (e) { ppOff = true; } }
+  const ppLeft = room => { const r = ppRel(); return Object.keys(r).filter(k => !room || r[k].room === room).length; };
+  async function ppAdd(item, data) {
+    const it = { id: uid(), band: '', kind: 'preop', item: item, data: data, by: st.number, created: Date.now() };
+    ppKeep[it.id] = it; ppImg[it.id] = data; photoQ = photoQ.concat(it);
+    try { await pTx('readwrite', q => q.put(it)); delete ppKeep[it.id]; }
+    catch (e) { toast('This phone could not store the photo. It is kept while the app stays open: sign the pre-op before you close it.'); }
+    return it.id;
+  }
+  function ppDrop(ids) { ids.forEach(id => { delete ppKeep[id]; delete ppImg[id]; photoQ = photoQ.filter(x => x.id !== id); pDel(id); }); }
+  /** The photos of a form put back on the screen: the ones still on this phone. */
+  async function ppFind(ids) {
+    if (ids.some(id => !ppImg[id])) { const l = await pAll(); l.concat(Object.keys(ppKeep).map(k => ppKeep[k])).forEach(x => { if (x.kind === 'preop' && ids.indexOf(x.id) >= 0) ppImg[x.id] = x.data; }); }
+    return ids.filter(id => ppImg[id]);
+  }
+  /** Signed: each photo's record. The form's ID on the server is the first 14 characters of the save's own. */
+  function ppSigned(cid, room, items) {
+    const rel = ppRel();
+    Object.keys(items || {}).forEach(k => (items[k].status === 'U' ? items[k].pics || [] : []).forEach(id => { rel[id] = { form: String(cid).slice(0, 14), cid: cid, item: preopLabel(k), room: room, at: Date.now() };
+      const it = photoQ.find(x => x.id === id); if (it) { it.rel = rel[id]; if (!ppKeep[id]) pPut(it); } }));
+    ppRelSave(rel);
+  }
+  function ppBack() {
+    Object.keys(ppKeep).forEach(k => { if (!photoQ.some(x => x.id === k)) photoQ.push(ppKeep[k]); });
+    const rel = ppRel(); let gone = 0;
+    photoQ.forEach(x => { if (x.kind === 'preop' && x.rel && !rel[x.id]) { rel[x.id] = x.rel; gone++; } });
+    // Sent already, and the phone went off before it was written down.
+    if (pRead) Object.keys(rel).forEach(k => { if (Date.now() - (rel[k].at || 0) > 5 * 60000 && !photoQ.some(x => x.id === k)) { delete rel[k]; gone++; } });
+    if (gone) ppRelSave(rel);
+  }
+  function ppGone(it) { const rel = ppRel(); delete rel[it.id]; ppRelSave(rel); ppDrop([it.id]); if (current === 'home') redraw(true); }
+  /** One photo on its way. false: no signal, so nothing else is tried either. */
+  async function ppSend(it) {
+    const r = ppRel()[it.id] || it.rel;
+    if (!r) { if (Date.now() - it.created > 36 * 36e5) ppDrop([it.id]); return true; }
+    if (st.outbox.some(x => x.clientId === r.cid) || (r.next || 0) > Date.now()) return true;   // its record first
+    if (it.error) { if (photoRetried.has(it.id)) return true; photoRetried.add(it.id); }
+    try { await call({ action: 'preopphoto', pid: it.id, form: r.form, item: r.item, data: it.data }); ppGone(it); }
+    catch (e) {
+      if (e.offline || e.busy) { photoRetried.delete(it.id); return false; }
+      if (/ yet\./.test(e.message)) {   // the record was taken off this phone, or is still landing: asked again now and then, for a week
+        if (Date.now() - r.at > 7 * 864e5) ppGone(it); else { const rel = ppRel(); rel[it.id] = Object.assign({}, r, { next: Date.now() + (Date.now() - r.at > 10 * 60000 ? 20 * 60000 : 15000) }); ppRelSave(rel); }
+        return true;
+      }
+      const was = it.error || ''; it.error = e.message; photoRetried.add(it.id); await pPut(it);
+      if (e.message !== was) toast('A pre-op photo (' + r.item + ') did not save yet: ' + e.message);
+    }
+    return true;
   }
   /* A phone photo is 3 to 12 MB. Shrunk to 1600 pixels on the long side and saved as a JPEG it is
      around 200 KB and the tag is still readable. */
@@ -2644,7 +2715,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     else if (/^corr-/.test(tag)) showCorrective();
     else if (/^skull-/.test(tag)) showSkulls();
     else if (tag === 'private' && isMgr()) showPrivPause();
-    else if (/^(preop|opssop|opsduty|close)-/.test(tag) && isMgr()) showRecords();
+    else if (/^(preop|prereport|opssop|opsduty|close)-/.test(tag) && isMgr()) showRecords();   // v249: prereport
     else if (/^(cash|complaint)-/.test(tag)) showDaily();
     else if (/^other-digest-/.test(tag)) showHunterInbox('other');
     else if ((m = tag.match(/(?:^|-)(\d{10})(?:-|$)/)) && isMgr()) showDeer(m[1]);
@@ -2955,7 +3026,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (canCancel ? '<button type="button" class="btn ghost" id="unitx">Cancel</button>' : '') + '</div>';
     document.body.appendChild(d);
     d.querySelectorAll('[data-unitset]').forEach(b => b.onclick = () => {
-      setDevUnit(b.dataset.unitset);
+      setDevUnit(b.dataset.unitset); poArgs = opArgs = null;   // v249
       d.remove(); toast('This device is in ' + b.dataset.unitset + '.', true); redraw(true);
     });
     const x = document.getElementById('unitx'); if (x) x.onclick = () => d.remove();
@@ -2969,7 +3040,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     scan: ['Hold the band flat in the square, about 4 to 6 inches away.', 'The deer opens by itself. There is no button to press.', 'Not reading? Tap “Take a photo” or “Type the number”.'],
     lugs: ['The top line says how many lugs are in use and how many are empty.', 'Each lug shows the deer in it. An empty lug says “Empty”.', 'Tap a deer to open it.'],
     intake: ['Start at the top: where the deer came from, and what is happening to it.', 'Fill in the hunter and the deer. Anything missing is marked when you finish.', 'Last, photograph the tag. Then tap “Check in and print band”.'],
-    preop: ['If it asks, tap the unit: MHU-1 or MHU-2.', 'Walk the room. Mark each line A (acceptable) or U (unacceptable). A U line asks what was wrong.', 'Tap “Sign and save the record”.'],
+    preop: () => roomsOn() ? ['If it asks, tap the room you are checking.', 'Walk the room. Mark each line A (acceptable) or U (unacceptable). A U line opens the camera and asks what was wrong.', 'Tap “Sign and save the record”.']
+      : ['If it asks, tap the unit: MHU-1 or MHU-2.', 'Walk the room. Mark each line A (acceptable) or U (unacceptable). A U line asks what was wrong.', 'Tap “Sign and save the record”.'],
     opssop: ['Walk the floor. Mark each line C (compliant), N (noncompliant) or N/A (does not apply).', 'An N line asks what you found.', 'Tap “Sign and save the record”.'],
     closeout: ['If it asks, pick which close-out this is.', 'Do each job, then mark it Done, No or N/A. A No needs a reason.', 'Tick who did the close-out. Then tap “Sign and close out”.'],
     coldchain: () => (bohH() || {}).coldAuto
@@ -3440,8 +3512,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       : 'Before you lock up · waste out, drains clear';   // v239: the row says WHEN; red and the tick are the row's "Fix it" and "Done"
     // Unsigned pre-op moves to the top of Now and out of Today, so it is never below the work it
     // has to come before. A held line is a different problem and stays where it is, in red.
-    const preopFirst = !preop.done && !held;
-    const od = h.opsDuty || {};
+    const rooms3 = roomsOn(), myRooms = devRooms(), allRooms = myRooms.concat(AREAS_ALL.filter(r => myRooms.indexOf(r) < 0));   // v249: this device's rooms first
+    const preopFirst = rooms3 ? !myRooms.some(r => preRoom(r).done) : !preop.done && !held;
+    const od = opsDuty();
     const preopSub = preop.done
       ? (preop.unit ? preop.unit + ': ' : '') + (held ? held + ' line' + (held === 1 ? '' : 's') + ' still not released — do not use it' : 'Signed ' + esc(preop.time || '') + ' by ' + esc(preop.initials || ''))
       : processing ? 'A deer is on the table. Sign this now'
@@ -3595,9 +3668,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        day, and a processor knocking off at two in the afternoon should not think it is theirs. Each row opens the form
        it always opened. */
     const cmToday = ((h.closeMissing || []).filter(x => x.iso === workDayIso() && !(h.closeOwed || []).some(o => o.iso === x.iso && (o.unit || '') === (x.unit || ''))))[0] || null;
-    const rows = [{ go: 'preop', name: 'Pre-op sanitation', state: held ? 'fix' : preop.done ? 'done' : 'due', line: preopSub }];
+    const rows = rooms3 ? allRooms.map(r => Object.assign({ go: 'preop', key: 'preop|' + r, room: r, name: 'Pre-op: ' + r }, preRoomRow(r)))   // v249: each room's own
+      : [{ go: 'preop', name: 'Pre-op sanitation', state: held ? 'fix' : preop.done ? 'done' : 'due', line: preopSub }];
     /* When the duty is on this person the row has to say so before they meet it as a block at the bench. */
-    rows.push({ go: 'opssop', name: 'Operational sanitation', state: od.done ? 'done' : od.mine && od.active ? 'due' : 'later',
+    if (rooms3) { const used = allRooms.filter(r => opRoom(r).used);
+      if (!used.length) rows.push({ go: 'opssop', name: 'Operational sanitation', state: 'later', line: 'Mid shift · one for each room used today' });
+      used.forEach(r => rows.push(Object.assign({ go: 'opssop', key: 'opssop|' + r, room: r, name: 'Operational: ' + r }, opRoomRow(r)))); }
+    else rows.push({ go: 'opssop', name: 'Operational sanitation', state: od.done ? 'done' : od.mine && od.active ? 'due' : 'later',
       line: od.done ? 'Signed today by ' + (od.signedBy || 'someone on the crew')
         : od.mine && od.active ? 'Yours today, since ' + t12(od.from || '') + '. No deer starts until it is signed'
         : od.mine ? 'Yours today, from ' + t12(od.from || '')
@@ -3642,9 +3719,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (nl.length || fl.length) nextStep = nsCard('read', nl.length ? 'Read ' + noticeSay(nl) + (nl.some(x => x.hold !== false) ? ' before you start floor work.' : ' when you get a minute.')
         : (fl[0] === 'hygiene' ? 'Read the Employee Hygiene Program' : 'Tick that you had your HACCP training') + (floorHold().indexOf(fl[0]) >= 0 ? ' before any floor work.' : '.'),
         nsBtn('id="nsread"', nl.length || fl[0] === 'hygiene' ? 'Read it now' : 'Open it'));
+      else if (preopFirst && rooms3) { const one = myRooms.length === 1 ? myRooms[0] : '';
+        nextStep = nsCard('preop', processing ? 'A deer is on the table. Sign ' + (one ? 'the ' + one + ' pre-op' : 'that room’s pre-op') + ' now.' : 'Sign ' + (one ? 'the ' + one + ' pre-op' : 'your room’s pre-op') + ' before the first deer.',
+          nsBtn('data-go="preop"' + (one ? ' data-room="' + one + '"' : ''), 'Sign the pre-op check'), processing); }
       else if (preopFirst) nextStep = nsCard('preop', processing ? 'A deer is on the table. Sign the pre-op check now.' : 'Sign the pre-op check before the first deer.', nsBtn('data-go="preop"', 'Sign the pre-op check'), processing);
       else if (lead) leadIsNext = true;
-      else if (od.mine && od.active && !od.done) nextStep = nsCard('opssop', 'Do the operational sanitation check. No deer starts until it is signed.', nsBtn('data-go="opssop"', 'Open the sanitation check'));
+      else if (od.mine && od.active && !od.done) nextStep = nsCard('opssop', 'Do the operational sanitation check' + (od.room ? ' for ' + od.room : '') + '. No deer starts until it is signed.', nsBtn('data-go="opssop"' + (od.room ? ' data-room="' + esc(od.room) + '"' : ''), 'Open the sanitation check'));
       else if (si) nextStep = nsCard('stop', 'Processing is stopped: ' + si.affected + '.', nsBtn('data-issue="' + esc(si.id) + '"', 'See the issue'), true);
       else if (cmToday) nextStep = nsCard('closeout', 'Do the close-out before you lock up.', nsBtn('data-closemiss="' + esc(cmToday.iso) + '"' + (cmToday.unit ? ' data-cmunit="' + esc(cmToday.unit) + '"' : ''), 'Do the close-out'));
       else if (isMgr() && h.clockKind === 'Other') nextStep = nsCard('glance', 'See how the day is going.', nsBtn('data-go="glance"', 'Open At a glance'));
@@ -3730,7 +3810,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         document.getElementById('outnote').scrollIntoView({ block: 'nearest' });
       }; }
 
-    $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => GO[b.dataset.go]());
+    $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => b.dataset.room ? GO[b.dataset.go](b.dataset.room) : GO[b.dataset.go]());   // v249
     $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showLugs());   // v199: the backlog card (no data-go, so [data-go="inprocess"] is still the tile alone)
     wireDrops(document.getElementById('alerts'));
     wireHomeExtras();
@@ -4108,11 +4188,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   let chkSeen = null, chkPop = {};
   function checklistHtml(rows) {
     const day = workDayIso() + '|' + String((st.staff && st.staff.number) || ''), now = Date.now();
-    if (chkSeen && chkSeen.day === day) rows.forEach(r => { if (r.state === 'done' && chkSeen.s[r.go] && chkSeen.s[r.go] !== 'done') chkPop[r.go] = now + 900; });
-    chkSeen = { day: day, s: {} }; rows.forEach(r => { chkSeen.s[r.go] = r.state; });
+    const key = r => r.key || r.go;   // v249: three pre-ops are three rows
+    if (chkSeen && chkSeen.day === day) rows.forEach(r => { const k = key(r); if (r.state === 'done' && chkSeen.s[k] && chkSeen.s[k] !== 'done') chkPop[k] = now + 900; });
+    chkSeen = { day: day, s: {} }; rows.forEach(r => { chkSeen.s[key(r)] = r.state; });
     const done = rows.filter(r => r.state === 'done').length;
     return '<div class="grp" id="chkh">Today\u2019s checklist \u00B7 ' + done + ' of ' + rows.length + ' done</div><div class="chkl" id="chkl">' +
-      rows.map(r => '<button type="button" class="chk' + (chkPop[r.go] > now ? ' justdone' : '') + '" data-go="' + r.go + '" data-chk="' + r.state + '">' +
+      rows.map(r => '<button type="button" class="chk' + (chkPop[key(r)] > now ? ' justdone' : '') + '" data-go="' + r.go + '"' + (r.room ? ' data-room="' + esc(r.room) + '"' : '') + ' data-chk="' + r.state + '">' +
         '<span class="chks"><span aria-hidden="true">' + CHK_MARK[r.state] + '</span>' + CHK_WORD[r.state] + '</span>' +
         '<span class="chkt"><b>' + esc(r.name) + '</b><small>' + esc(r.line) + '</small></span><span class="ch" aria-hidden="true">\u203A</span></button>').join('') + '</div>' +
       (rows.length && done === rows.length ? '<div class="note ok" id="chkall"><b>All done for today.</b> Nice work.</div>' : '');
@@ -5372,6 +5453,50 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const PRE_UNIT = { 'MHU-1': 'MHU #1', 'MHU-2': 'MHU #2', 'Cooler': 'MHU #1' };
   const preopState = () => st.home.preopToday || {};
   const unitReady = u => !!((preopState().ready || {})[u]);
+  /* v249 (backend 223): today, one room at a time. A record signed on this phone counts at once, before there is signal to send
+     it: nobody waits at the bench for a signature already given. The server's own word replaces it as soon as it comes, and
+     one it refused does not count. Home left over from an earlier work day says nothing about today. */
+  const signedHere = (action, room) => st.outbox.filter(x => x.action === action && !x.error && roomOf((x.fields || {}).unit) === room && workDayIso(x.created) === workDayIso());
+  const refusedHere = o => !!(o && o.local && st.outbox.some(x => x.clientId === o.local && x.error));
+  const homeToday = () => { const t = parse(st.synced); return !t || workDayIso(t.getTime()) === workDayIso(); };
+  const clockSay = t => /^\d{1,2}:\d{2}$/.test(String(t || '')) ? t12(t) : String(t || '');
+  function preRoom(room) {
+    let b = (homeToday() && (preopState().rooms || {})[room]) || {};
+    if (refusedHere(b)) b = b.was || {};
+    b = Object.assign({ room: room, done: false, missing: ((S().roomLines || {})[room] || []).slice(), unacceptable: [], held: [], time: '', initials: '' }, b);
+    signedHere('preop', room).forEach(x => { const f = x.fields, a = {}; Object.keys(f.items || {}).forEach(k => { a[preopLabel(k)] = f.items[k]; });
+      const rest = l => (l || []).filter(k => !a[k]), bad = Object.keys(a).filter(k => a[k].status === 'U');
+      b = Object.assign({}, b, { done: true, time: f.time || b.time, initials: f.initials || b.initials, missing: rest(b.missing), unacceptable: rest(b.unacceptable).concat(bad), held: rest(b.held).concat(bad.filter(k => !a[k].released)) }); });
+    b.complete = b.done && !b.missing.length; b.ready = b.complete && !b.held.length;
+    return b;
+  }
+  function opRoom(room) {
+    let o = (homeToday() && ((st.home.opsDuty || {}).rooms || {})[room]) || {};
+    if (refusedHere(o)) o = o.was || {};
+    const s0 = signedHere('opssop', room).pop();
+    return Object.assign({ room: room, used: false, done: false }, o, s0 ? { used: true, done: true, time: s0.fields.time, initials: s0.fields.initials } : {});
+  }
+  const ROOM_WAIT = { 'MHU-1': 'Sign it before the first deer here', 'MHU-2 cutting': 'Sign it before any breakdown here', 'MHU-2 packaging': 'Sign it before any grinding or packaging here' };
+  const roomLine = (room, t) => (roomSay(room) ? roomSay(room) + ' · ' : '') + t;
+  /** A room's pre-op on Home and on the list of rooms: due, signed, or not released. */
+  function preRoomRow(room) {
+    const b = preRoom(room), dr = b.done ? null : poMarked(room), left = ppLeft(room);
+    return { state: b.held.length ? 'fix' : b.done && b.complete ? 'done' : 'due', line: roomLine(room,
+      b.held.length ? 'NOT RELEASED: ' + few(b.held) + '. Do not use ' + (b.held.length === 1 ? 'it' : 'them')
+      : b.done && !b.complete ? 'Not finished: ' + few(b.missing) + ' still to mark'
+      : b.done ? 'Signed ' + clockSay(b.time) + ' by ' + b.initials : dr ? 'Started on this device: ' + dr.n + ' of ' + dr.of + ' marked. Open it to finish' : ROOM_WAIT[room]) +
+      (left ? ' · ' + left + ' photo' + (left === 1 ? '' : 's') + ' still to send from this device' : '') };
+  }
+  function opRoomRow(room) {
+    const o = opRoom(room), mine = o.mine && !o.done;
+    return { state: o.done ? 'done' : mine && o.active ? 'due' : 'later', line: roomLine(room, o.done ? 'Signed ' + (o.time ? clockSay(o.time) + ' ' : 'today ') + 'by ' + (o.initials || o.signedBy || 'someone on the crew')
+      : mine && o.active ? 'Yours today, since ' + t12(o.from || '') + '. No deer starts until it is signed' : mine ? 'Yours today, from ' + t12(o.from || '')
+      : o.used ? 'Mid shift' + (o.name ? ' · with ' + o.name + ' today' : ' · used today, so it needs one') : 'Not used today: no record needed') };
+  }
+  const roomWhy = room => { const b = preRoom(room);
+    return !b.done ? 'No pre-op sanitation record has been signed today for ' + room + '.'
+      : b.held.length ? room + ': ' + few(b.held) + ' is still not released, so nothing should be using it.'
+      : !b.complete ? room + '\u2019s pre-op is not finished \u2014 ' + few(b.missing) + ' still unanswered.' : ''; };
   const few = l => (l || []).slice(0, 3).join(', ') + ((l || []).length > 3 ? ' and ' + (l.length - 3) + ' more' : '');
   const unitWhy = u => {
     { const p0 = preopState(), U = u === 'MHU #2' ? 'MHU-2' : 'MHU-1', b0 = (p0.byUnit || {})[U];   // v196 (backend 172): that unit's own pre-op
@@ -5394,6 +5519,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* Why a deer cannot be skinned right now, or ''. Only a line marked unacceptable today and not
      released, on the shared list or MHU #1's. No pre-op record at all is not a reason (v124). */
   const skinHeld = () => {
+    if (roomsOn()) { const l = preRoom('MHU-1').held; return l.length ? 'MHU-1 pre-op: ' + few(l) + ' is still not released, so nothing should be using it. Skinning waits for that.' : ''; }   // v249: skinning is MHU-1's
     { const p0 = preopState(), U = devUnit(), b0 = U && (p0.byUnit || {})[U];   // v196
       if (b0) return (b0.held || []).length ? U + ' pre-op: ' + few(b0.held) + ' is still not released, so nothing should be using it. Skinning waits for that.' : ''; }
     const p = preopState(), b = (p.units || {})['Both units'], x = (p.units || {})['MHU #1'];
@@ -5402,6 +5528,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return held ? 'Pre-op: ' + few(held) + ' is still not released, so nothing should be using it. Skinning waits for that.' : '';
   };
   const preopBlock = (kind, d) => {
+    if (roomsOn()) {   // v249: the room the job is done in, and no other
+      const room = roomFor(kind, devUnit() || (placeOf(d) === 'MHU-2' || kind !== 'start' ? 'MHU-2' : 'MHU-1')), why = roomWhy(room), other = room === 'MHU-1' ? AREA_CUT : 'MHU-1';
+      return why ? { unit: room, room: room, other: other, why: why, stale: !devUnit() && kind === 'start' && preRoom(other).ready } : null;
+    }
     const need = unitsNeeded(kind, d).filter(u => !unitReady(u));
     if (!need.length) return null;
     const u = need[0], other = u === 'MHU #1' ? 'MHU #2' : 'MHU #1';
@@ -5421,7 +5551,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<button class="btn" id="pgpre">Go to ' + esc(g.unit) + '\u2019s pre-op</button> ' +
       (g.stale ? '<button class="btn alt" id="pgmove">Move it</button> ' : '') +
       '<button class="btn ghost" id="pgback">Back</button>';
-    elOr('pgpre').onclick = () => GO.preop();
+    elOr('pgpre').onclick = () => GO.preop(g.room);
     const mv = document.getElementById('pgmove');
     if (mv) mv.onclick = () => act('move', d, box, after);
     elOr('pgback').onclick = () => { box.innerHTML = ''; if (after) after(); };
@@ -5431,16 +5561,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      whoever is on the floor and standing on the fewest signed records. It blocks that person's
      NEXT deer rather than interrupting the one in their hands (Joe, 9 Nov) — which is why this
      sits beside the pre-op gate in act() and nowhere else. */
-  const opsDuty = () => st.home.opsDuty || {};
+  const opsDuty = () => { const o = st.home.opsDuty || {};   // v249: this room's own, and signed here counts at once
+    return o.byRoom && o.room && opRoom(o.room).done ? Object.assign({}, o, { done: true, active: false, blocking: false }) : o; };
   const opsStop = (box, after) => {
     const o = opsDuty();
-    if (!box) return toast('Operational sanitation is yours today. Sign it before the next deer.', false);
-    box.innerHTML = '<div class="note bad" style="font-size:17px"><b>Operational sanitation is yours today.</b>' +
-      '<br><br>It came up at ' + esc(t12(o.from || '')) + ' and has not been signed. Walk the building, ' +
+    if (!box) return toast('Operational sanitation' + (o.room ? ' for ' + o.room : '') + ' is yours today. Sign it before the next deer.', false);
+    box.innerHTML = '<div class="note bad" style="font-size:17px"><b>Operational sanitation' + (o.room ? ' for ' + esc(o.room) : '') + ' is yours today.</b>' +
+      '<br><br>It came up at ' + esc(t12(o.from || '')) + ' and has not been signed. Walk the ' + (o.room ? 'room' : 'building') + ', ' +
       'mark every line C, N or N/A, and this deer starts straight after.</div>' +
       '<button class="btn" id="odgo">Go to Operational sanitation</button> ' +
       '<button class="btn ghost" id="odback">Back</button>';
-    elOr('odgo').onclick = () => GO.opssop();
+    elOr('odgo').onclick = () => GO.opssop(o.room);
     elOr('odback').onclick = () => { box.innerHTML = ''; if (after) after(); };
   };
 
@@ -5491,6 +5622,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if ((kind === 'grind' || kind === 'finish') && weighOwedD(d)) { toast('Done breaking down comes first. Packaging is locked until every lug on this deer is weighed.'); kind = 'weigh'; }
     if (kind === 'grind' && d && !d['First pack #'] && lateAsk('grind', d, () => act(kind, d, box, after))) return;   // v237: the facility's hours
     // v171: one lug, one deer. v183: the dry-erase board is checked and ticked before package numbers or the finish form open.
+    // v249 (backend 223): grinding and packaging wait for the packaging room's pre-op (MHU-1's on a device there).
+    if ((kind === 'grind' || kind === 'finish') && roomsOn() && !isViewer() && (devUnit() || !unitNeed())) { const g = preopBlock(kind, d); if (g) return preopStop(g, d, box, after); }
     if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
     // v175: Start on a deer that is already being processed (a card drawn before it was) shows who has it.
     if (kind === 'start' && d) { const live = deerList().filter(x => band(x.Band) === band(d.Band)).pop(); if (live && live.Status === 'Processing') return showDeer(d.Band, false, 'already'); }
@@ -5534,7 +5667,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     }
     if (kind === 'skin' && !isViewer()) {
       const why = skinHeld();
-      if (why) return preopStop({ unit: 'MHU #1', other: 'MHU #2', why: why, stale: false }, d, box, after);
+      if (why) return preopStop({ unit: roomsOn() ? 'MHU-1' : 'MHU #1', room: roomsOn() ? 'MHU-1' : '', other: 'MHU #2', why: why, stale: false }, d, box, after);
     }
     /* Starting a deer only. Skinning is left alone deliberately: a carcass that has been skinned
        and not hung is the one thing in the building that cannot wait, and the duty can. */
@@ -8723,7 +8856,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
-      const out = await call(Object.assign({ action: 'grind', band: d.Band, clientId: cid, at: grindAt.at, ...lateWhy('grind', d), board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
+      const out = await call(Object.assign({ action: 'grind', band: d.Band, unit: devUnit(), /* v249 */ clientId: cid, at: grindAt.at, ...lateWhy('grind', d), board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
       st.floorDay = workDayIso();
       (st.home.deer || []).forEach(x => { if (band(x.Band) === band(out.band) && x.Status !== 'Released') { x['First pack #'] = out.first; if (crew) x['Packaging crew'] = crew.join(', '); } });
       if (crew) d['Packaging crew'] = crew.join(', ');
@@ -11549,7 +11682,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return '<p class="status">As of ' + esc(when(x.at)) + (stale ? ' (last loaded)' : '') + ' · <button class="plain" id="fs-refresh" style="padding:0">Refresh</button></p>' +
       (x.openHelp ? '<div class="note bad"><b>' + x.openHelp + ' open help request' + (x.openHelp > 1 ? 's' : '') + '.</b> See Home.</div>' : '') +
       (x.ssop ? '<div class="card' + (!x.ssop.preop.done || (x.ssop.preop.held || []).length ? ' red' : '') + '"><b>Sanitation records, today</b>' +
-        (x.ssop.preop.done
+        (x.ssop.preop.rooms ? AREAS_ALL.map(k => { const b = x.ssop.preop.rooms[k] || {}, l = b.held || [];   // v249: each room's own
+            return '<div class="' + (b.done && !l.length ? 'status' : 'note bad') + '" data-stroom="' + esc(k) + '"><b>' + esc(k) + ':</b> ' + (!b.done ? 'no pre-op signed today. Nothing starts there until it is.' :
+              'pre-op signed ' + esc(clockSay(b.time)) + ' by ' + esc(b.initials || '') + (l.length ? '. <b>Not released: ' + esc(l.join(', ')) + '.</b> Nothing should be using it.' :
+              !b.complete ? ', not finished: ' + esc(few(b.missing)) + ' still to mark' : (b.unacceptable || []).length ? ' · ' + b.unacceptable.length + ' line(s) unacceptable, all released' : ' · all lines acceptable')) + '</div>'; }).join('')
+          : x.ssop.preop.done
           ? '<div class="status">Pre-op signed ' + esc(x.ssop.preop.time || '') + ' by ' + esc(x.ssop.preop.initials || '') +
             ((x.ssop.preop.unacceptable || []).length ? ' · ' + x.ssop.preop.unacceptable.length + ' line(s) unacceptable' : ' · all lines acceptable') + '</div>' +
             ((x.ssop.preop.held || []).length ? '<div class="note bad"><b>Not released: ' + esc(x.ssop.preop.held.join(', ')) + '.</b> Nothing should be using it.</div>' : '')
@@ -16714,7 +16851,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!U || !pm || !total) return '';
     const r = 100 * (total - bad) / total, pct = Math.round(r), fail = r <= pm.failAt + 1e-9;
     // v232 (backend 205): MHU-2's pre-op grades both of MHU-2's close-outs (from the morning after the first day of them)
-    const af = S().areasFrom, two = U === 'MHU-2' && !!af && String(workDayIso()) > String(af);
+    const af = S().areasFrom, two = !roomOf(U) && U === 'MHU-2' && !!af && String(workDayIso()) > String(af);   // v249: a room's pre-op grades its own
     return '<b data-preopscore="' + pct + '">Pre-op score ' + pct + '% (' + (total - bad) + ' of ' + total + ' acceptable): ' + (fail ? (pm.checkFrom && String(workDayIso()) >= String(pm.checkFrom) ? 'below the pass mark' : 'a FAIL') : 'a pass') + ' for the last ' + (two ? 'MHU-2 cutting and MHU-2 packaging close-outs' : esc(U) + ' close-out') +
       (fail && pm.checkFrom && String(workDayIso()) >= String(pm.checkFrom) ? (two ? '. Both wait for a manager check, each on its own: no pool moves and no fail is recorded unless a manager on neither crew finds the work wasn’t done'
         : '. It waits for a manager check: its pool doesn’t move and no fail is recorded unless a manager on neither crew finds the work wasn’t done')   // v233 (backend 206)
@@ -17479,7 +17616,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     approve: () => { if (redrawing && current === 'approve') return; showApprove(); },   // v225 (backend 199)
     tally: () => tallyGo(), skulls: () => skullsGo(), lugs: () => showLugs(), quick: () => showQuick(), quickowed: () => showQuickOwed(), oldnames: () => showOldNames(), yieldhigh: () => showYieldHigh(), groups: () => showGroups(), contacts: () => showContacts(), issues: () => showIssues(), confowed: () => showConfOwed(), printstation: () => showPrintStation(), printqueue: () => showPrintQueue(), privpause: showPrivPause, supplies: () => showSupplies(), board: showBoard, intake: () => showIntake(), hunterinbox: () => showHunterInbox(hboxWhich), /* v225: a redraw keeps the list */ shifts: () => showShifts(), messages: showMessages, help: showHelp,
     numbers: showNumbers, daily: showDaily, team: showTeam, scan: () => showScan(), bandcolors: showBandColors,
-    preop: showPreop, opssop: showOpSsop, corrective: () => showCorrective(), records: showRecords,
+    preop: r => r ? showPreop(r) : current === 'preop' && poArgs ? showPreop(poArgs.room, poArgs.all, poArgs.own) : showPreop(),   // v249: a redraw keeps the room
+    opssop: r => r ? showOpSsop(r) : current === 'opssop' && opArgs ? showOpSsop(opArgs.room, opArgs.all, opArgs.own) : showOpSsop(), corrective: () => showCorrective(), records: showRecords,
     closeout: () => current === 'closeout' && coArgs ? showCloseOut(coArgs.day, coArgs.unit) : showCloseOut(),   // v217: a redraw keeps the day and unit
     closeouts: () => { if (redrawing && current === 'closeouts') return; showCloseouts(); },   // v217
     cochecks: () => { if (redrawing && current === 'cochecks') return; showCoChecks(); },   // v233
@@ -17529,8 +17667,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     'Knives and saws cleaned and sanitized', 'Meat lugs washed and racked', 'Floors squeegeed with no standing water',
     'Cooler and MHU doors shut'];
   /* Pre-op is three lists now: what both units share, then MHU #1 (the rail, skinning and sanitary
-     dressing) and MHU #2 (band saw, grinder, stuffer, sealer). Keyed "unit|item" because the same
-     name can sit in both rooms, and a flat list meant signing for a band saw that is not in the
+     dressing) and MHU #2 (grinder, stuffer, sealer). Keyed "unit|item" because the same
+     name can sit in both rooms, and a flat list meant signing for a machine that is not in the
      room you are standing in. */
   const preopKeys = () => {
     const s = S(), both = (s.preopItems && s.preopItems.length) ? s.preopItems : PREOP_FALLBACK;
@@ -17586,7 +17724,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.yn button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:64px;height:52px;font-size:16px;font-weight:700;color:var(--muted);cursor:pointer}' +
       '.yn button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
       '.rec{border-top:1px solid var(--line);padding:10px 0}.rec b{font-size:16px}' +
-      '.rec .ln{font-size:16px;color:var(--muted)}.rec .ln.n{color:var(--bad);font-weight:700}';
+      '.rec .ln{font-size:16px;color:var(--muted)}.rec .ln.n{color:var(--bad);font-weight:700}' +
+      // v249: the photos of a line, and the choice of room
+      '.pprow{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}.pptn{width:104px;text-align:center}.pptn img{display:block;width:104px;height:104px;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#fff}' +
+      '.pptn button{min-height:44px}.roomgo{display:block;width:100%;text-align:left;margin:10px 0 0;padding:14px 16px;min-height:72px}.roomgo b{display:block;font-size:20px}.roomgo small{display:block;font-size:16px;font-weight:600}' +
+      '.roomgo[data-chk="fix"]{border-color:var(--bad)}.ppshow img{max-width:100%;border-radius:10px;margin:6px 0}';
     document.head.appendChild(c);
   }
 
@@ -17601,7 +17743,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        before. */
     const label = cfg.label || (it => it);
     const groupOf = cfg.group || (() => '');
-    items.forEach(it => { state[it] = { status: '', note: '' }; FIXES.forEach(f => { state[it][f[0]] = false; }); });
+    items.forEach(it => { state[it] = Object.assign({ status: '', note: '' }, cfg.pics ? { pics: [] } : {}); FIXES.forEach(f => { state[it][f[0]] = false; }); });
     const lugLine = cfg.lugs ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';   // v214: the panel goes under it
     // v216: the board check and the lugs in use are one list (closeBoardHtml), where the v214 panel was.
     const boardOn = !!cfg.crew && CFG.CLOSE_BOARD !== false && normU(cfg.unit) !== 'MHU-1' && normArea(cfg.unit) !== AREA_CUT;   // v232: the board is the packaging close-out's
@@ -17611,7 +17753,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         ? '<div class="grp" style="margin-top:' + (i ? '18px' : '2px') + '">' + esc(groupOf(it)) + '</div>' : '') +
       '<div class="line" data-q data-it="' + esc(it) + '"><div class="nm">' + esc(label(it)) + '</div>' +
       '<div class="seg">' + cfg.choices.map(ch => '<button type="button" data-set="' + ch[0] + '" class="' + ch[2] + '">' + esc(ch[1]) + '</button>').join('') + '</div></div>' +
-      '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it) + '</div>' + (boxLine && it === boxLine ? lugBox() : '');   // v216
+      '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it, i) + '</div>' + (boxLine && it === boxLine ? lugBox() : '');   // v216
     frame(cfg.name, '', (cfg.top || '') +   // v187: the close-out's day
       '<div class="card">' + masthead(cfg.formTitle) + '<div class="sign"><div><label for="sd">Date</label><input id="sd" type="text" value="' + esc(cfg.closeDay ? usDate(cfg.closeDay) : cfg.forDate ? usDate(cfg.forDate) : stamp().split(' ')[0]) + '" readonly></div>' +
       '<div><label for="stm">Time</label><input id="stm" type="time" value="' + esc(nowHM().replace(/^(\d):/, '0$1:')) + '"></div></div>' +
@@ -17634,7 +17776,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (cfg.crew && cfg.unit) { const cb = $app.querySelector('[data-crewbox="ccrew"]'), lv = () => { const on = crewRead('ccrew');
         $app.querySelectorAll('[data-lvrow]').forEach(r => { r.hidden = on.indexOf(r.dataset.lvrow) < 0; }); };
       if (cb) cb.addEventListener('change', lv); lv(); }   // v196: the leave box shows the ticked crew only
-    const box = $app;
+    const box = $app, crewId = cfg.pcrew ? 'pcrew' : 'ccrew';   // v249: a pre-op's crew is kept with its answers too
+    const pics = cfg.pics ? ppBox(cfg, items, state, box) : null;   // v249
     const tally = () => {
       const done = items.filter(it => state[it].status).length;
       const bad = items.filter(it => state[it].status === cfg.badValue);
@@ -17648,13 +17791,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       line.querySelectorAll('[data-set]').forEach(b => b.classList.toggle('on', b.dataset.set === state[it].status));
       const fx = box.querySelector('[data-fix="' + CSS.escape(it) + '"]');
       if (fx) fx.hidden = state[it].status !== cfg.badValue;
+      if (pics) pics.paint(it);
       tally();
     };
     items.forEach(it => {
       box.querySelector('[data-it="' + CSS.escape(it) + '"]').querySelectorAll('[data-set]').forEach(b => {
         b.onclick = () => {
           if (lugLine && it === lugLine && b.dataset.set === cfg.goodValue && state[it].status !== b.dataset.set && cfg.lugs.open().length) return cfg.lugs.block();   // v214
-          state[it].status = state[it].status === b.dataset.set ? '' : b.dataset.set; paint(it); };
+          state[it].status = state[it].status === b.dataset.set ? '' : b.dataset.set; paint(it); if (pics) pics.marked(it); };
       });
       const fx = box.querySelector('[data-fix="' + CSS.escape(it) + '"]');
       if (!fx) return;
@@ -17671,12 +17815,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     };
     /* v214: the form as it was before "Packaged: finish it now" or "Empty: free it". */
     const readDraft = () => ({ state: JSON.parse(JSON.stringify(state)), initials: (document.getElementById('sin') || {}).value || '', time: (document.getElementById('stm') || {}).value || '',
-      crew: crewRead('ccrew'), lb: ((($app.querySelector('[data-lb].on') || {}).dataset) || {}).lb || '', lbnote: (document.getElementById('lbnote') || {}).value || '',
+      crew: crewRead(crewId), lb: ((($app.querySelector('[data-lb].on') || {}).dataset) || {}).lb || '', lbnote: (document.getElementById('lbnote') || {}).value || '',
       lv: Array.from($app.querySelectorAll('[data-lv].on')).map(b => [b.dataset.lv, b.dataset.v]) });
     // v217: a close-out is kept as it is filled in, for a rebuild or a reload to put back (coDraftSave).
     if (cfg.name === 'closeout') { const tm0 = elOr('stm').value;
       coLive = { key: coKey(cfg.closeDay, cfg.unit), read: () => { const d = readDraft(); if (d.time === tm0) d.time = ''; return d; } }; }
     else coLive = null;
+    { const tmP = elOr('stm').value; poLive = cfg.draftKey ? { key: cfg.draftKey, read: () => { const d = readDraft(); if (d.time === tmP) d.time = ''; return d; } } : null; }   // v249
     if (cfg.draft) { const dr = cfg.draft;
       items.forEach(it => { if (dr.state && dr.state[it]) Object.assign(state[it], dr.state[it]);
         const fx = box.querySelector('[data-fix="' + CSS.escape(it) + '"]'); if (!fx) return;
@@ -17686,13 +17831,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (lugLine && state[lugLine].status === cfg.goodValue && cfg.lugs.open().length) state[lugLine].status = '';
       if (dr.initials) elOr('sin').value = dr.initials;
       if (dr.time) elOr('stm').value = dr.time;
-      if (dr.crew) { const addSel = () => $app.querySelector('select[data-crewadd="ccrew"]');   // v217: somebody added from the list comes back too
-        dr.crew.forEach(k => { const sl = addSel(); if (!$app.querySelector('input[data-crew="ccrew"][value="' + CSS.escape(k) + '"]') && sl && sl.querySelector('option[value="' + CSS.escape(k) + '"]')) { sl.value = k; sl.onchange(); } });
-        $app.querySelectorAll('input[data-crew="ccrew"]').forEach(x => { if (x.checked !== (dr.crew.indexOf(x.value) >= 0)) { x.checked = !x.checked; x.dispatchEvent(new Event('change', { bubbles: true })); } }); }
+      if (dr.crew) { const addSel = () => $app.querySelector('select[data-crewadd="' + crewId + '"]');   // v217: somebody added from the list comes back too
+        dr.crew.forEach(k => { const sl = addSel(); if (!$app.querySelector('input[data-crew="' + crewId + '"][value="' + CSS.escape(k) + '"]') && sl && sl.querySelector('option[value="' + CSS.escape(k) + '"]')) { sl.value = k; sl.onchange(); } });
+        $app.querySelectorAll('input[data-crew="' + crewId + '"]').forEach(x => { if (x.disabled) return; if (x.checked !== (dr.crew.indexOf(x.value) >= 0)) { x.checked = !x.checked; x.dispatchEvent(new Event('change', { bubbles: true })); } }); }
       if (dr.lb) { const b = $app.querySelector('[data-lb="' + dr.lb + '"]'); if (b && !b.disabled) b.click(); const nn = document.getElementById('lbnote'); if (nn && dr.lbnote) nn.value = dr.lbnote; }
       (dr.lv || []).forEach(p => { const b = $app.querySelector('[data-lv="' + CSS.escape(p[0]) + '"][data-v="' + p[1] + '"]'); if (b) b.click(); });
     }
     if (cfg.lugs) cfg.lugs.wire(readDraft);
+    if (pics) pics.load();   // v249
     items.forEach(paint);
     elOr('ssave').onclick = () => {
       const err = m => { (document.getElementById('serr') || {}).textContent = m; };
@@ -17706,6 +17852,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const held = bad.filter(it => cfg.heldTest(state[it]));
       // A record can want more than "every line marked" — the close-out wants a reason on any line
       // that was not done. Caught here as well as on the server, so the answer is instant.
+      if (pics && pics.busy()) return err('A photo is still being saved. Try again in a moment.');   // v249
       const extra = cfg.extraCheck ? cfg.extraCheck(items, state, label) : '';
       if (extra) return err(extra);
       if (cfg.unitReq && !cfg.unit) return err(cfg.areas ? 'Say which close-out this is, at the top: MHU-1, MHU-2 cutting or MHU-2 packaging.' : 'Say which unit this ' + (cfg.crew ? 'close-out' : 'pre-op') + ' is for, at the top.');   // v196; v232
@@ -17717,9 +17864,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       // v222 (Joe, 12/17/2026): the celebration first, on the tap, before anything is sent; what it did goes on the record.
       const celWhy = cfg.name === 'closeout' ? (celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' }) || 'not played') : '';
       const sendF = Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
-        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}, celWhy ? { cel: celWhy } : {});   // v214: lug; v222: the celebrations
+        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.pics ? { photos: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}, celWhy ? { cel: celWhy } : {});   // v214: lug; v222: the celebrations
       if (cfg.send) return cfg.send(sendF, err, bad.map(label));   // v228: the close-out asked at clock-in is sent at once, so the clock-in can follow it
       const qid = queue(cfg.action, sendF, cfg.title);
+      if (cfg.signed) cfg.signed(qid, sendF);   // v249
       if (cfg.lugs) cfg.lugs.done();   // v214: answered and signed
       if (ext.leaving && ext.leaving.length) { if (ext.leaving.indexOf(st.number) >= 0) ydcUnlock(); closeLeftLocal(ext.leaving, qid); }
       // v208: the owner's day card always comes up at a close-out, staying or leaving (after closeLeftLocal's, which wins when it opens one).
@@ -17739,8 +17887,97 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (cfg.unitReq && cfg.landUnit) unitLand(cfg.crew ? 'counit' : 'pounit');   // v221
   }
 
-  function showPreop(unit) {
+  /* v249: the photos of a line marked Unacceptable. Marking it opens the camera; the two buttons stay, for a second photo, for
+     one already on the phone, and for a phone that would not open its camera by itself. */
+  const ppBoxHtml = (it, i, max) => '<div data-pics="' + esc(it) + '" data-q style="margin-top:10px"><div class="status" data-picsay style="margin:0"></div><div class="pprow" data-picrow></div>' + camBtn('pp' + i) + '</div>';
+  function ppBox(cfg, items, state, box) {
+    const max = cfg.pics, id = it => 'pp' + items.indexOf(it), host = it => box.querySelector('[data-pics="' + CSS.escape(it) + '"]');
+    let busy = 0, loading = false;
+    const say = { }, keep = () => setTimeout(poDraftSave, 0);
+    const paint = it => { const h = host(it); if (!h) return; const l = state[it].pics;
+      h.querySelector('[data-picsay]').innerHTML = say[it] ? esc(say[it]) : !l.length ? '<b>Take a photo of it.</b> It needs at least one, and can have ' + max + '.' : l.length + ' of ' + max + ' photo' + (max === 1 ? '' : 's') + (l.length < max ? '. Add another if it helps.' : '.');
+      h.querySelector('[data-picrow]').innerHTML = l.map((k, n) => '<div class="pptn"><img alt="Photo ' + (n + 1) + ' of ' + esc(preopLabel(it)) + '" src="' + (ppImg[k] || '') + '"><button type="button" class="plain" data-picx="' + esc(k) + '">Remove</button></div>').join('');
+      h.querySelector('.camtwo').style.display = l.length >= max ? 'none' : '';
+      if (l.length) h.dataset.qdone = '1'; else delete h.dataset.qdone;
+      h.querySelectorAll('[data-picx]').forEach(b => b.onclick = () => { state[it].pics = state[it].pics.filter(k => k !== b.dataset.picx); ppDrop([b.dataset.picx]); paint(it); keep(); }); };
+    const take = async (it, file) => {
+      if (state[it].pics.length >= max) return;
+      busy++; say[it] = 'Saving the photo…'; paint(it);
+      try {
+        const data = await shrinkPhoto(file, PP_MAX);
+        if (state[it].status !== cfg.badValue) return;   // marked A while it was being read
+        const k = await ppAdd(preopLabel(it), data);
+        if (state[it].status !== cfg.badValue || state[it].pics.length >= max) return ppDrop([k]);
+        state[it].pics.push(k);
+        const h = host(it); if (!h || !h.isConnected) poDraftPic(cfg.draftKey, it, k);   // the form was left in the meantime: the photo joins what was kept of it
+      } catch (e) { toast(e.message || 'That photo could not be read. Take it again.'); }
+      finally { busy--; say[it] = ''; if (host(it)) paint(it); keep(); }
+    };
+    items.forEach(it => onCam(id(it), f => take(it, f)));
+    return { paint: paint, busy: () => busy > 0 || loading,
+      marked: it => { const x = state[it];
+        if (x.status === cfg.goodValue && x.pics.length) { ppDrop(x.pics); x.pics = []; paint(it); }
+        else if (x.status === cfg.badValue && !x.pics.length) { const c = document.getElementById(id(it)); if (c) { try { c.click(); } catch (e) { /* the button is there */ } } }
+        keep(); },
+      load: async () => { const all = items.reduce((a, it) => a.concat(state[it].pics || []), []); if (!all.length) return;
+        loading = true; const have = await ppFind(all); loading = false;
+        items.forEach(it => { state[it].pics = (state[it].pics || []).filter(k => have.indexOf(k) >= 0); if (host(it)) paint(it); }); } };
+  }
+  /* v249: which room. This device's own (two in MHU-2), or all three when it has no unit or somebody taps "Different unit". */
+  function roomPickHtml(kind, all) {
+    const list = all ? AREAS_ALL : devRooms();
+    return '<div class="card" id="roompick" data-kind="' + kind + '"><b style="font-size:18px">Which room is this ' + (kind === 'preop' ? 'pre-op' : 'record') + ' for?</b>' +
+      list.map(r => { const x = kind === 'preop' ? preRoomRow(r) : opRoomRow(r); return '<button type="button" class="btn alt roomgo" data-roomgo="' + esc(r) + '" data-chk="' + x.state + '"><b>' + esc(r) + (x.state === 'done' ? ' ✓' : '') + '</b><small>' + esc(x.line) + '</small></button>'; }).join('') +
+      (devUnit() && !all ? '<p style="margin:12px 0 0"><button type="button" class="plain" data-roomall>Different unit</button></p>' : '') + '</div>';
+  }
+  const roomTopHtml = (kind, room) => { const b = kind === 'preop' ? preRoom(room) : opRoom(room);
+    return '<div class="card" id="roomtop"><b style="font-size:20px">' + esc(room) + '</b>' + (roomSay(room) ? '<div class="status" style="margin:0">' + esc(roomSay(room)) + '</div>' : '') +
+      (b.done ? '<p class="status" data-roomagain style="margin:6px 0 0">Signed today at ' + esc(clockSay(b.time)) + ' by ' + esc(b.initials || '') + '. Signing again adds a second record' + (kind === 'preop' ? ', and the latest answer to each line counts' : '') + '.</p>' : '') +
+      '<button type="button" class="plain" data-roomother style="padding:8px 0 0">' + (devUnit() === 'MHU-1' ? 'Different unit' : 'Different room') + '</button></div>'; };
+  function roomWire(kind) {
+    const go = kind === 'preop' ? showPreop : showOpSsop;
+    $app.querySelectorAll('[data-roomgo]').forEach(b => b.onclick = () => go(b.dataset.roomgo));
+    $app.querySelectorAll('[data-roomall]').forEach(b => b.onclick = () => go('', true));
+    $app.querySelectorAll('[data-roomother]').forEach(b => b.onclick = () => go('', true, devUnit() === 'MHU-2'));
+    $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showLugs());
+  }
+  let poArgs = null, opArgs = null;   // what a redraw of the screen keeps
+  function showPreopRoom(room, all, own) {
+    room = roomOf(room) || (!all && devRooms().length === 1 ? devRooms()[0] : '');
+    poArgs = { room: room, all: all, own: own };
+    if (!room) { ssopCss(); frame('preop', '', roomPickHtml('preop', all && !own) + backlogCard()); return roomWire('preop'); }
+    tagCss();
+    const lines = ((S().roomLines || {})[room]) || [], was = { a: preRoom(room) };
+    lineRecord({ unit: room, pcrew: true, boh: true, pics: S().preopPics || 3, draftKey: poKey(room), draft: poDraftFor(room),
+      top: roomTopHtml('preop', room) + backlogCard(), wire: () => roomWire('preop'),
+      name: 'preop', title: 'Pre-op sanitation, ' + room, formTitle: 'Pre-Operational Sanitation Record, ' + room, action: 'preop',
+      items: () => lines.map(k => '|' + k), label: preopLabel,
+      choices: [['A', 'A', 'good'], ['U', 'U', 'bad']],
+      goodValue: 'A', badValue: 'U', badWord: 'unacceptable', heldWord: 'not released',
+      heldTest: x => !x.released,
+      intro: 'Before any deer is touched in this room. A = acceptable, U = unacceptable. A line marked U needs a photo and what was wrong. It has to be recleaned, resanitized, reinspected and released before it is used.',
+      allLabel: 'Mark every line A', allWhy: 'change any line you found a problem with.',
+      saveLabel: 'Sign and save the record',
+      fixHtml: (it, i) => ppBoxHtml(it, i, S().preopPics || 3) + '<input type="text" data-note placeholder="What was wrong?" aria-label="What was wrong?" maxlength="200">' +
+        '<div style="margin-top:10px"><b>Actions for rejected equipment</b></div><div class="fl">' + FIXES.map(f => '<label><input type="checkbox" data-f="' + f[0] + '"> ' + f[1] + '</label>').join('') + '</div>',
+      extraCheck: (items, state) => { const bad = items.filter(k => state[k].status === 'U'), np = bad.filter(k => !state[k].pics.length), nn = bad.filter(k => !String(state[k].note || '').trim()), at = np[0] || nn[0];
+        if (at) { const l = $app.querySelector('[data-it="' + CSS.escape(at) + '"]'); if (l) l.scrollIntoView({ block: 'center' }); toast((np.length ? 'Take a photo of ' : 'Say what was wrong with ') + few((np.length ? np : nn).map(preopLabel)) + '.'); }
+        return [np.length ? 'Take a photo of ' + few(np.map(preopLabel)) + '.' : '', nn.length ? 'Say what was wrong with ' + few(nn.map(preopLabel)) + '.' : ''].filter(String).join(' '); },
+      signed: (cid, f) => {
+        ppSigned(cid, room, f.items); poLive = null; poDraftPut(poKey(room), null); poArgs = null;
+        const p = st.home.preopToday = st.home.preopToday || {}; p.rooms = Object.assign({}, p.rooms); p.rooms[room] = Object.assign(preRoom(room), { local: cid, was: was.a }); p.done = true; save();
+      },
+      done: (bad, held, crew, total) => showHome(preopDone(room, bad, held, total, bad.length ? ppLeft(room) : 0)) });
+  }
+  const preopDone = (U, bad, held, total, photos) => preopScoreHtml(U, total, bad.length) + (!bad.length ? (U ? U + ' p' : 'P') + 're-op record signed. Nothing unacceptable.'
+    : held.length ? 'Record saved. <b>' + held.length + ' line' + (held.length === 1 ? '' : 's') + ' not released yet: ' + esc(held.join(', ')) +
+      '.</b> Do not use it until it is recleaned, resanitized, reinspected and released, and fill in a corrective action record.' + corrBtn('Pre-op: ' + held.join(', '))
+    : 'Record saved. ' + bad.length + ' line' + (bad.length === 1 ? '' : 's') + ' recleaned and released. Fill in a corrective action record for it.' + corrBtn('Pre-op: ' + bad.join(', '))) +
+    (photos ? ' <span data-ppsay>' + photos + ' photo' + (photos === 1 ? ' goes' : 's go') + ' up by ' + (photos === 1 ? 'itself' : 'themselves') + ', now or when there is signal.</span>' : '');
+  function showPreop(unit, all, own) {
     if (bookStop() || noticeStop()) return;   // v225 (backend 199)
+    if (roomsOn()) return showPreopRoom(unit, all, own);   // v249 (backend 223)
+    poArgs = null;
     /* v196 (backend 172): each unit has its own pre-op: the shared lines and that unit's own, its crew
        and its sign-off. The unit is this device's unless changed at the top. */
     const byU = unitsOn(), U = byU ? (normU(unit) || devUnit() || '') : '';
@@ -17762,22 +17999,26 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       fixHtml: () => '<b>Actions for rejected equipment</b><div class="fl">' +
         FIXES.map(f => '<label><input type="checkbox" data-f="' + f[0] + '"> ' + f[1] + '</label>').join('') + '</div>' +
         '<input type="text" data-note placeholder="What was wrong?" maxlength="200">',
-      done: (bad, held, crew, total) => showHome(preopScoreHtml(U, total, bad.length) + (!bad.length ? (U ? U + ' p' : 'P') + 're-op record signed. Nothing unacceptable.'
-        : held.length ? 'Record saved. <b>' + held.length + ' line' + (held.length === 1 ? '' : 's') + ' not released yet: ' + esc(held.join(', ')) +
-          '.</b> Do not use it until it is recleaned, resanitized, reinspected and released, and fill in a corrective action record.' + corrBtn('Pre-op: ' + held.join(', '))
-        : 'Record saved. ' + bad.length + ' line' + (bad.length === 1 ? '' : 's') + ' recleaned and released. Fill in a corrective action record for it.' + corrBtn('Pre-op: ' + bad.join(', ')))),
+      done: (bad, held, crew, total) => showHome(preopDone(U, bad, held, total, 0)),
     });
   }
 
-  function showOpSsop() {
+  function showOpSsop(room, all, own) {
     if (bookStop() || noticeStop()) return;   // v225 (backend 199)
-    lineRecord({
-      name: 'opssop', title: 'Operational sanitation', formTitle: 'Processing Operational Sanitation Record', action: 'opssop', boh: true,   // v212
-      items: opItems,
+    /* v249 (backend 223): each room its own record, for a day it was used. Whoever has a room's duty opens on that room. */
+    const by = roomsOn(), od = opsDuty();
+    room = !by ? '' : roomOf(room) || (all ? '' : od.mine && !od.done && od.room ? od.room : devRooms().length === 1 ? devRooms()[0] : '');
+    opArgs = by ? { room: room, all: all, own: own } : null;
+    if (by && !room) { ssopCss(); frame('opssop', '', roomPickHtml('opssop', all && !own)); return roomWire('opssop'); }
+    const roomItems = by ? ((S().roomOpLines || {})[room]) || [] : [], was = by ? opRoom(room) : null;
+    lineRecord({ unit: room, top: by ? roomTopHtml('opssop', room) : '', wire: by ? () => roomWire('opssop') : null,
+      signed: by ? cid => { opArgs = null; const o = st.home.opsDuty = st.home.opsDuty || {}; o.byRoom = true; o.rooms = Object.assign({}, o.rooms); o.rooms[room] = Object.assign(opRoom(room), { local: cid, was: was }); save(); } : null,
+      name: 'opssop', title: 'Operational sanitation' + (by ? ', ' + room : ''), formTitle: 'Processing Operational Sanitation Record' + (by ? ', ' + room : ''), action: 'opssop', boh: true,   // v212
+      items: by ? () => roomItems : opItems,
       choices: [['C', 'C', 'good'], ['N', 'N', 'bad'], ['N/A', 'N/A', 'na']],
       goodValue: 'C', badValue: 'N', badWord: 'noncompliant', heldWord: 'to write up',
       heldTest: () => true,
-      intro: 'At least once every day the facility runs, and as often after that as you walk it. C = compliant, N = noncompliant, N/A = does not apply. Each walk is its own record.',
+      intro: (by ? 'At least once on every day this room is used, and as often after that as you walk it.' : 'At least once every day the facility runs, and as often after that as you walk it.') + ' C = compliant, N = noncompliant, N/A = does not apply. Each walk is its own record.',
       allLabel: 'Mark every line C', allWhy: 'change any line you found a problem with.',
       saveLabel: 'Sign and save the record',
       fixHtml: it => '<b>Noncompliant</b><p class="status" style="margin:2px 0 0">Say what you found' + (it === BOH_HYG ? ' and what was done about it.' : ', then fill in a corrective action record.') + '</p>' +
@@ -17785,7 +18026,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (it === BOH_HYG ? '<input type="text" data-do placeholder="What was done about it?" maxlength="200">' : ''),   // v212 (backend 186)
       extraCheck: (items, state) => { const x = state[BOH_HYG]; return x && x.status === 'N' && (!String(x.note || '').trim() || !String(x.done || '').trim())
         ? 'Employee hygiene is marked N: say what you saw and what was done about it.' : ''; },
-      done: bad => showHome(!bad.length ? 'Operational sanitation record signed. All compliant.'
+      done: bad => showHome(!bad.length ? (by ? room + ' operational' : 'Operational') + ' sanitation record signed. All compliant.'
         : 'Record saved. <b>' + bad.length + ' noncompliant: ' + esc(bad.join(', ')) + '.</b> Fill in a corrective action record now.' + corrBtn('Operational: ' + bad.join(', '))),
     });
   }
@@ -17813,7 +18054,29 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try { localStorage.setItem(CO_DRAFT, JSON.stringify(coMem)); } catch (e) { /* kept in memory only */ }
   }
   function coDraftClear() { coLive = null; coMem = null; try { localStorage.removeItem(CO_DRAFT); } catch (e) { /* nothing kept */ } }
-  ['input', 'change', 'click'].forEach(t => document.addEventListener(t, () => { if (coLive) setTimeout(coDraftSave, 0); }, true));
+  ['input', 'change', 'click'].forEach(t => document.addEventListener(t, () => { if (coLive) setTimeout(coDraftSave, 0); if (poLive) setTimeout(poDraftSave, 0); }, true));
+  /* v249: a room's pre-op as filled in so far, the same way, by work day, room and signer. One for each room, so one phone can have
+     two of them half done. Its photos are in the phone's photo storage; the draft has their IDs. */
+  const PO_DRAFT = 'hg-po-draft', poKey = room => [workDayIso(), room, st.number || ''].join('|');
+  let poLive = null, poMem = {};
+  function poDrafts() {
+    let o = null; try { o = JSON.parse(localStorage.getItem(PO_DRAFT) || 'null'); } catch (e) { o = null; }
+    o = o || poMem; const out = {};
+    Object.keys(o).forEach(k => { if (o[k] && Date.now() - (o[k].at || 0) < 18 * 36e5) out[k] = o[k]; });
+    return out;
+  }
+  function poDraftPut(key, draft) {
+    const o = poDrafts(); if (draft) o[key] = { at: Date.now(), draft: draft }; else delete o[key];
+    poMem = o; try { localStorage.setItem(PO_DRAFT, JSON.stringify(o)); } catch (e) { /* kept while the app is open */ }
+  }
+  const poDraftFor = room => (poDrafts()[poKey(room)] || {}).draft || null;
+  const poCount = d => Object.keys((d || {}).state || {}).filter(k => d.state[k].status).length;
+  function poMarked(room) { const d = poDraftFor(room), k = poCount(d); return k ? { n: k, of: Object.keys(d.state).length } : null; }
+  function poDraftSave() {
+    if (!poLive || current !== 'preop' || !document.getElementById('ssave')) return;
+    const d = poLive.read(); if (poCount(d) || poDrafts()[poLive.key]) poDraftPut(poLive.key, d);
+  }
+  function poDraftPic(key, it, id) { const x = (poDrafts()[key] || {}).draft, l = x && x.state && x.state[it]; if (l && l.status === 'U' && (l.pics = l.pics || []).indexOf(id) < 0) { l.pics.push(id); poDraftPut(key, x); } }
   const coCrewSay = (crew, unit) => (crew || []).length ? ' <span data-cocrew>' + esc((unit ? unit + ' crew' : 'Crew') + ' saved: ' + crew.map(staffName).join(', ') + '.') + '</span>' : '';
   /* v217 (backend 191, Joe 12/17/2026): Close-outs. Search by dates, unit and person; each close-out
      with who signed it and when, the crew by name, the pool and each share, the crew as signed and
@@ -18745,7 +19008,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const b = bohH() || {}, today = isoDate(new Date()), wk = isoDate(new Date(Date.now() - 6 * 864e5));
     frame('boh', 'Board of Health', '<div class="card"><b>Records for the Board</b><p class="status">Acknowledgments, HACCP training, the person in charge, the cold chain logs, the scheduled checks, pre-op and operational records, corrective actions and board photos. Prints to PDF or paper.</p>' +
       '<div class="grid2"><div><label for="brfrom">From</label><input id="brfrom" type="date" value="' + wk + '"></div><div><label for="brto">To</label><input id="brto" type="date" value="' + today + '"></div></div>' +
-      '<div class="err" id="brerr"></div><button class="btn" id="brprint">Print the records</button></div>' +
+      '<div class="err" id="brerr"></div><button class="btn" id="brprint">Print the records</button><div id="brpdfs"></div></div>' +
       big('picform', 'Person in charge designation', b.picStatus || 'Signed in the app: the owner, then each designee', 'view') +   // v226 (backend 200)
       '<div class="card" id="bsbox"><b>Hygiene program and HACCP training</b><p class="status">Loading…</p></div>');
     $app.querySelectorAll('[data-go]').forEach(x => x.onclick = () => GO[x.dataset.go]());
@@ -18773,7 +19036,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try {
       const r = await call({ action: 'bohrecords', from: from, to: to }), imgs = {};
       const want = (r.board || []).map(x => ({ k: 'b' + x.id, a: { action: 'boardimg', id: x.id } }))
-        .concat((r.checks || []).filter(x => x.photo).map(x => ({ k: 'c' + x.ID, a: { action: 'checkimg', id: x.ID } }))).slice(0, 40);
+        .concat((r.checks || []).filter(x => x.photo).map(x => ({ k: 'c' + x.ID, a: { action: 'checkimg', id: x.ID } })))
+        .concat(...(r.ssop || []).map(d => (d.preop || []).map(f => f.lines.map(l => (l.photos || []).filter(p => p.in).map(p => ({ k: 'p' + p.id, a: { action: 'preopimg', id: p.id } }))).reduce((a, b) => a.concat(b), [])).reduce((a, b) => a.concat(b), [])))   // v249
+        .slice(0, 60);
+      brReports(r);   // v249
       for (let i = 0; i < want.length; i++) {
         err('Getting the photos (' + (i + 1) + ' of ' + want.length + ')…');
         try { const p = await call(want[i].a); imgs[want[i].k] = 'data:' + p.mime + ';base64,' + p.data; } catch (e) { /* the record says a photo is on file */ }
@@ -18781,6 +19047,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       err('');
       bohPrint(bohRecordsHtml(r, imgs));
     } catch (e) { err(e.offline ? 'The records need signal.' : e.message); }
+  }
+  /* v249: the PDF reports of the pre-ops in these dates, to open beside the printout. */
+  function brReports(r) {
+    const to = document.getElementById('brpdfs'), list = [].concat(...(r.ssop || []).map(d => (d.preop || []).filter(f => f.report && f.report.pdf).map(f => ({ d: d.date, f: f })))); if (!to) return;
+    ssopCss();
+    to.innerHTML = list.length ? '<p style="margin:14px 0 0"><b>Pre-op photo reports in these dates</b></p>' + list.map(x => '<div class="rec">' + esc(x.d + ' · ' + clockSay(x.f.time) + ' · ' + x.f.room) + '<div data-pdfout><button type="button" class="btn ghost" data-ppdf="' + esc(x.f.id) + '">Get the PDF</button></div></div>').join('') : '';
+    ppWire(to);
   }
   function bohRecordsHtml(r, imgs) {
     const e = esc, rng = usDate(r.from) + (r.to !== r.from ? ' to ' + usDate(r.to) : '');
@@ -18801,8 +19074,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!Object.keys(days).length) out.push(page('Daily cold chain logs', none));
     out.push(page('Scheduled checks: cooler floor, junctures, storage, pest control', cols(r.checks || [], ['When', 'Check', 'Area', 'Result', 'Sanitizer', 'Concentration (ppm)', 'Dead pests removed', 'Done by', 'Initials', 'Note']) +
       (r.checks || []).filter(x => imgs['c' + x.ID]).map(x => '<h3>' + e(x.Area + ', ' + x.When + ': ' + x.Result) + '</h3><img src="' + imgs['c' + x.ID] + '">').join('')));
-    const recs = (list, title) => list.map(f => '<h3>' + e(title + ' · ' + (f.time || '') + ' · ' + (f.initials || '') + ' · ' + bohWho(f.staff)) + '</h3>' +
-      bohTable(['Line', 'Status', 'Note'], f.lines.map(l => [e(l.item), e(l.status), e([l.note, l.released === true ? 'released' : ''].filter(Boolean).join('; '))]))).join('');
+    const recs = (list, title) => list.map(f => '<h3>' + e(title + (f.room ? ' · ' + f.room : '') + ' · ' + (f.time || '') + ' · ' + (f.initials || '') + ' · ' + bohWho(f.staff)) + '</h3>' +
+      bohTable(['Line', 'Status', 'Note'], f.lines.map(l => [e(l.item), e(l.status), e([l.note, l.released === true ? 'released' : ''].filter(Boolean).join('; '))])) +
+      f.lines.filter(l => (l.photos || []).length).map(l => '<p><b>' + e(l.item) + '</b>' + (l.note ? ': ' + e(l.note) : '') + '</p>' + l.photos.map(p => imgs['p' + p.id] ? '<img style="max-height:3in;margin-right:6pt" src="' + imgs['p' + p.id] + '">' : '<p>(' + (p.in ? 'photo on file' : 'photo not received') + ')</p>').join('')).join('') +   // v249
+      (f.report && f.report.pdf ? '<p>A photo report (PDF) is kept with this record' + (f.report.at ? ', emailed ' + e(when(f.report.at)) : '') + '.</p>' : '')).join('');
     out.push(page('Pre-op and operational sanitation records', (r.ssop || []).length ? (r.ssop || []).map(d => '<h2>' + e(d.date) + '</h2>' + recs(d.preop || [], 'Pre-op') + recs(d.op || [], 'Operational')).join('') : none));
     out.push(page('Corrective actions', cols(r.corrective || [], ['Form date', 'Form time', 'Staff', 'Kind', 'What was found', 'What was done', 'Status'])));
     // v245 (backend 219): sent only while the card is on, or once somebody has answered.
@@ -18916,6 +19191,36 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
 
   /* Read the day's records back: what an inspector asks to see. */
+  /* v249 (backend 223): a line's photos, and the managers' report. */
+  const ppLinks = l => (l.photos || []).map((p, i) => p.in ? '<button type="button" class="plain" data-ppic="' + esc(p.id) + '">' + (l.photos.length > 1 ? 'Photo ' + (i + 1) : 'See the photo') + '</button>'
+    : '<span class="status">Photo' + (l.photos.length > 1 ? ' ' + (i + 1) : '') + ' still on its way from the phone</span>').join(' ') + ((l.photos || []).length ? '<div class="ppshow" data-ppout></div>' : '');
+  const ppReport = f => !f.report ? '' : '<div class="ln" data-ppreport><b>Photo report:</b> ' + esc(f.report.status || '') + (f.report.at ? ' ' + esc(when(f.report.at)) : '') + (f.report.to ? ' to ' + esc(f.report.to) : '') + (f.report.not ? '. Not emailed: ' + esc(f.report.not) : '') +
+    (f.report.pdf ? '<div data-pdfout><button type="button" class="btn ghost" data-ppdf="' + esc(f.id) + '">Get the PDF</button></div>' : '') + '</div>';
+  const ppPics = {}, ppPdfs = {};
+  function ppWire(box) {
+    box.querySelectorAll('[data-ppic]').forEach(b => b.onclick = async () => { const to = b.parentNode.querySelector('[data-ppout]'), id = b.dataset.ppic;
+      if (to.dataset.on === id) { to.dataset.on = ''; to.innerHTML = ''; return; }
+      to.dataset.on = id; to.innerHTML = '<p class="status">Loading the photo…</p>';
+      try { const p = ppPics[id] || (ppPics[id] = await call({ action: 'preopimg', id: id })); if (to.dataset.on === id) to.innerHTML = '<img alt="Photo from the pre-op" src="data:' + esc(p.mime) + ';base64,' + p.data + '">'; }
+      catch (e) { to.dataset.on = ''; to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; } });
+    box.querySelectorAll('[data-ppdf]').forEach(b => b.onclick = () => ppPdf(b.dataset.ppdf, b.closest('[data-pdfout]')));
+  }
+  /* The PDF is fetched first and opened with a second tap: a phone opens a file only on a tap, not some seconds after one. */
+  async function ppPdf(id, to) {
+    to.innerHTML = '<p class="status">Getting the report…</p>';
+    try {
+      const r = ppPdfs[id] || (ppPdfs[id] = await call({ action: 'preoppdf', id: id })), bin = atob(r.data), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const blob = new Blob([u], { type: r.mime || 'application/pdf' }), url = URL.createObjectURL(blob);
+      let file = null; try { file = new File([blob], r.name, { type: blob.type }); if (!(navigator.canShare && navigator.canShare({ files: [file] }))) file = null; } catch (e) { file = null; }   // an older iPhone has no sharing
+      to.innerHTML = '<a class="btn" data-pdfopen href="' + url + '" target="_blank" rel="noopener"' + (devKind() === 'Computer' ? '' : ' download="' + esc(r.name) + '"') + ' style="display:inline-block;text-decoration:none">Open the PDF</a>' +
+        (file ? ' <button type="button" class="btn ghost" data-pdfshare>Print or send it</button>' : '') + '<div class="status">' + esc(r.name) + '</div>';
+      const sh = to.querySelector('[data-pdfshare]'); if (sh) sh.onclick = () => { navigator.share({ files: [file] }).catch(() => { /* closed without sending */ }); };
+    } catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The report needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div><button type="button" class="btn ghost" data-ppdf="' + esc(id) + '">Get the PDF</button>'; ppWire(to.parentNode); }
+  }
+  /** The day's records under a heading for each room. `none(room)`: what to say for a room with no record. */
+  const byRoomHtml = (list, form, none) => AREAS_ALL.map(k => { const l = list.filter(f => roomOf(f.room) === k); return '<div class="grp" data-recroom="' + esc(k) + '" style="margin-top:14px">' + esc(k + (roomSay(k) ? ' · ' + roomSay(k) : '')) + '</div>' + (l.length ? l.map(form).join('') : none(k)); }).join('') +
+    list.filter(f => !roomOf(f.room)).map(f => '<div class="grp" style="margin-top:14px">' + esc(normU(f.room) === 'MHU-2' ? 'MHU-2, both rooms' : f.room || 'Whole building') + '</div>' + form(f)).join('');
   async function showRecords() {
     ssopCss();
     frame('records', 'Sanitation records', '<div id="rc"><p class="status">Loading…</p></div>');
@@ -18924,9 +19229,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     catch (e) { (document.getElementById('rc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
     const lines = (f, showFix) => f.lines.map(l => '<div class="ln' + (/^(U|N|No)$/.test(l.status) ? ' n' : '') + '">' +
       esc(l.status) + ' · ' + esc(l.item) + (l.note ? ' — ' + esc(l.note) : '') +
-      (showFix && /^U$/.test(l.status) ? ' [' + FIXES.filter(x => l[x[0]]).map(x => x[1]).join(', ') + (l.released ? '' : ' — NOT RELEASED') + ']' : '') + '</div>').join('');
+      (showFix && /^U$/.test(l.status) ? ' [' + FIXES.filter(x => l[x[0]]).map(x => x[1]).join(', ') + (l.released ? '' : ' — NOT RELEASED') + ']' : '') + '</div>' + ((l.photos || []).length ? '<div>' + ppLinks(l) + '</div>' : '')).join('');   // v249
     const form = (f, showFix) => '<div class="rec"><b>' + esc(f.time || '') + ' · ' + esc(f.initials) + '</b>' +
-      '<div class="status">' + esc(f.staff) + '</div>' + lines(f, showFix) + '</div>';
+      '<div class="status">' + esc(f.staff) + '</div>' + lines(f, showFix) + ppReport(f) + '</div>';
+    const rm = roomDay(isoDate(parse(out.date) || new Date()));   // v249: three rooms
     const corr = c => '<div class="rec"><b>' + esc(c.time) + ' · Part ' + esc(c.parts) + ' · ' + esc(c.initials) + '</b>' +
       (c.found ? '<div class="ln n">Found: ' + esc(c.found) + '</div>' : '') +
       ['i1', 'i2', 'ii1', 'ii2', 'iii1', 'iii3', 'iii5', 'iii7'].filter(k => c[k]).map(k => '<div class="ln">' + esc(c[k]) + '</div>').join('') +
@@ -18934,15 +19240,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     (document.getElementById('rc') || {}).innerHTML =
       '<p class="status">' + esc(out.date) + '</p>' +
       '<div class="card">' + masthead('Pre-Operational Sanitation Record') +
-      (out.preop.length ? out.preop.map(f => form(f, true)).join('') : '<div class="note bad">No pre-op record today. Nothing should be on the table until there is one.</div>') + '</div>' +
+      (rm ? byRoomHtml(out.preop, f => form(f, true), k => normArea(k) !== 'MHU-1' && out.preop.some(f => normArea(f.room) === 'MHU-2') ? '' : '<div class="note bad">No pre-op signed today. Nothing starts in this room until there is one.</div>') :
+      out.preop.length ? out.preop.map(f => form(f, true)).join('') : '<div class="note bad">No pre-op record today. Nothing should be on the table until there is one.</div>') + '</div>' +
       '<div class="card">' + masthead('Processing Operational Sanitation Record') +
-      (out.op.length ? out.op.map(f => form(f, false)).join('') : '<p class="status">No record yet today. It shows here once it is signed.</p>') + '</div>' +
+      (rm ? byRoomHtml(out.op, f => form(f, false), k => '<p class="status">' + (opRoom(k).used ? 'No record yet today. This room has been used, so it needs one.' : 'Not used today, so no record is needed.') + '</p>') :
+      out.op.length ? out.op.map(f => form(f, false)).join('') : '<p class="status">No record yet today. It shows here once it is signed.</p>') + '</div>' +
       '<div class="card">' + masthead('End-of-Shift Close-Out Record') +
       ((out.closeout && out.closeout.length) ? out.closeout.map(f => form(f, false)).join('') : '<p class="status">Not closed out yet today. The close-out shows here once it is signed.</p>') + '</div>' +
       '<div class="card">' + masthead('Sanitation Corrective Action Form') +
       (out.corrective.length ? out.corrective.map(corr).join('') : '<p class="status">None today.</p>') + '</div>' +
       (out.board ? bpRecordsHtml(out.board) : '');   // v211 (backend 185): managers
     bpRecordsWire();
+    { const rc = document.getElementById('rc'); if (rc) ppWire(rc); }   // v249
   }
 
 
