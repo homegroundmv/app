@@ -106,8 +106,8 @@
   const packageFitD = (got, want) => { const l = S().pkgOff || [1, 5], diff = r1(got - r1(want)); return { want: r1(want), diff: diff, off: Math.abs(diff) > Math.max(Number(l[0]), r1(want) * Number(l[1]) / 100) + 1e-9 }; };
   const woundOkD = d => /^y/i.test(String((d && d['Wound trim confirmed']) || ''));
   const woundWords = d => /archery/i.test(String((d && d['Taken with']) || '')) ? 'Wound channel trimmed out, and no broadhead fragments in the meat' : 'No meat within 6 inches of the wound channel went into the lug';
-  // Donated and packaged: finished for good. It has no release step.
-  const donatedPackedD = d => !!d && d.Type === 'Donated' && d.Status === 'Ready' && !!(String(d['First pack #'] || '').trim() || String(d['Last pack #'] || '').trim());
+  // Donated and packaged: finished for good, with no release to record. v252: one released before that was so reads the same.
+  const donatedPackedD = d => !!d && d.Type === 'Donated' && (d.Status === 'Ready' || d.Status === 'Released') && !!(String(d['First pack #'] || '').trim() || String(d['Last pack #'] || '').trim());
   const readyGrindD = d => !!d && d.Status === 'Processing' && !!lugCell(d) && bdDoneD(d) && !String(d['First pack #'] || '').trim();
   const bdAt = d => parse(d['Breakdown finished'] || d['Lugs weighed at'] || d['Processing started']) || 0;
   // v176: a deer that cannot wait skin-on in the cooler, until it is skinned; and its red tag.
@@ -375,7 +375,7 @@
      day processing was started, skinning by the day it was skinned. */
   const ratesAt = v => { const s = S(), nw = s.rateNew, on = !!nw && isoDate(parse(v) || new Date()) >= nw.from;
     return on ? { b: nw.breakdown, k: nw.pack, skin: nw.skin } : { b: nz(s.breakdownRate, 75), k: nz(s.packRate, 50), skin: nz(s.skinRate, 25) }; };
-  const S = () => st.home.settings || { coolerCap: 100, coolerAlert: 80, startBy: 96, maxHold: 120, maxAtOnce: 9, slots: [], pieceRate: 125, minWage: 15, pkgSize: 2, fatDonated: 10, fatPrivate: 10, privatePrice: 300, clockRemind: 15, porkAddOn: 20, porkInStock: true, pantries: [], helpHours: 4, skinRate: 25, skinHourly: 25, intakeFee: 10, maxSkinners: 5, mhu1Cap: 35, mhu2Cap: 35, loneGrace: 30, preopItems: [], opItems: [], closeItems: [] };
+  const S = () => st.home.settings || { coolerCap: 100, coolerAlert: 80, startBy: 96, maxHold: 120, maxAtOnce: 9, slots: [], pieceRate: 125, minWage: 15, pkgSize: 2, fatDonated: 10, fatPrivate: 10, privatePrice: 300, clockRemind: 15, porkAddOn: 20, porkInStock: true, helpHours: 4, skinRate: 25, skinHourly: 25, intakeFee: 10, maxSkinners: 5, mhu1Cap: 35, mhu2Cap: 35, loneGrace: 30, preopItems: [], opItems: [], closeItems: [] };
   /* A setting where 0 is an answer: a fee, a payment, a grace. `x || 25` reads a 0 from the sheet as "not set" and
      shows 25; this shows the 0, and falls back only when the server sent nothing. */
   const nz = (v, d) => (v == null || v === '' || !isFinite(Number(v)) ? d : v);
@@ -3073,7 +3073,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (d.Status === 'Processing' && x.action === 'bddone') brokenOn(d, f, x.at);   // v251
       if (d.Status === 'Processing' && x.action === 'lugweights') weighedOn(d, f, x.at);   // v251: with no signal the next step shows too
       if (x.action === 'finish') packedOn(d, f, x.at);   // v211: and its unit
-      if (x.action === 'release') { d.Status = 'Released'; d.Released = x.at; d['Released to'] = f.to; d.Location = ''; }
+      if (x.action === 'release' && !donatedPackedD(d)) { d.Status = 'Released'; d.Released = x.at; d['Released to'] = f.to; d.Location = ''; }
     });
     return list;
   }
@@ -4624,8 +4624,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function stageOf(d) {
     if (d.Status === 'Voided') return 'Voided' + (d['Void reason'] ? ': ' + d['Void reason'] : '');
     if (d.Status === 'Discarded') return 'Discarded ' + (d['Discarded'] || '') + (d['Discard reason'] ? ': ' + d['Discard reason'] : '');
-    if (d.Status === 'Released') return 'Released ' + (d.Released || '') + (d['Released to'] ? ' to ' + d['Released to'] : '');
-    if (d.Status === 'Ready') return (donatedPackedD(d) ? 'Packaged' : 'Ready for pickup') + (d['First pack #'] ? ' · packs ' + d['First pack #'] + '–' + (d['Last pack #'] || '') : '');
+    if (d.Status === 'Released' && !donatedPackedD(d)) return 'Released ' + (d.Released || '') + (d['Released to'] ? ' to ' + d['Released to'] : '');
+    if (d.Status === 'Ready' || donatedPackedD(d)) return (donatedPackedD(d) ? 'Packaged' : 'Ready for pickup') + (d['First pack #'] ? ' · packs ' + d['First pack #'] + '–' + (d['Last pack #'] || '') : '');
     if (d.Status === 'Processing') return 'Being processed' + (d.Butcher ? ' by ' + d.Butcher : '') + ' · started ' + (d['Processing started'] || '');
     if (d.Type === 'Cold storage') return 'Cold storage only, waiting for the hunter';
     return (d['Skinner'] ? 'Skinned' + (d['Skinner name'] ? ' by ' + d['Skinner name'] : '') + ', waiting to be processed' : 'Checked in, skin on, waiting to be skinned');
@@ -4638,7 +4638,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v189 (Joe, 10 Dec): "left 12/10/2026" is every deer that left that day, released or
      discarded, never a voided record. The same rule as the backend's leftStamp_. */
   const leftDayOf = q => { const m = String(q || '').trim().match(/^left\s+(\d{1,2})\/(\d{1,2})\/(\d{4})$/i); return m ? Number(m[1]) + '/' + Number(m[2]) + '/' + m[3] : ''; };
-  const leftStamp = d => d.Status === 'Voided' ? '' : d.Status === 'Released' ? String(d['Released'] || '').trim()
+  const leftStamp = d => d.Status === 'Voided' || donatedPackedD(d) ? '' : d.Status === 'Released' ? String(d['Released'] || '').trim()
     : d.Status === 'Discarded' ? String(d['Discarded'] || '').trim() : '';
   const leftOn = d => leftStamp(d).split(' ')[0];
   const stampMs = t => { const m = String(t || '').match(/(\d+)\/(\d+)\/(\d{4})(?:\s+(\d+):(\d+))?/); return m ? new Date(+m[3], +m[1] - 1, +m[2], +(m[4] || 0), +(m[5] || 0)).getTime() : 0; };
@@ -4858,7 +4858,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     /* Everything that has gone out, most recently released first — not by age, which for a deer
        that has left the building only says how long it hung. Shown even when empty: a category
        that disappears reads as a category that does not exist (Joe, 7 November). */
-    const released = all.filter(d => d.Status === 'Released')
+    const released = all.filter(d => d.Status === 'Released' && !donatedPackedD(d))
       .sort((a, b) => (parse(b.Released) || 0) - (parse(a.Released) || 0));
     const n = coolerCount();   // v170: the receiving cooler, not the MHUs
     const ofType = t => cooler.filter(d => d.Type === t);
@@ -5579,7 +5579,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)' + (d['Steak pack #s'] ? '<br><span data-packruns>Steaks ' + esc(d['Steak pack #s']) + (d['Ground pack #s'] ? ', ground ' + esc(d['Ground pack #s']) : '') + '</span>' : '') + '</div>'
         : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Number the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …' + (lugMathD(d).steaks > 0 ? ' <b>Steaks first</b>, then the ground.' : '') + '</div>' : '') +
       (donatedPackedD(d) ? '<div class="note ok" data-packeddone style="font-size:17px"><b>Packaged.</b> This deer is finished.</div>' : '') +   // v251
-      (d.Status === 'Released' ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
+      (d.Status === 'Released' && !donatedPackedD(d) ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
       quickNote(d, live) +   /* v163 */
       tagPhotoRow(d) +
       '<div class="actions">' + payBtn + act + moveBtn + (live && !isViewer() && lugOpenD(d) ? '<button class="btn ghost" data-a="lugs">Lugs</button>' : '') +   // v165
@@ -5922,7 +5922,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         'Change only what is wrong: a field left as it is stays as it is. The band cannot be changed. ' +
         'Times, weights, packages, pounds, the lot number and the grinder, antimicrobial and wound-trim boxes are food-safety records: ' +
         'the value there now is kept, and the deer’s card will say who corrected it and when.</p>' +
-        '<div class="grid2">' + FULL_FIELDS.map(one).join('') + '</div></div>';
+        '<div class="grid2">' + (d.Type === 'Donated' && (d.Status !== 'Released' || donatedPackedD(d)) ? FULL_FIELDS.slice(0, FULL_FIELDS.findIndex(r => r[0] === 'h' && r[1] === 'Release'))   // v252
+          .map(r => r[0] === 'status' ? [r[0], r[1], r[2].filter(x => x !== 'Released'), r[3]] : r) : FULL_FIELDS).map(one).join('') + '</div></div>';
     };
     const skinBy = String(d['Skinning by'] || '').split(' ')[0];
     const skinDef = (st.home.staff || []).some(x => x.number === skinBy) ? skinBy : st.staff.number;
@@ -6274,7 +6275,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             'It is tagged ' + esc(band(d.Band)) + '. Do not let him leave without it.</div>' +
             (!d['Skull picked up'] && !d['Skull discarded'] ? '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') : '') +   // v176
         '<label>Released to</label><select id="f1"><option value="">Choose…</option><option' + (isCold ? ' selected' : '') + '>Hunter pickup</option>' +
-        (s.pantries || []).map(p => '<option>' + esc(p) + '</option>').join('') + '<option value="other">Other…</option></select>' +
+        '<option value="other">Other…</option></select>' +
         '<input id="f3" type="text" placeholder="Who?" hidden style="margin-top:8px">' +
         // v251: no pounds here. A private deer's are the pounds packaged; nobody can say a donated deer's.
         /* Paid up front from 6 November, so by the time a private deer reaches this form the money
@@ -12684,7 +12685,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       kin.map(d => { const go = bands.indexOf(band(d.Band)) >= 0;
         return '<div data-mixrow="' + esc(band(d.Band)) + '" data-mixtype="' + esc(d.Type || '') + '" style="margin-top:6px"><b>' + esc(band(d.Band)) + '</b> · ' + esc(d.Deer || 'deer') +
           ' · <b>' + esc(typeWord(d.Type)) + '</b> · ' + esc(String(d.Status || '').toLowerCase()) + ' · ' +
-          (go ? '<b>going out now</b>' : d.Type === 'Donated' ? 'stays: donated venison goes to MassWildlife' : 'not part of this release') + '</div>'; }).join('') + '</div>';
+          (go ? '<b>going out now</b>' : d.Type === 'Donated' ? 'stays: a donated deer' : 'not part of this release') + '</div>'; }).join('') + '</div>';
   }
   const relCheckHtml = d => (d.relCheck || []).map(c => '<div class="note bad" data-relcheck="' + esc(c.k) + '" style="font-size:16px"><b>' + esc(relSay(c)) + '</b> ' +
     (isMgr() ? 'You will be asked to confirm the release.' : 'A manager has to release it.') + '</div>').join('');
@@ -12997,7 +12998,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             (live ? '<div class="tlyacts" style="margin-top:6px">' +
               '<button class="btn ghost" data-tlyact="moved" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Moved elsewhere</button>' +
               '<button class="btn ghost" data-tlyact="lugs" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Broken down into lugs</button>' +
-              '<button class="btn ghost" data-tlyact="released" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Released</button>' +
+              (x.type === 'Donated' ? '' : '<button class="btn ghost" data-tlyact="released" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Released</button>') +   // v252
               '<button class="btn ghost" data-tlyact="here" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Still here (scan missed)</button>' +
               '<button class="plain" data-tlyact="later" style="margin:4px 6px 0 0">Leave for later</button>' +
               '<div data-tlywhere hidden style="margin-top:6px"><b>Where is it?</b> ' + TALLY_PLACES.filter(q => q !== p.place).map(q => '<button class="btn" data-tlyto="' + q + '" style="margin:4px 6px 0 0;padding:8px 12px">' + q + '</button>').join('') + '</div>' +
@@ -13883,7 +13884,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function packedOn(d, f, at) {
     const p4 = k => ('000' + k).slice(-4), run = (a, k) => k > 0 ? p4(a) + (k > 1 ? '\u2013' + p4(a + k - 1) : '') : '', sp = num(f.steakPackages) || num(f.intactPackages), g = num(f.groundPackages), first = parseInt(d['First pack #'], 10) || 0;
     d.Status = 'Ready'; d.Location = ''; d['Processing finished'] = at || ''; d['Pounds packaged'] = f.total; d.Packages = g + sp; d['Packaged in'] = normU(f.unit) || d['Packaged in'] || '';
-    if (d.Type === 'Donated' && first) { d['Last pack #'] = p4(first + g + sp - 1); d['Steak pack #s'] = run(first, sp); d['Ground pack #s'] = run(first + sp, g); d['Released to'] = 'MassWildlife'; }
+    if (d.Type === 'Donated' && first) { d['Last pack #'] = p4(first + g + sp - 1); d['Steak pack #s'] = run(first, sp); d['Ground pack #s'] = run(first + sp, g); }
   }
   let nextUpFor = '';   // the band whose "Nice work. Next up:" card is showing
   /* The next deer in the queue: a Skin first deer still to skin, then the board's own order. */
