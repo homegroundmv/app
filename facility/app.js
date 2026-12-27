@@ -207,8 +207,84 @@
      write everything else still keeps what has not been sent. Merged at start: anything in either
      copy is sent, and the server's client IDs stop one going in twice. */
   const OBKEY = KEY + '-outbox';
-  try { const ob = JSON.parse(localStorage.getItem(OBKEY) || '[]');
-    if (Array.isArray(ob)) ob.forEach(it => { if (it && it.clientId && !st.outbox.some(x => x.clientId === it.clientId)) st.outbox.push(it); }); } catch (e) { /* nothing kept apart */ }
+  /* v250 (Joe, 12/27/2026): TWO WINDOWS OF THE APP ON ONE DEVICE. Each holds the outbox in memory, and each used to write the whole
+     of it over the other's: with no signal, a save made in one was gone once the other had saved and the first was closed. Now the copy
+     on the device is put together from every window's (obSync), and nothing leaves it unless it was sent or taken off on purpose:
+     - `obOther`: saves this window knows only from the device. They are always written back. After OB_ADOPT_MS (the window that made
+       them has been closed, or has no signal) they join this window's own outbox: shown, and sent from here.
+     - `OBGONE`: the client IDs that were sent (k) or taken off, for two weeks, so a window that was asleep does not bring them back.
+     - `goBy`/`goAt` on a save: the window sending it now. The others leave it alone for OB_GO_MS. */
+  const OBGONE = OBKEY + '-gone', OB_ADOPT_MS = CFG.OB_ADOPT_MS != null ? Number(CFG.OB_ADOPT_MS) : 45000, OB_GO_MS = 30000;
+  const WIN = (() => { try { const w = sessionStorage.getItem('hg-win') || uid(); sessionStorage.setItem('hg-win', w); return w; } catch (e) { return uid(); } })();   // the same after a reload
+  let obRaw = null, obGoneRaw = null, obGone = {}, obGoneOwe = false, obWas = {}, obSeen = {}, obOther = [], obT = null;
+  const outDone = {};   // client ID -> the server has it, by this window's own knowledge (a check-in: the band it was given)
+  const obRead = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  /** This window's outbox and the device's, made one. `write`: put it on the device too. Returns what changed here and whether it was written. */
+  function obSync(write) {
+    const now = Date.now(), raw = obRead(OBKEY), goneRaw = obRead(OBGONE), left = []; let changed = false, owe = obGoneOwe, short = false, seen = {};
+    if (goneRaw !== obGoneRaw) { let g = {}; try { g = JSON.parse(goneRaw || '{}') || {}; } catch (e) { g = {}; }
+      Object.keys(obGone).forEach(id => { if (!g[id] && obGone[id].owe) g[id] = obGone[id]; }); obGone = g; obGoneRaw = goneRaw; }
+    // Taken off by another window while it was on its way from here, and it landed: it was sent, whatever that window does next.
+    const landed = id => { if (!outDone[id] || (obGone[id] && obGone[id].k)) return; obGone[id] = { t: now, k: 1, owe: 1 }; if (typeof outDone[id] === 'string') obGone[id].b = outDone[id]; owe = true; };
+    Object.keys(obGone).forEach(landed); obOther.forEach(x => landed(x.clientId));
+    // Gone from here since the last look: this window sent it or took it off.
+    const have = {}; st.outbox.forEach(x => { have[x.clientId] = x; });
+    Object.keys(obSeen).forEach(id => { if (have[id] || obGone[id]) return; obGone[id] = { t: now, k: outDone[id] ? 1 : 0, owe: 1 }; if (typeof outDone[id] === 'string') obGone[id].b = outDone[id]; owe = true; });
+    st.outbox = st.outbox.filter(x => { const id = x.clientId, g = obGone[id]; if (!g) return true;
+      if (!obSeen[id] && !g.k) { delete obGone[id]; owe = true; return true; }   // put back by this window (an undo that was refused)
+      left.push([x, g]); delete have[id]; changed = true; return false; });
+    if (raw !== obRaw) {
+      let l = []; try { l = JSON.parse(raw || '[]'); } catch (e) { l = []; } if (!Array.isArray(l)) l = [];
+      const there = {};
+      l.forEach(t => { if (!t || !t.clientId) return; landed(t.clientId); if (obGone[t.clientId]) return; there[t.clientId] = 1; const m = have[t.clientId];
+        if (!m) return obOther = obOther.filter(x => x.clientId !== t.clientId).concat(t);
+        const js = JSON.stringify(m), theirs = JSON.stringify(t); seen[t.clientId] = theirs; if (js === theirs) return;
+        if (js === obWas[t.clientId]) { Object.keys(m).forEach(k => { if (!(k in t)) delete m[k]; }); Object.assign(m, t); changed = true; }   // untouched here: theirs is newer
+        else if (t.error && !m.error && !m.retry) { m.error = t.error; changed = true; } });   // v187: refused in another window
+      short = st.outbox.concat(obOther).some(x => !there[x.clientId] && !obGone[x.clientId]);   // written over by an older version, or in the same instant
+    }
+    obOther = obOther.filter(x => !obGone[x.clientId]);
+    const old = obOther.filter(x => now - (x.created || 0) >= OB_ADOPT_MS);
+    if (old.length) { obOther = obOther.filter(x => old.indexOf(x) < 0); changed = true;
+      old.forEach(x => { landedIds.delete(x.clientId);   // taken off, then put back (an undo that was refused): this window may send it after all
+        const i = st.outbox.findIndex(y => (y.created || 0) > (x.created || 0)); if (i < 0) st.outbox.push(x); else st.outbox.splice(i, 0, x); }); }
+    clearTimeout(obT); obT = null;
+    if (obOther.length) obT = setTimeout(() => { obT = null; obLook(); flush(); }, Math.max(50, OB_ADOPT_MS + 50 - (now - Math.min.apply(null, obOther.map(x => x.created || 0)))));
+    let ok = true;
+    const goneOut = () => { const keep = {}; Object.keys(obGone).sort((a, b) => obGone[b].t - obGone[a].t).slice(0, 400).forEach(id => { const g = obGone[id]; if (now - g.t < 14 * 864e5) { keep[id] = { t: g.t, k: g.k }; if (g.b) keep[id].b = g.b; } });
+      const g2 = JSON.stringify(keep);
+      try { localStorage.setItem(OBGONE, g2); obGone = keep; obGoneRaw = g2; return true; } catch (e) { return false; } };
+    if (owe) obGoneOwe = !goneOut();
+    // No room to write down what went from here: the other window's copy is left alone, or two such windows would put each other's back for ever.
+    if (write || ((short || owe) && !obGoneOwe)) {
+      const all = obOther.length ? st.outbox.concat(obOther).sort((a, b) => (a.created || 0) - (b.created || 0)) : st.outbox, was = {}, strs = all.map(x => was[x.clientId] = JSON.stringify(x)), next = '[' + strs.join(',') + ']';
+      if (next === raw) { obRaw = raw; obWas = was; }
+      else try { localStorage.setItem(OBKEY, next); obRaw = next; obWas = was; if (obGoneOwe) obGoneOwe = !goneOut(); } catch (e) { ok = false; }   // a save taken off makes room
+    } else if (raw !== obRaw) { obRaw = raw; obWas = seen; }
+    obSeen = {}; st.outbox.forEach(x => { obSeen[x.clientId] = 1; });
+    if (left.length) setTimeout(() => left.forEach(x => obLeft(x[0], x[1])), 0);
+    return { ok: ok, changed: changed };
+  }
+  /** Another window sent it (g.k), or took it off this device: this one says so where somebody is waiting on it, and carries on. */
+  function obLeft(it, g) {
+    const id = it.clientId, w = waiters[id];
+    if (outDone[id] || landedIds.has(id)) return;
+    landedIds.add(id); pendForget(id); delete waiters[id];
+    if (g.k) {
+      if (it.action === 'intake' && g.b && band(g.b) !== band((it.fields || {}).band)) rebanded(it, band(g.b));
+      try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
+      if (w) w.res({ ok: true, confirmed: true }); else if (it.saidOk) landedLate(it);
+    } else { nsClose(id); if (w) { const e = new Error('Taken off this device in another window of the app.'); e.fatal = true; w.rej(e); } }
+    status();
+  }
+  function obLook() { if (obSync(false).changed) { try { status(); } catch (e) { /* not drawn yet */ } } }
+  { // At start everything on the device is this window's too, whichever copy it is in, except what is written down as sent or taken off.
+    let ob = [], g = {}; try { ob = JSON.parse(obRead(OBKEY) || '[]') || []; } catch (e) { ob = []; } try { g = JSON.parse(obRead(OBGONE) || '{}') || {}; } catch (e) { g = {}; }
+    st.outbox = st.outbox.filter(x => x && x.clientId && !g[x.clientId]);
+    let more = false; if (Array.isArray(ob)) ob.forEach(it => { if (it && it.clientId && !g[it.clientId] && !st.outbox.some(x => x.clientId === it.clientId)) { st.outbox.push(it); more = true; } });
+    if (more) st.outbox.sort((a, b) => (a.created || 0) - (b.created || 0));   // from two windows: a deer's start before its weights, whichever window each was made in
+    st.outbox.forEach(x => { obSeen[x.clientId] = 1; });
+  }
   st.device = st.device || uid();
   st.home = st.home || {};
   /* v137: the clock card changes the moment it is tapped, before the server has answered (see sendClock). If the app
@@ -217,17 +293,36 @@
   // Check-ins the server recorded under a different band (v116, see rebanded()). Kept a week.
   st.reband = (st.reband || []).filter(r => Date.now() - (r.landed || 0) < 7 * 864e5);
   st.hunters = st.hunters || { at: 0, list: [] };
-  /* v187 (backend 164, Joe 12/10/2026). Two windows of the app on one device each hold the outbox
-     in memory: a close-out refused in one at 8:55 am was sent again from the other at 11:22 am. What
-     one marks refused, or clears, the other learns from the copy on the phone. */
-  function storedItem(id) { try { const ob = JSON.parse(localStorage.getItem(OBKEY) || '[]'); return Array.isArray(ob) ? (ob.find(x => x && x.clientId === id) || null) : null; } catch (e) { return null; } }
-  window.addEventListener('storage', e => {
-    if (!e || e.key !== OBKEY) return;
-    let ob = []; try { ob = JSON.parse(e.newValue || '[]') || []; } catch (x) { return; }
-    let changed = false;
-    st.outbox.forEach(it => { const o = ob.find(x => x && x.clientId === it.clientId); if (o && o.error && !it.error && !it.retry) { it.error = o.error; changed = true; } });
-    if (changed) { try { status(); } catch (x) { /* not drawn yet */ } }
-  });
+  /* v187 (backend 164, Joe 12/10/2026): a close-out refused in one window at 8:55 am was sent again from the other at 11:22 am. What one
+     window does to the queue the others learn at once; v250: all of it, not only a refusal. */
+  window.addEventListener('storage', e => { if (e && (e.key === OBKEY || e.key === OBGONE)) obLook(); else if (e && e.key === SCANS) scansIn(); });
+  window.addEventListener('pagehide', () => { let mine = false; st.outbox.forEach(x => { if (x.goBy === WIN) { delete x.goBy; delete x.goAt; mine = true; } }); if (mine) saveOutbox(); });   // closed while sending: another window need not wait
+  /* v250: the scans of today's deer tally and skull check, which were kept only in the big copy that every window writes over. Written
+     only by a window that changed them; the same check open in two windows is one list. */
+  const SCANS = KEY + '-scans', scWas = {};
+  const scLists = t => !t ? [] : t.scans ? [['', t.scans]] : Object.keys(t.places || {}).map(p => [p, t.places[p] || []]);
+  const scOpen = t => scLists(t).some(l => l[1].some(x => !x.sent));
+  const scRead = () => { try { const o = JSON.parse(localStorage.getItem(SCANS) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } };
+  function scJoin(m, t) {   // t's scans into m, in place: a scan is its band
+    scLists(t).forEach(l => { const to = m.scans || (m.places = m.places || {}, m.places[l[0]] = m.places[l[0]] || []);
+      l[1].forEach(x => { const y = to.find(z => z.band === x.band); if (!y) to.push(x); else if (x.sent && !y.sent) Object.assign(y, x); }); });
+  }
+  function scansIn() {
+    const o = scRead();
+    ['tally', 'skull'].forEach(k => { const t = o[k], m = st[k];
+      if (m && o[k + 'Done'] === m.id) st[k] = null;
+      else if (t && m && t.id === m.id) scJoin(m, t);
+      else if (t && t.id && t.by === st.number && (!m || (!scOpen(m) && String(t.id) > String(m.id)))) st[k] = t;
+      scWas[k] = st[k] && !t ? 'null' : JSON.stringify(st[k] && t.id === st[k].id ? t : st[k] || null); });
+  }
+  function scansOut() {
+    ['tally', 'skull'].forEach(k => { const m = st[k] || null, js = JSON.stringify(m); if (js === (scWas[k] || 'null')) return;
+      const was = JSON.parse(scWas[k] || 'null'), o = scRead(), t = o[k];
+      if (m) { if (t && t.id === m.id) scJoin(m, t); o[k] = m; }
+      else { if (was) o[k + 'Done'] = was.id; if (!t || (was && t.id === was.id)) o[k] = null; }
+      try { localStorage.setItem(SCANS, JSON.stringify(o)); scWas[k] = JSON.stringify(m); } catch (e) { /* full: still in the big copy */ } });
+  }
+  scansIn();
   /* v150. Several save() calls in one run of code are written once. One deer action called this
      five or six times in a row, each a full copy of everything the app holds (Home, the roster,
      the saved screens, the outbox) turned to text and written to the phone. The write happens as
@@ -235,9 +330,9 @@
      nothing that was saved before can now be lost: the outbox included. */
   let savePending = false;
   let storageFull = false;   // v184: the outbox could not be written to the phone
-  function saveOutbox() { try { localStorage.setItem(OBKEY, JSON.stringify(st.outbox)); return true; } catch (e) { return false; } }
+  function saveOutbox() { return obSync(true).ok; }   // v250
   function saveNow() { savePending = false;
-    let ob = saveOutbox();
+    let ob = saveOutbox(); scansOut();   // v250
     try { localStorage.setItem(KEY, JSON.stringify(st)); }
     catch (e) {
       // Full: drop what can be fetched again, and write it all again. The outbox is never dropped.
@@ -1022,7 +1117,7 @@
   }
   // Saved, by the server's own Log: out of the outbox, and the form waiting on it carries on as saved.
   function confirmById(ids) {
-    ids.forEach(id => { landedIds.add(id); st.outbox = st.outbox.filter(x => x.clientId !== id);
+    ids.forEach(id => { landedIds.add(id); outDone[id] = 1; st.outbox = st.outbox.filter(x => x.clientId !== id);
       if (waiters[id]) { const w = waiters[id]; delete waiters[id]; w.res({ ok: true, confirmed: true }); } });
     save(); saveOutbox(); status();
   }
@@ -1169,6 +1264,7 @@
     return { gone };
   }
   function askSettled(it, doneSay) {
+    outDone[it.clientId] = 1;   // v250
     st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); landedIds.add(it.clientId); pendForget(it.clientId);
     try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
     if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res({ ok: true, confirmed: true }); return; }
@@ -1180,6 +1276,7 @@
   /* v187 (backend 164, Joe 12/10/2026): a refused item that something later did is superseded:
      cleared, and said so in green at the top until somebody taps OK. */
   function superNote(it, say) {
+    outDone[it.clientId] = 1;   // v250
     nsClose(it.clientId);
     const x = { id: it.clientId, label: it.label || it.action, tapped: it.at ? t12(hhmm(it.at)) : '', say: String(say || 'Superseded'), at: Date.now() };
     st.supers = (st.supers || []).filter(y => y.id !== x.id && Date.now() - (y.at || 0) < 12 * 36e5).concat(x);
@@ -1271,8 +1368,9 @@
     if (!st.pin) return;
     if (flushing && Date.now() - flushAt < FLUSH_STUCK_MS) return;
     flushing = true; flushAt = Date.now(); const gen = ++flushGen;
-    let broke = false, drawAfter = false, failed = 0; const tried = {}, held = {};
+    let broke = false, drawAfter = false, failed = 0, elsewhere = false; const tried = {}, held = {};
     try {
+      obLook();   // v250: what the other windows did, also after this one was asleep
       /* v217: anything sent twice with no answer is asked about before it goes again. */
       const ask = st.outbox.filter(x => !x.error && (!x.by || x.by === st.number) && (x.tries || 0) >= 2 && Date.now() - (x.askedAt || 0) >= PEND_ASK_MS);
       if (ask.length && navigator.onLine !== false) await outboxAsk(ask);
@@ -1280,12 +1378,14 @@
         if (gen !== flushGen) break;   // given up as stuck: a newer pass has the queue
         flushAt = Date.now();
         tried[it.clientId] = 1;
-        if (it.error) continue;
+        obLook();   // v250
+        if (it.error) continue;   // v187: also when another window was refused it
         if (st.outbox.indexOf(it) < 0) continue;   // v217: settled while this pass was running
         if (it.by && it.by !== st.number) continue;   // someone else's entry (or demo vs real): it waits for them to sign in here again
         const hk = band((it.fields || {}).band) || it.action;
         if (held[hk]) continue;   // v217: something earlier for the same deer did not get through: this waits behind it, nothing else does
-        { const kept = storedItem(it.clientId); if (kept && kept.error && !it.retry) { it.error = kept.error; continue; } }   // v187: refused in another window
+        if (it.goBy && it.goBy !== WIN && Date.now() - (it.goAt || 0) < OB_GO_MS) { held[hk] = 1; elsewhere = true; continue; }   // v250: on its way from another window
+        it.goBy = WIN; it.goAt = Date.now(); saveOutbox();
         try {
           const mv = it.action === 'intake' ? null : rebandFor((it.fields || {}).band, it.created);
           const out = await call(Object.assign({ action: it.action, fields: mv ? Object.assign({}, it.fields, { band: mv.to }) : it.fields, at: it.at, clientId: it.clientId }, it.retry ? { retry: true } : {}));   // v187: retry only when the person asked
@@ -1294,6 +1394,7 @@
           if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at);   // v176: and in lugs, ready to grind
           doneLocal(it);   // v194: the card shows the next step, never the same button again
           undoAfter(it, out);   // v219 (backend 193): and its Undo is the server's last step
+          outDone[it.clientId] = it.action === 'intake' && out && out.band ? String(out.band) : 1;   // v250
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0; failed = 0;
           try { if (it.action === 'closeout') ydcSent(it.clientId, out); } catch (x) { /* the card's own */ }   // v222: the day card, at once
@@ -1304,11 +1405,11 @@
           if (landedIds.has(it.clientId)) continue;   // v191: already confirmed saved by asking the server
           if (e.fatal) {
             // v175 (backend 152): a second Start on a deer already being processed is nothing to put right. It leaves the queue.
-            if (e.already && !waiters[it.clientId]) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); alreadyLocal(e.already); toast(alreadyText(e.already), true); save(); continue; }
+            if (e.already && !waiters[it.clientId]) { outDone[it.clientId] = 1; st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); alreadyLocal(e.already); toast(alreadyText(e.already), true); save(); continue; }
             // v187 (backend 164): something later did what this asked. Out of the outbox, the red card down, a green line instead.
             if (e.superseded) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); superNote(it, e.superseded);
               if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.rej(e); } save(); continue; }
-            it.error = e.message; delete it.retry;
+            it.error = e.message; delete it.retry; delete it.goBy; delete it.goAt;
             if (e.again && !waiters[it.clientId]) { save(); continue; }   // v187: refused before; marked again, quietly
             // v149: a form is waiting on this one and shows the refusal itself, where the finger is.
             if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; save(); w.rej(e); continue; }
@@ -1321,6 +1422,7 @@
             /* v217 (Joe, 12/17/2026): one save that does not get through no longer holds every save
                behind it. It is counted, its error kept for the notice, and the pass goes on; two in a
                row, or no signal at all, and the pass stops, as before. */
+            delete it.goBy; delete it.goAt;   // v250
             it.tries = (it.tries || 0) + 1; it.lastErr = e.message; it.lastTry = Date.now(); held[hk] = 1;
             if (pendMsg[it.clientId]) pendMsg[it.clientId] = 'Tried again at ' + pendAt(it.lastTry) + ': ' + e.message;
             if (e.busy) busyAgain();
@@ -1336,6 +1438,7 @@
          it. While it was waited for here, a save tapped in the meantime was not sent until that
          whole Home request had come back, and its button said "Saving" for all of it. */
       if (!st.outbox.some(x => !x.error && (!x.by || x.by === st.number))) drawAfter = true;
+      if (elsewhere) busyAgain();   // v250: looked at again shortly, in case that window was closed
     } finally {
       if (gen === flushGen) {   // v217: a pass given up as stuck leaves the rest to the newer one
         flushing = false; status(); pendDraw(); setTimeout(flushPhotos, 0); setTimeout(checkRefused, 0);   // v187; v191: the yellow notice
@@ -13774,6 +13877,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return 'new';
   }
   window.__hgSkullScan = (text, typed) => skullTake(text, typed);   // so a test can scan without a camera
+  window.__hgScans = () => ({ skull: st.skull ? st.skull.scans.map(x => x.band) : null, tally: st.tally ? [].concat.apply([], scLists(st.tally).map(l => l[1].map(x => x.band))) : null });   // v250: for a test
+  window.__hgScansNew = (kind, place) => { if (kind === 'skull') return !!(skullMine() || skullNew()); const t = tallyMine() || tallyNew(); t.place = place; save(); return true; };
   function skullList() {
     const el = document.getElementById('sklist'), t = skullMine(); if (!el || !t) return;
     const list = t.scans.slice().reverse();
