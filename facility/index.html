@@ -13,10 +13,13 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root {
-    /* v156: --green is the sage, --brown is the orange in the logo. White text fails AA on both,
-       so what is written on them is --on-green and --on-brown. Green TEXT is --green-dark. */
-    --green: #8FA77F; --green-dark: #363C17; --brown: #DD7D14; --ink: #3A301D;
+    /* Part B (Joe, 12/27/2026): --green fills the main button and --brown a second-level one, each with its darker
+       --green-edge or --brown-edge round it and dark text (--on-green, --on-brown). --sage is for outlines and lines. Red (--bad) is only for something wrong now. */
+    --green: #B1C3A4; --green-dark: #363C17; --brown: #EBA85D; --sage: #8FA77F; --ink: #3A301D;
+    --green-edge: #4B5320; --brown-edge: #9A4E08;
     --on-green: #1F2613; --on-brown: #2A1803;
+    /* Part B: one scale for the whole app. */
+    --r: 12px; --r-card: 14px; --gap: 10px; --tap: 52px; --shadow: 0 1px 3px rgba(54, 60, 23, .10);
     --paper: #FAF7F0; --card: #FFFFFF; --line: #DDD5C6; --muted: #6B6255;
     --warn-bg: #FFF4DC; --warn: #8A5A00; --bad-bg: #FCE8E6; --bad: #A12A1F; --ok-bg: #EEF0E0;
   }
@@ -25,14 +28,18 @@
   html, body { margin: 0; background: var(--paper); color: var(--ink);
     font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-  main { max-width: 900px; margin: 0 auto; padding: 16px; }
-  header.top { display: flex; align-items: center; gap: 12px; padding: 8px 0 14px; }
-  header.top img { width: 52px; height: 52px; }
-  header.top .who { font-weight: 700; font-size: 18px; }
-  header.top .sub { color: var(--muted); font-size: 14px; }
+  main { max-width: 900px; margin: 0 auto; padding: 10px 16px 24px; }
+  button, input, select, textarea { font-family: inherit; }
+  header.top { display: flex; align-items: center; gap: 8px; padding: 0 0 6px; }
+  header.top > div:not(.topmsg) { flex: 1; min-width: 0; }
+  header.top img { width: 40px; height: 40px; }
+  header.top .who { font-weight: 700; font-size: 16px; line-height: 1.2; }
+  header.top .sub { color: var(--muted); font-size: 14px; line-height: 1.25; }
+  @media (max-width: 599px) { header.top .subl { display: none; } }
   h1 { font-size: 24px; margin: 4px 0 12px; }
   h2 { font-size: 19px; margin: 22px 0 8px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 12px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px; margin: 12px 0; box-shadow: var(--shadow); }
+  .card > label:first-child, .card > .grid2:first-child > div:first-child > label, .card > .row:first-child > div > label { margin-top: 0; }
   .big { display: block; width: 100%; text-align: left; border: 0; border-radius: 14px; padding: 18px;
     margin: 10px 0; background: var(--green); color: var(--on-green); font-size: 19px; font-weight: 700; cursor: pointer; }
   .big small { display: block; font-weight: 400; font-size: 16px; line-height: 1.35; opacity: 1; margin-top: 2px; }
@@ -40,7 +47,7 @@
   .big:disabled { background: #B9B2A6; }
   /* v130: Back and Home. Big enough for a gloved thumb, and they stay put while the page scrolls. */
   .navrow { position: sticky; top: 0; z-index: 20; display: flex; gap: 10px; margin: 0 0 10px; padding: 8px 0; background: var(--paper); border-bottom: 1px solid var(--line); }
-  .navb { flex: 1; min-height: 52px; font: inherit; font-size: 18px; font-weight: 700; color: var(--green-dark); background: var(--card); border: 2px solid var(--green); border-radius: 12px; cursor: pointer; }
+  .navb { flex: 1; min-height: 52px; font: inherit; font-size: 18px; font-weight: 700; color: var(--green-dark); background: var(--card); border: 1.5px solid var(--sage); border-radius: var(--r); cursor: pointer; }
   .navb:active { background: var(--green); color: var(--on-green); }
   .htban { display: block; width: 100%; margin: 0 0 8px; padding: 12px 14px; text-align: left; font: inherit; font-size: 17px; color: #fff; background: #B3261E; border: 0; border-radius: 12px; cursor: pointer; }
   .htban span { display: block; font-size: 16px; }
@@ -86,7 +93,7 @@
      told where they already are. It used to be a banner at the top with a scroll to match, which
      threw whoever was mid-board back to the first card on every deploy (Joe, 9 Nov). */
   #swbar { position: fixed; left: 12px; right: 12px; bottom: 16px; z-index: 70;
-    background: #fff; border: 1px solid var(--green); border-radius: 12px; padding: 12px 14px;
+    background: #fff; border: 1px solid var(--sage); border-radius: 12px; padding: 12px 14px;
     font-size: 16px; line-height: 1.35; box-shadow: 0 6px 24px rgba(0, 0, 0, .28); }
   #swbar .swrow { display: flex; gap: 8px; margin-top: 10px; }
   #swbar .swrow .btn { flex: 1; padding: 10px 14px; font-size: 16px; }
@@ -101,9 +108,9 @@
   .login-logo { width: 220px; max-width: 70%; margin: 24px auto 8px; display: block; }
   .thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; margin: 6px 6px 0 0; border: 1px solid var(--line); }
   [hidden] { display: none !important; }
-  .tabs { display: flex; gap: 8px; margin: 4px 0 12px; flex-wrap: wrap; }
-  .tabs button { flex: 1; min-width: 120px; border: 1px solid var(--line); background: #fff; border-radius: 12px; min-height: 52px; padding: 14px; font-size: 17px; font-weight: 700; color: var(--ink); cursor: pointer; }
-  .tabs button.on { background: var(--green); color: var(--on-green); border-color: var(--green); }
+  .tabs { display: flex; gap: 6px; margin: 4px 0 12px; flex-wrap: wrap; }
+  .tabs button { flex: 1; min-width: 120px; border: 1px solid var(--line); background: #fff; border-radius: 99px; min-height: 52px; padding: 10px 14px; font-size: 17px; font-weight: 700; color: var(--ink); cursor: pointer; }
+  .tabs button.on { background: var(--green); color: var(--on-green); border-color: var(--green-edge); }
   .deer { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
   .deer .band { font-size: 20px; font-weight: 800; }
   .deer .hrs { font-size: 22px; font-weight: 800; text-align: right; }
@@ -114,8 +121,8 @@
   .dot { display: inline-block; width: 18px; height: 18px; border-radius: 50%; vertical-align: -3px; border: 1px solid #0003; margin-right: 6px; }
   .actions button { margin: 10px 10px 0 0; }
   .btn { border: 0; border-radius: 12px; min-height: 52px; padding: 14px 18px; font-size: 17px; font-weight: 700; background: var(--green); color: var(--on-green); cursor: pointer; }
-  .btn.alt { background: var(--brown); color: var(--on-brown); } .btn.upre { background: #fff; color: var(--green-dark); border: 3px dashed var(--green); }   /* v221: pre-filled, not yet confirmed */
-  @keyframes uflash { 0%, 100% { box-shadow: 0 0 0 0 rgba(221,125,20,0); } 30%, 70% { box-shadow: 0 0 0 6px rgba(221,125,20,.85); } } .card.uflash { animation: uflash 1.5s ease-in-out; }   /* v221: the unit card, highlighted when the form opens on it */ .btn.ghost { background: #fff; color: var(--green-dark); border: 1px solid var(--green); }
+  .btn.alt { background: var(--brown); color: var(--on-brown); } .btn.upre { background: #fff; color: var(--green-dark); border: 3px dashed var(--sage); }   /* v221: pre-filled, not yet confirmed */
+  @keyframes uflash { 0%, 100% { box-shadow: 0 0 0 0 rgba(221,125,20,0); } 30%, 70% { box-shadow: 0 0 0 6px rgba(221,125,20,.85); } } .card.uflash { animation: uflash 1.5s ease-in-out; }   /* v221: the unit card, highlighted when the form opens on it */ .btn.ghost { background: #fff; color: var(--green-dark); border: 1.5px solid var(--sage); }
   /* A button given a red background in place (Need help, Pause, the red Send) keeps white text. */
   .btn[style*="--bad"], .submit[style*="--bad"], .big[style*="--bad"] { color: #fff; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
@@ -144,6 +151,7 @@
   th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
   th:first-child, td:first-child { text-align: left; }
   td.warn { color: var(--warn); font-weight: 700; }
+  .trow:first-child { border-top: 0; }
   .trow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
   .trow .tval { font-size: 26px; font-weight: 800; color: var(--green-dark); }
   .trow.bad .tval, .trow.bad b { color: var(--bad); } .trow.warnrow .status { color: var(--warn); }
@@ -180,6 +188,133 @@
 .twcol::-webkit-scrollbar { display: none; }
 .twi { height: 44px; line-height: 44px; text-align: center; font-size: 22px; font-weight: 600; color: #8A8271; scroll-snap-align: center; user-select: none; -webkit-user-select: none; }
 .twi.on { color: var(--ink); font-weight: 800; }
+
+  /* Shared one-purpose classes (Part B): what used to be written on the element itself. Named by property and size; they beat a component, and a style set by code beats them. */
+  :root:root .u-ai-center { align-items: center; }
+  :root:root .u-bg-bad { background: var(--bad); }
+  :root:root .u-bt-1_solid_line { border-top: 1px solid var(--line); }
+  :root:root .u-c-bad { color: var(--bad); }
+  :root:root .u-c-fff { color: #fff; }
+  :root:root .u-c-green { color: var(--green-dark); }
+  :root:root .u-c-ink { color: var(--ink); }
+  :root:root .u-c-var_bad_B3261E { color: var(--bad,#B3261E); }
+  :root:root .u-d-block { display: block; }
+  :root:root .u-d-flex { display: flex; }
+  :root:root .u-fs-13 { font-size: 13px; }
+  :root:root .u-fs-16 { font-size: 16px; }
+  :root:root .u-fs-17 { font-size: 17px; }
+  :root:root .u-fs-18 { font-size: 18px; }
+  :root:root .u-fs-19 { font-size: 19px; }
+  :root:root .u-fs-20 { font-size: 20px; }
+  :root:root .u-fs-22 { font-size: 22px; }
+  :root:root .u-fs-28 { font-size: 28px; }
+  :root:root .u-fw-400 { font-weight: 400; }
+  :root:root .u-fw-700 { font-weight: 700; }
+  :root:root .u-fw-800 { font-weight: 800; }
+  :root:root .u-fw-900 { font-weight: 900; }
+  :root:root .u-fx-1 { flex: 1; }
+  :root:root .u-fxb-full { flex-basis: 100%; }
+  :root:root .u-fxw-wrap { flex-wrap: wrap; }
+  :root:root .u-gap-10 { gap: 10px; }
+  :root:root .u-gap-6 { gap: 6px; }
+  :root:root .u-gap-8 { gap: 8px; }
+  :root:root .u-gc-1_1 { grid-column: 1/-1; }
+  :root:root .u-jc-space_between { justify-content: space-between; }
+  :root:root .u-lh-1_1 { line-height: 1.1; }
+  :root:root .u-m-0 { margin: 0; }
+  :root:root .u-m-0_0_10 { margin: 0 0 10px; }
+  :root:root .u-m-0_0_14 { margin: 0 0 14px; }
+  :root:root .u-m-0_0_6 { margin: 0 0 6px; }
+  :root:root .u-m-0_0_8 { margin: 0 0 8px; }
+  :root:root .u-m-0_2_8 { margin: 0 2px 8px; }
+  :root:root .u-m-10_0 { margin: 10px 0; }
+  :root:root .u-m-10_0_0 { margin: 10px 0 0; }
+  :root:root .u-m-14_auto_0 { margin: 14px auto 0; }
+  :root:root .u-m-2_0_0 { margin: 2px 0 0; }
+  :root:root .u-m-2_0_4 { margin: 2px 0 4px; }
+  :root:root .u-m-2_0_6 { margin: 2px 0 6px; }
+  :root:root .u-m-4_0 { margin: 4px 0; }
+  :root:root .u-m-4_0_0 { margin: 4px 0 0; }
+  :root:root .u-m-4_0_10 { margin: 4px 0 10px; }
+  :root:root .u-m-4_0_8 { margin: 4px 0 8px; }
+  :root:root .u-m-4_6_0_0 { margin: 4px 6px 0 0; }
+  :root:root .u-m-4_auto_0 { margin: 4px auto 0; }
+  :root:root .u-m-6_0 { margin: 6px 0; }
+  :root:root .u-m-6_0_0 { margin: 6px 0 0; }
+  :root:root .u-m-6_0_8 { margin: 6px 0 8px; }
+  :root:root .u-m-8_0 { margin: 8px 0; }
+  :root:root .u-m-8_0_0 { margin: 8px 0 0; }
+  :root:root .u-m-8_0_2 { margin: 8px 0 2px; }
+  :root:root .u-m-8_0_4 { margin: 8px 0 4px; }
+  :root:root .u-mb-10 { margin-bottom: 10px; }
+  :root:root .u-mh-44 { min-height: 44px; }
+  :root:root .u-mt-0 { margin-top: 0; }
+  :root:root .u-mt-10 { margin-top: 10px; }
+  :root:root .u-mt-12 { margin-top: 12px; }
+  :root:root .u-mt-14 { margin-top: 14px; }
+  :root:root .u-mt-18 { margin-top: 18px; }
+  :root:root .u-mt-22 { margin-top: 22px; }
+  :root:root .u-mt-4 { margin-top: 4px; }
+  :root:root .u-mt-6 { margin-top: 6px; }
+  :root:root .u-mt-8 { margin-top: 8px; }
+  :root:root .u-p-10 { padding: 10px; }
+  :root:root .u-p-10_6 { padding: 10px 6px; }
+  :root:root .u-p-16_18 { padding: 16px 18px; }
+  :root:root .u-p-4_8 { padding: 4px 8px; }
+  :root:root .u-p-6_0 { padding: 6px 0; }
+  :root:root .u-p-8_10 { padding: 8px 10px; }
+  :root:root .u-p-8_2 { padding: 8px 2px; }
+  :root:root .u-pl-18 { padding-left: 18px; }
+  :root:root .u-pl-20 { padding-left: 20px; }
+  :root:root .u-ta-center { text-align: center; }
+  :root:root .u-ta-left { text-align: left; }
+  :root:root .u-td-none { text-decoration: none; }
+  :root:root .u-w-full { width: 100%; }
+  :root:root .u-wb-break_word { word-break: break-word; }
+  :root:root .u-ws-pre_wrap { white-space: pre-wrap; }
+
+  /* Two short choices: equal widths, the main one on the right. A long label, a narrow screen or large text puts them one over
+     the other, the main one on top. .pile: three or more, or a choice that needs thought: always one over the other. */
+  .pair { display: flex; flex-flow: row-reverse wrap; gap: var(--gap); margin: 10px 0 0; }
+  .pair > button { flex: 1 1 calc(50% - var(--gap) / 2 - .5px); margin: 0; min-width: fit-content; max-width: 100%; }
+  .actions { display: flex; flex-wrap: wrap; gap: var(--gap); margin-top: 10px; } .actions:empty { display: none; }
+  .actions > button { flex: 1 1 8em; margin: 0; min-width: fit-content; max-width: 100%; } .actions > .pair, .actions > .pile { flex: 1 1 100%; margin: 0; }
+  .btn + .status, .pair + .status, .pile + .status, .actions + .status { margin-top: 8px; }
+  @media (max-width: 359px) { .bcrow { gap: 6px !important; } .bcmid { min-width: 0; } }
+  /* On a long form the main button stays in reach at the foot of the screen; with the keyboard up it is where it was. */
+  @media (min-height: 560px) { #app[data-seq] .submit { position: sticky; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 5; box-shadow: 0 0 0 6px var(--card), 0 -6px 14px 6px rgba(54, 60, 23, .12); } }
+  /* Tables on a screen (never a print, and not Team numbers, which has its own): headings and words wrap, so nothing runs off the side. */
+  #app table:not([role]) { font-size: 16px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+  #app table:not([role]) th, #app table:not([role]) td { white-space: normal; padding: 9px 6px; }
+  #app table:not([role]) thead th { background: var(--ok-bg); color: var(--green-dark); font-size: 15px; vertical-align: bottom; }
+  #app table:not([role]) tbody tr:nth-child(even) { background: #FCFAF5; } #app table:not([role]) tbody tr:last-child td { border-bottom: 0; }
+  @media (max-width: 359px) { #app .card.scroll { padding: 8px; } #app .card.scroll table:not([role]) th, #app .card.scroll table:not([role]) td { padding: 8px 3px; font-size: 15px; } }
+  #app:not([data-screen=team]) #updnow { min-height: 48px; } #app .lugchip:not(.on):not(.used) { color: var(--green-dark); } #app .lugchip, #app #fs-refresh, #app .status > [data-go2] { min-height: 48px; } #app #toquick { min-height: 48px; }
+  #app a[href^="tel:"]:not(.btn) { padding: 13px 6px; margin: 0 -6px; color: var(--green-dark); }
+  /* A phone set to larger text: a row that no longer fits goes onto two lines, it never runs off the side. */
+  #app .attrow, #app .line, #app .bcrow, #app .trow { flex-wrap: wrap; } #app .trow > div:first-child:not(:only-child) { flex: 1 1 0; min-width: min-content; }
+  .choice[data-smblocked] { background: var(--paper); }
+  #app .bcrow .bcmid { min-width: min-content; } #app .hbdpick input { min-width: 0; } #app .hbdpick .btn { flex: none; padding: 8px 6px; }
+  #app .tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(calc(50% - 5px), 6.4em)), 1fr)); }
+  @media (min-width: 640px) { #app .tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(calc(25% - 7.5px), 6.4em)), 1fr)); } }
+  /* The boxes of a long form stop clear of the button that stays at the foot, and of Back and Home. */
+  .todaytwo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); gap: 0 8px; align-items: start; }
+  @media (min-height: 560px) { html:has(#app[data-seq]) { scroll-padding: 84px 0 104px; } }
+  #app #ccwhich { flex-wrap: wrap; } #app #ccwhich > button { min-width: fit-content; }
+  @media (min-width: 601px) { .card > .grid2:first-child > div > label { margin-top: 0; } }
+  /* 48 px to tap. A link inside a line of words keeps its size there and takes the space above and below it as well. */
+  #app:not([data-screen=team]) button.plain:not(#unitchange):not(.row-btn), #hgsheet button.plain, #app #notyou, #app .dname, #app .hbdwd, #app .hbdchip, #app button.glp, .bpp, .hgns button { min-height: 52px; } #app:not([data-screen=team]) button.plain.plain.plain#updnow, #app:not([data-screen=team]) button.plain.plain.plain#toquick { min-height: 48px; }
+  #app select, #app label { max-width: 100%; min-width: 0; }
+  #droplinebtn { position: relative; } #droplinebtn::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 48px; }   /* a slim banner to look at, 48 px to tap */
+  #app #unitchange { min-height: 0; } #unitchange, .dband, .status > .dband { position: relative; } #unitchange::after, .dband::after { content: ""; position: absolute; left: -10px; right: -10px; top: 50%; height: 48px; transform: translateY(-50%); }
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; } .seg button { min-height: 48px; padding: 8px 14px; border: 1px solid var(--sage); border-radius: var(--r); background: #fff; color: var(--ink); font-size: 16px; font-weight: 700; }
+  .seg button.on { background: var(--green); color: var(--on-green); border-color: var(--green-edge); }
+  .card { overflow-wrap: break-word; } .drowbtn > * { min-width: 0; overflow-wrap: anywhere; }
+  .btn, .submit, .big, .tabs button.on, .seg button.on { border: 2px solid var(--green-edge); } .btn.alt, .big.alt { border-color: var(--brown-edge); }
+  .btn.ghost { border: 1.5px solid var(--sage); } .btn.upre { border: 3px dashed var(--sage); } .big.view { border: 2px solid var(--sage); } .big.red, .btn.u-bg-bad, .submit.u-bg-bad { border-color: var(--bad); } .btn.u-bg-bad, .submit.u-bg-bad { color: #fff; }
+  .btn { padding: 12px 16px; } .submit { padding: 16px; }   /* the border is part of the button's size, not added to it */
+  .tabs button { flex: 1 1 0; min-width: fit-content; }
+  .pile { display: grid; gap: var(--gap); margin: 10px 0 0; } .pile > button { width: 100%; margin: 0; }
 </style>
 </head>
 <body>

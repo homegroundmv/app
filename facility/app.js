@@ -165,11 +165,11 @@
     for (let i = -7; i <= 7; i++) {
       const b = bandDay(i), wk = b.d.toLocaleDateString('en-US', { weekday: 'long' }), dt = b.d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       rows += '<div class="bcrow' + (i < 0 ? ' past' : i === 0 ? ' today' : i === 1 ? ' tmr' : '') + '" data-bcday="' + b.iso + '" data-bcoff="' + i + '">' +
-        '<span class="bcday">' + esc(wk) + '<br><span class="status" style="font-weight:400">' + esc(dt) + '</span></span>' +
+        '<span class="bcday">' + esc(wk) + '<br><span class="status u-fw-400">' + esc(dt) + '</span></span>' +
         '<span class="bcsw" style="background:' + hexFor(b.name) + '"></span><span class="bcmid"><span class="bcname">' + esc(b.name) + '</span>' +
         (i === 0 ? '<span class="bctag">Today</span>' : i === 1 ? '<span class="bctag">Load tonight</span>' : '') + '</span></div>';
     }
-    frame('bandcolors', 'Band colors', '<div class="card"><p class="status" style="margin:0 0 8px">The intake band roll changes every day: ' + esc(list.join(', ')) +
+    frame('bandcolors', 'Band colors', '<div class="card"><p class="status u-m-0_0_8">The intake band roll changes every day: ' + esc(list.join(', ')) +
       ', in turn, from ' + esc(dayName(String(s.bandStart || '2026-11-01'))) + '. Change the colors or the start in Settings ("Band colours (5-day cycle)", "Band colour cycle starts").</p>' +
       '<div id="bclist">' + rows + '</div></div>');
   }
@@ -1834,7 +1834,7 @@
   const noteList = (notes, band) => notes.length ? notes.map(n =>
     '<div class="dnote" data-nid="' + esc(n.id) + '" style="border-top:1px solid var(--line);padding:8px 0">' +
     '<div class="status">' + esc(when(n.at)) + ' · ' + esc(n.by || 'staff') + '</div>' +
-    (n.text ? '<div style="white-space:pre-wrap;word-break:break-word">' + esc(n.text) + '</div>' : '') +
+    (n.text ? '<div class="u-ws-pre_wrap u-wb-break_word">' + esc(n.text) + '</div>' : '') +
     (n.photo ? '<button class="btn ghost" data-nshow="' + esc(n.id) + '" style="margin-top:6px">Show the photo</button><div class="dnimg"></div>' : '') +
     '</div>').join('') : '<p class="status">Nothing has been added to band ' + esc(band) + ' yet.</p>';
   const wireNotes = box => box.querySelectorAll('[data-nshow]').forEach(b => b.onclick = async () => {
@@ -1850,7 +1850,7 @@
   async function showDeerNotes(d, box, said, got) {
     tagCss();
     const head = '<b>Photos and comments on band ' + esc(band(d.Band)) + '</b>' + (said ? '<div class="note ok" id="dnsaid">' + esc(said) + '</div>' : '');
-    const foot = '<button class="btn ghost" id="dnclose" style="margin-top:8px">Close</button>';
+    const foot = '<button class="btn ghost u-mt-8" id="dnclose">Close</button>';
     const paint = notes => { box.innerHTML = head + '<div id="dnlist" data-keep="1">' + noteList(notes, band(d.Band)) + '</div>' + foot; wireNotes(box);
       elOr('dnclose').onclick = () => { box.innerHTML = ''; }; };
     if (got) return paint(got);
@@ -1869,7 +1869,7 @@
       '<textarea id="dntext" rows="3" maxlength="500" autocapitalize="sentences" placeholder="Left eye pecked out: likely down longer than the hunter said"></textarea>' +
       '<label>Photo <span class="hint">optional</span></label>' + camBtn('dncam') +
       '<div id="dnprev"></div><div class="err" id="dnerr"></div>' +
-      '<button class="btn" id="dnsave" style="margin-top:10px">Save to this deer</button> <button class="btn ghost" id="dnx">Cancel</button>';
+      '<div class="pair"><button class="btn" id="dnsave">Save to this deer</button><button class="btn ghost" id="dnx">Cancel</button></div>';
     const err = m => { (document.getElementById('dnerr') || {}).textContent = m; };
     elOr('dnx').onclick = () => { box.innerHTML = ''; };
     onCam('dncam', async file => {
@@ -2206,7 +2206,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.innerHTML = x.mode === 'done' ? '<div class="note ok" data-tagdone>Name and Customer ID checked against his tag on ' + esc(o.h.tag.on) + '. On the record as <b>' + esc(nm2(x.name[0], x.name[1])) + '</b>.</div>'
       : x.mode === 'skip' ? '<p class="status" data-tagskip>' + esc(o.skip) + ' The name isn’t checked today. He’s asked next time.</p>'
       : x.mode === 'new' ? '<div class="note" data-tagnew>' + boxes + '</div>'
-      : '<div class="note warn" data-tagask><b>On file as ' + esc(nm2(o.h.first, o.h.last)) + '. What does the tag say?</b><div class="grid2" style="margin-top:6px">' +
+      : '<div class="note warn" data-tagask><b>On file as ' + esc(nm2(o.h.first, o.h.last)) + '. What does the tag say?</b><div class="grid2 u-mt-6">' +
           ['first', 'last'].map((k, i) => '<div><label>' + (i ? 'Last' : 'First') + ' name on the tag</label><input type="text" data-tag' + k + ' aria-label="' + (i ? 'Last' : 'First') + ' name on the tag" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(t[k] != null ? t[k] : x.name[i]) + '"></div>').join('') +
           '</div>' + boxes + '</div>';
     const q = k => box.querySelector('[data-tag' + k + ']'), ok = q('ok'), cant = q('cant');
@@ -2239,7 +2239,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('oldnames', 'Deer under an old name', '<p class="status">These hunters’ names have since been matched to their tags. The deer below still say what was typed at the time. Nothing here has been changed: use Fix the record on a deer if it should be.</p>' +
       (l.length ? l.map(h => '<div class="card" data-oldname><b>' + esc(h.name) + '</b><div class="status">Customer ID ' + esc(h.id || 'not on file') + '</div>' +
         h.old.map(x => '<div class="status">Band <button type="button" class="plain" style="padding:0" data-olddeer="' + esc(x.band) + '">' + esc(x.band) + '</button> says <b>' + esc(x.name) + '</b></div>').join('') + '</div>').join('')
-        : '<div class="card"><span class="status">None.</span></div>'));
+        : '<div class="card"><span class="status">Nothing to fix. No old names left.</span></div>'));
     $app.querySelectorAll('[data-olddeer]').forEach(b => b.onclick = () => showDeer(b.dataset.olddeer));
   }
   function hunterRowHtml(h, i) {
@@ -2432,8 +2432,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const o = roomOver(place, bnd);
     if (!o) return yes(false);
     const w = openSheet('<h2 id="captitle">' + esc(place) + ' shows ' + esc(o.n) + ' of ' + esc(o.cap) + '.</h2>' +
-      '<p id="captext" style="font-size:18px;margin:0 0 14px">Confirm there’s room on the rail before you hang it here.</p>' +
-      '<button class="btn" id="capyes" style="width:100%;margin:0 0 8px">There’s room: move it</button><button class="btn ghost" id="capno" style="width:100%">Cancel</button>');
+      '<p class="u-fs-18 u-m-0_0_14" id="captext">Confirm there’s room on the rail before you hang it here.</p>' +
+      '<div class="pair"><button class="btn" id="capyes">There’s room: move it</button><button class="btn ghost" id="capno">Cancel</button></div>');
     w.dataset.sheet = 'capask'; w.dataset.place = place;
     const y = w.querySelector('#capyes'), x = w.querySelector('#capno');
     if (y) y.onclick = () => { closeSheet(); yes(true); };
@@ -2878,7 +2878,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        list (Joe, 8 November). */
     const queue = waiting.length
       /* v184 (Joe, 12/9/2026): red, "2 not sent", and each one with its own Try again. */
-      ? '<button class="plain" id="qbtn"><span class="pill" data-notsent style="background:var(--bad);color:#fff">' + waiting.length + ' not sent</span>' +
+      ? '<button class="plain" id="qbtn"><span class="pill u-bg-bad u-c-fff" data-notsent>' + waiting.length + ' not sent</span>' +
         ' <span class="status">waiting to send · ' + (st.queueOpen ? 'hide' : 'what’s waiting?') + '</span></button> ' +
         (navigator.onLine ? '' : '<span class="status">No signal. They\'ll send on their own.</span>') +
         (navigator.onLine && st.busy && Date.now() - st.busy.at < 120000 ? '<span class="status" id="busynote">The server is busy. They\'ll send on their own.</span>' : '') +
@@ -2953,9 +2953,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
          telling somebody what happened, not decoration. */
       /* Say it out loud when the screen is deliberately holding still, so a frozen board is never
          mistaken for a quiet one. */
-      (formPaused ? '<div class="note warn" style="margin-top:6px;font-size:13px">Holding this screen still while you fill that form in. It updates again as soon as you save or cancel.</div>' : '') +
+      (formPaused ? '<div class="note warn u-mt-6 u-fs-13">Holding this screen still while you fill that form in. It updates again as soon as you save or cancel.</div>' : '') +
       (st.slow && Date.now() - st.slow.at < 300000
-        ? '<div class="note warn" style="margin-top:6px;font-size:13px">Last slow screen: <b>' + esc(st.slow.action) + '</b> took ' +
+        ? '<div class="note warn u-mt-6 u-fs-13">Last slow screen: <b>' + esc(st.slow.action) + '</b> took ' +
           (st.slow.total / 1000).toFixed(1) + 's · server ' + (st.slow.ms / 1000).toFixed(1) + 's' +
           (st.slow.lockMs > 300 ? ' (waiting on another request ' + (st.slow.lockMs / 1000).toFixed(1) + 's)' : '') +
           ' · connection ' + (Math.max(0, st.slow.total - st.slow.ms) / 1000).toFixed(1) + 's' +
@@ -3149,7 +3149,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const d = document.createElement('div'); d.id = 'hgunit';
     d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9990;display:flex;align-items:center;justify-content:center;padding:16px';
     const u = devUnit();
-    d.innerHTML = '<div class="card" style="max-width:420px;width:100%;margin:0"><b style="font-size:20px">Which unit is this device in today?</b>' +
+    d.innerHTML = '<div class="card" style="max-width:420px;width:100%;margin:0"><b class="u-fs-20">Which unit is this device in today?</b>' +
       '<p class="status">Every skinning, breakdown and packaging tap from this device is recorded in that unit until the work day ends (' + workEndSay() + '). ' +
       (u ? 'Now: <b>' + esc(u) + '</b>.' : 'Tomorrow it starts blank and asks again at pre-op.') + '</p>' +
       '<div style="display:flex;gap:10px;margin:12px 0">' + UNITS_ALL.map(x => '<button type="button" class="btn' + (x === u ? '' : ' alt') + '" data-unitset="' + x + '" style="flex:1;font-size:20px;margin:0">' + x + '</button>').join('') + '</div>' +
@@ -3181,8 +3181,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function showScreenHelp(name) {
     const h = SCREEN_HELP[name], steps = (typeof h === 'function' ? h() : h) || [];
     if (!steps.length) return;
-    const w = openSheet('<h2 id="helph" style="margin-top:0">How this screen works</h2><ol class="helpsteps">' + steps.slice(0, 3).map(x => '<li><span>' + esc(x) + '</span></li>').join('') + '</ol>' +
-      '<button class="btn" id="helpok" style="width:100%">Got it</button>');
+    const w = openSheet('<h2 class="u-mt-0" id="helph">How this screen works</h2><ol class="helpsteps">' + steps.slice(0, 3).map(x => '<li><span>' + esc(x) + '</span></li>').join('') + '</ol>' +
+      '<button class="btn u-w-full" id="helpok">Got it</button>');
     w.dataset.sheet = 'screenhelp';
     qsOr(w, '#helpok').onclick = () => closeSheet();
   }
@@ -3352,7 +3352,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function sharedBarHtml() {
     if (!sharedOn()) return '';
     return '<div id="sharedbar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#1F2613;color:#fff;padding:10px 14px;margin:0 0 8px;border-radius:10px">' +
-      '<div id="sharedname" style="font-size:28px;font-weight:900;line-height:1.1">' + esc((st.staff && st.staff.name) || st.number) + '</div>' +
+      '<div class="u-fs-28 u-fw-900 u-lh-1_1" id="sharedname">' + esc((st.staff && st.staff.name) || st.number) + '</div>' +
       '<button type="button" id="notyou" style="font:inherit;font-size:17px;font-weight:700;background:#fff;color:#1F2613;border:0;border-radius:10px;padding:10px 14px;cursor:pointer">Not you? Sign out.</button></div>';
   }
   document.addEventListener('click', e => { const b = e.target && e.target.closest ? e.target.closest('#notyou') : null; if (b) { e.preventDefault(); sharedSignOut('notyou', 0); } });
@@ -3368,9 +3368,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const old = document.getElementById('alsoq'); if (old) old.remove();
     const el = awaySheet('alsoq');
     el.innerHTML = L.map(o => '<div data-also="' + esc(o.device) + '" style="margin:0 0 14px">' +
-      '<p style="margin:0 0 8px;font-size:19px">You’re also signed in on <b>' + esc(o.name || o.device) + '</b>.' + (o.seen ? ' <span class="status">Last used ' + esc(when(o.seen)) + '.</span>' : '') + ' Sign that one out?</p>' +
-      '<button type="button" class="btn" data-alsoout>Sign that one out</button> <button type="button" class="btn ghost" data-alsokeep>Keep it signed in</button>' +
-      '<div class="status" data-alsosaid style="margin-top:6px"></div></div>').join('');
+      '<p class="u-m-0_0_8 u-fs-19">You’re also signed in on <b>' + esc(o.name || o.device) + '</b>.' + (o.seen ? ' <span class="status">Last used ' + esc(when(o.seen)) + '.</span>' : '') + ' Sign that one out?</p>' +
+      '<div class="pair"><button type="button" class="btn" data-alsoout>Sign that one out</button><button type="button" class="btn ghost" data-alsokeep>Keep it signed in</button></div>' +
+      '<div class="status u-mt-6" data-alsosaid></div></div>').join('');
     document.body.appendChild(el);
     const gone = row => { row.remove(); if (!el.querySelector('[data-also]')) el.remove(); };
     el.querySelectorAll('[data-also]').forEach(row => {
@@ -3399,14 +3399,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!isMgr()) return showHome();
     const s = S(), nm = (s.devNames || {})[st.device] || '', sh = sharedDev();
     frame('thisdevice', 'This device', (said ? '<div class="note ok" id="tdsaid">' + esc(said) + '</div>' : '') +
-      '<div class="card" id="tdcard"><div id="tdname" style="font-size:20px;font-weight:800">' + esc(nm || 'Not named') + (sh ? ' <span class="tag prv">SHARED</span>' : '') + '</div>' +
+      '<div class="card" id="tdcard"><div class="u-fs-20 u-fw-800" id="tdname">' + esc(nm || 'Not named') + (sh ? ' <span class="tag prv">SHARED</span>' : '') + '</div>' +
       '<div class="status" id="tdid">' + esc(devKind()) + ' · device ID ' + esc(st.device) + '</div>' +
       '<label for="tdnm">Name</label><input id="tdnm" type="text" maxlength="40" value="' + esc(nm) + '" placeholder="Facility iPad" autocomplete="off">' +
       '<label style="display:flex;gap:8px;align-items:center;margin:12px 0;font-weight:700"><input type="checkbox" id="tdsh"' + (sh ? ' checked' : '') + '> Shared device: anybody can pick it up</label>' +
       '<p class="status" id="tdwhy">A shared device shows who is signed in, large, at the top of every screen with “Not you? Sign out.”, signs out after ' +
         (Number(s.sharedIdleMin) > 0 ? Number(s.sharedIdleMin) : 10) + ' minutes with no taps (' + (Number(s.sharedMgrMin) > 0 ? Number(s.sharedMgrMin) : 5) + ' for a manager), and always after a clock-out or a close-out.' +
         (stationOn() ? ' This device is the print station, so it never signs out by itself.' : '') + '</p>' +
-      '<button class="btn" id="tdsave" style="width:100%">Save</button><div class="err" id="tderr"></div></div>' +
+      '<button class="btn u-w-full" id="tdsave">Save</button><div class="err" id="tderr"></div></div>' +
       '<h3 style="margin:18px 0 6px">Devices used in the last 14 days</h3><div id="tdlist"><p class="status">Loading…</p></div>');
     elOr('tdsave').onclick = async () => {
       const e = document.getElementById('tderr'); e.textContent = '';
@@ -3429,8 +3429,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (d.id === st.device ? ' <span class="tag don">THIS DEVICE</span>' : '') + (d.shared ? ' <span class="tag prv">SHARED</span>' : '') +
         '<div class="status">' + esc([d.kind, d.id].filter(Boolean).join(' · ')) + '</div>' +
         '<div class="status">Last used ' + esc(when(d.seen)) + (d.who ? ' by ' + esc(d.who) : '') + (d.on && d.on.length ? ' · signed in: ' + esc(d.on.join(', ')) : ' · nobody signed in') + '</div>' +
-        (d.id === st.device ? '' : '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input type="text" data-tdnm maxlength="40" value="' + esc(d.name || '') + '" placeholder="Name it" style="flex:1 1 160px">' +
-          '<button class="btn ghost" data-tdsave>Save name</button><button class="btn ghost" data-tdsh="' + (d.shared ? '0' : '1') + '">' + (d.shared ? 'Not shared' : 'Mark shared') + '</button></div><div class="err" data-tderr></div>') + '</div>').join('')
+        (d.id === st.device ? '' : '<div class="u-d-flex u-gap-6 u-fxw-wrap u-mt-6"><input type="text" data-tdnm maxlength="40" value="' + esc(d.name || '') + '" placeholder="Name it" style="flex:1 1 160px">' +
+          '<div class="pair"><button class="btn ghost" data-tdsave>Save name</button><button class="btn ghost" data-tdsh="' + (d.shared ? '0' : '1') + '">' + (d.shared ? 'Not shared' : 'Mark shared') + '</button></div></div><div class="err" data-tderr></div>') + '</div>').join('')
       : '<p class="status">No device has been used for 14 days.</p>';
     box.querySelectorAll('[data-tddev]').forEach(c => {
       const id = c.dataset.tddev, er = c.querySelector('[data-tderr]');
@@ -3517,7 +3517,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v154: on a deer that owes its confirmation number the three buttons are drawn disabled, and
      the reason is said under them with the way out. Nobody can override it. */
   const confOff = d => owesConf(d) ? ' disabled aria-disabled="true" data-confoff style="opacity:.38;filter:grayscale(1);cursor:not-allowed" title="' + esc(CONF_BLOCK) + '"' : '';
-  const confHold = d => !owesConf(d) ? '' : '<div class="note bad" data-confhold style="margin:8px 0 0;flex-basis:100%;font-size:16px">' +
+  const confHold = d => !owesConf(d) ? '' : '<div class="note bad u-m-8_0_0 u-fxb-full u-fs-16" data-confhold>' +
     'Can’t skin or process yet: no MassWildlife confirmation number. <a href="#" role="button" data-cfgo="' + esc(d.Band) + '" style="color:inherit;text-decoration:underline;font-weight:700">Enter it here</a>, ' +
     'or approve one from <a href="#" role="button" data-cfgo="" style="color:inherit;text-decoration:underline;font-weight:700">Numbers to approve</a>.</div>';
   const skinBtn = (d, attr) => d['Skinning started']
@@ -3542,9 +3542,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (d['Carcass weight (lb)'] ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb carcass' + corrTag(d, 'Carcass weight (lb)') : '') +
       (notWeighedD(d) ? ' · <b data-notweighed>carcass not weighed</b>' : '') +   // v180
       (d['First pack #'] ? ' · packages from ' + esc(d['First pack #']) + corrTag(d, 'First pack #') : '') + '</div>' +
-      (owed ? '<div class="note bad" style="margin:8px 0 0">When the meat is in lugs, tap Done breaking down. No scale: packaging weighs the lugs. Packaging is locked until then.</div>'
-        : owes ? '<div class="note warn" style="margin:8px 0 0">Packaging: weigh the lugs before any grinding.</div>'
-        : donatedNoPack ? '<div class="note bad" style="margin:8px 0 0">Start packaging (get package numbers) before the grinder, so the package numbers run in order.</div>' : '') +
+      (owed ? '<div class="note bad u-m-8_0_0">When the meat is in lugs, tap Done breaking down. No scale: packaging weighs the lugs. Packaging is locked until then.</div>'
+        : owes ? '<div class="note warn u-m-8_0_0">Packaging: weigh the lugs before any grinding.</div>'
+        : donatedNoPack ? '<div class="note bad u-m-8_0_0">Start packaging (get package numbers) before the grinder, so the package numbers run in order.</div>' : '') +
       // v132: the hunter of the deer in front of you, from Home as well as from its card.
       '<div class="actions">' + act + (isViewer() ? '' : ' <button class="btn ghost" data-la="msg">Message hunter</button>') + '</div><div class="form"></div></div>';
   }
@@ -3621,7 +3621,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           : hygFirst ? 'Clock in to start. You read the hygiene program first.' : outToday ? 'You are clocked out. Clock in again if you start work.' : 'Clock in to start.') + '</div>' +
         (needBook ? bookNeedTile() : '') +
         '<button class="btn nsb' + (needBook ? ' ghost' : '') + '" id="clock"' + pendOff + '>' + (cmOwed && !needBook ? 'Sign the close-out' : 'Clock in') + '</button>' +   // the button right under the sentence, so it is on the first screen
-        '<div class="status" style="margin-top:8px"><b>' + (clockPending === 'out' ? 'Clocked out' : 'Not clocked in') + '</b>' + pend + ' · Clock in when you start work, including cleaning and training time.</div>' +
+        '<div class="status u-mt-8"><b>' + (clockPending === 'out' ? 'Clocked out' : 'Not clocked in') + '</b>' + pend + ' · Clock in when you start work, including cleaning and training time.</div>' +
         (next ? '<div class="status">Next booking: ' + esc(dayName(next.date)) + ', ' + t12(next.starts) + '–' + t12(next.ends) + (next.kind === 'Skinning' ? ' (skinning)' : '') + '</div>' : '') +
         '<button class="plain" id="fixclock">Correct my times</button><button class="plain" id="myhoursbtn" data-go="myhours">My hours</button><div id="clock-err" class="err"></div></div>');
 
@@ -3931,7 +3931,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       /* The last thing on Home, full width, and two taps (v99). The first says what signing out
          costs (signal and a PIN to get back in, and anything not yet sent) and arms the button;
          the second signs out. Same "sure?" pattern as Forfeit and the W-9. */
-      '<button class="btn ghost" id="out" style="width:100%;margin-top:22px">Sign out</button><div id="outnote"></div>', true);
+      '<button class="btn ghost u-w-full u-mt-22" id="out">Sign out</button><div id="outnote"></div>', true);
     { const ob = document.getElementById('out') || {};   // v177: guarded
       ob.onclick = () => {
         if (ob.dataset.armed === '1') { sharedTell('tap', 0); return signOut(); }   // v216: the server is told (the Log's "signed out" row); the second tap already said what is waiting
@@ -4092,7 +4092,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       catch (e) { fixc.disabled = false; return clockErr('<div class="err">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'); }
       fixc.disabled = false;
       if (!shifts.length) return clockErr('<div class="status">No shifts in the last 7 days to correct.</div>');
-      clockErr('<div class="form"><div class="card" id="ctq" data-keep style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">Correct my times</b>' +
+      clockErr('<div class="form"><div class="card u-m-10_0_0 u-ta-left u-c-ink" id="ctq" data-keep><b class="u-fs-18">Correct my times</b>' +
         '<label for="cs">Which shift</label><select id="cs">' +
         shifts.map((x, i) => '<option value="' + i + '">' + esc(x.clockIn) + ' – ' + (x.clockOut ? esc(hhmm(x.clockOut)) + ' (' + esc(x.hours || '0') + ' h)' : 'still clocked in') +
           (x.autoClosed ? ' — closed automatically' : '') + (x.corrected || x.correctedIn ? ' — already corrected' : '') +
@@ -4103,7 +4103,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="cwhy">Why <span class="hint">goes on the record beside the change</span></label>' + chips('clock', 'cwhy') + '<input id="cwhy" type="text" maxlength="200" placeholder="Or type what happened">' +
         '<p class="status">' + (ownerMe() ? 'You are the owner: any change is applied at once, marked approved (owner). The time the clock recorded is kept alongside it.' :
           'An earlier clock-out is applied at once. Anything else goes to a manager to approve. The time the clock recorded is kept alongside this, and the managers are told.') + '</p>' +
-        '<div id="coerr" class="err"></div><button class="btn" id="cook">Save the correction</button> <button class="btn ghost" id="cox">Cancel</button></div></div>');
+        '<div id="coerr" class="err"></div><div class="pair"><button class="btn" id="cook">Save the correction</button><button class="btn ghost" id="cox">Cancel</button></div></div></div>');
       const el = id => document.getElementById(id), hmOf = v => (v ? hm2(hhmm(v)) : '');
       const fill = () => { const x = shifts[+el('cs').value] || shifts[0];
         el('ci').value = hmOf(x.clockIn); el('ci').dataset.was = hmOf(x.clockIn);
@@ -4165,12 +4165,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.plain:active,.seasonline:active{opacity:.55}' +
       '.trow[data-out]:active,.trow[data-pay]:active{background:var(--ok-bg,#EEF0E0)}' +
       '.big,.btn,.submit,.plain,.morebtn,.seasonline{transition:transform .06s ease,filter .06s ease,opacity .06s ease}' +
-      '.big.view{background:var(--card);color:var(--green-dark);border:2px solid var(--green)}.big.view small{opacity:.8}' +
+      '.big.view{background:var(--card);color:var(--green-dark);border:2px solid var(--sage)}.big.view small{opacity:.8}' +
       /* v238 (Joe, 12/24/2026): Scan a band stands out. Its own class, so no other tile changes. No animation, and no red:
          red means a problem here. A dark tile pressed gets lighter, since darker would not show. */
-      '.big.scanband{display:flex;align-items:center;gap:14px;padding:16px;background:var(--green-dark);color:#fff;border:4px solid var(--brown);box-shadow:0 4px 14px rgba(54,60,23,.32);font-size:23px;line-height:1.2}' +
+      '.big.scanband{display:flex;align-items:center;gap:14px;padding:16px;background:var(--green-dark);color:#fff;border:4px solid #DD7D14;box-shadow:0 4px 14px rgba(54,60,23,.32);font-size:23px;line-height:1.2}' +
       '.big.scanband small{font-size:16px;line-height:1.35;opacity:1;margin-top:4px}' +
-      '.big.scanband .sbi{flex:none;width:46px;height:46px}.big.scanband .sbi path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}.big.scanband .sbi .sbl{stroke:var(--brown)}' +
+      '.big.scanband .sbi{flex:none;width:46px;height:46px}.big.scanband .sbi path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}.big.scanband .sbi .sbl{stroke:#DD7D14}' +
       '.big.scanband .sbt{flex:1;min-width:0}' +
       '.big.scanband:active{filter:none;transform:scale(.975);background:#59622A;box-shadow:0 1px 3px rgba(54,60,23,.35)}' +
       /* v239 (Joe, 12/24/2026): a simpler Home. The greeting with Need help beside it, the next step, tiles with a picture,
@@ -4185,7 +4185,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.nsb{display:block;width:100%;min-height:60px;margin:12px 0 0;font-size:20px}.nextstep .big{margin:12px 0 0}.lead .nss{margin:4px 0 2px}' +
       '.big.tl{display:flex;align-items:center;gap:14px;padding:16px;font-size:21px;line-height:1.2}.big.tl small{font-size:16px;line-height:1.35;opacity:1;margin-top:3px}' +
       '.big.tl .tli{flex:none;width:42px;height:42px}.big.tl .tli path,.big.tl .tli circle{fill:none;stroke:currentColor;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}.big.tl .tlt{flex:1;min-width:0}' +
-      '.tip{display:flex;align-items:center;gap:10px;margin:-6px 10px 12px;padding:6px 6px 6px 12px;border:1px solid var(--green);border-radius:0 0 12px 12px;background:var(--ok-bg);color:var(--green-dark);font-size:16px;line-height:1.3;animation:tipin .4s ease-out}' +
+      '.tip{display:flex;align-items:center;gap:10px;margin:-6px 10px 12px;padding:6px 6px 6px 12px;border:1px solid var(--sage);border-radius:0 0 12px 12px;background:var(--ok-bg);color:var(--green-dark);font-size:16px;line-height:1.3;animation:tipin .4s ease-out}' +
       '.tip span{flex:1}.tipx{flex:none;min-height:52px;min-width:76px;border:2px solid var(--green-dark);border-radius:10px;background:#fff;color:var(--green-dark);font:inherit;font-size:16px;font-weight:700;cursor:pointer;touch-action:manipulation}' +
       '@keyframes tipin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}' +
       '.chkl{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:6px 0 12px;overflow:hidden}' +
@@ -4202,7 +4202,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.attnrow{display:flex;align-items:center;gap:8px;width:100%;min-height:52px;padding:8px 2px;background:none;border:0;border-top:1px solid var(--line);font:inherit;font-size:16px;font-weight:600;text-align:left;color:var(--ink);cursor:pointer;touch-action:manipulation}' +
       '.attnrow span:first-child{flex:1}.attnrow .ch{font-size:22px;color:var(--muted)}.attnfull>.big,.attnfull>.note,.attnfull>.card,.attnfull>.htban{margin:6px 0}' +
       '.moreh{font-size:20px;margin:26px 2px 8px}.moresec .morebtn{margin:0;min-height:52px}.moresec .grp{margin-top:14px}' +
-      '.helpq{flex:none;width:52px;height:52px;border:2px solid var(--green);border-radius:50%;background:var(--card);color:var(--green-dark);font:inherit;font-size:24px;font-weight:800;line-height:1;cursor:pointer;touch-action:manipulation}' +
+      '.helpq{flex:none;width:52px;height:52px;border:2px solid var(--sage);border-radius:50%;background:var(--card);color:var(--green-dark);font:inherit;font-size:24px;font-weight:800;line-height:1;cursor:pointer;touch-action:manipulation}' +
       '.helpqrow{display:flex;align-items:center;gap:10px;margin:4px 0 12px}.helpqrow h1{flex:1;margin:0}.helpqrow.solo{justify-content:flex-end;margin:0 0 4px}.helpqrow.solo span{font-size:16px;color:var(--muted)}' +
       '.helpsteps{margin:0 0 14px;padding:0;list-style:none;counter-reset:hs}.helpsteps li{counter-increment:hs;display:flex;gap:12px;align-items:flex-start;font-size:18px;line-height:1.35;margin:0 0 12px}' +
       '.helpsteps li::before{content:counter(hs);flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background:var(--green-dark);color:#fff;font-weight:800}' +
@@ -4220,8 +4220,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.bcrow.tmr .bctag{background:#A5540B}' +
       '.tmrband{display:flex;align-items:center;gap:8px;width:100%;text-align:left;min-height:54px;box-sizing:border-box;margin:4px 0 8px;padding:8px 10px;border:1px solid #B8600F;border-radius:10px;background:#FFF4D6;color:inherit;font-size:16px}' +
       // the lead card: the one thing to do now, with its own button, so the commonest action is one tap
-      '.lead{background:#fff;border:3px solid var(--green);border-radius:16px;padding:14px 16px 16px;margin:12px 0}' +
-      '.lead.on{border-color:var(--brown)}' +
+      '.lead{background:#fff;border:3px solid var(--sage);border-radius:16px;padding:14px 16px 16px;margin:12px 0}' +
+      '.lead.on{border-color:var(--brown-edge)}' +
       '.lead .lh{font-size:16px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}' +
       '.lead .lb{font-size:26px;font-weight:800;line-height:1.15;margin:2px 0 2px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}' +
       '.lead .ls{font-size:16px;color:var(--muted);line-height:1.35}' +
@@ -4485,7 +4485,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         chips('undo', 'uwhy') +
         '<input id="uwhy" type="text" autocomplete="off" placeholder="Or type what happened">' +
         '<div class="err" id="uerr"></div>' +
-        '<button class="submit" id="uok">Undo it</button> <button class="btn ghost" id="ux">Keep it as it is</button></div>';
+        '<div class="pile"><button class="submit" id="uok">Undo it</button><button class="btn ghost" id="ux">Keep it as it is</button></div></div>';
       const wi = host.querySelector('#uwhy'), er = host.querySelector('#uerr');
       if (why0 && wi) wi.value = why0;
       if (msg && er) er.textContent = msg;
@@ -4524,7 +4524,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           host.innerHTML = '<div class="card" id="undonow"><b>That deer is now: ' + esc(now.label) + '. Undo that instead?</b>' +
             '<div class="status" data-undosaid>' + esc(e.message) + '</div>' + what(now) +
             '<div class="status">Why: “' + esc(why) + '”</div><div class="err" id="uerr2"></div>' +
-            '<button class="submit" id="uinstead">Undo ' + esc(undoName(now.step)) + '</button> <button class="btn ghost" id="ux2">Keep it as it is</button></div>';
+            '<div class="pile"><button class="submit" id="uinstead">Undo ' + esc(undoName(now.step)) + '</button><button class="btn ghost" id="ux2">Keep it as it is</button></div></div>';
           qsOr(host, '#ux2').onclick = () => { host.innerHTML = ''; };
           qsOr(host, '#uinstead').onclick = () => send(now.step, why, host.querySelector('#uinstead'));
           return;
@@ -4581,7 +4581,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.hgsheetin{background:#fff;border-radius:16px;padding:18px 16px;width:100%;max-width:440px;max-height:92vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.4)}' +
       '.hgsheetin h2{font-size:22px;margin:0 0 12px}' +
       '.bigtick{display:flex;align-items:center;gap:14px;font-size:22px;font-weight:800;padding:16px 14px;border:2px solid var(--line);border-radius:12px;margin:8px 0}' +
-      '.bigtick input{width:30px;height:30px;flex:none;margin:0}.bigtick.on{border-color:var(--green);background:#eef6ee}' +
+      '.bigtick input{width:30px;height:30px;flex:none;margin:0}.bigtick.on{border-color:var(--green-edge);background:#eef6ee}' +
       '.btn:disabled{opacity:.45}' +
       '.missnote{color:var(--bad,#B3261E);font-weight:700;font-size:16px;margin:2px 0 6px}' +
       '.missgroup{outline:3px solid var(--bad,#B3261E);outline-offset:3px;border-radius:8px}' +
@@ -4606,7 +4606,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let last = ''; try { last = localStorage.getItem('hg-skin-place') || ''; } catch (e) {}
     const w = openSheet('<h2 id="skinaskh">' + esc(confOrBand(d)) + ' skinned — move to:</h2>' +
       ['MHU-2', 'MHU-1', 'Cooler'].map(p => '<label class="bigtick' + (last === p ? ' on' : '') + '"><input type="checkbox" name="skto" value="' + p + '"' + (last === p ? ' checked' : '') + '> <span>' + p + '</span></label>').join('') +
-      '<div class="actions" style="margin-top:12px"><button class="btn" id="skinasksave"' + (last ? '' : ' disabled') + '>Save</button> <button class="btn ghost" id="skinaskno">Cancel</button></div>');
+      '<div class="actions u-mt-12"><div class="pair"><button class="btn" id="skinasksave"' + (last ? '' : ' disabled') + '>Save</button><button class="btn ghost" id="skinaskno">Cancel</button></div></div>');
     w.id = 'hgsheet'; w.dataset.sheet = 'skinask';
     const boxes = Array.from(w.querySelectorAll('input[name="skto"]')), ok = w.querySelector('#skinasksave');
     boxes.forEach(b => b.onchange = () => {
@@ -4755,13 +4755,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!d) return showDeer(b);
     const tribal = isTribalDeer(d), has = v => String(v == null ? '' : v).trim() !== '';
     const line = (id, k, v, copy) => '<div class="sumrow" id="' + id + '" style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)">' +
-      '<span style="flex:1"><span class="status" style="display:block">' + esc(k) + '</span><b style="font-size:18px;word-break:break-word">' + esc(has(v) ? v : '—') + '</b></span>' +
+      '<span class="u-fx-1"><span class="status u-d-block">' + esc(k) + '</span><b class="u-fs-18 u-wb-break_word">' + esc(has(v) ? v : '—') + '</b></span>' +
       (copy && has(v) ? '<button type="button" class="btn ghost" data-copy="' + esc(v) + '" style="margin:0">Copy</button>' : '') + '</div>';
     const opt = (id, k, v) => has(v) ? line(id, k, v) : '';
     const packs = has(d['First pack #']) ? d['First pack #'] + (has(d['Last pack #']) ? '–' + d['Last pack #'] : ' onward') : '';
     const donated = d.Type === 'Donated';
     frame('summary', 'Deer summary', '<div class="card" id="sumcard">' +
-      '<div class="sumrow" id="sum-name" style="padding-bottom:9px"><span class="status" style="display:block">Hunter</span><b style="font-size:22px">' + esc(d['Hunter name'] || '—') + '</b></div>' +
+      '<div class="sumrow" id="sum-name" style="padding-bottom:9px"><span class="status u-d-block">Hunter</span><b class="u-fs-22">' + esc(d['Hunter name'] || '—') + '</b></div>' +
       // A tribal deer has no MassWildlife customer ID or seal: its number is the tribe's band.
       line('sum-cid', 'Customer ID', tribal && !has(d['Customer ID']) ? 'None: tribal deer' : d['Customer ID']) +
       (tribal ? line('sum-conf', 'Tribal tag · Tribal', d['Tribal tag'], true)
@@ -4781,15 +4781,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
          sign-in, as on the card. */
       (isViewer() ? '' : (tagCss(), '<div class="tagrow" id="sumtag">' +
         ((near ? d['Tag photo'] : d['Has tag photo'] !== 'No') || pendingPhoto(d.Band, 'tag')
-          ? '<button type="button" class="btn ghost" id="sumtagshow" style="width:100%;margin-top:8px">' + (d['Tag lost'] === 'Yes' ? 'View the replacement tag record' : 'View the tag photo') + '</button>'
+          ? '<button type="button" class="btn ghost u-w-full u-mt-8" id="sumtagshow">' + (d['Tag lost'] === 'Yes' ? 'View the replacement tag record' : 'View the tag photo') + '</button>'
           : '<p class="status" id="sumnotag">No tag photo on this deer' + (d['Tag photo note'] ? ': ' + esc(d['Tag photo note']) : '.') + '</p>') +
         (near && (d['Harvest screenshot'] || pendingPhoto(d.Band, 'screen'))
-          ? '<button type="button" class="btn ghost" id="sumscrshow" style="width:100%;margin-top:8px">View the hunter\u2019s phone</button>' : '') +
+          ? '<button type="button" class="btn ghost u-w-full u-mt-8" id="sumscrshow">View the hunter\u2019s phone</button>' : '') +
         '<div class="tagimg" id="sumtagimg"></div></div>')) +
-      (!isViewer() && d.Status !== 'Voided' ? '<button type="button" class="btn ghost" id="summsg" style="width:100%;margin-top:8px">Message hunter</button>' : '') +
-      (near ? '<button class="btn" id="sumopen" style="width:100%;margin-top:8px">Open this deer’s card</button>'
+      (!isViewer() && d.Status !== 'Voided' ? '<button type="button" class="btn ghost u-w-full u-mt-8" id="summsg">Message hunter</button>' : '') +
+      (near ? '<button class="btn u-w-full u-mt-8" id="sumopen">Open this deer’s card</button>'
         : '<p class="status">This deer is from earlier in the season, so it has no card on the board. This summary is all there is to open.</p>') +
-      '<button class="btn ghost" id="sumback" style="width:100%;margin-top:8px">Back to the search</button>', false, b);
+      '<button class="btn ghost u-w-full u-mt-8" id="sumback">Back to the search</button>', false, b);
     $app.querySelectorAll('[data-copy]').forEach(x => x.onclick = async () => {
       const ok = await copyText(x.dataset.copy);
       x.textContent = ok ? 'Copied' : 'Press and hold to copy';
@@ -4890,17 +4890,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       })() +
       '<div class="status">Each list runs longest-hanging first. Tap a deer for its card. Amber: ' + s.startBy + ' hours hung, start processing. Red: over the maximum hold, tell Joe.</div>' +
       // v174: several deer broken down together are started together, each as its own start.
-      (isViewer() ? '' : '<button class="btn alt" id="startmany" style="width:100%;margin:8px 0 0">Start several</button>') +
+      (isViewer() ? '' : '<button class="btn alt u-w-full u-m-8_0_0" id="startmany">Start several</button>') +
       '<button class="plain" id="reload">Refresh now</button></div>' +
       '<div class="card"><label for="bsearch">Find a deer <span class="hint">hunter ID, confirmation # or name</span></label>' +
       '<input id="bsearch" type="text" enterkeyhint="search" autocomplete="off" value="' + esc(boardQuery) + '" placeholder="1234567, AB3C4D or Marsh" autocorrect="off" spellcheck="false" autocapitalize="off">' +
-      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px">' +
-      '<button type="button" class="btn ghost" id="bdaytoday" style="margin:0">Came in today</button>' +
+      '<div class="u-d-flex u-fxw-wrap u-ai-center u-gap-8 u-mt-8">' +
+      '<button type="button" class="btn ghost u-m-0" id="bdaytoday">Came in today</button>' +
       '<label for="bday" class="status" style="margin:0">or on</label>' +
       '<input id="bday" type="date" style="flex:1;min-width:140px;margin:0" aria-label="Deer that came in on another day"></div>' +
       // v189: the same row for deer that left (released or discarded).
-      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px">' +
-      '<button type="button" class="btn ghost" id="blefttoday" style="margin:0">Left today</button>' +
+      '<div class="u-d-flex u-fxw-wrap u-ai-center u-gap-8 u-mt-8">' +
+      '<button type="button" class="btn ghost u-m-0" id="blefttoday">Left today</button>' +
       '<label for="bleft" class="status" style="margin:0">or on</label>' +
       '<input id="bleft" type="date" style="flex:1;min-width:140px;margin:0" aria-label="Deer that left on another day"></div>' +
       '<div id="bhits">' + searchHtml(boardQuery) + '</div></div>' +
@@ -5124,20 +5124,20 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (p && p.band === b) return true;
     if (!box) return false;
     if (p) {
-      box.innerHTML = '<div class="note bad" data-packbusy style="font-size:17px"><b>Band ' + esc(p.band) + ' is open for packaging on this device.</b> ' +
+      box.innerHTML = '<div class="note bad u-fs-17" data-packbusy><b>Band ' + esc(p.band) + ' is open for packaging on this device.</b> ' +
         'One deer at a time: finish that one first, or close it if it was opened by mistake.</div>' +
-        '<button class="btn" id="pgopen">Open ' + esc(p.band) + '</button> <button class="btn ghost" id="pgclose">Close packaging on ' + esc(p.band) + '</button> <button class="btn ghost" id="pgx">Cancel</button>';
+        '<div class="pile"><button class="btn" id="pgopen">Open ' + esc(p.band) + '</button><button class="btn ghost" id="pgclose">Close packaging on ' + esc(p.band) + '</button><button class="btn ghost" id="pgx">Cancel</button></div>';
       elOr('pgopen').onclick = () => showDeer(p.band);
       elOr('pgclose').onclick = () => { delete st.packing; save(); act(kind, d, box, after); };
       elOr('pgx').onclick = () => { box.innerHTML = ''; };
       return false;
     }
-    box.innerHTML = '<div class="card" data-packtick style="margin:0"><div class="status">One lug, one deer. Check the dry-erase board before you go on.</div>' +
+    box.innerHTML = '<div class="card u-m-0" data-packtick><div class="status">One lug, one deer. Check the dry-erase board before you go on.</div>' +
       '<div id="ptband" style="font-size:38px;font-weight:800;letter-spacing:1px;line-height:1.1;margin:6px 0 0">' + esc(b) + '</div>' +
       '<div id="pthunter" style="font-size:26px;font-weight:700;margin:2px 0 10px">' + esc(d['Hunter name'] || 'No hunter name') + '</div>' +
       '<label class="choice" style="font-size:18px"><input type="checkbox" id="pttick"> <span><b>The board says band ' + esc(b) + ' is in lug' + (lugsOfD(d).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(d)) || '?') + '.</b></span></label>' +
       '<div class="err" id="pterr"></div>' +
-      '<button class="btn" id="ptgo">' + (kind === 'grind' ? 'Start packaging (get package numbers)' : 'Finish packaging') + '</button> <button class="btn ghost" id="pgx">Cancel</button></div>';
+      '<div class="pair"><button class="btn" id="ptgo">' + (kind === 'grind' ? 'Start packaging (get package numbers)' : 'Finish packaging') + '</button><button class="btn ghost" id="pgx">Cancel</button></div></div>';
     goNext(box);   // v202
     elOr('ptgo').onclick = () => {
       if (!document.getElementById('pttick').checked) { (document.getElementById('pterr') || {}).textContent = 'Check the dry-erase board, then tick the box. Nothing goes ahead without it.'; return; }
@@ -5168,28 +5168,28 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             : x.own && !ownerMe() ? '<div class="status">Another manager has to approve your own.</div>'
             : '<label for="ovwhy' + i + '">Why are the extra hours approved? <span class="hint">goes on the Hours row and to the alert list</span></label><input id="ovwhy' + i + '" type="text" maxlength="200" autocomplete="off">' +
               '<button class="btn" data-ovok="' + i + '" style="margin-top:8px">Approve the clock-in</button>') + '</div>').join('')
-          : '<p class="status" style="margin:6px 0 0">Nobody is waiting. At ' + esc(out.cap || 40) + ' hours in the Sunday-to-Saturday week a clock-in is stopped until a manager approves it here, with a reason.</p>') + '</div>' +
+          : '<p class="status u-m-6_0_0">Nobody is waiting. At ' + esc(out.cap || 40) + ' hours in the Sunday-to-Saturday week a clock-in is stopped until a manager approves it here, with a reason.</p>') + '</div>' +
         '<div class="card" id="hfshifts"><b>Shifts to check' + (shifts.length ? ' (' + shifts.length + ')' : '') + '</b>' +
         (shifts.length ? shifts.map((x, i) => '<div class="trow" data-shift="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> · ' + esc(when(x.clockIn)) + ' to ' + (x.open ? 'still clocked in' : esc(t12(hhmm(x.clockOut)))) + ' · ' + esc(one(x.hours)) + ' h · ' +
           esc(x.kind === 'Other' ? 'Other' + (x.otherReason ? ': ' + x.otherReason : '') : 'Processing') +
-          (x.why.indexOf('auto') >= 0 ? '<div class="status" style="color:var(--bad)" data-shwhy>' + (x.left ? 'Left site: seen away from Home Ground with no answer, clocked out at the time first seen away. Needs manager check.'
+          (x.why.indexOf('auto') >= 0 ? '<div class="status u-c-bad" data-shwhy>' + (x.left ? 'Left site: seen away from Home Ground with no answer, clocked out at the time first seen away. Needs manager check.'
             : x.claim ? 'Closed automatically. They say they finished at ' + esc(t12(x.claim)) + ', which is later: approve the automatic time, or correct it to theirs.'
             : 'Auto closed — needs manager check.') + ' Left out of overtime until it is checked.</div>' : '') +
           // v177: a time picked on the clock card more than 10 minutes from the tap.
-          (x.entered ? '<div class="status" style="color:var(--bad)" data-shent>' + esc(x.entered.say) + '. Left out of overtime until it is approved.</div>' : '') +
+          (x.entered ? '<div class="status u-c-bad" data-shent>' + esc(x.entered.say) + '. Left out of overtime until it is approved.</div>' : '') +
           // v182 (backend 159): "Correct my times" sent something only a manager can apply.
-          (x.asked ? '<div class="status" style="color:var(--bad)" data-shask>' + esc(first(x.name)) + ' asks to correct this shift: ' + esc(x.asked.say) + '. Why: ' +
+          (x.asked ? '<div class="status u-c-bad" data-shask>' + esc(first(x.name)) + ' asks to correct this shift: ' + esc(x.asked.say) + '. Why: ' +
             esc(String(x.asked.reason || '').replace(/[.]+$/, '')) + '. Asked ' + esc(x.asked.at) + '. The shift keeps its times until this is answered.</div>' : '') +
           (x.away ? '<div class="status" data-shaway>Away check: ' + esc(x.away) + '</div>' : '') +
-          (x.why.indexOf('taps') >= 0 ? '<div class="status" style="color:var(--bad)">Other time with ' + esc(x.taps) + ' processing tap' + (x.taps === 1 ? '' : 's') + ' inside it.</div>' : '') +
+          (x.why.indexOf('taps') >= 0 ? '<div class="status u-c-bad">Other time with ' + esc(x.taps) + ' processing tap' + (x.taps === 1 ? '' : 's') + ' inside it.</div>' : '') +
           (x.note ? '<div class="status">' + esc(x.note) + '</div>' : '') +
-          (x.own && !ownerMe() ? '<div class="status" data-shown style="margin-top:8px">' + (x.asked ? 'Another manager has to answer a correction you asked for yourself.' : 'Another manager has to approve a time you entered yourself.') + '</div>'
-            : x.asked ? '<div style="margin-top:8px"><button class="btn" data-askok="' + i + '">Approve the change</button> <button class="btn ghost" data-askno="' + i + '">Decline</button></div>'
-            : '<div style="margin-top:8px"><button class="btn" data-shok="' + i + '">Approve</button>' + (x.open ? '' : ' <button class="btn ghost" data-shfix="' + i + '">Correct</button>' +
+          (x.own && !ownerMe() ? '<div class="status u-mt-8" data-shown>' + (x.asked ? 'Another manager has to answer a correction you asked for yourself.' : 'Another manager has to approve a time you entered yourself.') + '</div>'
+            : x.asked ? '<div class="u-mt-8"><div class="pair"><button class="btn" data-askok="' + i + '">Approve the change</button><button class="btn ghost" data-askno="' + i + '">Decline</button></div></div>'
+            : '<div class="u-mt-8"><button class="btn" data-shok="' + i + '">Approve</button>' + (x.open ? '' : ' <button class="btn ghost" data-shfix="' + i + '">Correct</button>' +
               (x.own ? '' : ' <button class="btn ghost" data-shask="' + i + '">Ask ' + esc(first(x.name)) + '</button>')) + '</div>') +   // v223: never "Ask" yourself   // v184 (backend 161)
           (x.personAsked ? '<div class="status" data-shasked>Asked ' + esc(first(x.name)) + ' ' + esc(x.personAsked) + '. ' + (x.personSaid ? 'Answer: ' + esc(x.personSaid) : 'No answer yet.') + '</div>' : '') +
           '<div data-shform="' + i + '"></div></div>').join('')
-          : '<p class="status" style="margin:6px 0 0">Nothing to check: no shift was closed automatically, no time was entered by hand, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
+          : '<p class="status u-m-6_0_0">Nothing to check: no shift was closed automatically, no time was entered by hand, and no Other time has processing taps inside it.</p>') + '</div>' + hfMore(out);   // v175
       box.querySelectorAll('[data-ovok]').forEach(b => b.onclick = async () => {
         const x = over[+b.dataset.ovok], why = (document.getElementById('ovwhy' + b.dataset.ovok).value || '').trim();
         if (!why) return fail({ message: 'Say why the extra hours are approved. The reason is the record.' });
@@ -5210,7 +5210,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           '<label for="shkind">Category</label><select id="shkind"><option value="Processing"' + (x.kind !== 'Other' ? ' selected' : '') + '>Processing</option>' +
           reasons.map(r => '<option value="Other|' + esc(r) + '"' + (x.kind === 'Other' && x.otherReason === r ? ' selected' : '') + '>Other: ' + esc(r) + '</option>').join('') + '</select>' +
           '<label for="shwhy">Why <span class="hint">goes on the Hours row and in the Log, with your name</span></label><input id="shwhy" type="text" maxlength="200" autocomplete="off">' +
-          '<div class="err" id="sherr"></div><button class="btn" id="shsave">Save the correction</button> <button class="btn ghost" id="shx">Cancel</button></div>';
+          '<div class="err" id="sherr"></div><div class="pair"><button class="btn" id="shsave">Save the correction</button><button class="btn ghost" id="shx">Cancel</button></div></div>';
         elOr('shx').onclick = () => { host.innerHTML = ''; };
         elOr('shsave').onclick = async () => {
           const t = document.getElementById('shout'), k = document.getElementById('shkind').value.split('|'), why = (document.getElementById('shwhy').value || '').trim();
@@ -5230,7 +5230,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const i = b.dataset.askno, x = shifts[+i], host = box.querySelector('[data-shform="' + i + '"]');
         host.innerHTML = '<div class="card" data-keep style="margin:10px 0 0"><label for="askwhy">Why is it declined? <span class="hint">goes in the Log, and to ' + esc(first(x.name)) + '</span></label>' +
           '<input id="askwhy" type="text" maxlength="200" autocomplete="off"><div class="err" id="askerr"></div>' +
-          '<button class="btn" id="asksave">Decline the change</button> <button class="btn ghost" id="askx">Cancel</button></div>';
+          '<div class="pair"><button class="btn" id="asksave">Decline the change</button><button class="btn ghost" id="askx">Cancel</button></div></div>';
         elOr('askx').onclick = () => { host.innerHTML = ''; };
         elOr('asksave').onclick = async () => {
           const why = (document.getElementById('askwhy').value || '').trim(), e2 = m => { (document.getElementById('askerr') || {}).textContent = m; };
@@ -5258,8 +5258,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     c.textContent = '.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px}' +
       '.cal .wd{font-size:16px;color:var(--muted);text-align:center;font-weight:700}' +
       '.cal button{position:relative;border:1px solid var(--line);background:#fff;border-radius:9px;height:52px;font-size:16px;font-weight:700;color:inherit;cursor:pointer;padding:0}' +
-      '.cal button.sel{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
-      '.cal button.today{outline:2px solid var(--brown);outline-offset:-2px}' +
+      '.cal button.sel{background:var(--green);color:var(--on-green);border-color:var(--green-edge)}' +
+      '.cal button.today{outline:2px solid var(--brown-edge);outline-offset:-2px}' +
       '.cal button:disabled{opacity:.35;cursor:default}' +
       '.ddot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#8A8372}.ddot.eye{background:var(--bad)}' +
       '.cal button .ddot{position:absolute;left:50%;bottom:4px;margin-left:-3.5px}' +
@@ -5268,10 +5268,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.calhead button:disabled{opacity:.35}' +
       '.dchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}' +
       '.dchips button{border:1px solid var(--line);background:#fff;border-radius:99px;min-height:52px;padding:8px 14px;font-size:16px;font-weight:700;color:var(--muted);cursor:pointer}' +
-      '.dchips button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
+      '.dchips button.on{background:var(--green);color:var(--on-green);border-color:var(--green-edge)}' +
       '.dtabs{display:flex;gap:6px;margin:10px 0}' +
       '.dtabs button{flex:1;border:1px solid var(--line);background:#fff;border-radius:9px;height:52px;font-size:16px;font-weight:800;color:var(--muted);cursor:pointer}' +
-      '.dtabs button.on{background:var(--brown);color:var(--on-brown);border-color:var(--brown)}' +
+      '.dtabs button.on{background:var(--brown);color:var(--on-brown);border-color:var(--brown-edge)}' +
       '.dline{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:16px;line-height:1.35}' +
       '.dline .tm{flex:none;width:96px;color:var(--muted);font-weight:700;font-size:13px}' +
       '.dline .tx{flex:1;min-width:0;overflow-wrap:anywhere}' +
@@ -5295,7 +5295,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       esc(new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })) + '</b>' +
       '<button type="button" data-day="' + nextFirst + '"' + (nextFirst > today ? ' disabled' : '') + ' aria-label="Next month">›</button></div>' +
       '<div class="cal">' + cells + '</div>' +
-      '<p class="status" style="margin:8px 0 0"><span class="ddot eye"></span> needs your eye &nbsp; <span class="ddot"></span> activity</p></div>';
+      '<p class="status u-m-8_0_0"><span class="ddot eye"></span> needs your eye &nbsp; <span class="ddot"></span> activity</p></div>';
   }
   const dayFoot = p => 'Hours ' + one(p.hours) + (p.open ? ' (still clocked in)' : '') + (p.otherHours ? ' (' + one(p.processingHours) + ' processing, ' + one(p.otherHours) + ' other)' : '') +
     (p.uncheckedHours ? ' · ' + one(p.uncheckedHours) + ' h waiting for a manager’s check' : '') +
@@ -5357,7 +5357,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         // v174: a refusal and unrecorded work say what happened next in place of a reason; a refusal opens.
         '<div class="status">' + (e.note ? esc(e.note) : e.reason ? 'Reason: ' + esc(e.reason) : 'No reason recorded') + '</div>' +
         (e.stop ? '<button type="button" class="plain" data-daystop="' + esc(e.stop) + '" style="padding:4px 0">Open this refusal</button>' : '') + '</div></div>').join('')
-        : '<p class="status" style="margin:6px 0 0">Nothing: no refusal, undo, void, discard, correction, auto clock-out, override, unrecorded work or station left unclean' + (who ? ' by this person' : '') + '.</p>') + '</div>';
+        : '<p class="status u-m-6_0_0">Nothing: no refusal, undo, void, discard, correction, auto clock-out, override, unrecorded work or station left unclean' + (who ? ' by this person' : '') + '.</p>') + '</div>';
     // v173: each Deer tally that day, with its counts. It opens read-only.
     const tallyHtml = (o.tallies || []).length ? '<div class="card" id="daytally"><b>Deer tally</b>' + o.tallies.map(t =>
       '<div class="dline" data-dtally="' + esc(t.id) + '"><div class="tm">' + esc(hhmm(t.started)) + '</div><div class="tx"><b>' + esc(t.by) + '</b>' + (t.finished ? '' : ' <span class="status">not finished</span>') +
@@ -5380,7 +5380,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       }).join('') || '<div class="card"><span class="status">' + (people.length ? 'Nothing matches that filter.' : 'Nobody clocked in or did anything in the app that day.') + '</span></div>';
     } else if (dayTab === 'deer') {
       body = (o.deer || []).map(x => ({ x: x, steps: x.steps.filter(q => catOk(q.cat) && (!who || q.number === who)) })).filter(q => q.steps.length).map(q =>
-        '<div class="card" data-ddeer="' + esc(q.x.band) + '"><button type="button" class="dband" style="font-size:18px" data-dband="' + esc(q.x.band) + '">' + esc(q.x.band) + '</button> ' +
+        '<div class="card" data-ddeer="' + esc(q.x.band) + '"><button type="button" class="dband u-fs-18" data-dband="' + esc(q.x.band) + '">' + esc(q.x.band) + '</button> ' +
         '<span class="status">' + esc([q.x.hunter, q.x.type, q.x.status].filter(Boolean).join(' · ')) + (q.x.lugs.length ? ' · lugs ' + esc(q.x.lugs.join(', ')) : '') + '</span>' +
         q.steps.map(z => '<div class="dline' + (z.cat === 'eye' ? ' eye' : '') + '"><div class="tm">' + esc(z.at) + '</div><div class="tx"><b>' + esc(z.who) + '</b>: ' + esc(z.text) + (z.dev ? ' <span class="status" data-ddev>· ' + esc(z.dev) + '</span>' : '') + '</div></div>').join('') + '</div>').join('') ||
         '<div class="card"><span class="status">' + ((o.deer || []).length ? 'Nothing matches that filter.' : 'No deer was touched that day.') + '</span></div>';
@@ -5390,7 +5390,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<span class="status">No inspections or logs that day.</span>') + '</div>';
     }
     box.innerHTML = '<div class="card" id="dayhead"><b>' + esc(dayName(o.date)) + '</b> <span class="status">' + (o.live ? 'today, live' : 'a finished day') + ' · ' + people.length + ' ' + (people.length === 1 ? 'person' : 'people') +
-      ' · ' + (o.deer || []).length + ' deer</span><div style="margin-top:8px"><button class="btn ghost" id="daycopy">Copy summary</button></div></div>' +
+      ' · ' + (o.deer || []).length + ' deer</span><div class="u-mt-8"><button class="btn ghost" id="daycopy">Copy summary</button></div></div>' +
       eyeHtml + tallyHtml + chips + tabs + body;
     box.querySelectorAll('[data-dtallyopen]').forEach(b => { b.onclick = () => showTally(b.dataset.dtallyopen); });
     box.querySelectorAll('[data-daystop]').forEach(b => { b.onclick = () => showStop(b.dataset.daystop); });   // v174
@@ -5432,8 +5432,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       : (d['Skinner'] ? '' : skinBtn(d, 'a')) + '<button class="btn" data-a="start"' + confOff(d) + '>Start processing</button>' + confHold(d))
       // v171: anybody on staff; the packaging crew is often not who started it. v174: the lugs are weighed first.
       // v251: "Done breaking down" is the cutter's one button; then packaging's, in order: weigh the lugs, package numbers, finish.
-      : d.Status === 'Processing' ? ((o => (o === 'bddone' ? '<button class="btn" data-a="bddone" data-bddone style="font-size:20px;padding:16px 18px;flex-basis:100%">Done breaking down: meat is in lugs</button> '
-          : o ? '<button class="btn" data-a="weigh" data-weighbtn style="font-size:20px;padding:16px 18px;flex-basis:100%">' + weighWord(d) + '</button> ' : '') +
+      : d.Status === 'Processing' ? ((o => (o === 'bddone' ? '<button class="btn u-fs-20 u-p-16_18 u-fxb-full" data-a="bddone" data-bddone>Done breaking down: meat is in lugs</button> '
+          : o ? '<button class="btn u-fs-20 u-p-16_18 u-fxb-full" data-a="weigh" data-weighbtn>' + weighWord(d) + '</button> ' : '') +
         (d.Type === 'Donated' && !d['First pack #'] ? '<button class="btn alt" data-a="grind"' + weighOff(d) + '>Start packaging (get package numbers)</button> ' : '') +
         (!o ? '<button class="btn" data-a="finish">Finish packaging</button>' + (lugsOfD(d).length ? ' <button class="btn ghost" data-a="weigh">' + (Object.keys(lugWeightsD(d)).length ? 'Re-weigh lugs' : 'Weigh lugs') + '</button>' : '') : ''))(packOwedD(d)))
       : donatedPackedD(d) ? ''   // v251: its last step was Finish packaging
@@ -5503,14 +5503,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const weighLine = (() => { const cell = String(d['Lug weights (gross lb)'] || '').trim(), w = lugWeightsD(d);
       if (!cell) return '';
       const owes = packOwedD(d);
-      if (owes === 'bddone') return '<div class="note bad" data-weighowed style="font-size:17px"><b>When the meat is in lugs, tap Done breaking down.</b> No scale: packaging weighs the lugs. ' +
+      if (owes === 'bddone') return '<div class="note bad u-fs-17" data-weighowed><b>When the meat is in lugs, tap Done breaking down.</b> No scale: packaging weighs the lugs. ' +
           'Start packaging and Finish packaging stay locked until then.</div>';
       const by = v => esc(String(v || '').replace(/^\S+\s+/, '')), said = String(d['Steaks in lugs'] || '').trim(), miss = lugsOfD(d).filter(k => !(w[k] > 0));
-      const ready = readyGrindD(d) ? '<div class="note ok" data-readygrind style="font-size:17px"><b>In lugs: ready to grind.</b>' +
+      const ready = readyGrindD(d) ? '<div class="note ok u-fs-17" data-readygrind><b>In lugs: ready to grind.</b>' +
           (d['Breakdown finished'] ? ' Breakdown finished ' + esc(when(d['Breakdown finished'])) + (d['Breakdown finished by'] ? ' by ' + by(d['Breakdown finished by']) : '') + '.' : '') +
           (said && owes ? ' <span data-cuttersaid>' + (/^yes/i.test(said) ? 'Steaks in lug ' + esc(said.replace(/^yes:?\s*/i, '') || lugTxt(lugsOfD(d))) + (d['Steaks cut to length'] === 'No' ? ', not cut to length yet' : '') : 'No steaks') + '.</span>' : '') + '</div>' : '';
-      const next = owes === 'weigh' ? '<div class="note warn" data-weighnext style="font-size:17px"><b>Packaging: weigh the lugs before any grinding.</b>' + (miss.length && Object.keys(w).length ? ' Lug' + (miss.length > 1 ? 's ' : ' ') + esc(lugTxt(miss)) + (miss.length > 1 ? ' are' : ' is') + ' not weighed yet.' : '') + '</div>'
-        : owes === 'steaks' ? '<div class="note warn" data-weighnext style="font-size:17px"><b>Packaging: say if there are steaks in the lugs before any grinding.</b></div>' : '';
+      const next = owes === 'weigh' ? '<div class="note warn u-fs-17" data-weighnext><b>Packaging: weigh the lugs before any grinding.</b>' + (miss.length && Object.keys(w).length ? ' Lug' + (miss.length > 1 ? 's ' : ' ') + esc(lugTxt(miss)) + (miss.length > 1 ? ' are' : ' is') + ' not weighed yet.' : '') + '</div>'
+        : owes === 'steaks' ? '<div class="note warn u-fs-17" data-weighnext><b>Packaging: say if there are steaks in the lugs before any grinding.</b></div>' : '';
       if (!Object.keys(w).length) return ready + next;
       const cw = num(d['Carcass weight (lb)']), m = lugMathD(d);
       return ready + next + (d.Status === 'Processing' && !owes ? porkCardHtml(d) : '') +
@@ -5554,12 +5554,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
          the cost of missing it cannot be undone. It stays visible after release too, so a hunter
          who comes back for the rack can be answered from the record. */
       (d['Skull kept'] === 'Yes'
-        ? '<div class="note warn" style="font-size:17px"><b>Keep the skull and antlers.</b> ' +
+        ? '<div class="note warn u-fs-17"><b>Keep the skull and antlers.</b> ' +
           (d.Status === 'Released' ? 'It went with the deer.' :
             'The antler band reads SAVE FOR HUNTER, ' + esc(band(d.Band)) + '. Once skinned, the head goes in the original deer cooler for the hunter to pick up. It does not go in the waste barrel.') +
           '</div>' : '') +
       (owe && live && !owe.settled
-        ? '<div class="note bad" style="font-size:17px"><b>$' + owe.owing + ' owing</b>' +
+        ? '<div class="note bad u-fs-17"><b>$' + owe.owing + ' owing</b>' +
           (owe.paid ? ' of $' + owe.price + ' ($' + owe.paid + ' paid)' : '') +
           '. Custom processing is paid before it is cut' +
           (d.Status === 'Hanging' ? ' — it cannot be started until it is.' : '.') + '</div>'
@@ -5577,8 +5577,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       crewLine(d) + packLine(d) +   // v171
       weighLine + yieldLine +       // v174
       (d['First pack #'] && d['Last pack #'] ? '<div class="note ok"><b>Package numbers ' + esc(d['First pack #']) + '–' + esc(d['Last pack #']) + '</b> (MassWildlife)' + (d['Steak pack #s'] ? '<br><span data-packruns>Steaks ' + esc(d['Steak pack #s']) + (d['Ground pack #s'] ? ', ground ' + esc(d['Ground pack #s']) : '') + '</span>' : '') + '</div>'
-        : d['First pack #'] ? '<div class="note warn" style="font-size:17px">Number the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …' + (lugMathD(d).steaks > 0 ? ' <b>Steaks first</b>, then the ground.' : '') + '</div>' : '') +
-      (donatedPackedD(d) ? '<div class="note ok" data-packeddone style="font-size:17px"><b>Packaged.</b> This deer is finished.</div>' : '') +   // v251
+        : d['First pack #'] ? '<div class="note warn u-fs-17">Number the 2 lb packages in order from <b>' + esc(d['First pack #']) + '</b>: ' + esc(d['First pack #']) + ', ' + esc(('000' + (parseInt(d['First pack #'], 10) + 1)).slice(-4)) + ', …' + (lugMathD(d).steaks > 0 ? ' <b>Steaks first</b>, then the ground.' : '') + '</div>' : '') +
+      (donatedPackedD(d) ? '<div class="note ok u-fs-17" data-packeddone><b>Packaged.</b> This deer is finished.</div>' : '') +   // v251
       (d.Status === 'Released' && !donatedPackedD(d) ? '<div class="status">Released ' + esc(d.Released) + ' to ' + esc(d['Released to']) + '</div>' : '') +
       quickNote(d, live) +   /* v163 */
       tagPhotoRow(d) +
@@ -5692,7 +5692,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   };
   const preopStop = (g, d, box, after) => {
     if (!box) return toast(g.why, false);
-    box.innerHTML = '<div class="note bad" style="font-size:17px"><b>' + esc(g.why) + '</b>' +
+    box.innerHTML = '<div class="note bad u-fs-17"><b>' + esc(g.why) + '</b>' +
       (g.stale ? '<br><br>' + esc(band(d.Band)) + ' is on the board in <b>' + esc(placeOf(d)) + '</b>, and ' +
         esc(g.other) + '\u2019s pre-op is signed. If the deer has been moved, record the move on the deer board first.' : '') +
       '</div>' +
@@ -5714,7 +5714,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const opsStop = (box, after) => {
     const o = opsDuty();
     if (!box) return toast('Operational sanitation' + (o.room ? ' for ' + o.room : '') + ' is yours today. Sign it before the next deer.', false);
-    box.innerHTML = '<div class="note bad" style="font-size:17px"><b>Operational sanitation' + (o.room ? ' for ' + esc(o.room) : '') + ' is yours today.</b>' +
+    box.innerHTML = '<div class="note bad u-fs-17"><b>Operational sanitation' + (o.room ? ' for ' + esc(o.room) : '') + ' is yours today.</b>' +
       '<br><br>It came up at ' + esc(t12(o.from || '')) + ' and has not been signed. Walk the ' + (o.room ? 'room' : 'building') + ', ' +
       'mark every line C, N or N/A, and this deer starts straight after.</div>' +
       '<button class="btn" id="odgo">Go to Operational sanitation</button> ' +
@@ -5730,30 +5730,30 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const b = band(d.Band), donated = d.Type === 'Donated';
     const texted = out.already ? '' : out.texted
       ? '<div class="note ok" id="dctext">Joe has been texted' + (out.textTo ? ' at ' + esc(out.textTo) : '') + '.</div>'
-      : '<div class="note bad" id="dctext" style="font-size:17px"><b>Joe has NOT been texted.</b> ' + esc(out.textWhy ? 'Why: ' + out.textWhy + '. ' : '') + 'Ring or text him yourself now.</div>';
+      : '<div class="note bad u-fs-17" id="dctext"><b>Joe has NOT been texted.</b> ' + esc(out.textWhy ? 'Why: ' + out.textWhy + '. ' : '') + 'Ring or text him yourself now.</div>';
     const drafted = out.already || !donated ? '' : out.drafted
       ? '<div class="note ok" id="dcmail">The email to MassWildlife and Tick Free MV is saved as a draft in the Home Ground Gmail for Joe to read and send' +
         (out.draftTo ? '' : ', with nobody on the To line yet') + '. Nothing has been sent, and nothing has changed on the Donations tab.</div>'
-      : '<div class="note bad" id="dcmail" style="font-size:17px"><b>The email to MassWildlife and Tick Free MV was NOT drafted.</b> ' + esc(out.draftWhy ? 'Why: ' + out.draftWhy + '. ' : '') +
+      : '<div class="note bad u-fs-17" id="dcmail"><b>The email to MassWildlife and Tick Free MV was NOT drafted.</b> ' + esc(out.draftWhy ? 'Why: ' + out.draftWhy + '. ' : '') +
         'Tell Joe it has to be written by hand.</div>' +
-        (out.email ? '<div class="card"><b>' + esc(out.email.subject || '') + '</b><div id="dcwords" style="white-space:pre-wrap;margin-top:8px">' + esc(out.email.body || '') + '</div></div>' : '');
+        (out.email ? '<div class="card"><b>' + esc(out.email.subject || '') + '</b><div class="u-ws-pre_wrap u-mt-8" id="dcwords">' + esc(out.email.body || '') + '</div></div>' : '');
     frame('discarded', 'Deer discarded',
       '<div class="card"><span class="band">' + esc(b) + '</span> ' + esc(d['Hunter number'] || d['Hunter name'] || '') +
-      '<div class="note bad" style="margin-top:8px"><b>Discarded.</b> ' + esc(why) + '</div>' +
+      '<div class="note bad u-mt-8"><b>Discarded.</b> ' + esc(why) + '</div>' +
       (out.already ? '<div class="note warn">It was already recorded as discarded. Nothing was texted or drafted a second time.</div>' : '') +
       texted + drafted +
       (d['First pack #'] ? '<div class="note warn">Its package numbers: <b>' + esc(d['First pack #']) + (d['Last pack #'] ? ' to ' + esc(d['Last pack #']) : ' onward') + '</b>.</div>' : '') + '</div>' +
-      '<button class="btn" id="dcback" style="width:100%">Back to the board</button>', false, b);
+      '<button class="btn u-w-full" id="dcback">Back to the board</button>', false, b);
     elOr('dcback').onclick = () => (after ? after() : showBoard());
   }
   /* v163: what a quick check-in still owes, on the deer's card, with the way to finish it. */
   function quickNote(d, live) {
     if (!quickOwed(d)) return '';
     const miss = quickMissing(d);
-    return '<div class="note warn" data-quicknote style="font-size:16px"><b>Quick check-in: details owed.</b> ' +
+    return '<div class="note warn u-fs-16" data-quicknote><b>Quick check-in: details owed.</b> ' +
       (miss.length ? 'Still to take: ' + esc(miss.join(', ')) + '. ' : '') +
       '<span class="status">Nothing waits on it; finish it while the hunter is here if you can.</span>' +
-      (live && atDoor() ? '<div style="margin-top:8px"><button class="btn" data-a="finishin">Finish check-in</button></div>' : '') + '</div>';
+      (live && atDoor() ? '<div class="u-mt-8"><button class="btn" data-a="finishin">Finish check-in</button></div>' : '') + '</div>';
   }
   function act(kind, d, box, after) {
     if (kind === 'finishin') { showIntake(null, d); return; }   // v163
@@ -5785,16 +5785,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     /* v197 (Joe, 12/13/2026): no unit chosen on this device today. Asked here, in the tap's own form,
        once; the answer is the device's unit until midnight, and the tap carries on. */
     if (UNIT_KINDS.indexOf(kind) >= 0 && box && unitNeed() && !devUnit()) {
-      box.innerHTML = '<div class="card" id="stageunit" data-q style="margin:0"><b style="font-size:18px">Which unit are you working in?</b>' +
+      box.innerHTML = '<div class="card u-m-0" id="stageunit" data-q><b class="u-fs-18">Which unit are you working in?</b>' +
         '<p class="status">Asked once today. Every skinning, breakdown and packaging tap from this device goes to that unit until the work day ends (' + workEndSay() + ').</p>' +
-        '<div style="display:flex;gap:10px;margin:10px 0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-stageunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>';
+        '<div class="u-d-flex u-gap-10 u-m-10_0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-stageunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>';
       box.querySelectorAll('[data-stageunit]').forEach(b => b.onclick = () => { setDevUnit(b.dataset.stageunit); redrawChip(); act(kind, d, box, after); });
       return;
     }
     if ((kind === 'skin' || kind === 'start') && !isViewer() && !st.home.clockedIn && !clockNudged && box) {
-      box.innerHTML = '<div class="note warn" style="font-size:17px"><b>You\'re not clocked in.</b> Clock in now and carry on?</div>' +
+      box.innerHTML = '<div class="note warn u-fs-17"><b>You\'re not clocked in.</b> Clock in now and carry on?</div>' +
         '<div class="err" id="cnerr"></div>' +
-        '<button class="btn" id="cnin">Clock in and carry on</button> <button class="btn ghost" id="cnskip">Carry on without</button>';
+        '<div class="pair"><button class="btn" id="cnin">Clock in and carry on</button><button class="btn ghost" id="cnskip">Carry on without</button></div>';
       elOr('cnskip').onclick = () => { clockNudged = true; act(kind, d, box, after); clockNudged = false; };
       const cnErr = box.querySelector('#cnerr');   // v226: this box's own line (the app error at app.js:4812, v224)
       elOr('cnin').onclick = async e => {
@@ -6040,7 +6040,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="e_notes">Notes</label><input id="e_notes" type="text" value="' + esc(d['Notes'] || '') + '">' +
         (canFullEdit() ? fullForm() : '') + '</div>' +   /* v147. v202: the fields above are corrections, the reason is the question */
         '<label for="er">Why <span class="hint">goes on the record beside the change</span></label>' + chips('edit', 'er') + '<input id="er" type="text" placeholder="Or type what happened">',
-      discard: () => '<div class="note warn" style="font-size:17px"><b>This deer is being thrown away.</b> Use this for a deer that was checked in and cannot be used. ' +
+      discard: () => '<div class="note warn u-fs-17"><b>This deer is being thrown away.</b> Use this for a deer that was checked in and cannot be used. ' +
         'For a check-in that was a mistake or a duplicate, use Void instead.</div>' +
         '<p class="status">Its record stays, marked discarded with your name and the reason. It comes off this board and out of the cooler count. ' +
         'Joe is texted straight away.' + (d.Type === 'Donated' ? ' Because it is a donated deer, an email to MassWildlife and Tick Free MV is drafted for Joe to read and send. ' +
@@ -6060,18 +6060,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       lugs: () => '<p class="status">Which lugs is ' + esc(d['Hunter name'] || band(d.Band)) + '\u2019s meat in? Leave none chosen to take every lug off this deer.</p>' + lugPick('llug', 'Lugs') + (d.Status === 'Processing' ? '<p class="status" data-lugboard>A lug added here goes on the dry-erase board next.</p>' : ''),
       /* v251 (backend 224): the cutter's end of breakdown. No scale: what only the cutter saw. */
       bddone: () => { const L = lugsOfD(d);
-        return '<b style="font-size:18px">Done breaking down: meat is in lugs</b><p class="status">' + esc(d['Hunter name'] || band(d.Band)) + (L.length ? ' · lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L)) : '') + '. No scale: packaging weighs the lugs.</p>' +
+        return '<b class="u-fs-18">Done breaking down: meat is in lugs</b><p class="status">' + esc(d['Hunter name'] || band(d.Band)) + (L.length ? ' · lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L)) : '') + '. No scale: packaging weighs the lugs.</p>' +
           (L.length ? '' : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first.</div>') +
           '<label class="choice"><input id="bw" type="checkbox" data-req> ' + esc(woundWords(d)) + '</label>' +
           ynHtml('bs', 'Are there steaks in the lugs?') +
           '<div id="bsbox" hidden>' + (L.length > 1 ? '<div class="kindsw" id="bl" data-q role="group" aria-label="Which lug are the steaks in?"><span style="flex:1 0 100%;width:100%"><b>Which lug are the steaks in?</b> <span class="hint">tap each one</span></span>' +
               L.map(k => '<button type="button" data-k="' + k + '" aria-pressed="false">Lug ' + two(k) + '</button>').join('') + '</div>' : '') +
-            ynHtml('bt', 'Backstrap and other steaks cut to the same length as the bench scraper?') + '<div class="note warn" id="btsay" style="font-size:18px" hidden><b>Trim them to length now.</b></div></div>' +
+            ynHtml('bt', 'Backstrap and other steaks cut to the same length as the bench scraper?') + '<div class="note warn u-fs-18" id="btsay" hidden><b>Trim them to length now.</b></div></div>' +
           (S().cupOn && L.length ? shotPick(d) : ''); },   // v245
       /* v251 (backend 224): packaging's first step, before any grinding. The full weights come first and are checked while everything is still in
          the lug; then the steaks, a lug at a time. A deer weighed before v251 is asked only about the steaks. */
       weigh: () => { const L = lugsOfD(d), wt = lugWeightsD(d), only = packOwedD(d) === 'steaks', out = steaksOutD(d), said = steaksSaidD(d), was = String(d['Steaks removed (gross lb)'] || '').trim();
-        return '<b style="font-size:18px">' + (only ? 'Steaks in the lugs' : 'Weigh the lugs') + '</b><p class="status">' + esc(d['Hunter name'] || band(d.Band)) + ' · ' +
+        return '<b class="u-fs-18">' + (only ? 'Steaks in the lugs' : 'Weigh the lugs') + '</b><p class="status">' + esc(d['Hunter name'] || band(d.Band)) + ' · ' +
             (only ? 'weighed already: ' + esc(lugCell(d)) + '.' : 'before any grinding, <b>with everything still in the lug</b>. Enter the full weight: the app takes off the ' + esc(emptyLug()) + ' lb an empty lug weighs.') + '</p>' +
           (L.length ? '<div id="wfull"' + (only ? ' hidden' : '') + '>' + L.map(k => '<label for="wl' + k + '">Weight of lug ' + two(k) + ', full (lb)</label><input id="wl' + k + '" data-wlug="' + k + '" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(wt[k] > 0 ? wt[k] : '') + '">').join('') + '</div>'
             : '<div class="note bad">This deer has no lugs on its record. Tap <b>Lugs</b> on its card first, then weigh them.</div>') +
@@ -6088,9 +6088,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="ecwhy">Why is the crew changing? <span class="hint">D left at 8pm, Cameron joined</span></label><input id="ecwhy" type="text" maxlength="200" autocomplete="off">',
       move: () => '<p class="status">Where is ' + esc(d['Hunter name'] || band(d.Band)) + ' now? ' + (placeOf(d) ? 'Records who moved it and when.' : 'Nobody has recorded where it hangs. Records who said so and when.') + '</p>' +
         PLACES.filter(p => p !== placeOf(d)).map(p => '<label class="choice"><input type="radio" name="mv" value="' + p + '"> <span><b>' + p + '</b></span></label>').join(''),
-      skin: () => (skinFirstD(d) ? '<div class="note bad" data-skinfirstnote style="font-size:17px"><b>SKIN FIRST' + (d['Skin first reason'] ? ': ' + esc(d['Skin first reason']) : '') + '.</b> This deer cannot wait skin-on in the cooler. Skin and hang it next.</div>' : '') +
+      skin: () => (skinFirstD(d) ? '<div class="note bad u-fs-17" data-skinfirstnote><b>SKIN FIRST' + (d['Skin first reason'] ? ': ' + esc(d['Skin first reason']) : '') + '.</b> This deer cannot wait skin-on in the cooler. Skin and hang it next.</div>' : '') +
         (d['Skull kept'] === 'Yes'
-          ? '<div class="note warn" style="font-size:17px"><b>This hunter wants the skull and antlers.</b> ' +
+          ? '<div class="note warn u-fs-17"><b>This hunter wants the skull and antlers.</b> ' +
             'Check the antler band reads SAVE FOR HUNTER, ' + esc(band(d.Band)) + ', and put the head in the <b>original deer cooler</b>. ' +
             (S().skullAuto === false ? 'He is texted to collect it after a skull trailer check.' : 'Saving this texts the hunter that it is ready for pickup there.') + '</div>'
           : antlerBandFor(d) ? '<div class="note ok">The hunter gave up the head. Its antler band reads <b>OK TO DISCARD</b>; it goes out with the waste.</div>' : '') +
@@ -6111,9 +6111,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="kw">Carcass weight (lb) <span class="hint">On the hanging scale: field dressed, skin and head off</span></label>' +
         '<input id="kw" type="number" inputmode="decimal" min="0" step="0.1">' +
         // v180: no number is forced here either. Left blank, Start processing asks again (for the weight, or for why not).
-        '<button type="button" class="btn ghost" id="kwna" style="margin-top:6px">Couldn’t weigh it</button>' +
-        '<div id="kwnabox" class="note warn" hidden style="margin-top:8px"><b>No weight for now.</b> It is left blank: don’t guess one. Start processing asks again, for the weight or for why it couldn’t be weighed. ' +
-        '<button type="button" class="btn ghost" id="kwback" style="margin-top:8px">I have a weight after all</button></div>' +
+        '<button type="button" class="btn ghost u-mt-6" id="kwna">Couldn’t weigh it</button>' +
+        '<div id="kwnabox" class="note warn u-mt-8" hidden><b>No weight for now.</b> It is left blank: don’t guess one. Start processing asks again, for the weight or for why it couldn’t be weighed. ' +
+        '<button type="button" class="btn ghost u-mt-8" id="kwback">I have a weight after all</button></div>' +
         skinLug(),
       /* Money on a private deer, taken wherever the deer happens to be. The same two ways as every
          other charge in the app: hand it to Square on this device, or write down how they paid.
@@ -6152,12 +6152,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="cwv">Carcass weight (lb) <span class="hint">On the hanging scale: field dressed, skin and head off</span></label>' +
         '<input id="cwv" type="number" inputmode="decimal" min="0" step="0.1" value="' +
         esc(num(d['Carcass weight (lb)']) > 0 ? d['Carcass weight (lb)'] : '') + '">',
-      recharge: () => '<div class="note warn" style="font-size:17px"><b>Put the charge back on ' + esc(band(d.Band)) + '?</b> ' +
+      recharge: () => '<div class="note warn u-fs-17"><b>Put the charge back on ' + esc(band(d.Band)) + '?</b> ' +
         'It was marked no charge: ' + esc((owe || {}).free || '') + '. The posted price goes back on' +
         (d['Pork fat added'] === 'Yes' ? ', with the pork fat add-on' : '') +
         ', less anything already paid, and it is owing again.</div>',
       start: () => (owe && !owe.settled
-        ? '<div class="note bad" style="font-size:17px"><b>$' + owe.owing + ' is still owing on this deer.</b> ' +
+        ? '<div class="note bad u-fs-17"><b>$' + owe.owing + ' is still owing on this deer.</b> ' +
           'Custom processing is paid before it is cut. Take the payment first — the button is on the card above.' +
           (isMgr()
             ? '<label for="fup">Or start it anyway, and say why <span class="hint">goes on the record and to the other managers</span></label>' +
@@ -6165,10 +6165,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             : '<br>If it has to go on now, a manager can start it with a reason.') + '</div>'
         : '') +
         (d['Skull kept'] === 'Yes' && !d['Skinner']
-          ? '<div class="note warn" style="font-size:17px"><b>This hunter wants the skull and antlers.</b> ' +
+          ? '<div class="note warn u-fs-17"><b>This hunter wants the skull and antlers.</b> ' +
             'The head comes off here. Check the antler band reads SAVE FOR HUNTER, ' + esc(band(d.Band)) + ', and put it in the <b>original deer cooler</b>, do not bin it. ' +
             'Ticking it as skinned texts the hunter that it is ready for pickup there.</div>' : '') +
-        '<div class="note warn" style="font-size:17px">Tag confirmation number: <b>' + esc(d['MassWildlife confirmation'] || 'none recorded') + '</b></div>' +
+        '<div class="note warn u-fs-17">Tag confirmation number: <b>' + esc(d['MassWildlife confirmation'] || 'none recorded') + '</b></div>' +
         '<label class="choice"><input id="f0" type="checkbox" data-req> The confirmation number on the deer\'s tag matches</label>' +
         (d['Skinner name'] ? '<div class="note ok">Skinned by <b>' + esc(d['Skinner name']) + '</b>' + (d['Skinned at'] ? ' · ' + esc(d['Skinned at']) : '') + '. The skinning premium is theirs.</div><input id="f8" type="checkbox" checked hidden>'
           /* Who skinned it is its own question (Joe, 20 November, v124). Ticking this box used to
@@ -6192,12 +6192,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
            and a number was typed in its place.) Only where the record has no weight yet: one taken
            at Finished skinning stands. */
         (num(d['Carcass weight (lb)']) > 0 ? '' :
-          '<button type="button" class="btn ghost" id="f1nw" style="margin-top:6px">Couldn’t weigh it</button>' +
-          '<div id="nwbox" class="note warn" hidden style="margin-top:8px"><b>Why couldn’t it be weighed?</b> <span class="hint">The weight is left blank. Don’t guess one.</span>' +
+          '<button type="button" class="btn ghost u-mt-6" id="f1nw">Couldn’t weigh it</button>' +
+          '<div id="nwbox" class="note warn u-mt-8" hidden><b>Why couldn’t it be weighed?</b> <span class="hint">The weight is left blank. Don’t guess one.</span>' +
           nwReasons().map(r => '<label class="choice"><input type="radio" name="nwr" value="' + esc(r) + '"> ' + esc(r) + '</label>').join('') +
           '<label class="choice"><input type="radio" name="nwr" value="Other"> Other</label>' +
           '<input id="nwother" type="text" maxlength="120" autocomplete="off" placeholder="What happened" hidden>' +
-          '<button type="button" class="btn ghost" id="nwback" style="margin-top:8px">I have a weight after all</button></div>') +
+          '<button type="button" class="btn ghost u-mt-8" id="nwback">I have a weight after all</button></div>') +
         /* The lug, asked when the deer goes ON the table and not only when it comes off (Joe,
            19 November, v122). Until now the number was written down at Finished, so for the whole
            time the meat was actually sitting in a lug the record did not say whose it was, which
@@ -6231,7 +6231,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
                 ? '<div class="note warn"><b>' + esc(band(g.band)) + ' is on the grinder</b> with packages from ' +
                   esc(g.first) + '. Numbers run in order, one donated deer at a time, so finish that one ' +
                   'first and this deer picks up where it left off.' +
-                  '<button class="plain" id="fother" style="margin-top:6px">Open ' + esc(band(g.band)) + '</button></div>'
+                  '<button class="plain u-mt-6" id="fother">Open ' + esc(band(g.band)) + '</button></div>'
                 : '';
             })() +
             '<button class="btn" id="fgp">Start packaging (get package numbers)</button>' +
@@ -6251,7 +6251,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
            number is how a record gets stranded and then thrown away. */
         /* v174 (backend 151): where the lugs were weighed, the pork fat that went in is weighed
            too. It is the record, and the package count is checked against the two together. */
-        (fatOn && lm.ground > 0 ? '<div id="fporkbox"><div class="note warn" id="fporkadd" style="font-size:20px;font-weight:800">' + porkAddText(d, lm.ground) + '</div>' +
+        (fatOn && lm.ground > 0 ? '<div id="fporkbox"><div class="note warn u-fs-20 u-fw-800" id="fporkadd">' + porkAddText(d, lm.ground) + '</div>' +
           // v227 (backend 201): filled from Weigh lugs; never asked. It changes only when somebody taps into it.
           '<label for="fpork">Pork fat used (lb) <span class="hint">from Weigh lugs: ' + esc(fatPct) + '% of the venison going to the grinder. Tap it only to change it</span></label>' +
           '<input id="fpork" type="number" inputmode="decimal" min="0" step="0.1" data-porkauto="1" value="' + esc(one(porkLbFor(d))) + '"></div>' : '') +
@@ -6268,15 +6268,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (d.Type === 'Private' ? '<label class="choice"><input id="f6" type="checkbox" data-req> Grinder cleared before the next hunter\'s deer, so no meat is mixed</label>' : '') +
         '<p class="status">Same food-safety steps for every deer. Full clean-down of the grinder and equipment at least once a day, signed off on the next morning\'s pre-op record.</p>' +
         // v251: the last thing asked, and the deer's pounds packaged: a scale weight, not a count times 2 lb.
-        '<div id="pkgbox"' + (needsPack ? ' hidden' : '') + '>' + pkgRow(0) + '</div>' + (needsPack ? '' : '<button type="button" class="btn ghost" id="pkgadd" style="margin-top:6px">Add another lug</button>') +
+        '<div id="pkgbox"' + (needsPack ? ' hidden' : '') + '>' + pkgRow(0) + '</div>' + (needsPack ? '' : '<button type="button" class="btn ghost u-mt-6" id="pkgadd">Add another lug</button>') +
         '<div class="calc" id="pkgcalc"></div><div id="pkgagain"></div>',
       release: () => mixedHtml([band(d.Band)]) + relCheckHtml(d) + (d['Skull kept'] === 'Yes' && (isCold || !d['Processing finished'])   // v251: a processed deer's head is tracked on the skull list
-          ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +
+          ? '<div class="note warn u-fs-17"><b>The skull and antlers go with him.</b> ' +
             'It is tagged ' + esc(band(d.Band)) + '. Do not let him leave without it.</div>' +
             (!d['Skull picked up'] && !d['Skull discarded'] ? '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') : '') +   // v176
         '<label>Released to</label><select id="f1"><option value="">Choose…</option><option' + (isCold ? ' selected' : '') + '>Hunter pickup</option>' +
         '<option value="other">Other…</option></select>' +
-        '<input id="f3" type="text" placeholder="Who?" hidden style="margin-top:8px">' +
+        '<input class="u-mt-8" id="f3" type="text" placeholder="Who?" hidden>' +
         // v251: no pounds here. A private deer's are the pounds packaged; nobody can say a donated deer's.
         /* Paid up front from 6 November, so by the time a private deer reaches this form the money
            is usually already in. Asking for it again is how a payment gets recorded twice. */
@@ -6289,7 +6289,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           '<label for="pn">Receipt, check number or note <span class="hint">optional</span></label><input id="pn" type="text" maxlength="100">' +
           '<p class="status">Cash goes in an envelope for the safe at close-out. Never in a pocket or the truck.</p>' : ''),
     };
-    box.innerHTML = forms[kind]() + '<div class="err" id="ferr"></div><button class="btn" id="fok" style="margin-top:12px">' +
+    box.innerHTML = forms[kind]() + '<div class="err" id="ferr"></div><button class="btn u-mt-12" id="fok">' +
       (kind === 'void' ? 'Void it' : kind === 'discard' ? 'Discard this deer' : kind === 'edit' ? 'Save the correction' : kind === 'pay' ? 'Record the payment' : kind === 'recharge' ? 'Put the charge back' : kind === 'cw' ? 'Save the weight' : 'Save') +
       '</button> <button class="btn ghost" id="fx">Cancel</button>';
     /* Cancel is bound FIRST, before anything that can throw. It used to be bound after the
@@ -6765,7 +6765,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const fit = hasNet ? packageFitD(c.lb, c.want) : null;
         if (fit && fit.off && !pkFirst) {
           pkFirst = pkg; const ab = document.getElementById('pkgagain'); err('');
-          if (ab) ab.innerHTML = '<div class="note bad" id="pkgsay" style="font-size:17px">These packages weigh <b>' + esc(one(c.lb)) + ' lb</b>; this deer’s lugs make <b>' + esc(one(c.want)) + ' lb</b> (' + esc(one(lm.ground)) + ' ground' + (hasSt ? ', ' + esc(one(lm.steaks)) + ' steaks' : '') + (c.pork > 0 ? ', ' + esc(one(c.pork)) + ' pork fat' : '') + '). Check that every package is in the lug, and nobody else’s. Put it back on the scale and enter the weight again.</div>';
+          if (ab) ab.innerHTML = '<div class="note bad u-fs-17" id="pkgsay">These packages weigh <b>' + esc(one(c.lb)) + ' lb</b>; this deer’s lugs make <b>' + esc(one(c.want)) + ' lb</b> (' + esc(one(lm.ground)) + ' ground' + (hasSt ? ', ' + esc(one(lm.steaks)) + ' steaks' : '') + (c.pork > 0 ? ', ' + esc(one(c.pork)) + ' pork fat' : '') + '). Check that every package is in the lug, and nobody else’s. Put it back on the scale and enter the weight again.</div>';
           box.querySelectorAll('[data-pkglug]').forEach(i => { i.value = ''; }); calc(); { const i0 = box.querySelector('[data-pkglug]'); if (i0) i0.focus(); } return;
         }
         trCrew = crewRead('fcrew');
@@ -6934,9 +6934,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        Three Done / No / N/A choices a line was a form to fill in with a deer on the trolley. So the
        list is always on the page, in the amber box so it is not read past, and one button records
        who walked the cooler and when. */
-    const checklist = '<div class="note warn" id="cdlist" style="font-size:17px"><b>Cooler checklist, after every deer</b>' +
+    const checklist = '<div class="note warn u-fs-17" id="cdlist"><b>Cooler checklist, after every deer</b>' +
       '<ul style="margin:8px 0 0;padding-left:22px">' +
-      cd.lines.map(it => '<li style="margin:6px 0"><b>' + esc(it) + '</b></li>').join('') + '</ul></div>';
+      cd.lines.map(it => '<li class="u-m-6_0"><b>' + esc(it) + '</b></li>').join('') + '</ul></div>';
     /* v126 / backend 110 (Joe, 20 November: "remove the checkbox ... requiring a check to establish
        the cooler is organized. Just text will suffice"). Unless Settings says the duty is recorded,
        the list is all there is: no button to press, nothing outstanding, nothing on the board. An
@@ -6955,7 +6955,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       return soft ? '' :
         '<div class="card"><div class="note bad"><b>Cooler duty outstanding.</b> ' + esc(cd.takenCount) +
         ' deer in since it was last walked. A deer left on the center rail blocks everything behind it.' +
-        '</div><button class="btn" data-go2="intake" data-cd="1" style="width:100%">Open it on the check-in page</button></div>';
+        '</div><button class="btn u-w-full" data-go2="intake" data-cd="1">Open it on the check-in page</button></div>';
     }
     /* The band, not the rail, is what says donated or private — Joe, 10 November: "when we start
        reaching capacity, we're going to put deer where we need to and rails will get mixed up. The
@@ -6973,7 +6973,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (cd.railDonated && cd.railPrivate ? '<p class="status">Donated go <b>' + esc(cd.railDonated) + '</b> and private or cold storage <b>' +
         esc(cd.railPrivate) + '</b> where there is room, facing in from the entrance — a preference, not a rule. ' +
         'At capacity put them where they fit: the <b>band</b> is what says donated or private.</p>' : '') +
-      '<button class="btn" id="cdsave" style="width:100%;margin-top:10px">Cooler is squared away</button></div>';
+      '<button class="btn u-w-full u-mt-10" id="cdsave">Cooler is squared away</button></div>';
   }
 
   /* Today's check-ins, by what is happening to them (Joe, 12 November): donated on the left,
@@ -6989,11 +6989,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<details class="drop" data-drop="' + key + '"' + (boardOpen.has(key) ? ' open' : '') + ' style="margin:0 0 8px">' +
       '<summary style="padding:12px 8px;font-size:16px"><span><b>' + title + '</b> · ' + list.length + '</span></summary>' +
       '<div class="dropin">' + (list.length
-        ? list.map(d => '<div class="drow" style="padding:8px 2px"><b>' + esc(band(d.Band)) + '</b>' +
+        ? list.map(d => '<div class="drow u-p-8_2"><b>' + esc(band(d.Band)) + '</b>' +
             '<div class="status">' + esc(d['Hunter name'] || 'no name') + (d.Deer ? ' · ' + esc(d.Deer) : '') + '</div></div>').join('')
         : '<p class="status">None today.</p>') + '</div></details>';
     return '<div id="todaylist"><label>Checked in today <span class="hint">starts again each day</span></label>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start">' +
+      '<div class="todaytwo">' +
       '<div>' + box('today-d', 'Donated', of('Donated')) + '</div>' +
       '<div>' + box('today-p', 'Private Process', of('Private')) + box('today-c', 'Cold Storage Only', of('Cold storage')) + '</div>' +
       '</div></div>';
@@ -7042,7 +7042,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        possible place to learn it. */
     if (!isViewer() && !atDoor()) {
       frame('intake', 'Check in a deer',
-        '<div class="note warn" style="font-size:17px"><b>Checking a deer in is done by a manager or whoever is on intake.</b>' +
+        '<div class="note warn u-fs-17"><b>Checking a deer in is done by a manager or whoever is on intake.</b>' +
         '<br><br>It takes the hunter’s license details and often his money, so it stays with Joe, the facility ' +
         'manager, or the person on the door that day.</div>' +
         '<button class="btn" data-go2="help">Need help — nobody is here</button> ' +
@@ -7051,9 +7051,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       return;
     }
     frame('intake', intakeFin ? 'Finish check-in' : 'Check in a deer',
-      (intakeFin ? '<div class="note warn" id="finnote" style="font-size:17px">Finishing the quick check-in of band <b>' + esc(band(intakeFin.Band)) + '</b>' +
+      (intakeFin ? '<div class="note warn u-fs-17" id="finnote">Finishing the quick check-in of band <b>' + esc(band(intakeFin.Band)) + '</b>' +
         (intakeFin['Hunter name'] ? ' (' + esc(intakeFin['Hunter name']) + ')' : '') + '. What is known is filled in. Nothing prints: the band is already on the deer.</div>'
-        : '<div style="margin:0 0 10px"><button class="plain" id="toquick" style="padding:0">Several deer from one hunter? Quick check-in</button></div>') +
+        : '<div class="u-m-0_0_10"><button class="plain" id="toquick" style="padding:0">Several deer from one hunter? Quick check-in</button></div>') +
       (intakeFin ? '' : coolerBanner()) +
       (todayBand && !intakeFin ? '<div class="note ok" style="font-size:17px">' + swatch(todayBand) + ' today. Make sure the <b>' + esc(todayBand) + '</b> roll is in the band printer.</div>' : '') +
       (intakeDrop ? '<div class="note ok" id="fromdrop">Checking in the deer <b>' + esc(intakeDrop.hunter || intakeDrop.phone || 'a hunter') +
@@ -7090,7 +7090,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div id="skullbox" hidden><label>Does he want the skull and antlers back?</label>' +
       '<label class="choice"><input type="radio" name="skull" value="Yes"> <span><b>Yes</b> — keep the head. It gets a <b>SAVE FOR HUNTER</b> antler band now and is set aside at the skinning station.</span></label>' +
       '<label class="choice"><input type="radio" name="skull" value="No"> <span><b>No</b> — the head goes out with the waste. It gets an <b>OK TO DISCARD</b> antler band now.</span></label>' +
-      '<p class="status" data-skulltext style="margin:6px 0 0">We text you when it’s ready. It must be picked up within 1 week of that text or it’s forfeited.</p></div>' +
+      '<p class="status u-m-6_0_0" data-skulltext>We text you when it’s ready. It must be picked up within 1 week of that text or it’s forfeited.</p></div>' +
       skfHtml() +   // v176
       /* v146 (MassWildlife, 24 November): a deer donated during the island shotgun season. The
          hunter chooses the license year of his free replacement permit. Optional: left alone, it
@@ -7108,7 +7108,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div><label for="fn">First name</label><input id="fn" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
       '<div><label for="ln">Last name</label><input id="ln" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
       '<div style="grid-column:1/-1"><label for="gb">Goes by <span class="hint">optional · what he’s called, like Dan</span></label><input id="gb" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false"></div>' +
-      '<div id="hbox" style="grid-column:1/-1"></div>' +   // v236: from our records, right under the name (it was below Town of harvest)
+      '<div class="u-gc-1_1" id="hbox"></div>' +   // v236: from our records, right under the name (it was below Town of harvest)
       /* A deer taken under tribal authority has neither of the two state numbers — no customer ID,
          no seal number — and carries a band the tribe issues and secures (Joe, 10 November). The
          tick swaps both fields for that one number. It is a flag ON TOP of the type, not a fourth
@@ -7123,7 +7123,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="thtown">Town of harvest</label><select id="thtown">' + townOptions('') + '</select>' +
         '<p class="status">On MassWildlife’s sheet a tribal deer is entered as TRIBAL, with the town of harvest in place of the surname and the band number as the confirmation. The hunter’s own name stays on our record.</p></div>' +
       '<div id="licbox"><label for="lic">MassWildlife customer ID <span class="hint">5 to 8 digits</span></label><input id="lic" type="text" inputmode="numeric" maxlength="8" pattern="[0-9]*"></div>' +
-      '<div id="tagchk" style="grid-column:1/-1"></div>' +   // v236
+      '<div class="u-gc-1_1" id="tagchk"></div>' +   // v236
       '<div><label for="ph">Hunter phone</label><input id="ph" type="tel" inputmode="numeric" autocomplete="off" placeholder="(508) 555-1234"></div>' +
       /* v128 (Joe, 21 November): asked on every check-in, right under the number. It used to show
          only for a private deer or a kept skull, so cold-storage and donated hunters were never
@@ -7158,7 +7158,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label class="choice" style="margin-top:6px"><input id="cfna" type="checkbox"> <span><b>Hunter unable to obtain number</b><br><span class="hint">The state system would not give one. The deer is checked in owing its confirmation number and cannot be skinned or processed until it is in. It needs his mobile number: we text, we do not phone.</span></span></label>' +
         // v166: a hunter with no mobile is not a dead end.
         '<label class="choice" id="nomobrow" hidden style="margin-top:6px"><input id="nomob" type="checkbox"> <span><b>No mobile phone</b><br><span class="hint">Check it in anyway. It goes on the Owes a confirmation number list as can\u2019t text.</span></span></label>' +
-        '<div id="cftell" class="note warn" hidden style="margin-top:8px"><b>Tell the hunter:</b> “' + esc(CONF_TELL) + '”' +
+        '<div id="cftell" class="note warn u-mt-8" hidden><b>Tell the hunter:</b> “' + esc(CONF_TELL) + '”' +
           (S().textLine ? ' The number to text is <b>' + esc(S().textLine) + '</b>.' : '') + '</div></div>' +
       '<div><label for="sd">Date of the shot</label><input id="sd" type="date" value="' + isoDate(now) + '" max="' + isoDate(now) + '"></div>' +
       // Every deer from v106 (Joe, 14 November). A tribal deer keeps its own town field above.
@@ -7224,14 +7224,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           '<div id="prescr"></div>' +   // v141: his harvest report screenshot, beside the confirmation number
           '<p class="status">Photograph the hunter\u2019s phone showing his confirmed deer on the MassWildlife site.</p>' +
           camBtn('scrcam') + '<img id="scrprev" class="tagpic" alt="Hunter\u2019s phone" hidden>' +
-          '<div class="status" style="margin-top:10px">The replacement tag record, as it will be kept:</div><img id="ltprev" class="tagpic" alt="Replacement tag record">' +
+          '<div class="status u-mt-10">The replacement tag record, as it will be kept:</div><img id="ltprev" class="tagpic" alt="Replacement tag record">' +
         '</div>' +
         '<label class="choice"><input id="nocam" type="checkbox"> The camera isn\u2019t working</label>' +
         '<div id="nocambox" hidden><label for="nocamwhy">Why is there no photo? <span class="hint">optional</span></label><input id="nocamwhy" type="text">' +
           '<p class="status">The deer is checked in without one. Add it from the deer\u2019s card when you can.</p></div>' +
       '</div>' +
       '<div class="err" id="err"></div><button class="submit" id="save">Check in and print band</button>' +
-      '<button class="btn ghost" id="away" style="width:100%">Turn this deer away instead</button><div id="awaybox"></div></div>');
+      '<button class="btn ghost u-w-full" id="away">Turn this deer away instead</button><div id="awaybox"></div></div>');
     const v = id => document.getElementById(id).value.trim();
     /* Every deer: ID = the day it is CHECKED IN (MMDDYYYY) + a two-digit count for that day, e.g.
        0908202601. v148 (Joe, 26 November): it was built from the date of the shot, so a deer shot
@@ -7325,14 +7325,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         sbox.innerHTML = mine.scrData
           ? '<div class="note ok">The hunter said he has no tag and sent this screenshot of his harvest report.</div>' +
             '<img id="prescrimg" class="tagpic" alt="The harvest report screenshot the hunter sent" src="' + mine.scrData + '">' +
-            '<div class="status" style="margin-top:8px">Confirmation number on this check-in: <b id="prescrcf">' + esc(cfNow()) + '</b></div>' +
+            '<div class="status u-mt-8">Confirmation number on this check-in: <b id="prescrcf">' + esc(cfNow()) + '</b></div>' +
             '<label class="choice"><input id="prescrok" type="checkbox"> <span><b>Confirmation matches the screenshot</b><br>' +
             '<span class="hint">Ticked, his screenshot is kept and there is no need to photograph his phone. If it does not match, photograph his phone below.</span></span></label>'
           : '<div class="note warn" id="prescrnone">The hunter said he has no tag' + (p.hasScreenshot ? ', but his screenshot could not be loaded' : ' and sent no screenshot') + '. Photograph his phone showing the confirmed deer.</div>';
         const cf = document.getElementById('cf');
         if (cf && mine.scrData) cf.addEventListener('input', () => { const e = document.getElementById('prescrcf'); if (e) e.textContent = cfNow(); });
       } else if (mine.scrData) {
-        box.insertAdjacentHTML('beforeend', '<div class="status" style="margin-top:10px">He also sent a screenshot of his harvest report. It is kept with the deer.</div>' +
+        box.insertAdjacentHTML('beforeend', '<div class="status u-mt-10">He also sent a screenshot of his harvest report. It is kept with the deer.</div>' +
           '<img id="prescrimg" class="tagpic" alt="The harvest report screenshot the hunter sent" src="' + mine.scrData + '">');
       }
     };
@@ -7374,8 +7374,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const box = document.getElementById('prebox'); if (!box) return;
       if (!list || !list.length) { box.innerHTML = ''; return; }
       box.innerHTML = '<div class="card"><label>Pre-registered online <span class="hint">hunters who filled in the drop-off form. Tap one to fill the form, then check the tag and the deer.</span></label>' +
-        list.map(p => '<div class="prerow" style="display:flex;gap:8px;align-items:center;margin-top:8px">' +
-          '<button class="btn alt" style="flex:1;text-align:left" data-pre="' + esc(p.ref) + '"><b>' + esc(p.firstName + ' ' + p.lastName) + '</b> · ' +
+        list.map(p => '<div class="prerow u-d-flex u-gap-8 u-ai-center u-mt-8">' +
+          '<button class="btn alt u-fx-1 u-ta-left" data-pre="' + esc(p.ref) + '"><b>' + esc(p.firstName + ' ' + p.lastName) + '</b> · ' +
             esc(p.deer) + ' · ' + esc(String(p.type).toLowerCase()) + (p.cuts ? ' · cut sheet filled' : '') +
             (p.tag === 'photo' ? (p.hasTagPhoto ? ' · tag photo sent' : ' · tag photo did not arrive') : p.tag === 'none' ? ' · no tag' + (p.hasScreenshot ? ', screenshot sent' : '') : '') +
             ' · code ' + esc(p.ref) + (p.comingAt ? ' · ' + esc(p.comingAt) : '') + '</button>' +
@@ -7523,7 +7523,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (h.lastSeen ? 'the check-in on ' + esc(h.lastSeen) : 'the last check-in') + '. ' +
       h.deer + (h.deer === 1 ? ' deer' : ' deer') + ' through here. ' +
       'Check the customer ID against their license before you save. Anything filled in can be changed.' +
-      '<button class="plain" id="hundo" style="margin-top:6px">Not them — clear it</button></div>' +
+      '<button class="plain u-mt-6" id="hundo">Not them — clear it</button></div>' +
       (split ? conflictHtml(h) : '');
 
     function suggestHunters() { suggestHim(); drawTag(); }   // v236
@@ -7645,7 +7645,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           ? '<div class="note bad"><b>Private processing is paused.</b> Only take this deer if you mean to.</div>' +
             '<label class="choice"><input id="privover" type="checkbox"' + (overWas ? ' checked' : '') + '> <span><b>Manager override:</b> take this private deer while paused. It goes on the record with your number.</span></label>'
           : '') +
-        '<div class="note warn" style="font-size:17px"><b>$' + price + ' for custom processing</b>' +
+        '<div class="note warn u-fs-17"><b>$' + price + ' for custom processing</b>' +
         ((pork && pork.checked) ? ', including the pork fat add-on' : '') +
         '. <b>Due before it is cut.</b> We will still take the deer and hang it, but it does not go ' +
         'on the bench until it is paid — and the deer that have paid go first.</div>' +
@@ -8119,7 +8119,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     el.innerHTML = '<div id="pbtext" style="font-weight:700;font-size:16px;margin-bottom:8px">' + esc(text) + '</div>' +
       '<button class="btn" id="pbhere">Print on this device instead</button> ' +
       (kind === 'offline' ? '<button class="btn ghost" id="pbleave">Leave it in the queue</button>'
-        : '<button class="btn ghost" id="pbagain">Try again</button> <button class="btn ghost" id="pbleave">Close</button>');
+        : '<div class="pair"><button class="btn ghost" id="pbagain">Try again</button><button class="btn ghost" id="pbleave">Close</button></div>');
     const close = () => { if (el.parentNode) el.parentNode.removeChild(el); };
     elOr('pbleave').onclick = close;
     const again = document.getElementById('pbagain');
@@ -8383,8 +8383,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       : 'Not skinned yet: the head is still on the deer.';
     return '<div class="card" style="background:' + (keep ? '#000;color:#fff' : '#fff;color:#000') + ';border:4px solid #000;text-align:center;padding:18px 12px">' +
       '<div style="font-size:34px;font-weight:900;letter-spacing:2px;line-height:1.1">' + (keep ? 'SAVE FOR HUNTER' : 'OK TO DISCARD') + '</div>' +
-      '<div style="font-size:18px;font-weight:700;margin-top:6px">' + esc(d['Hunter name'] || '') + (d['Antler points'] ? ' · ' + esc(d['Antler points']) + ' points' : '') + '</div>' +
-      '<div style="font-size:16px;margin-top:6px">' + esc(where) + '</div></div>';
+      '<div class="u-fs-18 u-fw-700 u-mt-6">' + esc(d['Hunter name'] || '') + (d['Antler points'] ? ' · ' + esc(d['Antler points']) + ' points' : '') + '</div>' +
+      '<div class="u-fs-16 u-mt-6">' + esc(where) + '</div></div>';
   }
 
   async function printAntlerHere(d) {
@@ -8485,14 +8485,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return '<div class="card" id="att"><b>' + (list.length ? 'Needs attention (' + list.length + ')' : 'Needs attention') + '</b>' +
       (list.length ? list.map(x => '<div class="attrow' + (x.sev <= 1 ? ' bad' : x.sev === 2 ? ' warn' : '') + '" data-attitem="' + esc(x.a || 'info') + '"><div>' + esc(x.text) + '</div>' +
           (x.a ? '<button class="btn' + (x.sev <= 2 ? '' : ' ghost') + '" data-att="' + esc(x.a) + '">' + esc(x.label) + '</button>' : '') + '</div>').join('')
-        : '<div class="note ok" id="attok" style="margin:8px 0 0"><b>All set.</b> Nothing is missing on this deer.</div>') + loc + '</div>';
+        : '<div class="note ok u-m-8_0_0" id="attok"><b>All set.</b> Nothing is missing on this deer.</div>') + loc + '</div>';
   }
   function lugCss() {   // v165
     if (document.getElementById('lugchipcss')) return;
     const c = document.createElement('style'); c.id = 'lugchipcss';
     c.textContent = '.lugchips{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:6px;margin:6px 0 8px}' +
-      '.lugchip{border:1.5px solid var(--green);border-radius:9px;background:#fff;color:var(--green);font-weight:800;font-size:16px;padding:9px 0;cursor:pointer}' +
-      '.lugchip.on{background:var(--green);color:#fff}.lugchip.used{border-color:#0003;color:#0005;text-decoration:line-through;background:#f3f3f3;cursor:not-allowed}';
+      '.lugchip{border:1.5px solid var(--sage);border-radius:9px;background:#fff;color:var(--green-dark);font-weight:800;font-size:16px;padding:9px 0;cursor:pointer}' +
+      '.lugchip.on{background:var(--green);color:var(--on-green)}.lugchip.used{border-color:#0003;color:#0005;text-decoration:line-through;background:#f3f3f3;cursor:not-allowed}';
     document.head.appendChild(c);
   }
   function attCss() {
@@ -8527,7 +8527,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const seenAdd = d => { const b = band(d.Band); scanSeen = [{ band: b, who: d['Hunter name'] || '', type: d.Type || '', at: Date.now() }].concat(scanSeen.filter(x => x.band !== b)).slice(0, 40); };
   let seenOpen = false;   // v169: one line until it is asked for
   const seenHtml = skip => { const l = scanSeen.filter(x => x.band !== skip);
-    if (l.length && !seenOpen) return '<button type="button" class="plain" id="seensum" style="display:block;width:100%;text-align:left;padding:8px 2px;text-decoration:none"><b>' + l.length + ' scanned</b> · <u>show</u></button>';
+    if (l.length && !seenOpen) return '<button type="button" class="plain u-d-block u-w-full u-ta-left u-p-8_2 u-td-none" id="seensum"><b>' + l.length + ' scanned</b> · <u>show</u></button>';
     return l.length ? '<div class="card" id="seen"><b>Scanned this session</b> <button type="button" class="plain" id="seenhide" style="padding:0 4px">hide</button>' + l.map(x => '<button class="plain row-btn" data-seen="' + esc(x.band) + '" style="text-decoration:none;border-top:1px solid var(--line)"><b>' +
       esc(x.band) + '</b> ' + esc(x.who) + ' <span class="status">' + esc(x.type) + ' · ' + esc(sinceWords(x.at)) + '</span></button>').join('') + '</div>' : ''; };
   const wireSeen = () => {
@@ -8564,7 +8564,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!d && fromScan) stopLocal('scan', b, '', 'Band ' + b + ' is not a deer the app has. It may be one digit off, released over a week ago, or never checked in.');
     if (!d) {
       frame('deer', 'Band ' + esc(b), '<div class="card"><div class="note warn">This band isn\'t in the app\'s list. It may have been released over a week ago, or the list needs refreshing.</div>' +
-        '<button class="btn" id="dr">Refresh and try again</button> <button class="btn ghost" id="ds">Scan next</button></div>' + seenHtml(b), false, b);
+        '<div class="pair"><button class="btn" id="dr">Refresh and try again</button><button class="btn ghost" id="ds">Scan next</button></div></div>' + seenHtml(b), false, b);
       elOr('dr').onclick = async () => { await refresh(); showDeer(b); };
       scanArm(document.getElementById('ds'), Date.now());   // v194: a tap in its first second is ignored
       wireSeen();
@@ -8575,7 +8575,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const u = d.Status === 'Hanging' ? urgency(d) : null;
     const head = u ? '<div class="card" style="background:' + u.colour + ';color:#fff;text-align:center;padding:18px 12px">' +
         '<div style="font-size:34px;font-weight:800;letter-spacing:2px">' + u.level.toUpperCase() + '</div>' +
-        '<div style="font-size:17px;margin-top:4px">' + Math.floor(u.hours) + ' hours hung' + (d.Type === 'Donated' ? ' · donated: goes first' : '') + '</div>' +
+        '<div class="u-fs-17 u-mt-4">' + Math.floor(u.hours) + ' hours hung' + (d.Type === 'Donated' ? ' · donated: goes first' : '') + '</div>' +
         '<div style="font-size:16px;opacity:.9;margin-top:4px">' + (u.i >= 4 ? 'Over the maximum hold: tell a manager now.' : u.i === 3 ? 'Past the start-by time: process next.' : u.i === 2 ? 'Process today.' : u.i === 1 ? 'Process when there\'s room.' : 'Let it hang at least overnight.') + '</div></div>'
       : '<div class="card"><b>' + esc(d.Status === 'Processing' ? 'Being processed' : donatedPackedD(d) ? 'Packaged' : d.Status === 'Ready' ? 'Processed: ready for pickup' : d.Status) + '</b></div>';
     /* The band is the screen's identity, so moving from one deer to another is a navigation and
@@ -8586,9 +8586,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        saved, under the green Saved line at the foot of the deer, outlined, and deaf for a second. */
     const after0 = lastSaved && lastSaved.band === b && scanSeen.some(x => x.band === b) && Date.now() - lastSaved.at < 30 * 60e3;
     if (after0 && !lastSaved.shown) lastSaved.shown = Date.now();
-    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok" id="sealfound" style="font-size:17px">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + coBackHtml(b) + packedHtml(d, packedFor === b) + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
-      (after0 ? '<div id="scanafter" style="margin-top:12px"><div class="note ok" id="savedok">' + esc(lastSaved.msg) + '</div>' +
-        '<button class="btn ghost" id="ds" style="width:100%;margin:6px 0 0">Scan next</button></div>' : '') + seenHtml(band(d.Band)), false, band(d.Band));
+    frame('deer', 'Band ' + esc(band(d.Band)), (sealHit && sealHit.band === b ? '<div class="note ok u-fs-17" id="sealfound">Found by seal number <b>' + esc(sealHit.seal) + '</b></div>' : '') + coBackHtml(b) + packedHtml(d, packedFor === b) + nextUpHtml(d, nextUpFor === b) + startedHtml(d, startedFor === b) + attentionHtml(d) + (rack ? rackBanner(d) : head) + deerCard(d) +
+      (after0 ? '<div class="u-mt-12" id="scanafter"><div class="note ok" id="savedok">' + esc(lastSaved.msg) + '</div>' +
+        '<button class="btn ghost u-w-full u-m-6_0_0" id="ds">Scan next</button></div>' : '') + seenHtml(band(d.Band)), false, band(d.Band));
     const c = $app.querySelector('[data-band]');
     c.querySelectorAll('[data-a]').forEach(x => x.onclick = () => act(x.dataset.a, d, c.querySelector('.form'), () => showDeer(b)));
     c.querySelectorAll('[data-nolugopen]').forEach(x => x.onclick = () => showNoLug());   // v181
@@ -8683,10 +8683,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (document.getElementById('camtip') || (await cameraState()) === 'granted') return;
     const h = $app.querySelector('h1'); if (!h || SCAN_SCREENS.indexOf(current) < 0) return;
     h.insertAdjacentHTML('afterend', '<div class="card" id="camtip" role="note"><b>Allow the camera once, and the app stops asking</b>' +
-      '<p class="status" style="margin-top:6px"><b>iPhone:</b> Settings, then Safari (or the browser you use), then Camera, then Allow. ' +
+      '<p class="status u-mt-6"><b>iPhone:</b> Settings, then Safari (or the browser you use), then Camera, then Allow. ' +
       'Or in Safari, tap <b>aA</b> in the address bar, then Website Settings, then Camera, then Allow.</p>' +
       '<p class="status"><b>Chrome:</b> tap the lock icon by the address, then Permissions, then Camera, then Allow.</p>' +
-      '<button type="button" class="btn ghost" id="camtipok" style="margin:4px 0 0">Got it</button></div>');
+      '<button type="button" class="btn ghost u-m-4_0_0" id="camtipok">Got it</button></div>');
     elOr('camtipok').onclick = () => { try { localStorage.setItem('hg-camtip', 'seen'); } catch (e) { /* shown again next time */ } const t = document.getElementById('camtip'); if (t) t.remove(); };
   }
   /* What a decoded code does. A band's link opens that deer here, in the app; nothing is ever
@@ -8714,7 +8714,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       fz.getContext('2d').drawImage(v, 0, 0); fz.hidden = false; document.getElementById('sbox').classList.add('ok'); } } catch (e) {}
   }
   const SCAN_HELP = '<div class="card" id="scamhelp"><b>Let the app use the camera</b>' +
-    '<p class="status" style="margin-top:6px"><b>Safari:</b> tap <b>aA</b> at the left of the address bar, then <b>Website Settings</b>, then <b>Camera</b>, and choose <b>Allow</b>. ' +
+    '<p class="status u-mt-6"><b>Safari:</b> tap <b>aA</b> at the left of the address bar, then <b>Website Settings</b>, then <b>Camera</b>, and choose <b>Allow</b>. ' +
     'For every site at once: iPhone <b>Settings</b> &rsaquo; <b>Apps</b> &rsaquo; <b>Safari</b> &rsaquo; <b>Camera</b> &rsaquo; <b>Allow</b>.</p>' +
     '<p class="status"><b>The app on your Home Screen:</b> it follows the Safari setting above. If it still asks, it asks once each time the app is opened, not for every band.</p>' +
     '<p class="status"><b>Chrome:</b> iPhone <b>Settings</b> &rsaquo; <b>Apps</b> &rsaquo; <b>Chrome</b> &rsaquo; turn <b>Camera</b> on. Then in Chrome tap the icon at the left of the address bar, <b>Permissions</b>, and turn <b>Camera</b> on.</p>' +
@@ -8745,20 +8745,20 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        and the deer scanned are one line. Fits 390 x 844 and an iPad without scrolling. */
     /* v239: the buttons under the camera are 52px tall now and the words 16px, so the camera gives up 48px to keep
        the screen on one screen. */
-    frame('scan', 'Scan a band', '<div class="card" style="padding:10px"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:calc(40vh - 48px);height:calc(40svh - 48px);min-height:200px">' +
+    frame('scan', 'Scan a band', '<div class="card u-p-10"><div id="swrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:calc(40vh - 48px);height:calc(40svh - 48px);min-height:200px">' +
       '<video id="sv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
       '<canvas id="sfreeze" hidden style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></canvas>' +
       '<div id="sbox" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
-      '<p class="status center" id="stip" style="margin:6px 0 0">Hold the band flat, about 4 to 6 inches away.</p><div id="sm"></div>' +
+      '<p class="status center u-m-6_0_0" id="stip">Hold the band flat, about 4 to 6 inches away.</p><div id="sm"></div>' +
       '<div id="snoread" hidden></div>' +
-      '<div class="srow" style="display:flex;gap:6px;margin-top:6px">' +
+      '<div class="srow u-d-flex u-gap-6 u-mt-6">' +
         '<label class="btn alt" for="sphoto" id="sphotobtn" style="flex:1;margin:0;text-align:center;padding:10px 6px;font-size:16px">Take a photo</label>' +
-        '<button type="button" class="btn ghost" id="stype" style="flex:1;margin:0;padding:10px 6px;font-size:16px">Type the number</button>' +
-        '<button type="button" id="storch" hidden class="btn ghost" style="flex:1;margin:0;padding:10px 6px;font-size:16px">Flashlight</button></div>' +
+        '<button type="button" class="btn ghost u-fx-1 u-m-0 u-p-10_6 u-fs-16" id="stype">Type the number</button>' +
+        '<button type="button" id="storch" hidden class="btn ghost u-fx-1 u-m-0 u-p-10_6 u-fs-16">Flashlight</button></div>' +
       '<input id="sphoto" type="file" accept="image/*" capture="environment" hidden>' +
       '<div id="sbrow" hidden style="display:flex;gap:6px;margin-top:6px"><label for="sb" class="sr-only" style="position:absolute;left:-9999px">Band number</label>' +
-        '<input id="sb" type="text" placeholder="Band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="go" style="flex:1;margin:0">' +
-        '<button class="btn" id="sg" style="margin:0">Open</button></div></div>' +
+        '<input class="u-fx-1 u-m-0" id="sb" type="text" placeholder="Band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="go">' +
+        '<button class="btn u-m-0" id="sg">Open</button></div></div>' +
       seenHtml(''));
     if (!document.getElementById('scan-css')) { const c = document.createElement('style'); c.id = 'scan-css'; c.textContent = '#sbox.ok{border-color:#2fbf4f;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}'; document.head.appendChild(c); }
     wireSeen();
@@ -8850,15 +8850,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function bookCss() {
     if (document.getElementById('book-css')) return;
     const st_ = document.createElement('style'); st_.id = 'book-css';
-    st_.textContent = '.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;margin:0 -2px}' +
-      '.chips button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 10px;font-size:16px;cursor:pointer;color:var(--ink);text-align:center;line-height:1.2}' +
-      '.chips button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}.chips button small{display:block;font-size:16px}' +
-      '.tl{position:relative;height:34px;border-radius:8px;overflow:hidden;display:flex;border:1px solid var(--line);margin-top:6px}.tl i{flex:1;display:block}' +
-      '.tl .win{position:absolute;top:0;bottom:0;border:3px solid var(--ink);border-radius:6px;pointer-events:none}' +
+    st_.textContent = '.bkchips{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px;margin:0 -2px}' +
+      '.bkchips button{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 10px;font-size:16px;cursor:pointer;color:var(--ink);text-align:center;line-height:1.2}' +
+      '.bkchips button.on{background:var(--green);color:var(--on-green);border-color:var(--green-edge)}.bkchips button small{display:block;font-size:16px}' +
+      '.bktl{position:relative;height:34px;border-radius:8px;overflow:hidden;display:flex;border:1px solid var(--line);margin-top:6px}.bktl i{flex:1;display:block}' +
+      '.bktl .win{position:absolute;top:0;bottom:0;border:3px solid var(--ink);border-radius:6px;pointer-events:none}' +
       '.tlx{position:relative;height:16px;font-size:11px;color:var(--muted)}.tlx span{position:absolute;transform:translateX(-50%)}' +
       '.key{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}.key b{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px}' +
-      '.who{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}' +
-      '.who .btn{padding:8px 12px;font-size:16px}.pickrow{display:flex;gap:10px}.pickrow label{flex:1}' +
+      '.bkwho{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}' +
+      '.bkwho .btn{padding:8px 12px;font-size:16px}.pickrow{display:flex;gap:10px}.pickrow label{flex:1}' +
       '.sugg .btn{display:block;width:100%;margin:8px 0;text-align:left}#bk-go:disabled{opacity:.35;cursor:default}';
     document.head.appendChild(st_);
   }
@@ -8909,31 +8909,31 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           : 'Hanging space: <b>' + room.hanging + ' of ' + room.cap + '</b> used' +
             (room.mhu2 === undefined ? '' : ' (MHU-2 ' + room.mhu2 + ', MHU-1 ' + room.mhu1 + ')') +
             ' · room for ' + room.room + ' more.') + '</div>' : '') +
-      '<div class="card"><b>Your bookings</b>' + (mine.length ? mine.map(x => '<div class="who" data-myshift="' + esc(x.id) + '"><div>' + esc(dayName(x.date)) + ' · ' + t12(x.starts) + '–' + t12(x.ends) +
+      '<div class="card"><b>Your bookings</b>' + (mine.length ? mine.map(x => '<div class="bkwho" data-myshift="' + esc(x.id) + '"><div>' + esc(dayName(x.date)) + ' · ' + t12(x.starts) + '–' + t12(x.ends) +
         (x.kind === 'Skinning' ? ' <span class="tag">SKINNING</span>' : '') + shiftPill(x) + '</div>' +
         '<button class="btn ghost" data-cancel="' + esc(x.id) + '">Cancel</button></div>').join('') : '<div class="status">None booked. Your shifts show here once you book one.</div>') +
-      '<div class="status" style="margin-top:6px">Pick your own start and end time. First come, first served: no more than ' + max + ' ' +
+      '<div class="status u-mt-6">Pick your own start and end time. First come, first served: no more than ' + max + ' ' +
       (skinning ? 'skinners' : 'processors') + ' booked at the same moment' +
       (skinning ? ', and skinning places are separate from processing places' : '') +
       '. Cancel any time before you start. ' + (data.autoOk ? 'Yours are approved at once.' : 'Every booking waits for Joe or Graham to approve it; one booked by the end of the day before gets priority. Clock in once it is approved.') +
       (skinning ? ' Skinning is paid at $' + esc(ratesAt().skin) + ' a deer skinned' + ((nw => nw && isoDate(new Date()) < nw.from ? ', $' + esc(nw.skin) + ' from ' + esc(usDate(nw.from)) : '')(S().rateNew)) + '.' : '') +
       '</div></div>' +
-      '<div class="chips">' + data.days.map(d => {
+      '<div class="bkchips">' + data.days.map(d => {
         const peak = Math.max(0, ...d.counts);
         return '<button data-day="' + d.date + '" class="' + (d.date === bookDay ? 'on' : '') + '">' + esc(dayName(d.date).split(',')[0]) + '<small>' + esc(dayName(d.date).split(', ')[1] || '') + '</small>' +
           '<small>' + (peak >= max ? 'full at times' : d.people.length ? d.people.length + ' booked' : 'open') + '</small></button>';
       }).join('') + '</div>' +
       '<div class="card"><b>' + esc(dayName(bookDay)) + '</b> <span class="status">' + t12(data.open.start) + ' to ' + t12(data.open.end) + '</span>' +
-      '<div class="tl" id="tl">' + day.counts.map((c, i) => '<i style="background:' + shade(c, max, pastIdx(i)) + '" title="' + t12(fromMin(o0 + i * step)) + ': ' + c + ' of ' + max + '"></i>').join('') + '<div class="win" id="win"></div></div>' +
+      '<div class="bktl" id="tl">' + day.counts.map((c, i) => '<i style="background:' + shade(c, max, pastIdx(i)) + '" title="' + t12(fromMin(o0 + i * step)) + ': ' + c + ' of ' + max + '"></i>').join('') + '<div class="win" id="win"></div></div>' +
       '<div class="tlx">' + hours.map(t => '<span style="left:' + ((t - o0) / (o1 - o0) * 100) + '%">' + t12(fromMin(t)).replace(':00', '').replace(' ', '') + '</span>').join('') + '</div>' +
       '<div class="key"><span><b style="background:#EEF0E0"></b>open</span><span><b style="background:#8C9652"></b>some booked</span><span><b style="background:#E0A526"></b>1 place left</span><span><b style="background:#C0392B"></b>full</span></div>' +
-      (day.people.length ? day.people.map(p => '<div class="who"><div>' + (p.mine ? '<b>You</b>' : esc(p.name)) + ' · ' + t12(p.starts) + '–' + t12(p.ends) + (p.status === 'Pending' ? ' <span class="status" data-pwait>waiting for approval</span>' : '') + '</div>' +
+      (day.people.length ? day.people.map(p => '<div class="bkwho"><div>' + (p.mine ? '<b>You</b>' : esc(p.name)) + ' · ' + t12(p.starts) + '–' + t12(p.ends) + (p.status === 'Pending' ? ' <span class="status" data-pwait>waiting for approval</span>' : '') + '</div>' +
         ((p.mine || isMgr()) && !(isToday && toMin(p.starts) <= nowMin) ? '<button class="btn ghost" data-cancel="' + esc(p.id) + '">Cancel</button>' : '') + '</div>').join('')
-        : '<div class="status" style="margin-top:8px">Nobody booked yet.</div>') + '</div>' +
+        : '<div class="status u-mt-8">Nobody booked yet.</div>') + '</div>' +
       (startOpts.length && !(skinning && room.room <= 0) ? '<div class="card"><b>Book ' + (skinning ? 'skinning time' : 'a time') + ' on ' + esc(dayName(bookDay)) + '</b>' +
         '<div class="pickrow"><label>Start<select id="bk-s">' + opt(startOpts, bookPick.start) + '</select></label><label>End<select id="bk-e">' + opt(endOpts, bookPick.end) + '</select></label></div>' +
         '<div id="bk-msg"></div>' + (isToday && !data.autoOk ? '<div class="note warn" id="bk-same">' + esc(data.sameDay || SAME_DAY_WORDS) + '</div>' : '') +   // v225 (backend 199)
-        '<button class="btn wide" id="bk-go" style="width:100%;margin-top:10px">' + (isToday && !data.autoOk ? 'Book a same-day shift' : 'Book') + '</button>' +
+        '<button class="btn wide u-w-full u-mt-10" id="bk-go">' + (isToday && !data.autoOk ? 'Book a same-day shift' : 'Book') + '</button>' +
         (isMgr() ? '<button class="plain" id="bk-cover">Ask for ' + (skinning ? 'skinners' : 'cover') + ' for this time</button>' : '') + '<div id="bk-sugg" class="sugg"></div></div>'
         : skinning && room.room <= 0 ? '<div class="card"><div class="status">Book processing time instead: that is what frees MHU #1 up.</div></div>'
         : '<div class="card"><div class="status">Booking for today has closed. Pick another day above.</div></div>');
@@ -8962,9 +8962,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => { go(b, { action: 'cancel', id: b.dataset.cancel }, out => showShifts(out, { text: 'Canceled.' }, out.kind)); });
     const sugg = list => {
       const el = document.getElementById('bk-sugg'); if (!el) return;
-      el.innerHTML = list && list.length ? '<div class="status" style="margin-top:8px">Open times the same length:</div>' + list.map((x, i) =>
+      el.innerHTML = list && list.length ? '<div class="status u-mt-8">Open times the same length:</div>' + list.map((x, i) =>
         '<button class="btn ghost" data-sg="' + i + '">Book ' + esc(x.date === bookDay ? 'this day' : dayName(x.date)) + ', ' + t12(x.start) + '–' + t12(x.end) + '</button>').join('')
-        : list ? '<div class="status" style="margin-top:8px">No open time that long nearby. Try a shorter booking or another day.</div>' : '';
+        : list ? '<div class="status u-mt-8">No open time that long nearby. Try a shorter booking or another day.</div>' : '';
       el.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => book(b, list[+b.dataset.sg]));
     };
     if (!startOpts.length) return;
@@ -9028,9 +9028,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v171: Start packaging (it was "Get package numbers") asks who is grinding and packaging, then draws the number. */
   function grindAsk(d, box, after) {
     if (!box) return grind(d, box, after);
-    box.innerHTML = '<div class="card" style="margin:0"><b>Start packaging (get package numbers)</b>' + porkCardHtml(d) +
+    box.innerHTML = '<div class="card u-m-0"><b>Start packaging (get package numbers)</b>' + porkCardHtml(d) +
       crewPick('gcrew', 'Packaging crew <span class="hint">everyone grinding and packaging this deer; they share the $' + esc(ratesAt(d['Processing started']).k) + ' grind and package rate evenly</span>', d['Packaging crew'], { stage: 'packaging' }) +
-      '<button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Start packaging" style="margin-top:10px">Start packaging</button> <button class="btn ghost" id="gpx">Cancel</button></div>';   // v174: the button names the crew
+      '<div class="pair"><button class="btn" id="gpok" data-crewfor="gcrew" data-crewbase="Start packaging">Start packaging</button><button class="btn ghost" id="gpx">Cancel</button></div></div>';   // v174: the button names the crew
     wireCrew(box);
     elOr('gpx').onclick = () => { box.innerHTML = ''; };
     elOr('gpok').onclick = () => { if (!crewRead('gcrew').length) { const b = elOr('gpok'); b.insertAdjacentHTML('beforebegin', '<div class="err" data-gperr>Tick who is on the packaging crew. Nobody is ticked.</div>'); return; }   // v186
@@ -9044,7 +9044,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     cid = cid || uid(); tries = tries || 0;   // v191: one client ID for every try
     grindAt = grindAt.cid === cid ? grindAt : { cid: cid, at: stamp() };   // v237: judged by the first tap
     box.innerHTML = '<p class="status">Getting package numbers…</p>' +
-      '<button class="btn ghost" id="gx" style="margin-top:10px">Cancel</button>';
+      '<button class="btn ghost u-mt-10" id="gx">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
     try {
       const out = await call(Object.assign({ action: 'grind', band: d.Band, unit: devUnit(), /* v249 */ clientId: cid, pack: true, at: grindAt.at, ...lateWhy('grind', d), board: !!(st.packing && st.packing.band === band(d.Band)) }, crew ? { crew: crew, crewFree: true } : {}));   // v186: exactly who was ticked
@@ -9166,16 +9166,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<button data-hbt="inquiry"' + (inq ? ' class="on"' : '') + '>Inquiries</button>' +
       '<button data-hbt="other" id="hbt-o"' + (other ? ' class="on"' : '') + '>Non-hunters' + (oU ? ' <span class="pill" data-hbtn="' + oU + '" style="background:#B3261E;color:#fff">' + oU + '</span>' : '') + '</button></div>' : '';
     frame('hunterinbox', other ? 'Non-hunters' : inq ? 'Inquiries' : 'Messages from hunters', tabs +
-      (nAp ? '<button class="btn alt" id="hbox-n" style="width:100%;margin-bottom:10px">Numbers to approve (' + nAp + ')</button>' : '') +
+      (nAp ? '<button class="btn alt u-w-full u-mb-10" id="hbox-n">Numbers to approve (' + nAp + ')</button>' : '') +
       '<p class="status">' + (other ? 'Texts from people who are not hunters: saved contacts, staff, vendors, landowners, press, wrong numbers. ' +
         'One that answers a conversation you are in was sent to you and needs a reply. Open one to move it if it was sorted wrong.'
         : (inq ? 'Questions hunters texted to the Home Ground line: hours, pickups, anything that is not a deer on its way. '
           : 'Hunters who texted the Home Ground line about a deer coming in. ') + 'A reply goes out from that number, never from your own. ' +
       'A conversation stays with whoever started it, and the hunter’s texts go to that one person.') + '</p>' +
-      '<p class="status" id="hboxupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="hbox" class="card"><span class="status">Loading…</span></div>' +
-      (inq && isMgr() && !nAp ? '<button class="plain" id="hbox-n" style="display:block;margin:14px auto 0;padding:10px">Numbers to approve</button>' : '') +
-      (inq && atDoor() ? '<button class="plain" id="hbox-o" style="display:block;margin:14px auto 0;padding:10px">Non-hunters</button>' : '') +
-      (other ? '<button class="btn ghost" id="hbox-back" style="width:100%;margin-top:10px">Back to Inquiry</button>' : ''));
+      '<p class="status u-m-0_0_6 u-fs-16" id="hboxupd" hidden></p><div id="hbox" class="card"><span class="status">Loading…</span></div>' +
+      (inq && isMgr() && !nAp ? '<button class="plain u-d-block u-m-14_auto_0 u-p-10" id="hbox-n">Numbers to approve</button>' : '') +
+      (inq && atDoor() ? '<button class="plain u-d-block u-m-14_auto_0 u-p-10" id="hbox-o">Non-hunters</button>' : '') +
+      (other ? '<button class="btn ghost u-w-full u-mt-10" id="hbox-back">Back to Inquiry</button>' : ''));
     const ho = document.getElementById('hbox-o'), hb = document.getElementById('hbox-back');
     if (ho) ho.onclick = () => showHunterInbox('other');
     document.querySelectorAll('[data-hbt]').forEach(b => b.onclick = () => showHunterInbox(b.dataset.hbt === 'dropoff' ? undefined : b.dataset.hbt));   // v225
@@ -9205,7 +9205,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (t.owner ? ' <span class="status" data-owner>· ' + (t.mine ? 'yours' : 'with ' + esc(t.owner)) + '</span>' : '') +
         '<br><span class="status">' + esc(t.last || '') + ' · ' + esc(t.minsAgo < 2 ? 'just now' : t.minsAgo < 90 ? t.minsAgo + ' min ago' : when(t.at)) + '</span></button>').join('')
         : '<span class="status">' + (other ? 'Nothing sorted as “not a hunter” in the last ' : inq ? 'No hunter has texted a question in the last ' : 'No hunter has texted about a deer in the last ') + esc(Math.round((out.hours || 72) / 24)) + ' days.</span>') +
-        (out.more > 0 ? '<button class="btn ghost" id="msgolder" style="width:100%;margin-top:10px">Show older (' + out.more + ')</button>' : '');
+        (out.more > 0 ? '<button class="btn ghost u-w-full u-mt-10" id="msgolder">Show older (' + out.more + ')</button>' : '');
       b2.querySelectorAll('[data-hp]').forEach(b => b.onclick = () => showDropTexts(b.dataset.hp, '', null, which || true));
       b2.querySelectorAll('[data-hd]').forEach(b => b.onclick = () => showDropTexts(b.dataset.hd));
       b2.querySelectorAll('[data-hb]').forEach(b => b.onclick = () => showDropTexts(b.dataset.hb, '', () => showHunterInbox(which)));
@@ -9240,9 +9240,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      that list, and nothing was reachable only from this button. */
   async function showMessages() {
     frame('messages', 'Messages',
-      '<p class="status">Messages stay on the facility record. Keep them about the work.</p><p class="status" id="thupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="threads"><div class="card"><span class="status">Loading…</span></div></div>' +
-      (isMgr() ? '<button class="btn ghost" id="grpman" style="width:100%">Make or change groups</button>' : '') +
-      (atDoor() ? '<button class="btn ghost" id="ctopen" style="width:100%;margin-top:8px">Contacts</button>' : ''));   // v224 (backend 198)
+      '<p class="status">Messages stay on the facility record. Keep them about the work.</p><p class="status u-m-0_0_6 u-fs-16" id="thupd" hidden></p><div id="threads"><div class="card"><span class="status">Loading…</span></div></div>' +
+      (isMgr() ? '<button class="btn ghost u-w-full" id="grpman">Make or change groups</button>' : '') +
+      (atDoor() ? '<button class="btn ghost u-w-full u-mt-8" id="ctopen">Contacts</button>' : ''));   // v224 (backend 198)
     nonHunters();   // v225 (backend 199)
     const gm = document.getElementById('grpman'); if (gm) gm.onclick = () => showGroups();
     { const co = document.getElementById('ctopen'); if (co) co.onclick = () => showContacts(); }
@@ -9262,7 +9262,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       b2.innerHTML = part('Whole team', all.filter(t => t.kind === 'team' || (!t.kind && t.channel === 'team')), 'th-team') +
         part('Groups', all.filter(t => t.kind === 'group'), 'th-groups') +
         part('People', all.filter(t => t.kind === 'person' || (!t.kind && t.channel !== 'team')), 'th-people') +
-        (out.more > 0 ? '<button class="btn ghost" id="msgolder" style="width:100%;margin-bottom:10px">Show older (' + out.more + ')</button>' : '');
+        (out.more > 0 ? '<button class="btn ghost u-w-full u-mb-10" id="msgolder">Show older (' + out.more + ')</button>' : '');
       b2.querySelectorAll('[data-ch]').forEach(b => b.onclick = () => showThread(b.dataset.ch));
       const ob = document.getElementById('msgolder');
       if (ob) ob.onclick = async () => {
@@ -9306,7 +9306,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (t.unanswered ? ' <span class="pill wait" data-nhwait>needs a reply</span>' : '') +
           '<br><span class="status">' + esc(t.last || '') + ' · ' + esc(t.minsAgo < 2 ? 'just now' : t.minsAgo < 90 ? t.minsAgo + ' min ago' : when(t.at)) + '</span></button>').join('')
         : '<div class="status">No texts from non-hunters lately.</div>') +
-        ((out.threads || []).length > 8 || atDoor() ? '<button class="btn ghost" id="nhall" style="width:100%;margin-top:8px">All non-hunters</button>' : '') + '</div>';
+        ((out.threads || []).length > 8 || atDoor() ? '<button class="btn ghost u-w-full u-mt-8" id="nhall">All non-hunters</button>' : '') + '</div>';
       s2.querySelectorAll('[data-nhp]').forEach(b => b.onclick = () => { if (b.dataset.nhp) showDropTexts(b.dataset.nhp, '', null, () => showMessages()); });
       const al = document.getElementById('nhall'); if (al) al.onclick = () => showHunterInbox('other');
     };
@@ -9328,15 +9328,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<label for="grname">Name</label><input id="grname" type="text" maxlength="40" value="' + esc(grp ? grp.name : '') + '" placeholder="Weekend crew">' +
       '<label>Who is in it</label>' + g.staff.map(p => '<label class="choice"><input type="checkbox" data-gm="' + esc(p.number) + '"' +
         (grp && grp.members.some(m => m.number === p.number) ? ' checked' : '') + '> <span>' + esc(p.name) + ' <span class="status">' + esc(p.role) + '</span></span></label>').join('') +
-      '<div class="err" id="grerr"></div><button class="btn" id="grsave" style="margin-top:8px">Save the group</button> <button class="btn ghost" id="grx">Cancel</button></div>';
+      '<div class="err" id="grerr"></div><div class="pair"><button class="btn" id="grsave">Save the group</button><button class="btn ghost" id="grx">Cancel</button></div></div>';
     const draw = () => {
       box.innerHTML = '<div class="card" id="gr-built"><b>From the Staff roles</b><p class="status">These follow the Staff tab by themselves.</p>' +
-        (g.builtIn.length ? g.builtIn.map(x => '<div class="trow"><div><b>' + esc(x.name) + '</b> <span class="status">' + x.members.length + ' people</span><div class="status">' + names(x.members) + '</div></div></div>').join('') : '<p class="status">None.</p>') + '</div>' +
+        (g.builtIn.length ? g.builtIn.map(x => '<div class="trow"><div><b>' + esc(x.name) + '</b> <span class="status">' + x.members.length + ' people</span><div class="status">' + names(x.members) + '</div></div></div>').join('') : '<p class="status">No groups from the Staff tab yet.</p>') + '</div>' +
         '<div class="card" id="gr-custom"><b>Made by a manager</b>' +
         (g.custom.length ? g.custom.map(x => '<div class="trow" data-gr="' + esc(x.id) + '"><div><b>' + esc(x.name) + '</b> <span class="status">' + x.members.length + ' people</span><div class="status">' + names(x.members) + '</div>' +
           (g.canEdit ? '<button class="btn ghost" data-gedit="' + esc(x.id) + '" style="margin-top:6px">Change</button> <button class="btn ghost" data-gdel="' + esc(x.id) + '" style="margin-top:6px">Delete</button>' : '') + '</div></div>').join('')
           : '<p class="status">None yet.</p>') +
-        (g.canEdit ? '<button class="btn" id="grnew" style="margin-top:8px">New group</button>' : '') + '</div><div id="grf"></div>';
+        (g.canEdit ? '<button class="btn u-mt-8" id="grnew">New group</button>' : '') + '</div><div id="grf"></div>';
       const open = grp => {
         (document.getElementById('grf') || {}).innerHTML = form(grp);
         elOr('grx').onclick = () => { (document.getElementById('grf') || {}).innerHTML = ''; };
@@ -9375,9 +9375,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('contacts', 'Contacts', (said ? '<div class="note ok" id="ctsaid">' + esc(said) + '</div>' : '') +
       '<div class="tabs" id="cttabs"><button data-ct="hunters"' + (ctTab === 'hunters' ? ' class="on"' : '') + '>Hunters</button><button data-ct="others"' + (ctTab === 'others' ? ' class="on"' : '') + '>Non-hunters</button></div>' +
       '<input id="ctq" type="search" placeholder="Search by name or number" autocomplete="off" value="' + esc(ctQ) + '" style="margin:8px 0">' +
-      '<button class="btn alt" id="ctadd" style="width:100%;margin:0 0 8px">Add a contact</button><div id="ctform"></div>' +
-      '<p class="status" id="ctupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="ctlist" class="card"><span class="status">Loading…</span></div>' +
-      '<button class="btn ghost" id="ctback" style="width:100%;margin-top:8px">Back to messages</button>');
+      '<button class="btn alt u-w-full u-m-0_0_8" id="ctadd">Add a contact</button><div id="ctform"></div>' +
+      '<p class="status u-m-0_0_6 u-fs-16" id="ctupd" hidden></p><div id="ctlist" class="card"><span class="status">Loading…</span></div>' +
+      '<button class="btn ghost u-w-full u-mt-8" id="ctback">Back to messages</button>');
     elOr('ctback').onclick = () => showMessages();
     const ask = { action: 'contacts' }, dig = v => String(v || '').replace(/\D/g, '').slice(-10);
     let got = null;
@@ -9411,7 +9411,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label for="ctname">Name</label><input id="ctname" type="text" maxlength="80" autocomplete="off" value="' + esc(x ? x.name || '' : '') + '">' +
         '<label>Type</label><div style="display:flex;flex-wrap:wrap;gap:6px">' + CT_TYPES.map(t => '<label class="choice" style="margin:0"><input type="radio" name="cttype" value="' + t[0] + '"' +
           (ty0 === t[0] ? ' checked' : '') + '> <span>' + t[1] + '</span></label>').join('') + '</div>' +
-        '<div class="err" id="cterr"></div><button class="btn" id="ctsave" style="margin-top:8px">Save</button> <button class="btn ghost" id="ctcancel">Cancel</button></div>';
+        '<div class="err" id="cterr"></div><div class="pair"><button class="btn" id="ctsave">Save</button><button class="btn ghost" id="ctcancel">Cancel</button></div></div>';
       elOr('ctcancel').onclick = () => { f.innerHTML = ''; };
       elOr('ctsave').onclick = async () => {
         const er = m => { (document.getElementById('cterr') || {}).textContent = m; };
@@ -9446,7 +9446,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   async function showThread(ch) {
     rxCss();   // v224
-    frame('thread', '<span id="th-title">Messages</span>', '<p class="status" id="th-who"></p><p class="status" id="th-upd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="msgs" class="card msgs"><span class="status">Loading…</span></div>' +
+    frame('thread', '<span id="th-title">Messages</span>', '<p class="status" id="th-who"></p><p class="status u-m-0_0_6 u-fs-16" id="th-upd" hidden></p><div id="msgs" class="card msgs"><span class="status">Loading…</span></div>' +
       '<textarea id="msg-text" maxlength="1000" placeholder="Write a message"></textarea>' + emPickHtml('msg-text') +   // v224
       '<label class="choice" style="margin-top:8px"><input type="checkbox" id="needsreply"> <span><b>Needs a reply</b><div class="hint">Anybody who has not tapped Got it after a while gets one reminder, and you get a list of who has not.</div></span></label>' +
       '<div id="err" class="err"></div><button class="submit" id="send">Send</button>' +
@@ -9524,7 +9524,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const paint = () => {
       const box = document.getElementById('msgs'); if (!box) return;
       // v207 (backend 182): only the last 30 days are read; the rest is one tap away.
-      const older = lastOut && lastOut.older && !olderDone ? '<p class="center" style="margin:0 0 8px"><button class="plain" id="msgolder" style="padding:6px 10px">Load older messages</button></p>' : '';
+      const older = lastOut && lastOut.older && !olderDone ? '<p class="center u-m-0_0_8"><button class="plain" id="msgolder" style="padding:6px 10px">Load older messages</button></p>' : '';
       box.innerHTML = older + ((lastHtml || pending.length) ? lastHtml + pendHtml() : '<span class="status">No messages yet. Messages show here as they are sent.</span>');
       const ob = document.getElementById('msgolder');
       if (ob) ob.onclick = async () => {
@@ -9652,7 +9652,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="note warn">This sends a notification to everyone on the team and posts in the team chat. Anyone free taps "On my way". For a serious injury, call 911 first.</div>' +
       REASONS.map((r, i) => '<label class="choice"><input type="radio" name="why" value="' + esc(r) + '"' + (i ? '' : ' checked') + '> ' + esc(r) + '</label>').join('') +
       '<label for="hnote">Anything they should know <span class="hint">Optional</span></label><textarea id="hnote" maxlength="300" placeholder="e.g. Three deer at the red mark, grinder jammed"></textarea>' +
-      '<div id="err" class="err"></div><button class="submit" id="send" style="background:var(--bad)">Send for help</button>');
+      '<div id="err" class="err"></div><button class="submit u-bg-bad" id="send">Send for help</button>');
     elOr('send').onclick = async () => {
       const btn = document.getElementById('send');
       btn.disabled = true; btn.textContent = 'Sending…';
@@ -9711,13 +9711,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const kind = k > 1 ? 'checkbox' : 'radio';
     el.innerHTML = '<div class="card" style="max-width:560px;width:100%;margin:0;border-radius:16px 16px 0 0;max-height:80vh;overflow:auto">' +
       '<b>' + (k > 1 ? 'Which drop-offs are these ' + k + ' deer?' : 'Which drop-off is this deer?') + '</b>' +
-      '<p class="status" style="margin:4px 0 8px">More than one alert could be this hunter. The one' + (k > 1 ? 's' : '') + ' you pick closes; the others stay up.</p>' +
+      '<p class="status u-m-4_0_8">More than one alert could be this hunter. The one' + (k > 1 ? 's' : '') + ' you pick closes; the others stay up.</p>' +
       list.map(x => '<label class="choice"><input type="' + kind + '" name="dropask" value="' + esc(x.id) + '"> <span><b>' + esc(x.hunter || x.phone || 'A hunter') + '</b> · ' +
         esc([x.deer, x.comingAt].filter(Boolean).join(' · ') || 'deer') + '<br><span class="status">' + esc(x.minsAgo == null ? '' : x.minsAgo < 2 ? 'just now' : x.minsAgo + ' min ago') +
         (x.note ? ' · ' + esc(String(x.note).slice(0, 90)) : '') + '</span></span></label>').join('') +
       '<div class="err" id="dropaskerr"></div>' +
-      '<button class="btn" id="dropaskok" style="width:100%">Check in</button>' +
-      '<button class="btn ghost" id="dropasknone" style="width:100%;margin-top:6px">None of these: leave the alerts up</button>' +
+      '<button class="btn u-w-full" id="dropaskok">Check in</button>' +
+      '<button class="btn ghost u-w-full u-mt-6" id="dropasknone">None of these: leave the alerts up</button>' +
       '<button class="plain" id="dropaskback" style="display:block;margin:8px auto 0">Back to the form</button></div>';
     document.body.appendChild(el);
     const close = () => el.remove();
@@ -9761,7 +9761,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '</div>' +
         /* v169: the reasons, on the card. Until v169 Cancel asked with the phone's own prompt box,
            which a Home Screen app can fail to show, and then nothing happened at all. */
-        '<div class="dropwhy" data-dropwhyfor="' + esc(x.id) + '" hidden><div class="status" style="margin:8px 0 4px">Why is it being closed? It closes for everyone.</div><div class="actions">' +
+        '<div class="dropwhy" data-dropwhyfor="' + esc(x.id) + '" hidden><div class="status u-m-8_0_4">Why is it being closed? It closes for everyone.</div><div class="actions">' +
           (d.manager || atDoor() ? '<button class="btn" data-dropwhy="done">Already checked in</button>' : '') +
           '<button class="btn ghost" data-dropwhy="Hunter didn\'t come">Hunter didn\'t come</button>' +
           '<button class="btn ghost" data-dropwhy="Duplicate">Duplicate</button>' +
@@ -9830,7 +9830,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (readWas) { row0.fresh = 0; save(); }
     /* v224 (backend 198): titled by the saved name, else what kind of number it is. */
     const title0 = byPhone ? ((tHave && tHave.out && tHave.out.title) || 'Message from a hunter') : '';
-    frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? '<span id="dttitle">' + esc(title0) + '</span>' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status" id="dtupd" hidden style="margin:0 0 6px;font-size:16px"></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
+    frame(byPhone ? 'huntertexts' : deerBack ? 'deertexts' : 'droptexts', byPhone ? '<span id="dttitle">' + esc(title0) + '</span>' : deerBack ? 'Message hunter' : 'Text the hunter', '<p class="status u-m-0_0_6 u-fs-16" id="dtupd" hidden></p><div id="dtx"><p class="status">Loading the conversation…</p></div>', false, id);
     const box = document.getElementById('dtx');
     const pace = chatPace(() => reread());   // v244
     let t = null;   // v203: fetched below, after the saved copy is drawn
@@ -9849,7 +9849,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       }
       return pend.filter(p => !p.react).map(p => '<div class="dtmsg dtpend" data-dir="out" data-pend="' + esc(p.cid) + '" data-state="' + p.state + '" style="margin:8px 0;display:flex;justify-content:flex-end">' +
         '<div style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px ' + (p.state === 'failed' ? 'solid var(--bad)' : 'dashed var(--line)') + ';background:var(--paper)' + (p.state === 'sending' ? ';opacity:.7' : '') + '">' +
-        '<div style="white-space:pre-wrap;word-break:break-word">' + esc(p.quick ? p.body : outBody(p.body)) + '</div>' +
+        '<div class="u-ws-pre_wrap u-wb-break_word">' + esc(p.quick ? p.body : outBody(p.body)) + '</div>' +
         (p.state === 'failed'
           ? '<button type="button" class="plain" data-retry="' + esc(p.cid) + '" style="color:var(--bad);font-weight:700;padding:6px 0;text-align:left">Failed – tap to retry</button>' +
             '<div class="status" data-perr>' + esc(p.err || '') + '</div>'
@@ -9858,7 +9858,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     /* v151 (backend 135): what the line took each of his texts for, and one tap to say
        otherwise. Managers and intake get a button for each of the other two categories. */
     const moveRow = (t, m) => m.dir !== 'in' || !CAT_WORD[m.cat] ? '' :
-      '<div class="dtcat" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">' + catPill(m.cat) +
+      '<div class="dtcat u-mt-6 u-d-flex u-fxw-wrap u-gap-6 u-ai-center">' + catPill(m.cat) +
       (m.movedBy ? '<span class="status">moved by ' + esc(m.movedBy) + '</span>' : '') +
       (t.canMove && m.ref ? '<span class="status">Move to:</span>' + MOVE_CATS.filter(c => c !== m.cat).map(c =>   // v224: never to Staff
         '<button type="button" class="btn ghost" data-mv="' + esc(c) + '" data-ref="' + esc(m.ref) + '" data-was="' + esc(m.cat) + '" ' +
@@ -9887,7 +9887,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       return (texts.length ? texts.map(m =>
       '<div class="dtmsg" data-dir="' + m.dir + '" style="margin:8px 0;display:flex;justify-content:' + (m.dir === 'out' ? 'flex-end' : 'flex-start') + '">' +
       '<div' + (canRx(t, m) ? ' data-rxkey="' + esc(m.ref) + '"' : '') + ' style="max-width:86%;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:' + (m.dir === 'out' ? 'var(--paper)' : '#fff') + '">' +
-      '<div style="white-space:pre-wrap;word-break:break-word">' + esc(m.body) + '</div>' + rxBadgesHtml(rp.badges[m.id]) +
+      '<div class="u-ws-pre_wrap u-wb-break_word">' + esc(m.body) + '</div>' + rxBadgesHtml(rp.badges[m.id]) +
       '<div class="status">' + esc(m.dir === 'out' ? (m.auto ? 'Sent automatically' : (m.quick ? 'Quick reply sent by ' : 'Sent by ') + (m.by || 'us')) : 'From the hunter') + ' · ' + esc(m.at) + (m.busy ? ' · <b data-busy>came in while the system was busy</b>' : '') +
       (canRx(t, m) ? rxOpenBtn(m.ref) : '') + '</div>' + (canRx(t, m) && rxOpenKey === m.ref ? rxBarHtml(m.ref) : '') + moveRow(t, m) + '</div></div>').join('')
       : pend.some(p => !p.react) ? '' : '<p class="status">No texts with this hunter in the last ' + (t.days ? esc(t.days) + ' days' : 'three days') + '.</p>') + pendHtml(t);   // v207
@@ -9904,18 +9904,18 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         'Not a hunter and Blocked never raise a drop-off.</div>' +
         '<label for="dtremname">Name <span class="hint">shown wherever this number shows</span></label><input id="dtremname" type="text" maxlength="80" autocomplete="off" value="' +
         esc((t.contact && t.contact.name) || '') + '" placeholder="' + esc(t.hunter || 'Name') + '">' +
-        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">' +
+        '<div class="u-d-flex u-fxw-wrap u-gap-6 u-mt-8">' +
         REM.map(x => '<button type="button" class="btn ' + (x[0] === remHint ? 'alt' : 'ghost') + '" data-rem="' + x[0] + '" style="padding:8px 12px;min-height:52px;width:auto">' + x[1] + '</button>').join('') +
         '<button type="button" class="plain" id="dtremno">Not now</button></div></div>'
-      : '<button class="btn ghost" id="dtremopen" style="width:100%;margin:0 0 8px">Remember this number as…</button>';
+      : '<button class="btn ghost u-w-full u-m-0_0_8" id="dtremopen">Remember this number as…</button>';
     /* v224: a number with no name at all gets "Save name". The type stays what Contacts has; with no
        row yet it is what its last text was sorted as. */
     let nameOpen = false;
     const guessType = t => { const c = (((t.texts || []).filter(m => m.dir === 'in' && !m.tap).pop()) || {}).cat; return c === 'Not a hunter' ? 'non-hunter' : c === 'Staff' ? 'staff' : 'hunter'; };
     const nameHtml = t => !t.canMove || !lastRef(t) || t.hunter || (t.contact && t.contact.name) || remOpen ? '' : nameOpen
       ? '<div class="card" id="dtnamebox"><label for="dtname">Name for ' + esc(t.phone || 'this number') + '</label><input id="dtname" type="text" maxlength="80" autocomplete="off">' +
-        '<div class="err" id="dtnameerr"></div><button class="btn" id="dtnamesave" style="width:100%;margin-top:6px">Save name</button> <button type="button" class="plain" id="dtnameno">Not now</button></div>'
-      : '<button class="btn ghost" id="dtnameopen" style="width:100%;margin:0 0 8px">Save name</button>';
+        '<div class="err" id="dtnameerr"></div><button class="btn u-w-full u-mt-6" id="dtnamesave">Save name</button> <button type="button" class="plain" id="dtnameno">Not now</button></div>'
+      : '<button class="btn ghost u-w-full u-m-0_0_8" id="dtnameopen">Save name</button>';
     /* v224: what was waiting on a reply comes off the banner at once when it is answered or marked
        handled; back if that does not go through. */
     let waitEnt = null;
@@ -10009,7 +10009,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (t.owner ? '<div class="status" id="dtowner">' + (t.mine ? 'This conversation is yours. Their texts come to you alone.'
           : esc(t.owner) + ' has this conversation. Their texts go to ' + esc(t.owner) + ' alone.') + '</div>' : '') +
         (t.contact ? '<div class="status" id="dtcontact">Contacts has this number as <b>' + (t.contact.name ? esc(t.contact.name) + ', ' : '') + esc(t.contact.type) + '</b>' + (t.contact.by ? ', set by ' + esc(t.contact.by) : '') + '.</div>' : '') +
-        '<div id="dtlist" style="margin-top:10px">' + listHtml(t) + '</div>' +
+        '<div class="u-mt-10" id="dtlist">' + listHtml(t) + '</div>' +
         '<div class="status" id="dtlive">New texts show here by themselves.</div></div>' +
         (said ? '<div class="note ok" id="dtsaid">' + esc(said) + '</div>' : '') +
         /* v131 (Joe, 21 November): "it's making me reply but the conversation is over". One tap
@@ -10017,24 +10017,24 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
            It was a faint "No reply needed" on one of the three ways into this screen; it is a
            full button now, on all three, whenever his is the last word. */
         remHtml(t) + nameHtml(t) +
-        (received(t) ? '<button class="btn alt" id="dtnone" style="width:100%;margin:0 0 8px">Mark handled<small style="display:block;font-weight:400">Conversation over. Nothing is sent to the hunter</small></button>' : '') +
-        (t.canTake ? '<button class="btn alt" id="dttake" style="width:100%;margin:0 0 8px">Take over<small style="display:block;font-weight:400">Their texts come to you from now on. ' +
+        (received(t) ? '<button class="btn alt u-w-full u-m-0_0_8" id="dtnone">Mark handled<small class="u-d-block u-fw-400">Conversation over. Nothing is sent to the hunter</small></button>' : '') +
+        (t.canTake ? '<button class="btn alt u-w-full u-m-0_0_8" id="dttake">Take over<small class="u-d-block u-fw-400">Their texts come to you from now on. ' +
           esc(t.owner || 'The owner') + ' is told</small></button>' : '') +
         /* v183 (backend 160): the two quick replies; v246 (backend 220): to any hunter with a mobile number. */
         (t.canReply && t.quick && t.quick.ok ? '<div class="card" id="dtquick"><b>Quick replies</b><div class="status">One tap sends it from ' + esc(t.line || 'the Home Ground line') + '.</div>' +
-            '<button class="btn alt" data-quick="dropoff" style="width:100%;margin:8px 0 0">Drop-off: text 30 min ahead<small style="display:block;font-weight:400">' + esc(t.quick.dropoff) + '</small></button>' +
-            '<button class="btn alt" data-quick="pickup" style="width:100%;margin:8px 0 0">Pickup: text 30 min ahead<small style="display:block;font-weight:400">' + esc(t.quick.pickup) + '</small></button>' +
+            '<button class="btn alt u-w-full u-m-8_0_0" data-quick="dropoff">Drop-off: text 30 min ahead<small class="u-d-block u-fw-400">' + esc(t.quick.dropoff) + '</small></button>' +
+            '<button class="btn alt u-w-full u-m-8_0_0" data-quick="pickup">Pickup: text 30 min ahead<small class="u-d-block u-fw-400">' + esc(t.quick.pickup) + '</small></button>' +
             '<div class="err" id="dtqerr"></div></div>'
-          : t.quick && t.quick.why && t.canReply ? '<div class="status" id="dtquickwhy" style="margin:0 0 8px">Quick replies: ' + esc(t.quick.why) + '</div>' : '') +
+          : t.quick && t.quick.why && t.canReply ? '<div class="status u-m-0_0_8" id="dtquickwhy">Quick replies: ' + esc(t.quick.why) + '</div>' : '') +
         (t.canReply
           ? '<div class="card"><label for="dtbody">' + (deerBack ? 'Your message' : 'Your reply') + ' <span class="hint">goes out as a text from ' + esc(t.line || 'the Home Ground line') + ', signed Home Ground. Your own number is never shown</span></label>' +
             '<textarea id="dtbody" maxlength="' + esc(t.max || 300) + '" rows="3" autocapitalize="sentences"></textarea>' + emPickHtml('dtbody') +   // v224
             // v182: characters and texts, live; past 480 characters a warning, never a block.
             (t.optOut ? '<div class="status" id="dtopt">We have not texted this number in the last 30 days, so “Reply STOP to opt out.” is added to the end.</div>' : '') +   // v246
             '<div class="status" id="dtcount">' + esc(textCount('', t.max || 300).say) + '</div><div class="note warn" id="dtwarn" hidden></div><div class="err" id="dterr"></div>' +
-            '<button class="btn" id="dtsend" style="width:100%">Send text</button></div>'
+            '<button class="btn u-w-full" id="dtsend">Send text</button></div>'
           : '<div class="note warn" id="dtwhy">' + esc(t.why || 'A text cannot be sent to this hunter.') + '</div>') +
-        '<button class="btn ghost" id="dtback" style="width:100%;margin-top:8px">Back</button>';
+        '<button class="btn ghost u-w-full u-mt-8" id="dtback">Back</button>';
       elOr('dtback').onclick = back;
       const ro = document.getElementById('dtremopen'); if (ro) ro.onclick = () => { remOpen = true; remHint = ''; draw(t, ''); };
       const rn = document.getElementById('dtremno'); if (rn) rn.onclick = () => { remOpen = false; draw(t, ''); };
@@ -10194,7 +10194,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<p class="status">Tell the hunter why and how to dispose of the deer. Never argue it at the door. ' +
       'This goes on the Turned Away record and closes the drop-off. Nothing is texted to the hunter.</p>' +
       '<div class="err" id="taerr"></div>' +
-      '<button class="btn alt" id="taok">Log it as turned away</button> <button class="btn ghost" id="taback">Back</button></div>', false, id);
+      '<div class="pair"><button class="btn alt" id="taok">Log it as turned away</button><button class="btn ghost" id="taback">Back</button></div></div>', false, id);
     elOr('taback').onclick = () => showHome();
     elOr('taok').onclick = async e => {
       const why = document.getElementById('tawhy').value, note = document.getElementById('tanote').value.trim();
@@ -10337,7 +10337,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
               (d.backstop.firedLast30 > 3 ? 'The schedule is doing the opposite of its job \u2014 fill the days in.' : '')
             : 'It has not had to happen in the last 30 days.') + '</div>'
         : gaps ? '<div class="note ' + (d.days[0].number ? 'warn' : 'bad') + '"><b>' + gaps + ' of the next 14 days ' + (gaps === 1 ? 'has' : 'have') + ' nobody on call.</b> An unclaimed deer on those days falls to the managers.</div>' : '') +
-      (gaps && d.backstop ? '<div class="status" style="margin:8px 0">' + gaps + ' of the next 14 days ' + (gaps === 1 ? 'has' : 'have') + ' nobody rostered.</div>' : '') +
+      (gaps && d.backstop ? '<div class="status u-m-8_0">' + gaps + ' of the next 14 days ' + (gaps === 1 ? 'has' : 'have') + ' nobody rostered.</div>' : '') +
       last30Html(d) +
       '<div class="card">' + d.days.map(x =>
         '<div class="trow"><div><b>' + esc(dayName(x.date)) + '</b>' +
@@ -10345,7 +10345,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (x.name ? '' : '<div class="status">' + (d.backstop ? esc(first(d.backstop.name)) + ' by default' : 'nobody') + '</div>') + '</div>' +
         (d.manager ? '<select data-oc="' + esc(x.date) + '"><option value="">— nobody —</option>' +
           d.staff.map(p => '<option value="' + esc(p.number) + '"' + (p.number === x.number ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>'
-          : '<div class="tval" style="font-size:16px">' + esc(x.name ? first(x.name) : '—') + '</div>') +
+          : '<div class="tval u-fs-16">' + esc(x.name ? first(x.name) : '—') + '</div>') +
         '</div>').join('') + '</div>';
     box.querySelectorAll('select[data-oc]').forEach(sel => sel.onchange = async () => {
       sel.disabled = true;
@@ -10488,7 +10488,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (x.colour ? ' \u00b7 ' + esc(x.colour) : '') +
         '<div class="status">' + esc(x.hunter || 'no name') + ' \u00b7 ' + esc(x.deer || 'deer') +
         ' \u00b7 ' + detail + '</div></div>' +
-        '<div class="tval" style="font-size:17px">' + (x.waived ? '\u2014' : money(x.owing)) + '</div></div>';
+        '<div class="tval u-fs-17">' + (x.waived ? '\u2014' : money(x.owing)) + '</div></div>';
     };
 
     /* v173: "Select several". The ticks are kept through this screen's own redraws; a deer that has
@@ -10499,12 +10499,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const also = sel.length ? d.collect.filter(x => !deskSel.has(x.band) && sel.some(y => deskSame(x, y))) : [];
       return (also.length ? '<div class="note" id="alsohis"><b>Also his:</b> ' +
           also.map(x => '<button type="button" class="btn ghost" data-also="' + esc(x.band) + '" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">' + esc(x.band) + ' · ' + esc(x.deer || 'deer') + ' · ' + (x.kind === 'private' ? 'processing' : 'cold storage') + '</button>').join('') +
-          (also.length > 1 ? '<button type="button" class="btn" id="alsoall" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Add all ' + also.length + '</button>' : '') + '</div>' : '') +
-        '<button class="btn" id="relsel" style="width:100%;margin-top:8px"' + (sel.length ? '' : ' disabled') + '>Release selected (' + sel.length + ')</button>';
+          (also.length > 1 ? '<button type="button" class="btn u-m-4_6_0_0 u-p-8_10 u-fs-16" id="alsoall">Add all ' + also.length + '</button>' : '') + '</div>' : '') +
+        '<button class="btn u-w-full u-mt-8" id="relsel"' + (sel.length ? '' : ' disabled') + '>Release selected (' + sel.length + ')</button>';
     };
     box.innerHTML =
       (cachedAt
-        ? '<div class="status" style="margin:0 2px 8px">Last loaded ' +
+        ? '<div class="status u-m-0_2_8">Last loaded ' +
           (Date.now() - cachedAt < 60000 ? 'a moment ago' : Math.round((Date.now() - cachedAt) / 60000) + ' min ago') +
           ' · checking for changes…</div>'
         : '') +
@@ -10559,7 +10559,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             '<div class="status">' + esc(x.band) + ' · ' + esc(x.deer || 'deer') + ' · ' +
             (x.status === 'Processing' ? 'on the bench' : x.hours + ' h hung') +
             (x.paid ? ' · ' + money(x.paid) + ' of ' + money(x.price) + ' paid' : '') + '</div></div>' +
-            '<div class="tval" style="font-size:17px">' + money(x.owing) + '</div></div>').join('') +
+            '<div class="tval u-fs-17">' + money(x.owing) + '</div></div>').join('') +
           '</div>'
         : '') +
 
@@ -10641,7 +10641,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       esc(x.hunter || 'no name') + ' · ' + esc(x.deer || 'deer') +
       (x.confirmation ? ' · ' + esc(x.confirmation) : '') +
       (priv ? ' · finished ' + esc(x.since) : ' · in ' + x.daysHeld + ' days') + '</div>' +
-      (x.skull && !priv ? '<div class="note warn" style="font-size:17px"><b>The skull and antlers go with him.</b> ' +   // v251: a processed deer's head is tracked on the skull list
+      (x.skull && !priv ? '<div class="note warn u-fs-17"><b>The skull and antlers go with him.</b> ' +   // v251: a processed deer's head is tracked on the skull list
         'It is tagged ' + esc(band) + ' at the skinning station. Do not let him leave without it.</div>' +
         '<label class="choice"><input id="skullwent" type="checkbox"> <span><b>The skull went with him</b></span></label>' : '') +   // v176
       breakdown +
@@ -10737,8 +10737,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   let coldFees = null, coldFeesOpen = false, coldFeesAt = 0, coldFeesBusy = false;
   function coldFeesBox() {
     if (!seesCounter()) return '';
-    return '<div id="coldfees" style="margin:4px 0 10px">' + (!coldFeesOpen
-      ? '<button class="btn ghost" id="cfopen" style="width:100%">Fees and collection: what is owed, who to call</button>'
+    return '<div class="u-m-4_0_10" id="coldfees">' + (!coldFeesOpen
+      ? '<button class="btn ghost u-w-full" id="cfopen">Fees and collection: what is owed, who to call</button>'
       : coldFees ? coldFeesHtml(coldFees) : '<p class="status">Loading the fees…</p>') + '</div>';
   }
   function coldFeesHtml(d) {
@@ -10754,7 +10754,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (x.phone ? ' · <a href="tel:' + esc(String(x.phone).replace(/[^\d+]/g, '')) + '">' + esc(x.phone) + '</a>' : ' · no phone on file') +
         (x.attempts ? ' · ' + x.attempts + ' attempt' + (x.attempts === 1 ? '' : 's') + ' logged' : '') +
         '</div></div>' +
-        '<div class="tval" style="font-size:17px">' + (x.waived ? '-' : money(x.owing)) + '</div></div>';
+        '<div class="tval u-fs-17">' + (x.waived ? '-' : money(x.owing)) + '</div></div>';
     };
     return (d.charging
         ? '<div class="card"><b>What cold storage costs</b><div class="status">' +
@@ -10779,7 +10779,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           'and it only binds because the drop-off slip says so.</div>'
         : '') +
       '<div class="form" id="actbox"></div>' +
-      '<button class="plain" id="cfclose" style="display:block;margin:4px auto 0">Hide fees and collection</button>';
+      '<button class="plain u-d-block u-m-4_auto_0" id="cfclose">Hide fees and collection</button>';
   }
   function coldFeesWire() {
     const box = document.getElementById('coldfees'); if (!box) return;
@@ -10805,7 +10805,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       coldFeesAt = Date.now();   // so a failure is not asked again on every redraw
       const b = document.getElementById('coldfees');
       if (b && coldFeesOpen && !coldFees) b.innerHTML = '<div class="note bad" id="cferr">' + esc(e.offline ? 'The fees need signal.' : e.message) + '</div>' +
-        '<button class="plain" id="cfclose" style="display:block;margin:4px auto 0">Hide fees and collection</button>';
+        '<button class="plain u-d-block u-m-4_auto_0" id="cfclose">Hide fees and collection</button>';
       const c = document.getElementById('cfclose'); if (c) c.onclick = () => { coldFeesOpen = false; if (current === 'board') showBoard(); };
     } finally { coldFeesBusy = false; }
   }
@@ -10882,8 +10882,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const weekOptsHtml = (weeks, cur) => weeks.map((w, i) => '<option value="' + (i ? esc(w.week) : '') + '"' + ((i ? w.week : '') === (cur || '') ? ' selected' : '') + '>' +
     esc(w.label + (w.label === 'This week' || w.label === 'Last week' ? ' (' + w.range + ')' : '') + (w.paid ? ' · Paid' : '')) + '</option>').join('');
   /* A week's state in words: Paid, or Not paid yet, and Pay not final while questions are open. */
-  const weekStateHtml = w => w.paid === undefined ? '' : w.paid ? ' <span class="ok" data-weekpaid style="font-weight:700">Paid</span>'
-    : ' <span data-weeknotpaid style="font-weight:700">Not paid yet</span>' + (w.payOpen || w.closePend ? ' <span class="warn" data-weeknotfinal style="font-weight:700">· Pay not final</span>' : '');
+  const weekStateHtml = w => w.paid === undefined ? '' : w.paid ? ' <span class="ok u-fw-700" data-weekpaid>Paid</span>'
+    : ' <span class="u-fw-700" data-weeknotpaid>Not paid yet</span>' + (w.payOpen || w.closePend ? ' <span class="warn u-fw-700" data-weeknotfinal>· Pay not final</span>' : '');
   function weekHtml(w) {
     const s = S();
     const row = (label, val, note, cls) => '<div class="trow' + (cls ? ' ' + cls : '') + '"><div><b>' + esc(label) + '</b>' + (note ? '<div class="status">' + esc(note) + '</div>' : '') + '</div><div class="tval">' + esc(val) + '</div></div>';
@@ -10906,7 +10906,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (w.late && w.late.length ? w.late.map(l => '<div class="trow laterow" data-late="' + esc(l.band) + '"><div><b>' + esc(l.amount < 0 ? 'Adjustment' : 'Late credit') + '</b>' +
         '<div class="status">' + esc(String(l.say || '').replace(/^(Late credit|Adjustment) · /, '') + (l.hunter ? ' · ' + l.hunter : '') + ' · included above') + '</div></div>' +
         '<div class="tval">' + esc(sUsd(l.amount)) + '</div></div>').join('') : '') +
-      (w.asPaid ? '<div class="status" data-aspaid style="margin:2px 0 6px">This week is closed: these are the figures it paid.</div>' : '') +
+      (w.asPaid ? '<div class="status u-m-2_0_6" data-aspaid>This week is closed: these are the figures it paid.</div>' : '') +
       /* v182 (backend 159): no intake fee, call-out pay or standby from 12/7/2026. Each line shows
          only while there is money on it, in the backend's words: a week that earned some keeps it. */
       (w.intakePay ? row('At the door', usd(w.intakePay), (w.intakeSay || ((w.paidIntakes === undefined ? (w.intakes || 0) : w.paidIntakes) + ' deer at $' + (nz(s.intakeFee, 10)))) +
@@ -10915,7 +10915,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (w.standbyPay ? row('On call', usd(w.standbyPay), w.standbySay || '', 'standbyrow') : '') +
       (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' paid on the close-out crew') : '') +   // v175: its own line; the weekly wage no longer leaves anybody unpaid
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'paid by the week') : '') +
-      (!w.pay && w.deer > 0 ? '<div class="status" data-nopiece style="margin:2px 0 6px">No piece or skinning pay is earned on this number (Settings “No piece pay for”).</div>' : '') +   // v176
+      (!w.pay && w.deer > 0 ? '<div class="status u-m-2_0_6" data-nopiece>No piece or skinning pay is earned on this number (Settings “No piece pay for”).</div>' : '') +   // v176
       (w.adjustPay || (w.adjustments || []).length ? (w.adjustments && w.adjustments.length ? w.adjustments : [{ amount: w.adjustPay, reason: '' }]).map(a => row('Adjustment', usd(a.amount), (a.reason || 'Pay adjustments') + (a.date ? ' · ' + a.date : ''))).join('') : '') +
       row(w.current === false ? 'Week total' : 'This week', usd(total + (w.adjustPay || 0)), '') +
       (w.uncheckedHours ? row('Unchecked hours', one(w.uncheckedHours), 'closed automatically, waiting for a manager; not counted for overtime until checked', 'warnrow') : '') +
@@ -10923,7 +10923,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (w.payOpen ? row('Pay not final', w.payOpen + (w.payOpen === 1 ? ' pay question' : ' pay questions') + ' open', 'a manager settles ' + (w.payOpen === 1 ? 'it' : 'them') + ' before payroll', 'warnrow') : '') +   // v186
       (w.closePend ? '<div data-closepend>' + row('Pay not final', w.closePend.pay ? usd(w.closePend.pay) + ' pending' : 'pending', (w.closePend.say || []).join(' '), 'warnrow') + '</div>' : '') +   // v233 (backend 206)
       (w.otherTapHours ? row('Other hours with processing taps', one(w.otherTapHours), 'a manager has to check these', 'warnrow') : '') +
-      '<div class="status" style="margin-top:8px">All clocked time counts, including cleaning, waiting and training.' +
+      '<div class="status u-mt-8">All clocked time counts, including cleaning, waiting and training.' +
       (w.topUp ? ' <b data-topup>Minimum-wage top-up (required by law): ' + usd(w.topUp) + '</b> so far this week, so every hour clocked is paid at least minimum wage.' : '') +
       /* Overtime used to say only how many hours you had gone over, which told nobody what was
          owed. With a weekly wage and a piece rate in the same week the rate is the weighted
@@ -10935,8 +10935,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* ---------- v183: Numbers is one entry point: My numbers, Team numbers (managers), In process ---------- */
   function numTabs(cur) {
     const tabs = [['numbers', 'My numbers']].concat(isMgr() ? [['team', 'Team numbers']] : []);   // v228: In process is on the Lugs screen
-    return '<div id="numtabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">' + tabs.map(t => '<button type="button" class="btn' + (t[0] === cur ? '' : ' ghost') + '" data-numtab="' + t[0] + '"' +
-      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:52px">' + t[1] + '</button>').join('') + '</div>';
+    return '<div id="numtabs" class="tabs">' + tabs.map(t => '<button type="button" class="' + (t[0] === cur ? 'on' : '') + '" data-numtab="' + t[0] + '"' +
+      (t[0] === cur ? ' aria-current="page"' : '') + '>' + t[1] + '</button>').join('') + '</div>';
   }
   function numTabsWire() { $app.querySelectorAll('[data-numtab]').forEach(b => b.onclick = () => { if (b.getAttribute('aria-current')) return; (GO[b.dataset.numtab] || showHome)(); }); }
 
@@ -10970,7 +10970,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function ipCss() {
     if (document.getElementById('ipcss')) return;
     const c = document.createElement('style'); c.id = 'ipcss';
-    c.textContent = '.iprow{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:#fff;border:1px solid var(--line);border-left:6px solid var(--green);border-radius:10px;padding:10px 12px;margin:8px 0 0;cursor:pointer}' +
+    c.textContent = '.iprow{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:#fff;border:1px solid var(--line);border-left:6px solid var(--sage);border-radius:10px;padding:10px 12px;margin:8px 0 0;cursor:pointer}' +
       '.iprow.amber{background:#FFF4D6;border-left-color:#B8860B}.iprow.red{background:#FDE7E5;border-left-color:#B3261E}' +
       '.iprow .ipage{float:right;font-weight:800;margin-left:8px}.iprow.red .ipage{color:#B3261E}.iprow.amber .ipage{color:#7A5A00}';
     document.head.appendChild(c);
@@ -10979,7 +10979,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (isViewer()) return showHome();
     ipCss();
     const L = inProcessLists(), lim = ipHours();
-    const sec = (id, title, sub, list, empty) => '<div class="card" id="' + id + '"><b style="font-size:18px">' + title + ' (' + list.length + ')</b><div class="status">' + sub + '</div>' +
+    const sec = (id, title, sub, list, empty) => '<div class="card" id="' + id + '"><b class="u-fs-18">' + title + ' (' + list.length + ')</b><div class="status">' + sub + '</div>' +
       (list.length ? list.map(ipRow).join('') : '<p class="status">' + empty + '</p>') + '</div>';
     frame('inprocess', 'In process', numTabs('inprocess') +
       '<p class="status">Amber after ' + lim[0] + ' hours in the same stage, red after ' + lim[1] + '. Tap a deer to open it.</p>' +
@@ -11015,7 +11015,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const b = backlogSum();
     return '<button type="button" class="card" id="backlog" data-backlog data-blugs="' + b.lugs + '" data-boldest="' + b.oldest + '" data-bhang="' + b.hanging + '" data-bpast="' + b.past + '"' +
       ' style="display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;margin:0 0 10px">' +
-      '<b>Today\u2019s backlog</b><div style="margin-top:4px">' + esc(backlogText(b)) + '</div><div class="status">Tap to open Lugs.</div></button>';
+      '<b>Today\u2019s backlog</b><div class="u-mt-4">' + esc(backlogText(b)) + '</div><div class="status">Tap to open Lugs.</div></button>';
   }
 
   /* ---------- v183 (backend 160): the pork fat, said big ---------- */
@@ -11029,8 +11029,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v251: on the ground venison only; the ground and steak pounds under it, and about how many packages the steaks make. `m`: lugSum's. */
   function porkSay(d, m) {
     const p = porkPctD(d), lb = porkLbFor(d, m.ground), L = lugsOfD(d), fb = S().fatBand || [7, 13], g = r1(p.pct / (100 + p.pct) * 100), k = steakPacks(m.steaks);
-    const under = '<div data-porksum style="font-size:18px;font-weight:400;margin-top:6px">Ground venison <b>' + esc(one(m.ground)) + ' lb</b> · ' + (m.steaks > 0 ? 'steaks <b>' + esc(one(m.steaks)) + ' lb</b>' : 'no steaks') + '</div>' +
-      (m.steaks > 0 ? '<div data-steakexp style="font-size:18px;font-weight:400">' + esc(one(m.steaks)) + ' lb of steaks: about <b>' + k + ' package' + (k === 1 ? '' : 's') + '</b></div>' : '');
+    const under = '<div class="u-fs-18 u-fw-400 u-mt-6" data-porksum>Ground venison <b>' + esc(one(m.ground)) + ' lb</b> · ' + (m.steaks > 0 ? 'steaks <b>' + esc(one(m.steaks)) + ' lb</b>' : 'no steaks') + '</div>' +
+      (m.steaks > 0 ? '<div class="u-fs-18 u-fw-400" data-steakexp>' + esc(one(m.steaks)) + ' lb of steaks: about <b>' + k + ' package' + (k === 1 ? '' : 's') + '</b></div>' : '');
     const box = (kind, cls, head, more) => '<div class="note ' + cls + '" data-pork="' + kind + '" data-porklb="' + esc(one(lb)) + '" style="margin:0 0 10px' + (kind === 'add' ? ';border:3px solid #B8860B' : '') + '"><div style="font-size:' + (kind === 'add' ? 32 : 22) + 'px;font-weight:900;line-height:1.15">' + head + '</div>' + under + more + '</div>';
     if (!(m.ground > 0)) return box('none', 'ok', 'All steaks: nothing to grind', '');
     if (!(p.pct > 0)) return box('none', 'ok', 'No pork fat for this deer', '<div class="status">' + esc(capFirst(p.why)) + '.</div>');
@@ -11327,15 +11327,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      list a row says the hunter's last name. */
   function coRowHtml(r, act, mgr) {
     const head = '<div class="nm"><b>' + (r.lug ? 'Lug ' + lugTxt([r.lug]) : 'No lug on record') + '</b> · band ' + esc(r.band) + ' · ' + esc(r.board ? r.last : (r.hunter || r.last)) +
-      '<div class="status" style="margin:2px 0 0" data-codid>' + esc(r.did) + '</div></div>';
+      '<div class="status u-m-2_0_0" data-codid>' + esc(r.did) + '</div></div>';
     if (!act || !r.lug) return '<div ' + (r.lug ? 'data-cblug="' + r.lug + '"' : 'data-cbnolug') + ' data-cbheld="' + esc(r.band) + '" style="border-top:1px solid var(--line);padding:6px 0">' + head + '</div>';
     return '<div data-colug="' + r.lug + '" data-coband="' + esc(r.band) + '"' + (r.board ? ' data-coboard' : '') + ' style="border-top:1px solid var(--line);padding:6px 0">' + head +
-        '<div class="seg" style="flex-wrap:wrap;gap:6px;margin:6px 0 0"><button type="button" data-coa="meat" class="good">Still has meat in it</button>' +
+        '<div class="seg u-fxw-wrap u-gap-6 u-m-6_0_0"><button type="button" data-coa="meat" class="good">Still has meat in it</button>' +
         (r.proc ? '<button type="button" data-coa="finish" class="na">Packaged: finish it now</button>' : '') +
         (mgr ? '<button type="button" data-coa="empty" class="bad">Empty: free it</button>' : '') + '</div>' +
-        (mgr ? '' : '<p class="status" style="margin:4px 0 0" data-cohint>Empty? Only a manager can free a lug: get one.</p>') +
-        '<div data-cofree hidden style="margin-top:6px"><input type="text" data-cowhy placeholder="Why is it empty? It goes on the corrective action." maxlength="200">' +
-        '<button type="button" class="btn" data-cofreego style="margin-top:6px">Free lug ' + lugTxt([r.lug]) + '</button> <button type="button" class="btn ghost" data-cofreex>Cancel</button>' +
+        (mgr ? '' : '<p class="status u-m-4_0_0" data-cohint>Empty? Only a manager can free a lug: get one.</p>') +
+        '<div class="u-mt-6" data-cofree hidden><input type="text" data-cowhy placeholder="Why is it empty? It goes on the corrective action." maxlength="200">' +
+        '<div class="pair"><button type="button" class="btn" data-cofreego>Free lug ' + lugTxt([r.lug]) + '</button><button type="button" class="btn ghost" data-cofreex>Cancel</button></div>' +
         '<div class="err" data-coferr></div></div></div>';
   }
   const coGoneHtml = x => '<div data-cogone="' + x.lug + '" style="border-top:1px solid var(--line);padding:6px 0"><b>Lug ' + lugTxt([x.lug]) + '</b> · band ' + esc(x.band) + (x.hunter ? ' · ' + esc(x.hunter) : '') +
@@ -11403,8 +11403,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     done.closeOut = true;   // v251: back to the close-out, not to "Packaged"
     act('finish', d, c.querySelector('.form'), done);
   }
-  const coBackHtml = b => coLug && coLug.going === b ? '<div class="note warn" id="coback" style="font-size:17px"><b>From the close-out.</b> Finish packaging for this deer; once it is saved you go back to the close-out. ' +
-    '<button type="button" class="btn ghost" id="cobackgo" style="display:block;margin-top:6px">Back to the close-out</button></div>' : '';
+  const coBackHtml = b => coLug && coLug.going === b ? '<div class="note warn u-fs-17" id="coback"><b>From the close-out.</b> Finish packaging for this deer; once it is saved you go back to the close-out. ' +
+    '<button type="button" class="btn ghost u-d-block u-mt-6" id="cobackgo">Back to the close-out</button></div>' : '';
   function coBackWire() { const b = document.getElementById('cobackgo'); if (b) b.onclick = () => { const k = coLug; if (!k) return showHome(); k.going = ''; showCloseOut(k.day, k.unit); }; }
   /* "Empty: free it": a manager, a reason, straight to the server (backend 188 writes the corrective action). */
   async function coLugFree(k, b, row, back) {
@@ -11444,12 +11444,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         since: x['Processing started'] || x['Skinning started'] || x.Intake || '' }))));
     return L.sort((a, b) => ((parse(a.since) || 0) - (parse(b.since) || 0)) || a.lug - b.lug);
   }
-  const lugsFullList = held => '<ul style="margin:6px 0 8px;padding-left:20px">' + held.map(x => '<li data-nfheld="' + x.lug + '"><b>Lug ' + lugTxt([x.lug]) + '</b>: band ' + esc(x.band) +
+  const lugsFullList = held => '<ul class="u-m-6_0_8 u-pl-20">' + held.map(x => '<li data-nfheld="' + x.lug + '"><b>Lug ' + lugTxt([x.lug]) + '</b>: band ' + esc(x.band) +
     (x.hunter ? ' (' + esc(x.hunter) + ')' : '') + (x.since ? ', since ' + esc(coAtSay(x.since)) : '') + '</li>').join('') + '</ul>';
-  const lugsFullHtml = d => '<div class="note bad" id="nofreelugs" style="margin:8px 0"><b>No lug is free.</b> Every lug holds a deer that isn\u2019t finished, longest first:' +
+  const lugsFullHtml = d => '<div class="note bad u-m-8_0" id="nofreelugs"><b>No lug is free.</b> Every lug holds a deer that isn\u2019t finished, longest first:' +
     '<div id="nflist">' + lugsFullList(lugsFullHeld(null, d)) + '</div>' +
     (isMgr() ? '<button type="button" class="btn alt" id="nflugs">Open the Lugs board to free them</button>'
-      : '<button type="button" class="btn alt" id="nflask">Ask a manager to free lugs</button><div class="status" id="nflsaid" style="margin-top:6px"></div>') + '</div>';
+      : '<button type="button" class="btn alt" id="nflask">Ask a manager to free lugs</button><div class="status u-mt-6" id="nflsaid"></div>') + '</div>';
   function lugsFullWire(box, d) {
     const nf = box.querySelector('#nofreelugs'); if (!nf) return;
     const ml = nf.querySelector('#nflugs'); if (ml) ml.onclick = () => showLugs();
@@ -11477,7 +11477,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Before this lug goes to the sink');
     w.innerHTML = '<div class="hgboardin" style="background:#7A1F12"><div class="bdh">BEFORE THE SINK</div>' +
       '<div class="bdone"><div class="bdname" id="sinktxt">Tap Finish packaging before this lug goes to the sink.</div>' +
-      '<div class="bdband" style="margin-top:8px">Band ' + esc(band(d.Band)) + '</div>' + (L.length ? '<div class="bdlug">Lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L)) + '</div>' : '') + '</div>' +
+      '<div class="bdband u-mt-8">Band ' + esc(band(d.Band)) + '</div>' + (L.length ? '<div class="bdlug">Lug' + (L.length > 1 ? 's ' : ' ') + esc(lugTxt(L)) + '</div>' : '') + '</div>' +
       '<button class="bdbtn" id="sinkok" style="color:#7A1F12">Got it</button></div>';
     document.body.appendChild(w);
     elOr('sinkok').onclick = () => w.remove();
@@ -11490,7 +11490,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function showLugsInUse() {
     if (isViewer()) return showHome();
     const L = lugsInUse();
-    frame('lugsinuse', 'Lugs in use', '<div class="note warn" data-lugcheck style="font-size:18px"><b>Check this against the board.</b> Anything different: tell a manager now.</div>' +
+    frame('lugsinuse', 'Lugs in use', '<div class="note warn u-fs-18" data-lugcheck><b>Check this against the board.</b> Anything different: tell a manager now.</div>' +
       '<div class="card scroll"><table id="liutable"><thead><tr><th>Lug</th><th>Band</th><th>Hunter</th><th>Stage</th></tr></thead><tbody>' +
       (L.length ? L.map(x => '<tr data-liu="' + esc(band(x.d.Band)) + '" style="cursor:pointer"><td><b>' + esc(lugTxt(x.lugs)) + '</b></td><td>' + esc(band(x.d.Band)) + '</td><td>' + esc(boardName(x.d)) + '</td><td>' + esc(x.stage) + '</td></tr>').join('')
         : '<tr><td colspan="4">No lug is in use. A lug shows here once a deer’s meat goes into it.</td></tr>') + '</tbody></table></div>');
@@ -11503,9 +11503,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      one collapsed line, outside the match. With no deer in a lug the board should be empty: one tick.
      v211: a board to photograph shows the photo beside the board entries on the Log, and cannot be
      ticked without a fresh one. */
-  const cbPhotoHtml = f => f ? '<p class="status" id="cbpwho" style="margin-top:0">Board photo taken by ' + esc(f.by) + ' at ' + esc(bpWhen(f.ms)) + '.</p>' +
+  const cbPhotoHtml = f => f ? '<p class="status u-mt-0" id="cbpwho">Board photo taken by ' + esc(f.by) + ' at ' + esc(bpWhen(f.ms)) + '.</p>' +
       '<img id="cbpimg" alt="The ' + BOARD_U + ' dry-erase board" style="width:100%;border-radius:8px" hidden><p class="status" id="cbpload">Loading the photo…</p>'
-    : '<div class="note bad" id="cbpnone" style="margin-top:0"><b>No board photo since the last board entry today.</b> This can’t be ticked without one. Signing without it records “no board photo” and tells Joe and Graham.</div>' +
+    : '<div class="note bad u-mt-0" id="cbpnone"><b>No board photo since the last board entry today.</b> This can’t be ticked without one. Signing without it records “no board photo” and tells Joe and Graham.</div>' +
       '<label class="btn alt" for="cbpcam" id="cbptake">Take photo</label><input id="cbpcam" class="camin" type="file" accept="image/*" capture="environment"><div class="err" id="cbperr"></div>';
   function closeBoardHtml(forDate, lugs) {
     const act = !!lugs && !forDate, mgr = isMgr();
@@ -11513,16 +11513,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const rows = onB.concat(bpHeldD().filter(d => !lugsOfD(d).length).map(coHeldRow)), gone = act && coLug ? coLug.gone : [];
     const pk = cbPacked(forDate), empty = !rows.length;
     const s = forDate ? { on: false } : bpState(), photo = s.on && !empty, f = photo ? s.fresh : null, dis = photo && !f ? ' disabled' : '';
-    const offH = act && offB.length ? '<div data-cboff style="margin-top:10px"><b>Lugs held, not on this board</b><p class="status" style="margin:2px 0 4px">A deer still hanging, or broken down in another unit: not part of the match. Answer for each before the lugs go to the sink.</p>' +
+    const offH = act && offB.length ? '<div class="u-mt-10" data-cboff><b>Lugs held, not on this board</b><p class="status u-m-2_0_4">A deer still hanging, or broken down in another unit: not part of the match. Answer for each before the lugs go to the sink.</p>' +
       offB.map(r => coRowHtml(r, true, mgr)).join('') + '</div>' : '';
     const list = act ? '<div id="colugs">' + rows.map(r => coRowHtml(r, true, mgr)).join('') + offH + gone.map(coGoneHtml).join('') + '<div class="err" id="colugerr"></div></div>'
       : '<div id="cbheld">' + rows.map(r => coRowHtml(r, false, mgr)).join('') + '</div>';
     const pkH = pk.length ? '<details id="cbpacked" data-n="' + pk.length + '" style="margin:10px 0"><summary style="cursor:pointer"><b>Packaged today (off the board): ' + pk.length + ' deer</b></summary>' +
-      '<p class="status" style="margin:4px 0">Not part of the check: a deer’s line comes off the board once it is packaged.</p>' +
+      '<p class="status u-m-4_0">Not part of the check: a deer’s line comes off the board once it is packaged.</p>' +
       pk.map(p => '<div class="ln" data-cbpk="' + esc(p.band) + '">' + esc(p.band) + ' · ' + esc(p.last) + (p.at ? ' · packaged ' + esc(p.at) : '') + (p.by ? ' by ' + esc(p.by) : '') + '</div>').join('') + '</details>' : '';
     if (empty) return '<div class="part" id="cboardbox" data-cbempty="1"><h3>' + esc(LUG_BOARD_LINE) + '</h3>' +
-      '<div class="note ok" id="cbempty" style="font-size:18px"><b>No lugs in use: the board should be empty.</b></div>' + (act && (offB.length || gone.length) ? list : '') + pkH +
-      '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good" id="cbemptyok">Yes, the board is empty</button></div>' +
+      '<div class="note ok u-fs-18" id="cbempty"><b>No lugs in use: the board should be empty.</b></div>' + (act && (offB.length || gone.length) ? list : '') + pkH +
+      '<div class="seg u-m-8_0"><button type="button" data-lb="Yes" class="good" id="cbemptyok">Yes, the board is empty</button></div>' +
       '<button type="button" class="plain" data-lb="No" id="cbnotempty" style="padding:0">It isn’t empty</button>' +
       '<input type="text" id="lbnote" placeholder="What is still on the board?" maxlength="200" hidden></div>';
     return '<div class="part" id="cboardbox"' + (photo ? ' data-bp="' + (f ? 'fresh' : 'none') + '"' + (f ? ' data-bpid="' + esc(f.id) + '"' : '') : '') + '><h3>' + esc(LUG_BOARD_LINE) + '</h3>' +
@@ -11531,8 +11531,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       list + pkH +
       (photo ? '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start;margin:6px 0"><div id="cbphoto" style="flex:1 1 220px;min-width:200px">' + cbPhotoHtml(f) + '</div>' +
         '<div id="cbplog" style="flex:1 1 200px"><b>On the board, from the Log</b>' + bpEntriesHtml(s) + '</div></div>' : '') +
-      '<p class="why" style="margin-top:8px"><b>Do the lugs above match the board?</b></p>' +
-      '<div class="seg" style="margin:8px 0"><button type="button" data-lb="Yes" class="good"' + dis + '>Yes, they match</button><button type="button" data-lb="No" class="bad"' + dis + '>No</button></div>' +
+      '<p class="why u-mt-8"><b>Do the lugs above match the board?</b></p>' +
+      '<div class="seg u-m-8_0"><button type="button" data-lb="Yes" class="good"' + dis + '>Yes, they match</button><button type="button" data-lb="No" class="bad"' + dis + '>No</button></div>' +
       '<input type="text" id="lbnote" placeholder="What doesn’t match?" maxlength="200" hidden></div>';
   }
   // v216: a photo taken on the close-out fills the photo column and opens Yes / No; the list and its answers stay.
@@ -11608,14 +11608,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.innerHTML = list.length ? list.map(x => '<div class="card" data-doorrow="' + esc(x.number) + '"><div style="font-size:24px;font-weight:800">' + esc(x.name) + '</div>' +
       '<div class="status">In since ' + esc(t12(hhmm(x.since))) + '</div>' +
       '<button class="btn alt" data-doorout="' + esc(x.number) + '" style="width:100%;font-size:22px;padding:18px;margin-top:10px">Clock out</button><div data-doorpad="' + esc(x.number) + '"></div></div>').join('')
-      : '<div class="card"><p class="status" style="margin:0">Nobody is clocked in. People show here when they clock in.</p></div>';
+      : '<div class="card"><p class="status u-m-0">Nobody is clocked in. People show here when they clock in.</p></div>';
     box.querySelectorAll('[data-doorout]').forEach(b => b.onclick = () => {
       box.querySelectorAll('[data-doorpad]').forEach(p => { p.innerHTML = ''; });
       const num = b.dataset.doorout, x = list.find(y => y.number === num) || { name: num }, host = box.querySelector('[data-doorpad="' + CSS.escape(num) + '"]');
       host.innerHTML = '<label for="doorpin" style="margin-top:10px">' + esc(first(x.name)) + ', enter your PIN</label>' +
         '<input id="doorpin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" style="font-size:28px;letter-spacing:6px">' +
         '<div class="err" id="doorerr"></div><button class="btn" id="doorgo" style="width:100%;font-size:20px;padding:16px;margin-top:6px">Clock ' + esc(first(x.name)) + ' out</button>' +
-        '<button class="btn ghost" id="doorx" style="width:100%;margin-top:6px">Cancel</button>';
+        '<button class="btn ghost u-w-full u-mt-6" id="doorx">Cancel</button>';
       const pin = document.getElementById('doorpin'); try { pin.focus(); } catch (e) { /* no keyboard */ }
       elOr('doorx').onclick = () => { host.innerHTML = ''; };
       const go = async () => {
@@ -11640,7 +11640,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function siteBannerHtml() {
     if (!isMgr() || S().site) return '';
     return '<button type="button" class="note bad" id="sitebanner" style="display:block;width:100%;text-align:left;font:inherit;cursor:pointer"><b>Away check is off.</b> Tap here at the facility to set Home Ground’s location.' +
-      '<span class="status" id="sitebanmsg" style="display:block"></span></button>';
+      '<span class="status u-d-block" id="sitebanmsg"></span></button>';
   }
   function siteHere(msg, done, btn) {
     if (!navigator.geolocation) return msg('This phone or browser has no location.');
@@ -11679,9 +11679,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<button type="button" data-cq="yes">Yes</button><button type="button" data-cq="left">No, I left before close-out</button><button type="button" data-cq="notoday">Close-out wasn’t that day</button></div>' +
         '<label style="margin-top:8px">Was your station and gear clean?</label><div class="seg" style="margin:4px 0">' +
         '<button type="button" data-cqc="yes">Yes</button><button type="button" data-cqc="no">No</button></div>' +
-        '<div class="err" id="cqerr"></div><button class="btn" id="cqsave">Save</button> <button class="btn ghost" id="cqskip">Skip</button></div>' : '') +
+        '<div class="err" id="cqerr"></div><div class="pair"><button class="btn" id="cqsave">Save</button><button class="btn ghost" id="cqskip">Skip</button></div></div>' : '') +
       (fa && fa.asked ? '<div class="note warn" id="askcard"><b>A manager is checking your hours.</b> ' + esc(fa.by || 'A manager') + ' asks about your shift of ' + esc(fa.date || '') +
-        ', which ended at ' + esc(t12(fa.out || '')) + '. <button class="btn" id="askans" style="margin-top:6px">Answer</button></div>' : '');
+        ', which ended at ' + esc(t12(fa.out || '')) + '. <button class="btn u-mt-6" id="askans">Answer</button></div>' : '');
   }
   function hoursCardsWire(h, clockErr) {
     const pick = {};
@@ -11737,10 +11737,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!cf || (!cf.fails.length && !cf.actions.length)) return '';
     const s = S().preopMove || {};
     return '<div class="card" data-cofails><b>Close-outs that failed the pre-op</b>' +
-      cf.fails.map(f => '<div data-cofail style="border-top:1px solid var(--line);padding:6px 0">' + esc(f.unit + ' close-out ' + String(f.date).replace(/\/\d{4}$/, '')) + ': <b>' + f.score + '%</b>' +
+      cf.fails.map(f => '<div class="u-bt-1_solid_line u-p-6_0" data-cofail>' + esc(f.unit + ' close-out ' + String(f.date).replace(/\/\d{4}$/, '')) + ': <b>' + f.score + '%</b>' +
         (f.preopBy ? ' <span class="status">pre-op by ' + esc(f.preopBy) + '</span>' : '') + (f.lines ? '<div class="status">' + esc(f.lines) + '</div>' : '') + '</div>').join('') +
       cf.actions.map(a => '<div class="note ' + (a.open ? 'warn' : 'ok') + '" data-coca style="margin-top:6px">Corrective action ' + (a.open ? '<b>open</b>: a manager will talk with you about it.' : 'closed: ' + esc(a.outcome) + '.') + '</div>').join('') +
-      (s.failAt != null ? '<div class="status" style="margin-top:4px">A close-out fails when the next pre-op scores it ' + esc(s.failAt) + '% or less' + (s.checkFrom ? ' and a manager on neither crew finds the work wasn’t done' : '') + '.</div>' : '') + '</div>';
+      (s.failAt != null ? '<div class="status u-mt-4">A close-out fails when the next pre-op scores it ' + esc(s.failAt) + '% or less' + (s.checkFrom ? ' and a manager on neither crew finds the work wasn’t done' : '') + '.</div>' : '') + '</div>';
   }
   /* ---------- v253 (Joe, 12/27/2026): Team numbers on one screen ----------
      It was one table of 22 columns that scrolled sideways. Now: a week or the season, a few columns each, and the rest of a
@@ -11778,11 +11778,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       A + '>.navrow{grid-area:nav;position:static;margin:2px 0;padding:0;border:0;gap:6px}' + A + ' .navb{min-height:48px;padding:0 6px}' +
       A + '>h1{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}' +   /* the tab says it, and is drawn as the title */
       A + ' [data-numtab=team]{grid-area:ttl;justify-self:start;min-height:0!important;padding:0!important;border:0;background:none;color:var(--ink);font-size:18px;line-height:19px;font-weight:700;text-align:left;cursor:default}' +
-      A + ' [data-numtab=numbers]{grid-area:myn;align-self:center;min-height:48px!important;margin-left:6px;padding:8px 11px!important;font-size:16px}' +
-      A + '>#sync{grid-area:syn;font-size:13px;line-height:15px}' + A + '>#sync .pill,' + A + '>#sync .status,' + A + '>#sync button.plain{font-size:13px;line-height:15px;padding-top:0;padding-bottom:0}' + A + '>#sync .pill{padding-left:6px;padding-right:6px}' +
+      A + ' [data-numtab=numbers]{grid-area:myn;align-self:center;min-height:48px!important;margin-left:4px;padding:8px 6px!important;font-size:16px;border-radius:12px}' +
+      A + '>#sync{grid-area:syn;font-size:13px;line-height:15px;white-space:nowrap}' + A + '>#sync:has(.note,.htban,#qbtn){white-space:normal}' + A + '.tflow>#sync{white-space:normal}' + A + '>#sync .pill,' + A + '>#sync .status,' + A + '>#sync button.plain{font-size:13px;line-height:15px;padding-top:0;padding-bottom:0}' + A + '>#sync .pill{padding-left:4px;padding-right:4px;margin-right:-2px;letter-spacing:-.1px}' +
       A + ' [data-numtab],' + A + '>#sync button.plain,.tfac .twhat{font-family:inherit}' + A + '>#sync:has(.note,.htban,#qbtn){grid-area:ful}' +
       A + '>#team{grid-area:lst;display:flex;flex-direction:column;min-height:0;margin-top:3px}' +
-      '@media (max-width:359px){.tfold{font-size:14px!important}.tsw{flex:1 1 100%!important}.tsw button{flex:1}' + A + ' .navb{font-size:16px;padding:0 2px}' + A + ' .mico{min-width:42px;padding:4px 0 2px}}' +
+      '@media (max-width:359px){' + A + '>#sync{white-space:normal}.tfold{font-size:14px!important}.tsw{flex:1 1 100%!important}.tsw button{flex:1}' + A + ' .navb{font-size:16px;padding:0 2px}' + A + ' .mico{min-width:42px;padding:4px 0 2px}}' +
       /* The week, and which figures. */
       '.tctl{flex:none;display:flex;flex-wrap:wrap;align-items:stretch;gap:4px 6px}' +
       '.tpick{position:relative;flex:1 1 170px;min-width:0;min-height:48px;padding:3px 24px 3px 9px;border:1px solid var(--line);border-radius:12px;background:var(--card);display:flex;flex-direction:column;justify-content:center;line-height:18px}' +
@@ -11958,7 +11958,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   /* What the words mean: it was a paragraph under the table. */
   function teamWhat() {
-    const d = teamData || {}, p = (b, t) => '<p style="margin:0 0 10px"><b>' + b + '</b>' + t + '</p>';
+    const d = teamData || {}, p = (b, t) => '<p class="u-m-0_0_10"><b>' + b + '</b>' + t + '</p>';
     const w = openSheet('<h2>What these mean</h2>' + (teamView === 'week' ?
       p('Pay', ' is processing, skinning' + (d.door ? ', the door' : '') + ' and the close-out. Nobody is paid by the hour.') +
       p('$/hr', ' is that pay divided by the hours clocked.') +
@@ -11967,7 +11967,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       p('Unchecked: ', 'hours closed automatically, waiting for a manager. They are not counted for overtime until checked.') +
       p('Other time with taps: ', 'Other time with processing taps in it. A manager has to check it.') + p('', 'The full split is on the Processor Totals tab.')
       : p('Donated', ' is donated deer finished.') + p('', 'A deer a crew worked on together is split between them, so a count can end in a part of a deer.') + p('Yield', ' is the average venison yield.')) +
-      '<button class="btn" id="teamok" style="width:100%">Got it</button>');
+      '<button class="btn u-w-full" id="teamok">Got it</button>');
     w.dataset.sheet = 'teamwhat'; elOr('teamok').onclick = () => closeSheet();
   }
   window.addEventListener('resize', () => { if (current === 'team') teamFit(); });
@@ -12121,11 +12121,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const show = list.filter(t => t.sensor || t.at);
         return '<div class="card"><b>Temperatures</b> <span class="status">cold storage 33–37°F, never above 41 · MHUs never above 42 · freezer 0°F or colder, never above 10</span>' +
           (show.length ? show.map(t => temp(t, t.limit)).join('') : '') +
-          (!sn.on ? '<div class="note warn" style="margin-top:8px"><b>The sensors are not connected.</b> Temperatures have to be logged by hand in the Log book until they are.</div>'
-            : sn.unassigned ? '<div class="note warn" style="margin-top:8px"><b>' + sn.unassigned + ' sensor' + (sn.unassigned > 1 ? 's are' : ' is') + ' reporting but not placed.</b>' +
+          (!sn.on ? '<div class="note warn u-mt-8"><b>The sensors are not connected.</b> Temperatures have to be logged by hand in the Log book until they are.</div>'
+            : sn.unassigned ? '<div class="note warn u-mt-8"><b>' + sn.unassigned + ' sensor' + (sn.unassigned > 1 ? 's are' : ' is') + ' reporting but not placed.</b>' +
               (isMgr() ? ' <button class="plain" data-go2="sensors">Say where ' + (sn.unassigned > 1 ? 'they are' : 'it is') + '</button>' : ' A manager needs to say where in Sensors.') + '</div>'
-            : !show.length ? '<div class="status" style="margin-top:8px">No readings yet.</div>' : '') +
-          (sn.on && sn.reporting ? '<div class="status" style="margin-top:8px">' + sn.reporting + ' space' + (sn.reporting > 1 ? 's' : '') + ' monitored continuously · ' +
+            : !show.length ? '<div class="status u-mt-8">No readings yet.</div>' : '') +
+          (sn.on && sn.reporting ? '<div class="status u-mt-8">' + sn.reporting + ' space' + (sn.reporting > 1 ? 's' : '') + ' monitored continuously · ' +
             '<button class="plain" data-go2="temprecord" style="padding:0">the temperature record</button></div>' : '') + '</div>';
       })() +
       '<div class="card"><b>People</b><div class="tiles">' + tile(p.clockedIn.length, 'Clocked in now') + tile(p.onShift ? p.onShift.booked.length + ' of ' + p.max : '—', p.onShift ? 'Booked right now' : 'Nobody booked now') + '</div>' +
@@ -12188,7 +12188,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const open = list.filter(x => x.status === 'Open'), done = list.filter(x => x.status !== 'Open');
       box.innerHTML = (note ? '<div class="note ok">' + esc(note) + '</div>' : '') +
         '<div class="card"><b>What are we low on?</b>' +
-        '<div class="chips" style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0">' +
+        '<div class="u-d-flex u-fxw-wrap u-gap-6 u-m-10_0">' +
         quick.map(q => '<button type="button" class="btn ghost" data-q="' + esc(q) + '" style="padding:8px 12px">' + esc(q) + '</button>').join('') +
         '</div>' +
         '<label for="sitem">Or type it</label><input id="sitem" type="text" maxlength="80" placeholder="Something else we need">' +
@@ -12238,15 +12238,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('privpause', 'Private processing',
       '<div class="card">' +
       (paused
-        ? '<div class="note bad" style="font-size:17px"><b>Paused</b>' + (s.privateNote ? ': ' + esc(s.privateNote) : '') + '</div>' +
+        ? '<div class="note bad u-fs-17"><b>Paused</b>' + (s.privateNote ? ': ' + esc(s.privateNote) : '') + '</div>' +
           '<p class="status">Hunters see it on the Deer Dashboard and the drop-off form, and the first text reply tells them. ' +
           'Check-in asks for a manager override. Donated deer and cold storage are open as usual.</p>' +
-          '<button class="btn" id="ppgo" style="width:100%">Resume private processing</button>'
-        : '<div class="note ok" style="font-size:17px"><b>Open</b>: taking private deer.</div>' +
+          '<button class="btn u-w-full" id="ppgo">Resume private processing</button>'
+        : '<div class="note ok u-fs-17"><b>Open</b>: taking private deer.</div>' +
           '<p class="status">Pausing it changes the Deer Dashboard and the drop-off form within a minute, adds a line to the first text reply, ' +
           'and stops a private check-in unless a manager overrides. Donated deer and cold storage are not affected.</p>' +
           '<label for="ppnote">Note for hunters <span class="hint">optional, e.g. Back Dec 1</span></label><input id="ppnote" type="text" maxlength="60">' +
-          '<button class="btn" id="ppgo" style="width:100%;margin-top:10px;background:var(--bad)">Pause private processing</button>') +
+          '<button class="btn alt u-w-full u-mt-10" id="ppgo">Pause private processing</button>') +
       '<div id="pperr" class="err"></div></div>');
     elOr('ppgo').onclick = async () => {
       const b = document.getElementById('ppgo'); b.disabled = true; b.textContent = paused ? 'Resuming…' : 'Pausing…';
@@ -12276,7 +12276,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const p2 = k => ('0' + k).slice(-2), own = (x.all || []).filter(k => k !== x.lug);
     const free = (out.lugs || []).filter(y => y.empty && !y.logDeer).map(y => y.lug).concat(own).sort((a, b) => a - b);
     return '<div class="card" data-lugform="' + x.lug + '" style="margin:8px 0 0;border:2px solid var(--line)">' +
-      '<b style="font-size:19px">What happened to the meat in lug ' + p2(x.lug) + '?</b>' +
+      '<b class="u-fs-19">What happened to the meat in lug ' + p2(x.lug) + '?</b>' +
       '<div class="status">Band ' + esc(x.band) + ' is not finished, so its record follows the meat.</div>' +
       '<label class="bigtick"><input type="radio" name="lugmeat" value="moved"> <span>Moved to another lug</span></label>' +
       '<label class="bigtick"><input type="radio" name="lugmeat" value="empty"> <span>Lug was empty / nothing in it</span></label>' +
@@ -12289,7 +12289,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : '<label for="lugwhy">' + (x.broken ? 'Why was it empty? <span class="hint">optional; its breakdown has started, so ' + esc(out.tells || 'the owner is') + ' told</span>'
           : 'Note <span class="hint">optional: it is still hanging, nothing has been broken down</span>') + '</label><input id="lugwhy" type="text" maxlength="200" autocomplete="off">') + '</div>' +
       '<div class="err" id="lugerr"></div>' +
-      '<div class="actions"><button class="btn" data-lugdo="' + x.lug + '">Free lug ' + p2(x.lug) + '</button> <button class="btn ghost" data-lugno>Cancel</button></div></div>';
+      '<div class="actions"><div class="pair"><button class="btn" data-lugdo="' + x.lug + '">Free lug ' + p2(x.lug) + '</button><button class="btn ghost" data-lugno>Cancel</button></div></div></div>';
   }
   function lugFreeWire(bx, out) {
     const f = bx.querySelector('[data-lugform]'); if (!f) return;
@@ -12349,9 +12349,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const bx = document.getElementById('lugbox'); if (!bx) return;
     const ago = h => h >= 48 ? Math.floor(h / 24) + ' days ago' : h >= 1 ? Math.floor(h) + ' h ago' : Math.max(1, Math.round(h * 60)) + ' min ago';
     bx.innerHTML = (said ? '<div class="note ok" id="lugsaid">' + esc(said) + '</div>' : '') +
-      '<div class="card"><b id="lugsum" style="font-size:19px">In use: ' + out.inUse + ' · Empty: ' + out.empty + ' · Total: ' + out.total + '</b>' +
+      '<div class="card"><b class="u-fs-19" id="lugsum">In use: ' + out.inUse + ' · Empty: ' + out.empty + ' · Total: ' + out.total + '</b>' +
       (out.limit > 0 ? '<div class="status">Red: in use longer than ' + esc(out.limit) + ' hours (the Settings row “Processing stuck after”).</div>' : '') +
-      (isViewer() ? '' : '<button class="btn alt" id="lugstartmany" style="width:100%;margin:8px 0 0">Start several</button>') + '</div>' +   // v174
+      (isViewer() ? '' : '<button class="btn alt u-w-full u-m-8_0_0" id="lugstartmany">Start several</button>') + '</div>' +   // v174
       // v173: the deer that are off the rail, each with its lugs.
       (l => '<div class="card" id="inlugs"><b>In lugs: ' + l.length + (l.length === 1 ? ' deer' : ' deer') + ' broken down</b>' +
         '<div class="status">Off the rail, so in no unit\u2019s count. Each stays here until it is finished.</div>' +
@@ -12463,7 +12463,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   function qFoundHtml() {   // v166
     const f = qd && qd.found;
-    return f ? '<div class="note ok" style="margin:8px 0 0">' + (f.phone ? 'Mobile' : 'Customer ID') + (f.phone && f.lic ? ' and customer ID' : '') + ' on file for <b>' + esc(f.name) + '</b>' + (f.lastSeen ? ' from his last deer (' + esc(f.lastSeen) + ')' : '') +
+    return f ? '<div class="note ok u-m-8_0_0">' + (f.phone ? 'Mobile' : 'Customer ID') + (f.phone && f.lic ? ' and customer ID' : '') + ' on file for <b>' + esc(f.name) + '</b>' + (f.lastSeen ? ' from his last deer (' + esc(f.lastSeen) + ')' : '') +
       ': <b>' + esc([f.phone, f.lic ? 'ID ' + f.lic : ''].filter(Boolean).join(', ')) + '</b>. Check ' + (f.lic ? 'the ID against his license' : 'it with him') + '. <button type="button" class="plain" id="qnothim" style="padding:0">Not him</button></div>' : '';
   }
   function qPickedHtml() {   // v169
@@ -12471,15 +12471,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return h ? conflictHtml(h) + '<div class="note ok" data-qpicked>Filled in from our records for <b>' + esc(h.name) + '</b>' + (qd.email || qd.address ? '; ' +
       [qd.email ? 'email' : '', qd.address ? 'mailing address' : ''].filter(Boolean).join(' and ') + ' on file go with each deer' : '') +
       '. Check the customer ID against the license. <button type="button" class="plain" id="qunpick" style="padding:0">Not him</button></div>' +
-      (qd.noEmail ? '<div class="note warn" data-qnoemail style="margin-top:6px"><b>No email on file: ask for it.</b><input id="qemail" type="email" inputmode="email" autocapitalize="off" autocomplete="off" placeholder="Hunter email (optional)" value="' + esc(qd.email || '') + '" style="margin-top:6px"></div>' : '') : '';   // v176
+      (qd.noEmail ? '<div class="note warn u-mt-6" data-qnoemail><b>No email on file: ask for it.</b><input id="qemail" type="email" inputmode="email" autocapitalize="off" autocomplete="off" placeholder="Hunter email (optional)" value="' + esc(qd.email || '') + '" style="margin-top:6px"></div>' : '') : '';   // v176
   }
   function showQuick() {
     if (bookStop() || noticeStop()) return;   // v225 (backend 199)
     if (!qd) qd = qdNew();
     if (!atDoor()) { showIntake(); return; }   // the same "managers and intake" screen the full form shows
     if (!document.getElementById('qcss')) { const c = document.createElement('style'); c.id = 'qcss';
-      c.textContent = '.qseg{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}.qseg label{flex:1 1 auto;position:relative;border:1.5px solid var(--green);border-radius:10px;padding:10px 12px;text-align:center;font-weight:700;cursor:pointer;color:var(--green);background:#fff}' +
-        '.qseg input{position:absolute;opacity:0;pointer-events:none}.qseg label.on{background:var(--green);color:#fff}.qdeer h3{margin:0 0 4px;font-size:18px}.qdeer .qx{float:right}';
+      c.textContent = '.qseg{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}.qseg label{flex:1 1 auto;position:relative;border:1.5px solid var(--sage);border-radius:10px;padding:10px 12px;text-align:center;font-weight:700;cursor:pointer;color:var(--green-dark);background:#fff}' +
+        '.qseg input{position:absolute;opacity:0;pointer-events:none}.qseg label.on{background:var(--green);color:var(--on-green)}.qdeer h3{margin:0 0 4px;font-size:18px}.qdeer .qx{float:right}';
       document.head.appendChild(c); }
     const s = S(), todayBand = bandColour(new Date()), bands = nextBands(qd.deer.length);
     const seg = (i, key, opts, labels) => '<div class="qseg" role="radiogroup">' + opts.map((o, j) =>
@@ -12505,7 +12505,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div class="grid2" style="margin-top:8px"><div><label for="qlic">Customer ID <span class="hint">optional · on the license</span></label>' +
           '<input id="qlic" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="next" value="' + esc(qd.lic) + '"></div>' +
           '<div><label for="qgb">Goes by <span class="hint">optional · like Dan</span></label><input id="qgb" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="' + esc(qd.gb) + '"></div></div>' +
-        '<div id="qfound">' + qFoundHtml() + '</div><div id="qsugg"></div><div id="qpicked">' + qPickedHtml() + '</div><div id="qlicnew"></div><div id="qtag" style="margin-top:8px"></div>' +
+        '<div id="qfound">' + qFoundHtml() + '</div><div id="qsugg"></div><div id="qpicked">' + qPickedHtml() + '</div><div id="qlicnew"></div><div class="u-mt-8" id="qtag"></div>' +
         // v164: so pickup and collection texts can go, in the full form's words (wording 2).
         '<label class="choice" style="margin-top:8px"><input id="qtxt" type="checkbox"' + (qd.txt ? ' checked' : '') + (qd.nomob ? ' disabled' : '') + '> <span><b>“Text me about my deer: pickup, or anything needed to finish check-in, like my confirmation number.”</b> ' +
         'Read it to him and tick it only on a yes.</span></label>' +
@@ -12514,7 +12514,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div class="err" id="qherr"></div></div>' +
       qd.deer.map((x, i) => '<div class="card qdeer" data-qi="' + i + '">' +
         (qd.deer.length > 1 ? '<button class="plain qx" data-qdel="' + i + '" aria-label="Remove deer ' + (i + 1) + '">Remove</button>' : '') +
-        '<h3>Deer ' + (i + 1) + ' <span class="status" style="font-size:16px">· band <b class="qband">' + esc(bands[i]) + '</b></span></h3>' +
+        '<h3>Deer ' + (i + 1) + ' <span class="status u-fs-16">· band <b class="qband">' + esc(bands[i]) + '</b></span></h3>' +
         '<label for="qcf' + i + '">Confirmation number <span class="hint">or the number on the state’s metal tag. Blank if he has none yet: the deer owes it</span></label>' +
         '<input id="qcf' + i + '" data-qf="cf" type="text" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(x.cf) + '">' +
         // v164: cold storage, and private only while it is open; the note from Settings in its place when paused.
@@ -12524,13 +12524,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         seg(i, 'kind', QKINDS, ['Doe', 'Button buck', 'Sub-legal male', 'Antlered buck']) +
         (asksSkull(x) ? '<div class="qskull"><label>Does he want the skull and antlers back?</label>' +
           seg(i, 'skull', ['Yes', 'No'], ['Yes, keep the head', 'No, discard it']) +
-          '<p class="status" data-skulltext style="margin:4px 0 0">We text you when it’s ready. It must be picked up within 1 week of that text or it’s forfeited.</p></div>' : '') +
+          '<p class="status u-m-4_0_0" data-skulltext>We text you when it’s ready. It must be picked up within 1 week of that text or it’s forfeited.</p></div>' : '') +
         qSkfHtml(x, i) +   // v176
         '</div>').join('') +
-      '<button class="btn ghost" id="qadd" style="width:100%">Add another deer</button>' +
+      '<button class="btn ghost u-w-full" id="qadd">Add another deer</button>' +
       '<div class="err" id="qerr"></div>' +
       '<button class="submit" id="qsave">Check in ' + qd.deer.length + ' deer and print ' + (qd.deer.length + antlers) + ' band' + (qd.deer.length + antlers === 1 ? '' : 's') + '</button>' +
-      '<button class="btn ghost" id="qfull" style="width:100%">Use the full check-in instead</button>');
+      '<button class="btn ghost u-w-full" id="qfull">Use the full check-in instead</button>');
     const box = $app;
     qSkfWire(box);   // v176
     /* v166: the roster fills the mobile in for a hunter already on file. Only into an empty box, or
@@ -12572,7 +12572,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const sb = document.getElementById('qsugg'); if (!sb) return;
       if (qd.from) { sb.innerHTML = ''; return; }
       const hits = hunterSearch({ name: qd.name, phone: qd.phAuto && qd.phone === qd.phAuto ? '' : qd.phone, lic: qd.lic });
-      sb.innerHTML = hits.length ? '<p class="status" style="margin:8px 0 4px">' + (hits.filter(x => x.whole).length > 1 ? 'More than one hunter matches — tap the right one:' : 'Been here before? Tap to fill in:') + '</p>' + hits.map(hunterRowHtml).join('') : '';
+      sb.innerHTML = hits.length ? '<p class="status u-m-8_0_4">' + (hits.filter(x => x.whole).length > 1 ? 'More than one hunter matches — tap the right one:' : 'Been here before? Tap to fill in:') + '</p>' + hits.map(hunterRowHtml).join('') : '';
       sb.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
         const h = hits[+b.dataset.h];
         if (!String(qd.name || '').trim() || fitsHim({ name: qd.name }, h) !== 'same') qd.name = h.name;   // v236: and over a misspelling or half a name
@@ -12741,7 +12741,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (out.canApprove ? '<h2 ' + h2 + ' id="cfqh">Numbers to approve' + (pend.length ? ' <span class="tag red" id="cfqn">' + pend.length + '</span>' : '') + '</h2>' +
           (pend.length ? pend.map(q => '<div class="card" data-cfq="' + esc(q.id) + '">' +
             '<b>' + esc(q.hunter || q.phone) + '</b>' + (q.hunter ? ' <span class="status">' + esc(q.phone) + '</span>' : '') + ' <span class="status">· texted ' + esc(when(q.received)) + '</span>' +
-            '<div class="note" style="margin:6px 0">“' + esc(q.text) + '”</div>' +
+            '<div class="note u-m-6_0">“' + esc(q.text) + '”</div>' +
             (q.note ? '<div class="status" data-cfwhy>' + esc(q.note.charAt(0).toUpperCase() + q.note.slice(1)) + '.</div>' : '') +
             '<label>Confirmation number <span class="hint">read from his text; correct it if it is wrong</span></label>' +
             '<input type="text" class="cfqnum" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(q.number) + '">' +
@@ -12749,7 +12749,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             '<label>For which deer</label><select class="cfqband">' + (q.band ? '' : '<option value="">Choose the deer…</option>') +
               q.choices.map(c => '<option value="' + esc(c.band) + '"' + (c.band === q.band ? ' selected' : '') + '>Band ' + esc(c.band) + ' · ' + esc(c.type) + (c.deer ? ' · ' + esc(c.deer) : '') + '</option>').join('') + '</select>' +
             '<div class="err"></div>' +
-            '<div class="actions"><button class="btn" data-cfok="' + esc(q.id) + '">Approve</button> <button class="btn ghost" data-cfno="' + esc(q.id) + '">Reject</button></div>' +
+            '<div class="actions"><div class="pair"><button class="btn" data-cfok="' + esc(q.id) + '">Approve</button><button class="btn ghost" data-cfno="' + esc(q.id) + '">Reject</button></div></div>' +
             '<div class="status">Approve writes the number to the deer’s record and texts the hunter “Thanks, we’ve got it.” Nothing is on the record until then.</div></div>').join('')
             : '<div class="card"><span class="status">No number is waiting.</span></div>') : '') +
         '<h2 ' + h2 + ' id="cfdh">Deer owing a number' + (out.deer.length ? ' <span class="tag red" id="cfdn">' + out.deer.length + '</span>' : '') + '</h2>' +
@@ -12759,7 +12759,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (d.overdue ? ' <span class="tag red" data-overdue>OVERDUE</span>' : '') +
           '<div>' + esc(d.hunter || 'No name on the deer') + (d.phone ? ' <span class="status">' + esc(d.phone) + '</span>' : '') + '</div>' +
           '<div class="status">' + esc(d.kind || 'Deer') + ' · checked in ' + esc(when(d.intake)) + ' · <span data-hours>' + ago(d.hours) + '</span>' + (d.status === 'Processing' ? ' · on the table' : '') + '</div>' +
-          '<div style="margin-top:6px">' +
+          '<div class="u-mt-6">' +
             (d.canText ? (sent(d.nudge, 'Reminder', 'data-nudge') || (d.overdue || d.deadline ? '' : pill('Reminder text at ' + d.nudgeAt + ' h', 'wait', 'data-nudge="due"'))) +
                 (sent(d.deadline, 'Deadline', 'data-deadline') || (d.overdue ? '' : pill('Deadline text at ' + d.deadlineAt + ' h', 'wait', 'data-deadline="due"')))
               : sent(d.nudge, 'Reminder', 'data-nudge') + sent(d.deadline, 'Deadline', 'data-deadline') + pill('Can’t text: ' + d.cantWhy, 'wait', 'data-cant')) +
@@ -12767,7 +12767,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (out.canEnter
             ? '<label>MassWildlife confirmation number</label><input type="text" class="cfdnum" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false">' +
               '<div class="err"></div><div class="actions"><button class="btn" data-cfsave="' + esc(d.band) + '">Save the number</button></div>'
-            : '<div class="status" style="margin-top:6px">A manager or whoever is on intake enters the number.</div>') +
+            : '<div class="status u-mt-6">A manager or whoever is on intake enters the number.</div>') +
           '</div>').join('')
           : '<div class="card"><span class="status">No deer in the building owes a confirmation number.</span></div>');
       const f = focus && box.querySelector('[data-cfd="' + focus.replace(/"/g, '') + '"]');
@@ -12896,7 +12896,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const kin = pickupKin(bands), types = {};
     kin.forEach(d => { types[d.Type || '?'] = 1; });
     if (Object.keys(types).length < 2) return '';
-    return '<div class="note warn" id="mixedpick" style="font-size:16px"><b>Mixed pickup: check each deer before it goes.</b> ' +
+    return '<div class="note warn u-fs-16" id="mixedpick"><b>Mixed pickup: check each deer before it goes.</b> ' +
       esc(kin[0]['Hunter name'] || 'This hunter') + ' has ' + kin.length + ' deer here:' +
       kin.map(d => { const go = bands.indexOf(band(d.Band)) >= 0;
         return '<div data-mixrow="' + esc(band(d.Band)) + '" data-mixtype="' + esc(d.Type || '') + '" style="margin-top:6px"><b>' + esc(band(d.Band)) + '</b> · ' + esc(d.Deer || 'deer') +
@@ -12935,7 +12935,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<label for="mrby">Released by</label><select id="mrby">' + staff.map(p => '<option value="' + esc(p.number) + '"' + (p.number === st.staff.number ? ' selected' : '') + '>' + esc(p.name || p.number) + '</option>').join('') + '</select>' +
       (sel.some(x => deskBlocks(x).length) && !mgr ? '<p class="status">A deer marked not released stays here. A manager can let it go with a reason.</p>' : '') +
       '<div class="err" id="mrerr"></div>' +
-      '<div class="actions" style="margin-top:10px"><button class="btn" id="mrgo"></button> <button class="btn ghost" id="mrno">Cancel</button></div>');
+      '<div class="actions u-mt-10"><div class="pair"><button class="btn" id="mrgo"></button><button class="btn ghost" id="mrno">Cancel</button></div></div>');
     w.dataset.sheet = 'multirelease';
     const card = b => w.querySelector('[data-mr="' + b + '"]');
     const goes = x => deskBlocks(x).every(b => { const o = card(x.band).querySelector('[data-mrover="' + b.k + '"]'); return !!(o && o.checked); });
@@ -13068,7 +13068,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const list = (t.places[t.place] || []).slice().reverse();
     const cnt = document.getElementById('tlycount'); if (cnt) cnt.textContent = list.length;
     el.innerHTML = list.length ? list.map(x => { const k = tallyKnows(x.band, t.place);
-      return '<div class="tlyrow" data-tly="' + esc(x.band) + '" data-tlyok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
+      return '<div class="tlyrow" data-tly="' + esc(x.band) + '" data-tlyok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green-dark)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
         (k.who ? ' ' + esc(k.who) : '') + (k.deer ? ' <span class="status">' + esc(k.deer) + '</span>' : '') + (k.ok ? '' : '<div class="status">' + esc(k.why) + (x.typed ? ' · typed by hand' : '') + '</div>') + '</div></div>'; }).join('')
       : '<p class="status">Nothing scanned yet. Each band you scan shows here.</p>';
     tallyStatus();
@@ -13096,8 +13096,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         return '<button class="big ' + (dn && dn.done ? 'view' : '') + '" data-tlyplace="' + p + '" style="width:100%;margin-top:8px">' + (dn && dn.done ? 'Scan more in ' + p : p) +
           '<small>' + (dn && dn.done ? esc(dn.summary) : 'The app has ' + k + ' here' + (local(p) ? ' · ' + local(p) + ' scanned so far' : '')) + '</small></button>'; }).join('') + '</div>' +
       (t && tallyView && (tallyView.places || []).length
-        ? '<div class="card"><button class="btn" id="tlyresults" style="width:100%">Results so far</button>' +
-          '<button class="btn ghost" id="tlyfinish" style="width:100%;margin-top:8px">Finish tally</button>' +
+        ? '<div class="card"><button class="btn u-w-full" id="tlyresults">Results so far</button>' +
+          '<button class="btn ghost u-w-full u-mt-8" id="tlyfinish">Finish tally</button>' +
           '<div class="status">The tally stays open until it is finished, or midnight.</div></div>' : '');
     box.querySelectorAll('[data-tlyplace]').forEach(b => b.onclick = () => { const s0 = tallyMine() || tallyNew(); s0.place = b.dataset.tlyplace; save(); tallyScan(); });
     const rs = document.getElementById('tlyresults'); if (rs) rs.onclick = () => tallyResults(tallyView, '');
@@ -13111,17 +13111,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
     try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
     frame('tally', 'Deer tally · ' + esc(place),
-      '<div class="card" style="padding:10px"><div id="tlywrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
+      '<div class="card u-p-10"><div id="tlywrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
       '<video id="tlyv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
       '<div id="tlysq" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;aspect-ratio:1;max-height:88%;border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
-      '<div id="tlymsg" style="min-height:44px;margin-top:6px"><p class="status center" style="margin:0">Scan each band in ' + esc(place) + '. The camera stays on.</p></div>' +
+      '<div class="u-mh-44 u-mt-6" id="tlymsg"><p class="status center u-m-0">Scan each band in ' + esc(place) + '. The camera stays on.</p></div>' +
       '<div style="display:flex;gap:6px;margin-top:6px"><label for="tlyb" class="sr-only" style="position:absolute;left:-9999px">Band number</label>' +
-        '<input id="tlyb" type="text" placeholder="Or type a band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done" style="flex:1;margin:0">' +
-        '<button class="btn" id="tlyadd" style="margin:0">Count it</button></div></div>' +
+        '<input class="u-fx-1 u-m-0" id="tlyb" type="text" placeholder="Or type a band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done">' +
+        '<button class="btn u-m-0" id="tlyadd">Count it</button></div></div>' +
       '<div class="card"><b>Counted in ' + esc(place) + ': <span id="tlycount">0</span></b> <span class="status" id="tlysync"></span><div id="tlylist"></div></div>' +
       '<div class="err" id="tlyerr"></div>' +
       '<button class="submit" id="tlydone">Done with ' + esc(place) + '</button>' +
-      '<button class="btn ghost" id="tlyback" style="width:100%">Count another place first</button>', false, 'scan|' + place);
+      '<button class="btn ghost u-w-full" id="tlyback">Count another place first</button>', false, 'scan|' + place);
     tallyList();
     const add = () => { const i = document.getElementById('tlyb'), v = i.value.trim(); if (!v) return; tallyTake(v, true); i.value = ''; };
     elOr('tlyadd').onclick = add;
@@ -13199,28 +13199,28 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const did = x => x.did ? '<div class="status" data-tlydid><b>Done:</b> ' + esc(x.did) + '</div>' : '';
     const placeHtml = p => {
       const moved = p.moved.filter(x => !/undone/.test(x.did));
-      return '<div class="card" data-tlyp="' + esc(p.place) + '"' + (p.place === focus ? ' style="outline:3px solid var(--green)"' : '') + '><b style="font-size:19px">' + esc(p.place) + '</b>' +
+      return '<div class="card" data-tlyp="' + esc(p.place) + '"' + (p.place === focus ? ' style="outline:3px solid var(--sage)"' : '') + '><b class="u-fs-19">' + esc(p.place) + '</b>' +
         (p.done ? '<div class="status" data-tlysum>' + esc(p.summary) + '</div>' : '<div class="note warn">Scanned, not worked out yet: ' + p.pending.length + ' band' + (p.pending.length === 1 ? '' : 's') + '. Open this place and tap Done.</div>') +
-        (p.moved.length ? '<div class="note ok" data-tlymoved style="margin-top:8px"><b>' + (moved.length ? 'Moved ' + moved.length + ' deer to ' + esc(p.place) : 'The moves to ' + esc(p.place) + ' were undone') + '</b>' +
+        (p.moved.length ? '<div class="note ok u-mt-8" data-tlymoved><b>' + (moved.length ? 'Moved ' + moved.length + ' deer to ' + esc(p.place) : 'The moves to ' + esc(p.place) + ' were undone') + '</b>' +
             '<div class="status">Found here; the app had them somewhere else, or nowhere. Logged as moved by ' + esc(who || 'the counter') + ', reason “Deer tally”.</div>' +
             p.moved.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="moved"><div>' + head(x) + '<div class="status">' + esc(x.did) + '</div>' + (x.why ? whys(x.why) : '') + '</div></div>').join('') +
-            (live && p.canUndo ? '<div data-tlyundo><button class="btn ghost" data-tlyundobtn style="margin-top:8px">Undo these moves</button>' +
+            (live && p.canUndo ? '<div data-tlyundo><button class="btn ghost u-mt-8" data-tlyundobtn>Undo these moves</button>' +
               '<div data-tlyundobox hidden><label>Why are the moves being undone?</label><input type="text" maxlength="200" data-tlyundowhy><div class="err"></div>' +
-              '<button class="btn" data-tlyundogo style="margin-top:6px">Undo ' + moved.length + ' move' + (moved.length === 1 ? '' : 's') + '</button></div></div>' : '') + '</div>' : '') +
-        '<details class="drop" style="margin-top:8px"><summary><span><b>Matched</b> · ' + p.matched.length + '</span><span class="status">here, as the app says</span></summary><div class="dropin">' +
-          (p.matched.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="matched"><span class="tlymark" style="color:var(--green)">✓</span><div>' + head(x) + '</div></div>').join('') || '<p class="status">None.</p>') + '</div></details>' +
-        '<div style="margin-top:10px"><b>The app says here, not scanned (' + p.notScanned.length + ')</b>' + (p.notScanned.length ? '<div class="status">Not changed. Most likely first.</div>' : '') +
-          p.notScanned.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="notscanned"><span class="tlymark" style="color:var(--bad,#B3261E)">?</span><div>' + head(x) + whys(x.why) + did(x) +
-            (live ? '<div class="tlyacts" style="margin-top:6px">' +
-              '<button class="btn ghost" data-tlyact="moved" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Moved elsewhere</button>' +
-              '<button class="btn ghost" data-tlyact="lugs" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Broken down into lugs</button>' +
-              (x.type === 'Donated' ? '' : '<button class="btn ghost" data-tlyact="released" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Released</button>') +   // v252
-              '<button class="btn ghost" data-tlyact="here" style="margin:4px 6px 0 0;padding:8px 10px;font-size:16px">Still here (scan missed)</button>' +
-              '<button class="plain" data-tlyact="later" style="margin:4px 6px 0 0">Leave for later</button>' +
-              '<div data-tlywhere hidden style="margin-top:6px"><b>Where is it?</b> ' + TALLY_PLACES.filter(q => q !== p.place).map(q => '<button class="btn" data-tlyto="' + q + '" style="margin:4px 6px 0 0;padding:8px 12px">' + q + '</button>').join('') + '</div>' +
+              '<button class="btn u-mt-6" data-tlyundogo>Undo ' + moved.length + ' move' + (moved.length === 1 ? '' : 's') + '</button></div></div>' : '') + '</div>' : '') +
+        '<details class="drop u-mt-8"><summary><span><b>Matched</b> · ' + p.matched.length + '</span><span class="status">here, as the app says</span></summary><div class="dropin">' +
+          (p.matched.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="matched"><span class="tlymark u-c-green">✓</span><div>' + head(x) + '</div></div>').join('') || '<p class="status">No deer matched.</p>') + '</div></details>' +
+        '<div class="u-mt-10"><b>The app says here, not scanned (' + p.notScanned.length + ')</b>' + (p.notScanned.length ? '<div class="status">Not changed. Most likely first.</div>' : '') +
+          p.notScanned.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="notscanned"><span class="tlymark u-c-var_bad_B3261E">?</span><div>' + head(x) + whys(x.why) + did(x) +
+            (live ? '<div class="tlyacts u-mt-6">' +
+              '<button class="btn ghost u-m-4_6_0_0 u-p-8_10 u-fs-16" data-tlyact="moved">Moved elsewhere</button>' +
+              '<button class="btn ghost u-m-4_6_0_0 u-p-8_10 u-fs-16" data-tlyact="lugs">Broken down into lugs</button>' +
+              (x.type === 'Donated' ? '' : '<button class="btn ghost u-m-4_6_0_0 u-p-8_10 u-fs-16" data-tlyact="released">Released</button>') +   // v252
+              '<button class="btn ghost u-m-4_6_0_0 u-p-8_10 u-fs-16" data-tlyact="here">Still here (scan missed)</button>' +
+              '<button class="plain u-m-4_6_0_0" data-tlyact="later">Leave for later</button>' +
+              '<div class="u-mt-6" data-tlywhere hidden><b>Where is it?</b> ' + TALLY_PLACES.filter(q => q !== p.place).map(q => '<button class="btn" data-tlyto="' + q + '" style="margin:4px 6px 0 0;padding:8px 12px">' + q + '</button>').join('') + '</div>' +
               '<div class="err"></div></div>' : '') + '</div></div>').join('') + '</div>' +
-        '<div style="margin-top:10px"><b>Scanned, but not a live deer in the app (' + p.unknown.length + ')</b>' + (p.unknown.length ? '<div class="status">Not changed. Open the deer to put it right.</div>' : '') +
-          p.unknown.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="unknown"><span class="tlymark" style="color:var(--bad,#B3261E)">⚠</span><div>' + head(x) + whys(x.why) + did(x) + '</div></div>').join('') + '</div>' +
+        '<div class="u-mt-10"><b>Scanned, but not a live deer in the app (' + p.unknown.length + ')</b>' + (p.unknown.length ? '<div class="status">Not changed. Open the deer to put it right.</div>' : '') +
+          p.unknown.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="unknown"><span class="tlymark u-c-var_bad_B3261E">⚠</span><div>' + head(x) + whys(x.why) + did(x) + '</div></div>').join('') + '</div>' +
         (live ? '<button class="btn ghost" data-tlymore="' + esc(p.place) + '" style="width:100%;margin-top:10px">Scan more in ' + esc(p.place) + '</button>' : '') + '</div>';
     };
     frame('tally', 'Deer tally', (said ? '<div class="note ok" id="tlynote">' + esc(said) + '</div>' : '') +
@@ -13229,7 +13229,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (view.places || []).map(placeHtml).join('') +
       ((view.unplaced || []).length ? '<div class="card" id="tlyunplaced"><b>No place recorded (' + view.unplaced.length + ')</b><div class="status">Skinned, and nobody said where it was hung. A tally of the place it is in moves it there; or open it and tap Set where it is.</div>' +
         view.unplaced.map(x => '<div class="tlyrow" data-tlyrow="' + esc(x.band) + '" data-tlyres="noplace"><div>' + head(x) + (x.skinned ? ' <span class="status">skinned ' + esc(x.skinned) + '</span>' : '') + '</div></div>').join('') + '</div>' : '') +
-      (live ? '<button class="btn" id="tlynext" style="width:100%">Count another place</button><button class="submit" id="tlyfin">Finish tally</button>' : ''), false, 'results|' + view.id);
+      (live ? '<div class="pile"><button class="btn" id="tlynext">Count another place</button><button class="submit" id="tlyfin">Finish tally</button></div>' : ''), false, 'results|' + view.id);
     const redraw = (out, note) => { tallyView = out.session; refresh(true).catch(() => {}); tallyResults(out.session, focus, note); };
     $app.querySelectorAll('[data-tlyopen]').forEach(b => b.onclick = () => showDeer(b.dataset.tlyopen));
     $app.querySelectorAll('[data-tlymore]').forEach(b => b.onclick = () => { mine.place = b.dataset.tlymore; save(); tallyScan(); });
@@ -13370,7 +13370,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : '<div class="stopl" id="stopline">Don’t work around this. Tell a manager now.</div><div class="stopwhy" id="stopwhy">' + esc(msg) + '</div>') +
       '<div class="stopwhat" id="stopwhat">' + esc(STOP_WORDS[o.tried] || o.tried || '') + (o.band ? ' · band ' + esc(o.band) + (d && d['Hunter name'] ? ' (' + esc(d['Hunter name']) + ')' : '') : '') +
         (o.lug ? ' · lug ' + esc(o.lug) : '') + '</div>' +
-      (o.record ? '<div class="stopwhat" id="stoprec" style="font-size:17px;font-weight:700">' + esc(o.record) + '</div>' : '') +   // v194 (backend 170): who, what and when
+      (o.record ? '<div class="stopwhat u-fs-17 u-fw-700" id="stoprec">' + esc(o.record) + '</div>' : '') +   // v194 (backend 170): who, what and when
       '<div id="stopsaid" class="stopsaid"></div>' +
       (yieldKind && mgr ? '<div id="stopapp"><label for="stopwhyin">You are a manager: approve it with a reason, or leave it for another manager</label>' +
         '<input id="stopwhyin" type="text" maxlength="200" placeholder="Why this figure is right"><button class="stopbtn" id="stopapprove">Approve it</button></div>' : '') +
@@ -13425,14 +13425,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const fate = v => (v.told ? 'Told: ' + esc(v.told) + (v.toldAuto ? ' (unasked: a second refusal inside 15 minutes)' : '') : 'No manager was told') +
       (v.answered ? ' · opened by ' + esc(v.answered) : v.told ? ' · not opened yet' : '') + (v.approved ? ' · approved by ' + esc(v.approved.by) : '');
     box.innerHTML = (said ? '<div class="note ok" id="stopsaid2">' + esc(said) + '</div>' : '') + (fail ? '<div class="note bad">' + esc(fail) + '</div>' : '') +
-      (one ? '<div class="card" id="stopone" data-stopid="' + esc(one.id) + '" data-stopkind="' + esc(one.kind) + '"><b style="font-size:19px">' + esc(one.who) + '</b> <span class="status">' + esc(when(one.when)) + '</span>' +
-        '<div class="note bad" style="font-size:17px"><b>Tried: ' + line(one) + '</b><br>The app said: ' + esc(one.message) + '</div>' +
+      (one ? '<div class="card" id="stopone" data-stopid="' + esc(one.id) + '" data-stopkind="' + esc(one.kind) + '"><b class="u-fs-19">' + esc(one.who) + '</b> <span class="status">' + esc(when(one.when)) + '</span>' +
+        '<div class="note bad u-fs-17"><b>Tried: ' + line(one) + '</b><br>The app said: ' + esc(one.message) + '</div>' +
         '<div class="status" id="stopfate">' + fate(one) + '</div>' +
-        (one.band ? '<button class="btn" id="stopdeer" style="margin-top:8px">Open band ' + esc(one.band) + '</button>' : '') +
+        (one.band ? '<button class="btn u-mt-8" id="stopdeer">Open band ' + esc(one.band) + '</button>' : '') +
         (/^yield-/.test(one.kind) ? (one.approved
           ? '<div class="note ok" id="stopappd"><b>Approved by ' + esc(one.approved.by) + ':</b> ' + esc(one.approved.reason) + (one.approved.used ? ' · used: it has been saved' : ' · ' + esc(first(one.who)) + ' saves it again') + '</div>'
           : '<label for="stopwhyin2">Approve it, with the reason <span class="hint">it then saves once when ' + esc(first(one.who)) + ' taps Save again. If the figure is wrong, do not approve: have it weighed or counted again.</span></label>' +
-            '<input id="stopwhyin2" type="text" maxlength="200"><div class="err" id="stoperr2"></div><button class="btn alt" id="stopapprove2" style="margin-top:8px">Approve</button>') : '') +
+            '<input id="stopwhyin2" type="text" maxlength="200"><div class="err" id="stoperr2"></div><button class="btn alt u-mt-8" id="stopapprove2">Approve</button>') : '') +
         '</div>' : '') +
       '<div class="card" id="stoplist"><b>The last 24 hours</b>' + (list.length ? list.map(v => '<button type="button" class="stoprow" data-stoprow="' + esc(v.id) + '"><b>' + esc(v.who) + '</b> <span class="status">' + esc(when(v.when)) + '</span>' +
         '<div>' + line(v) + '</div><div class="status">' + esc(String(v.message || '').slice(0, 140)) + '</div><div class="status">' + fate(v) + '</div></button>').join('')
@@ -13464,10 +13464,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let b = form.querySelector('#rwbox');
     if (!b) { b = document.createElement('div'); b.id = 'rwbox'; b.setAttribute('data-keep', '1'); const at = form.querySelector('#wcalc'); (at && at.parentNode === form ? at : form.firstChild).insertAdjacentElement('afterend', b); }
     const reasons = S().reweighReasons || [RW_SHOT, 'Small or young deer', 'Weighed again: correct'];
-    b.innerHTML = '<div class="note bad" id="rwsay" style="font-size:17px">' + esc(text) + '</div>' +
+    b.innerHTML = '<div class="note bad u-fs-17" id="rwsay">' + esc(text) + '</div>' +
       (how === 'why' ? '<div id="rwwhy">' + reasons.map(r => '<button type="button" class="btn ghost" data-rw="' + esc(r) + '" style="width:100%;margin:6px 0 0">' + esc(r) + '</button>').join('') +
         '<div id="rwph" hidden><label for="rwphoto">Photo of the shot damage <span class="hint">optional</span></label><input id="rwphoto" type="file" accept="image/*" capture="environment">' +
-        '<button type="button" class="btn" id="rwgo" style="width:100%;margin-top:8px">Save</button></div></div>' : '');
+        '<button type="button" class="btn u-w-full u-mt-8" id="rwgo">Save</button></div></div>' : '');
     if (how !== 'why') return;
     b.querySelectorAll('[data-rw]').forEach(x => { x.onclick = () => {
       const r = x.dataset.rw;
@@ -13495,8 +13495,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try { shotData = await shrinkPhoto(file); document.querySelectorAll('#app .err').forEach(e => { if (/Heavy shot damage needs/.test(e.textContent)) e.textContent = ''; }); if (p) p.innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + shotData + '">'; } catch (x) { shotData = ''; if (p) p.innerHTML = '<div class="err">' + esc(x.message) + '</div>'; } });
   }
   function sureAsk(title, text, noWord, yesWord, onYes, onNo) {
-    const w = openSheet('<h2 id="suretitle">' + esc(title) + '</h2><p id="suretext" style="font-size:18px;margin:0 0 14px">' + esc(text) + '</p>' +
-      '<button class="btn" id="sureno" style="width:100%;margin:0 0 8px">' + esc(noWord) + '</button><button class="btn ghost" id="sureyes" style="width:100%">' + esc(yesWord) + '</button>');
+    const w = openSheet('<h2 id="suretitle">' + esc(title) + '</h2><p class="u-fs-18 u-m-0_0_14" id="suretext">' + esc(text) + '</p>' +
+      '<button class="btn u-w-full u-m-0_0_8" id="sureno">' + esc(noWord) + '</button><button class="btn ghost u-w-full" id="sureyes">' + esc(yesWord) + '</button>');
     qsOr(w, '#sureno').onclick = () => { closeSheet(); if (onNo) onNo(); };
     qsOr(w, '#sureyes').onclick = () => { closeSheet(); onYes(); };
   }
@@ -13506,11 +13506,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      from his own phone. Now the person re-weighs (or counts again); if it comes out the same he
      says what he found and it saves. A manager reviews it afterwards on Weights to review. */
   function noteAsk(title, text, noWord, yesWord, onYes, onNo) {
-    const w = openSheet('<h2 id="yntitle">' + esc(title) + '</h2><p id="yntext" style="font-size:18px;margin:0 0 14px">' + esc(text) + '</p>' +
+    const w = openSheet('<h2 id="yntitle">' + esc(title) + '</h2><p class="u-fs-18 u-m-0_0_14" id="yntext">' + esc(text) + '</p>' +
       '<button class="btn" id="ynno" style="width:100%;margin:0 0 16px">' + esc(noWord) + '</button>' +
       '<label for="ynnote">It came out the same? Say what you found <span class="hint">optional. It saves, the deer carries on, and a manager reviews it afterwards</span></label>' +
       '<textarea id="ynnote" rows="3" maxlength="300" autocapitalize="sentences" placeholder="Big buck. Weighed both lugs twice on the bench scale, same both times"></textarea>' +
-      '<div class="err" id="ynerr"></div><button class="btn ghost" id="ynyes" style="width:100%;margin-top:8px">' + esc(yesWord) + '</button>');
+      '<div class="err" id="ynerr"></div><button class="btn ghost u-w-full u-mt-8" id="ynyes">' + esc(yesWord) + '</button>');
     w.dataset.sheet = 'yieldnote';
     qsOr(w, '#ynno').onclick = () => { closeSheet(); if (onNo) onNo(); };
     qsOr(w, '#ynyes').onclick = () => {
@@ -13536,8 +13536,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       weighCardOpen = true;
       const line = x => 'Your lug weight for deer <b>' + esc(x.band) + '</b>' + (x.lugs ? ' (lug ' + esc(x.lugs) + ')' : '') + ' was <b>' + esc(x.was) + ' lb</b>; packaging showed <b>' + esc(x.now) + ' lb</b>.';
       const w = openSheet('<h2 id="wcardh">Check the lug scale</h2>' + list.map(x => '<p class="wcard" data-wcard="' + esc(x.id) + '" style="font-size:17px;margin:0 0 10px">' + line(x) + '</p>').join('') +
-        '<p style="font-size:17px;margin:0 0 14px">Please check the scale reading and the empty-lug weight before saving.</p><div class="err" id="wcarderr"></div>' +
-        '<button class="btn" id="wcardok" style="width:100%">Got it</button>');
+        '<p class="u-fs-17 u-m-0_0_14">Please check the scale reading and the empty-lug weight before saving.</p><div class="err" id="wcarderr"></div>' +
+        '<button class="btn u-w-full" id="wcardok">Got it</button>');
       w.dataset.sheet = 'weighcard';
       const ok = qsOr(w, '#wcardok');
       ok.onclick = async () => {
@@ -13581,8 +13581,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="tiles" id="sttotals">' + tile(t.deer || 0, 'Deer with steaks') + tile(lbs(t.lb), 'Steaks') + tile(t.packages || 0, 'Packages') + tile(av(t.avg), 'Average') + tile(t.over || 0, 'Over-packed') + tile(t.under || 0, 'Under-packed') + tile(t.ok || 0, 'OK') + '</div>' +
       ((r.steaks || []).length ? r.steaks.map(x => row(x, '<div data-stfig>' + lbs(x.lb) + ' in ' + esc(x.packages) + ' package' + (x.packages === 1 ? '' : 's') + ', average <b>' + av(x.avg) + '</b> · <b data-stcheck>' + esc(x.check) + '</b>' + (x.check === 'OK' ? '' : ' (about ' + esc(x.want) + ')') + (x.run ? ' · ' + esc(x.run) : '') + '</div>' +
           (x.length === 'No' ? '<div class="status">The cutter said they were not cut to the bench scraper’s length.</div>' : ''), x.check !== 'OK')).join('') : '<div class="note ok" id="stnone"><b>No deer with steaks yet this season.</b></div>') +
-      '<h2 style="margin-top:18px">Package weights that didn’t match</h2><p class="status">Off from the lug weights by more than ' + esc((r.limit || [])[0]) + ' lb or ' + esc((r.limit || [])[1]) + '%, whichever is larger, after weighing again.</p>' +
-      ((r.off || []).length ? r.off.map(x => row(x, '<div data-stoff>Packages <b>' + lbs(x.packaged) + '</b>, lugs make ' + lbs(x.want) + ': <b>' + (x.off > 0 ? '+' : '') + esc(x.off) + ' lb</b></div>' + (x.weighedBy ? '<div class="status">Lugs weighed by ' + esc(x.weighedBy) + '</div>' : ''), 1)).join('') : '<div class="note ok"><b>None.</b></div>');
+      '<h2 class="u-mt-18">Package weights that didn’t match</h2><p class="status">Off from the lug weights by more than ' + esc((r.limit || [])[0]) + ' lb or ' + esc((r.limit || [])[1]) + '%, whichever is larger, after weighing again.</p>' +
+      ((r.off || []).length ? r.off.map(x => row(x, '<div data-stoff>Packages <b>' + lbs(x.packaged) + '</b>, lugs make ' + lbs(x.want) + ': <b>' + (x.off > 0 ? '+' : '') + esc(x.off) + ' lb</b></div>' + (x.weighedBy ? '<div class="status">Lugs weighed by ' + esc(x.weighedBy) + '</div>' : ''), 1)).join('') : '<div class="note ok"><b>No package weights are off.</b></div>');
     box.querySelectorAll('[data-stk]').forEach(b => { b.onclick = () => showDeer(b.dataset.stk); });
   }
   async function showWeightReviews(said) {
@@ -13617,7 +13617,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           '<div class="note' + (x.reviewedAt ? '' : ' bad') + '" data-wrfig>' + what(x) + '</div>' +
           (x.reason ? '<div class="status" data-wrreason>Reason: ' + esc(x.reason) + (x.photo ? ' · photo on the deer' : '') + '</div>' : '') + card(x) +
           (x.reviewedAt ? '<div class="status" data-wrrev><b>Reviewed</b> by ' + esc(x.reviewedBy) + ' ' + esc(when(x.reviewedAt)) + (x.reviewNote ? ': ' + esc(x.reviewNote) : '') + '</div>'
-            : '<div class="err" data-wrerr></div><button class="btn" data-wrok style="margin-top:8px">Reviewed</button> <button class="btn ghost" data-wropen style="margin-top:8px">Open the deer</button>') + '</div>').join('')
+            : '<div class="err" data-wrerr></div><div class="pair"><button class="btn" data-wrok>Reviewed</button><button class="btn ghost" data-wropen>Open the deer</button></div>') + '</div>').join('')
         : '<div class="note ok" id="wrnone"><b>Nothing to review.</b></div>');
     box.querySelectorAll('[data-wr]').forEach(c => {
       const id = c.dataset.wr, x = list.find(y => y.id === id), ok = c.querySelector('[data-wrok]'), er = c.querySelector('[data-wrerr]');
@@ -13665,10 +13665,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (list.length ? list.map(x => '<div class="card" data-mt="' + esc(x.id) + '"' + (x.followed ? ' data-mtdone="1"' : '') + '>' +
         '<b>' + esc(x.hunter || 'Unknown hunter') + '</b> · <a href="tel:' + esc(tel(x.phone)) + '" data-mttel>' + esc(x.phone) + '</a>' +
         '<div class="status" data-mtat>Came in ' + esc(x.at) + '</div>' +
-        '<div data-mtbody style="white-space:pre-wrap;word-break:break-word;margin:6px 0">' + esc(x.body) + '</div>' +
+        '<div class="u-ws-pre_wrap u-wb-break_word u-m-6_0" data-mtbody>' + esc(x.body) + '</div>' +
         (x.followed ? '<div class="note ok" data-mtfollowed>Followed up by ' + esc(x.followed.by) + ' · ' + esc(x.followed.at) + '</div>'
-          : '<div class="err" data-mterr></div><button class="btn" data-mtok style="margin-top:6px">Mark followed up</button> ' +
-            '<button class="btn ghost" data-mtopen style="margin-top:6px">Open the conversation</button>') + '</div>').join('')
+          : '<div class="err" data-mterr></div><button class="btn u-mt-6" data-mtok>Mark followed up</button> ' +
+            '<button class="btn ghost u-mt-6" data-mtopen>Open the conversation</button>') + '</div>').join('')
         : '<div class="note ok" id="mtnone"><b>No missed texts.</b> A text that comes in while the sheet is busy is held and sorted within a minute now.</div>');
     box.querySelectorAll('[data-mt]').forEach(card => {
       const x = list.find(y => y.id === card.dataset.mt), ok = card.querySelector('[data-mtok]'), op = card.querySelector('[data-mtopen]');
@@ -13705,14 +13705,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         return '<div class="card" data-nl="' + esc(x.band) + '"><b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + (x.type ? ' · ' + esc(x.type) : '') + '</span>' +
           '<div class="status">Started ' + esc(when(x.started)) + (x.by ? ' by ' + esc(x.by) : '') + (x.net > 0 ? ' · ' + esc(x.net) + ' lb net weighed in lugs' : '') + '</div>' +
           (x.logLugs.length ? '<div class="note warn" data-nllog>The Lug Log still puts it in lug ' + esc(x.logLugs.map(p2).join(', ')) + '. Check that lug first.</div>' : '') +
-          '<div data-nllast style="margin:6px 0"><b>The Lug Log, newest first</b>' + (x.last.length ? x.last.map(l => '<div class="status">Lug ' + p2(l.lug) + ' · ' + esc(l.action) +
+          '<div class="u-m-6_0" data-nllast><b>The Lug Log, newest first</b>' + (x.last.length ? x.last.map(l => '<div class="status">Lug ' + p2(l.lug) + ' · ' + esc(l.action) +
             (l.by ? ' · ' + esc(l.by) : '') + ' · ' + esc(when(l.at)) + (l.reason ? ' · “' + esc(l.reason) + '”' : '') + '</div>').join('') : '<div class="status">Nothing: no lug was ever recorded for it.</div>') + '</div>' +
           '<label>Which lug is the meat in? <span class="hint">only lugs that are free' + (x.logLugs.length ? ', and the one the Lug Log names' : '') + '</span></label>' +
           (offer.length ? '<div class="lugchips">' + offer.map(k => '<button type="button" class="lugchip' + (pick[x.band] === k ? ' on' : '') + '" data-nlto="' + k + '">' + p2(k) + '</button>').join('') + '</div>'
             : '<div class="note warn">No lug is free. Free the lug the meat is in first.</div>') +
           '<p class="status">The lug goes on the dry-erase board once it is set.</p>' +
           '<label>Note <span class="hint">optional: where it was found</span><input type="text" maxlength="200" autocomplete="off" data-nlnote></label><div class="err" data-nlerr></div>' +
-          '<button class="btn" data-nlok style="margin-top:8px">Set lug</button> <button class="btn ghost" data-nlopen style="margin-top:8px">Open the deer</button></div>';
+          '<div class="pair"><button class="btn" data-nlok>Set lug</button><button class="btn ghost" data-nlopen>Open the deer</button></div></div>';
       }).join('') : '<div class="note ok" id="nlnone"><b>Every deer on the bench has a lug.</b> One started with no lug on its record is listed here, and the managers are told once.</div>');
     box.querySelectorAll('[data-nl]').forEach(card => {
       const b = card.dataset.nl, x = list.find(y => y.band === b), er = qsOr(card, '[data-nlerr]'), ok = qsOr(card, '[data-nlok]');
@@ -13782,8 +13782,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const n = picked.length, word = 'Start ' + n + ' deer';
     const row = d => { const b = band(d.Band), why = startBlock(d), about = '<b>' + esc(d['Hunter name'] || 'No name') + '</b> · ' + esc(smConf(d)) + ' <span class="status">band ' + esc(b) + ' · ' + esc(d.Type || '') + ' · ' +
         Math.floor(hoursHung(d)) + ' h' + (num(d['Carcass weight (lb)']) > 0 ? ' · ' + esc(d['Carcass weight (lb)']) + ' lb' : '') + (placeOf(d) ? ' · ' + esc(placeOf(d)) : '') + '</span>';
-      return why ? '<div class="choice" data-smblocked="' + esc(b) + '" style="opacity:.75"><span style="width:22px;flex:none;font-weight:800;color:var(--bad)">✕</span><span>' + about +
-          '<div class="err" style="margin:2px 0 0">Can’t be started: ' + esc(why) + '. <button type="button" class="plain" data-smopen="' + esc(b) + '" style="padding:0">Open its card</button></div></span></div>'
+      return why ? '<div class="choice" data-smblocked="' + esc(b) + '"><span style="width:22px;flex:none;font-weight:800;color:var(--bad)">✕</span><span>' + about +
+          '<div class="err u-m-2_0_0">Can’t be started: ' + esc(why) + '. <button type="button" class="plain" data-smopen="' + esc(b) + '">Open its card</button></div></span></div>'
         : '<label class="choice" data-smrow="' + esc(b) + '"><input type="checkbox" data-smpick="' + esc(b) + '"' + (sm.picked.indexOf(b) >= 0 ? ' checked' : '') + '> <span>' + about + '</span></label>'; };
     frame('startmany', 'Start several',
       (said || sm.said ? '<div id="smmsg">' + (said || sm.said) + '</div>' : '<div id="smmsg"></div>') +
@@ -13793,13 +13793,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (n ? '<div class="card" id="smcrewbox"><b>The breakdown crew, for all ' + n + '</b>' +
           crewPick('bcrew', '<span class="hint">everyone breaking these deer down; they share each deer’s $' + esc(ratesAt().b) + ' breakdown rate evenly</span>', sm.crew ? sm.crew.join(', ') : '', { stage: 'breakdown' }) + '</div>' +
         '<div id="smeach">' + picked.map(d => { const b = band(d.Band), r = sm.rows[b], L = smLugList(r.lugs);
-          return '<div class="card" data-smdeer="' + esc(b) + '"><b style="font-size:19px">' + esc(smConf(d)) + '</b> · ' + esc(d['Hunter name'] || 'No name') + ' <span class="status">band ' + esc(b) + ' · carcass ' + esc(d['Carcass weight (lb)']) + ' lb</span>' +
+          return '<div class="card" data-smdeer="' + esc(b) + '"><b class="u-fs-19">' + esc(smConf(d)) + '</b> · ' + esc(d['Hunter name'] || 'No name') + ' <span class="status">band ' + esc(b) + ' · carcass ' + esc(d['Carcass weight (lb)']) + ' lb</span>' +
             '<label class="choice"><input type="checkbox" data-smok="' + esc(b) + '"' + (r.ok ? ' checked' : '') + '> <span>The confirmation number on the deer’s tag matches: <b>' + esc(smConf(d)) + '</b></span></label>' +
             '<label for="smlug-' + esc(b) + '">Lug <span class="hint">one deer to a lug; the next empty one is offered</span></label>' +
             '<input id="smlug-' + esc(b) + '" data-smlug="' + esc(b) + '" type="text" inputmode="numeric" autocomplete="off" value="' + esc(r.lugs) + '">' +
             '<div class="err" data-smerr="' + esc(b) + '">' + esc(r.err || '') + '</div></div>'; }).join('') + '</div>' +
-        (unitNeed() && !devUnit() ? '<div class="card" id="smunit" data-q><b style="font-size:18px">Which unit are you working in?</b><p class="status">Asked once today; these deer and every tap from this device after them go to that unit until midnight.</p>' +
-          '<div style="display:flex;gap:10px;margin:10px 0 0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-smunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>' : '') +   // v197
+        (unitNeed() && !devUnit() ? '<div class="card" id="smunit" data-q><b class="u-fs-18">Which unit are you working in?</b><p class="status">Asked once today; these deer and every tap from this device after them go to that unit until midnight.</p>' +
+          '<div class="u-d-flex u-gap-10 u-m-10_0_0">' + UNITS_ALL.map(u => '<button type="button" class="btn alt" data-smunit="' + u + '" style="flex:1;font-size:20px;margin:0">' + u + '</button>').join('') + '</div></div>' : '') +   // v197
         '<div class="err" id="smerr"></div><button class="submit" id="smgo" data-crewfor="bcrew" data-crewbase="' + esc(word) + '">' + esc(word) + '</button>'
         : '<p class="status" id="smhint">Tick at least one deer.</p>'), false, 'pick');
     sm.said = '';
@@ -13890,14 +13890,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('startmany', 'Start several',
       '<div class="note ' + (busy ? 'warn' : bad ? 'bad' : 'ok') + '" id="smsum" style="font-size:18px"><b>' + (busy ? 'Starting… ' : '') + ok + ' of ' + R.length + ' started</b>' + (crewTxt ? ' · crew: ' + esc(crewTxt) : '') +
         (!busy && bad ? '<br>' + bad + ' not started. The others are saved.' : '') + '</div>' +
-      R.map(x => '<div class="card" data-smres="' + esc(x.band) + '" data-smstate="' + x.state + '"><b style="font-size:19px">' + esc(x.conf) + '</b> · ' + esc(x.hunter || 'No name') +
+      R.map(x => '<div class="card" data-smres="' + esc(x.band) + '" data-smstate="' + x.state + '"><b class="u-fs-19">' + esc(x.conf) + '</b> · ' + esc(x.hunter || 'No name') +
         ' <span class="status">band ' + esc(x.band) + ' · lug' + (x.lugs.length > 1 ? 's ' : ' ') + esc(lugTxt(x.lugs)) + '</span>' +
         (x.state === 'ok' ? '<div class="note ok">✓ Started. In lug' + (x.lugs.length > 1 ? 's ' : ' ') + esc(lugTxt(x.lugs)) + '. Weigh its lug' + (x.lugs.length > 1 ? 's' : '') + ' at the end of breakdown.</div>'
-          : x.state === 'refused' ? '<div class="note bad" style="font-size:17px">' + (x.stop ? '<b>STOP. Don’t work around this. Tell a manager now.</b><br>' : '<b>Not started.</b> ') + esc(x.why) + '</div>' +
+          : x.state === 'refused' ? '<div class="note bad u-fs-17">' + (x.stop ? '<b>STOP. Don’t work around this. Tell a manager now.</b><br>' : '<b>Not started.</b> ') + esc(x.why) + '</div>' +
             (x.stop ? '<button class="btn" data-smget="' + esc(x.band) + '" style="background:var(--bad);color:#fff">Get a manager</button> ' : '') + '<button class="btn ghost" data-smretry="' + esc(x.band) + '">Try again</button>'
           : x.state === 'unsent' ? '<div class="note warn"><b>Not sent.</b> ' + esc(x.why) + '</div><button class="btn" data-smretry="' + esc(x.band) + '">Try again</button>'
           : '<div class="status">' + (x.state === 'sending' ? 'Saving…' : 'Waiting its turn…') + '</div>') + '</div>').join('') +
-      (busy ? '' : '<button class="btn" id="smdone" style="width:100%;margin-top:10px">Done</button><button class="btn ghost" id="smmore" style="width:100%;margin-top:8px">Start more deer</button>'), false, 'done');
+      (busy ? '' : '<div class="pair"><button class="btn" id="smdone">Done</button><button class="btn ghost" id="smmore">Start more deer</button></div>'), false, 'done');
     const find = b => R.find(x => x.band === b);
     // v175: each deer that started opens its processing view, where Finish is.
     $app.querySelectorAll('[data-smres][data-smstate="ok"]').forEach(c => { const o = document.createElement('button'); o.className = 'btn ghost'; o.dataset.smopen = c.dataset.smres;
@@ -13940,12 +13940,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
     try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
     frame('startmany', 'Start several · scan',
-      '<div class="card" style="padding:10px"><div style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
+      '<div class="card u-p-10"><div style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
       '<video id="smsv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
       '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;aspect-ratio:1;max-height:88%;border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
-      '<div id="smsmsg" style="min-height:44px;margin-top:6px"><p class="status center" style="margin:0">Scan the band on each carcass being started. The camera stays on.</p></div>' +
+      '<div class="u-mh-44 u-mt-6" id="smsmsg"><p class="status center u-m-0">Scan the band on each carcass being started. The camera stays on.</p></div>' +
       '<div style="display:flex;gap:6px;margin-top:6px"><input id="smsb" type="text" placeholder="Or type a band number" aria-label="Band number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done" style="flex:1;margin:0">' +
-        '<button class="btn" id="smsadd" style="margin:0">Tick it</button></div></div>' +
+        '<button class="btn u-m-0" id="smsadd">Tick it</button></div></div>' +
       '<div class="card"><b>Ticked: <span id="smscount">' + sm.picked.length + '</span></b></div>' +
       '<button class="submit" id="smsdone">Done scanning</button>', false, 'scan');
     const add = () => { const i = document.getElementById('smsb'), v = i.value.trim(); if (!v) return; smTake(v, true); i.value = ''; };
@@ -14001,8 +14001,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         l.map(x => '<div class="card" data-yh="' + esc(x.band) + '"><b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + ' · ' + esc(x.type || '') + ' · ' + esc(String(x.status || '').toLowerCase()) + (x.at ? ' · broken down ' + esc(when(x.at)) : '') + '</span>' +
           '<div class="note"><b>Breakdown yield ' + esc(x.pct) + '%</b>: ' + esc(x.net) + ' lb of venison in the lugs from a ' + esc(x.carcass) + ' lb carcass.' + (x.crew && x.crew.length ? ' Broken down by ' + esc(x.crew.join(', ')) + '.' : '') + '</div>' +
           ('<label for="yh-' + esc(x.band) + '">Note <span class="hint">optional</span></label><input id="yh-' + esc(x.band) + '" type="text" maxlength="200" autocomplete="off">' +
-              '<button class="btn" data-yhok="1" style="margin-top:8px">Confirm</button> <button class="btn ghost" data-yhok="" style="margin-top:8px">Not right</button> ') +
-          '<button class="btn ghost" data-yhopen style="margin-top:8px">Open the deer</button></div>').join('') : '<div class="note ok" id="yhnone"><b>Nothing to check.</b></div>'));
+              '<div class="pair"><button class="btn" data-yhok="1">Confirm</button><button class="btn ghost" data-yhok="">Not right</button></div> ') +
+          '<button class="btn ghost u-mt-8" data-yhopen>Open the deer</button></div>').join('') : '<div class="note ok" id="yhnone"><b>Nothing to check.</b></div>'));
     $app.querySelectorAll('[data-yh]').forEach(card => {
       const b = card.dataset.yh, x = l.find(y => y.band === b) || {}, note = card.querySelector('input'); if (note) note.value = notes[note.id] || '';
       qsOr(card, '[data-yhopen]').onclick = () => showDeer(b);
@@ -14032,16 +14032,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
               '. No place was ever recorded; the app showed it in MHU-2 on a guess.</div><div><b>Where is it hanging?</b></div>' +
               ['MHU-2', 'MHU-1', 'Cooler'].map(p => btn('data-plset="' + p + '"', p)).join('')) +
           '</div>').join('') +
-          '<button class="btn ghost" id="pllater" style="width:100%;margin-top:10px">Leave these for the next tally</button>'
+          '<button class="btn ghost u-w-full u-mt-10" id="pllater">Leave these for the next tally</button>'
         : '<div class="note ok" id="plnone"><b>' + (yieldsOwed().length ? 'No place to confirm.' : 'Nothing to confirm.') + '</b> Every open deer has a recorded place, or is in lugs.</div>') +
       /* v174 (backend 151): deer already on the record whose packaged pounds are over 55% or under
          15% of the carcass. Each is looked at once: the manager says what he found, and it leaves. */
-      (yl => yl.length ? '<h2 style="margin-top:22px">Yields to check</h2><p class="status">Packaged pounds over ' + esc((S().yieldStop || [15, 55])[1]) + '% or under ' + esc((S().yieldStop || [15, 55])[0]) +
+      (yl => yl.length ? '<h2 class="u-mt-22">Yields to check</h2><p class="status">Packaged pounds over ' + esc((S().yieldStop || [15, 55])[1]) + '% or under ' + esc((S().yieldStop || [15, 55])[0]) +
         '% of the carcass weight. Look at each once and say what you found: two lugs combined, a lug missing, a weight typed wrong.</p>' +
         yl.map(x => '<div class="card" data-yl="' + esc(x.band) + '"><b>' + esc(x.hunter || 'No name') + '</b> <span class="status">band ' + esc(x.band) + ' · ' + esc(x.type || '') + ' · ' + esc(String(x.status || '').toLowerCase()) + ' · finished ' + esc(when(x.finished)) + '</span>' +
           '<div class="note bad"><b>Yield ' + esc(x.pct) + '%</b>: ' + esc(x.lb) + ' lb packaged from a ' + esc(x.carcass) + ' lb carcass. ' + (x.high ? 'More meat than one deer gives: were two lugs combined?' : 'Much less than one deer gives: is a lug missing?') + '</div>' +
           '<label for="yl-' + esc(x.band) + '">What did you find? <span class="hint">optional</span></label><input id="yl-' + esc(x.band) + '" type="text" maxlength="200" autocomplete="off"><div class="err" data-ylerr></div>' +
-          '<button class="btn" data-ylok="' + esc(x.band) + '" style="margin-top:8px">Checked</button> <button class="btn ghost" data-ylopen="' + esc(x.band) + '" style="margin-top:8px">Open the deer</button></div>').join('') : '')(yieldsOwed()));
+          '<div class="pair"><button class="btn" data-ylok="' + esc(x.band) + '">Checked</button><button class="btn ghost" data-ylopen="' + esc(x.band) + '">Open the deer</button></div></div>').join('') : '')(yieldsOwed()));
     $app.querySelectorAll('[data-yl]').forEach(card => {
       const b = card.dataset.yl;
       qsOr(card, '[data-ylopen]').onclick = () => showDeer(b);
@@ -14110,22 +14110,22 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function packedHtml(d, show) {
     if (!show || !d || d.Status !== 'Ready' || isViewer()) return '';
     const g = deerList().filter(x => readyGrindD(x) && band(x.Band) !== band(d.Band)).sort((a, b) => bdAt(a) - bdAt(b))[0], up = g || nextDeerUp(band(d.Band));
-    return '<div class="card" id="packedcard" style="border-left:5px solid var(--green)"><b style="font-size:22px">Packaged. Put the packages in the freezer.</b>' +
-      (up ? '<div style="font-size:18px;margin:8px 0 2px" data-nuband="' + esc(band(up.Band)) + '">Next: <b>' + esc(up['Hunter name'] || up.Band) + '</b> · band ' + esc(band(up.Band)) + '</div>' +
-          '<p class="status" style="margin:0 0 8px">' + (g ? 'In lug' + (lugsOfD(up).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(up))) + ': ready to grind' : (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up))) + '</p>' +
+    return '<div class="card" id="packedcard" style="border-left:5px solid var(--sage)"><b class="u-fs-22">Packaged. Put the packages in the freezer.</b>' +
+      (up ? '<div class="u-fs-18 u-m-8_0_2" data-nuband="' + esc(band(up.Band)) + '">Next: <b>' + esc(up['Hunter name'] || up.Band) + '</b> · band ' + esc(band(up.Band)) + '</div>' +
+          '<p class="status u-m-0_0_8">' + (g ? 'In lug' + (lugsOfD(up).length > 1 ? 's ' : ' ') + esc(lugTxt(lugsOfD(up))) + ': ready to grind' : (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up))) + '</p>' +
           '<button class="btn" id="nuopen" data-next="' + esc(up.Band) + '">Open it</button> '
-        : '<p class="status" style="margin:6px 0 8px">Nothing is waiting to be packaged or processed.</p>') +
+        : '<p class="status u-m-6_0_8">Nothing is waiting to be packaged or processed.</p>') +
       '<button class="btn ghost" id="nuboard">Back to the board</button></div>';
   }
   function nextUpHtml(d, show) {
     if (!show || !d || isViewer()) return '';
     const up = nextDeerUp(band(d.Band));
-    return '<div class="card" id="nextupcard" style="border-left:5px solid var(--green)">' + (ycCardOn() && num(d['Carcass weight (lb)']) > 0 && !(netVenD(d) > 0) && String(d['Breakdown crew'] || d['Processor number'] || '').toUpperCase().split(/[,;\s]+/).indexOf(String(st.staff.number).toUpperCase()) >= 0
-        ? '<div class="note ok" id="yieldlater" style="margin:0 0 10px">Your yield shows once packaging weighs the lugs.</div>' : '') + '<b style="font-size:20px">Nice work. Next up:</b>' +
+    return '<div class="card" id="nextupcard" style="border-left:5px solid var(--sage)">' + (ycCardOn() && num(d['Carcass weight (lb)']) > 0 && !(netVenD(d) > 0) && String(d['Breakdown crew'] || d['Processor number'] || '').toUpperCase().split(/[,;\s]+/).indexOf(String(st.staff.number).toUpperCase()) >= 0
+        ? '<div class="note ok u-m-0_0_10" id="yieldlater">Your yield shows once packaging weighs the lugs.</div>' : '') + '<b class="u-fs-20">Nice work. Next up:</b>' +
       (up ? '<div style="font-size:18px;margin:6px 0 2px" data-nuband="' + esc(band(up.Band)) + '"><b>' + esc(up['Hunter name'] || up.Band) + '</b> · band ' + esc(band(up.Band)) + ' ' + skinFirstTag(up) + '</div>' +
-          '<p class="status" style="margin:0 0 8px">' + (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung</p>' +
+          '<p class="status u-m-0_0_8">' + (up['Skinner'] ? 'Skinned: ready to process' : 'To skin') + ' · ' + esc(placeWord(up)) + ' · ' + esc(rankName(rankOf(up))) + ' · ' + Math.round(hoursHung(up)) + ' h hung</p>' +
           '<button class="btn" id="nuopen" data-next="' + esc(up.Band) + '">Open it</button> '
-        : '<p class="status" style="margin:6px 0 8px">Nothing is waiting to be skinned or processed.</p>') +
+        : '<p class="status u-m-6_0_8">Nothing is waiting to be skinned or processed.</p>') +
       '<button class="btn ghost" id="nuboard">Back to the board</button></div>';
   }
   function nextUpWire() {
@@ -14140,7 +14140,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const SKF_HELP = 'For mange or heavy hair loss, a destroyed or badly damaged back end (remove it, then skin), heavy contamination, or anything else that shouldn’t hang with its hide on.';
   const SKF_PICKS = ['Mange', 'Damaged back end', 'Other'];
   const skfHtml = () => '<label class="choice" id="skfbox" style="margin-top:10px"><input id="skf" type="checkbox"> <span><b>Skin first:</b> this deer can’t wait skin-on in the cooler</span></label>' +
-    '<p class="status" style="margin:2px 0 6px">' + SKF_HELP + '</p>' +
+    '<p class="status u-m-2_0_6">' + SKF_HELP + '</p>' +
     '<div id="skfwhybox" hidden><label for="skfwhy">Why? <span class="hint">required: it is the food-safety record</span></label>' +
     '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">' + SKF_PICKS.map(x => '<button type="button" class="btn ghost" data-skfpick="' + x + '" style="margin:0">' + x + '</button>').join('') + '</div>' +
     '<input id="skfwhy" type="text" maxlength="120" autocomplete="off" placeholder="Mange, damaged back end, or say what"></div>';
@@ -14164,7 +14164,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div><label for="e_skinFirstReason">Why <span class="hint">mange, damaged back end, other</span></label><input id="e_skinFirstReason" type="text" maxlength="120" autocomplete="off" value="' + esc(d['Skin first reason'] || '') + '"></div></div>'; };
   // The quick check-in: a tick on each deer's row, and the reason once it is ticked.
   const qSkfHtml = (x, i) => '<label class="choice" style="margin-top:8px"><input type="checkbox" data-qskf="' + i + '"' + (x.skf ? ' checked' : '') + '> <span><b>Skin first:</b> this deer can’t wait skin-on in the cooler</span></label>' +
-    (x.skf ? '<p class="status" style="margin:2px 0 4px">' + SKF_HELP + '</p><input type="text" data-qskfwhy="' + i + '" maxlength="120" autocomplete="off" value="' + esc(x.skfwhy || '') + '" placeholder="Why? Mange, damaged back end, or say what (optional)">' : '');
+    (x.skf ? '<p class="status u-m-2_0_4">' + SKF_HELP + '</p><input type="text" data-qskfwhy="' + i + '" maxlength="120" autocomplete="off" value="' + esc(x.skfwhy || '') + '" placeholder="Why? Mange, damaged back end, or say what (optional)">' : '');
   function qSkfWire(box) {
     box.querySelectorAll('[data-qskf]').forEach(c => c.onchange = () => { const x = qd.deer[+c.dataset.qskf]; if (!x) return; x.skf = c.checked; if (!c.checked) x.skfwhy = ''; showQuick(); });
     box.querySelectorAll('[data-qskfwhy]').forEach(c => c.oninput = () => { const x = qd.deer[+c.dataset.qskfwhy]; if (x) x.skfwhy = c.value; });
@@ -14244,7 +14244,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const list = t.scans.slice().reverse();
     const cnt = document.getElementById('skcount'); if (cnt) cnt.textContent = list.length;
     el.innerHTML = list.length ? list.map(x => { const k0 = skullKnows(x.band), k = x.result ? { ok: x.result === 'seen', who: x.who || k0.who, why: x.why || 'not expected' } : k0;
-      return '<div class="tlyrow" data-sk="' + esc(x.band) + '" data-skok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
+      return '<div class="tlyrow" data-sk="' + esc(x.band) + '" data-skok="' + (k.ok ? '1' : '0') + '"><span class="tlymark" style="color:' + (k.ok ? 'var(--green-dark)' : 'var(--bad,#B3261E)') + '">' + (k.ok ? '✓' : '⚠') + '</span><div><b>' + esc(x.band) + '</b>' +
         (k.who ? ' ' + esc(k.who) : '') + (k.ok ? '' : '<div class="status">' + esc(k.why) + (x.typed ? ' · typed by hand' : '') + '</div>') + '</div></div>'; }).join('')
       : '<p class="status">Nothing scanned yet. Each band you scan shows here.</p>';
     const sy = document.getElementById('sksync'); if (sy) { const un = t.scans.filter(x => !x.sent).length; sy.textContent = un ? un + ' not sent yet · kept on this phone, sent when there is signal' : 'All scans saved.'; sy.dataset.unsent = un; }
@@ -14258,7 +14258,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (x.firstText ? 'pickup text sent ' + esc(when(x.firstText)) + ', collect by <b>' + esc(x.pickupBy) + '</b>' + (x.reminder ? ' · reminder ' + esc(when(String(x.reminder).replace(/^Failed /, ''))) : '')
         : x.canText ? 'not texted yet' : 'no pickup text: ' + esc(x.cantWhy)) +
       (x.lastTexted ? ' · <span data-sklast>last texted ' + esc(when(x.lastTexted)) + '</span>' : '') + '</div>' +
-      '<div style="margin-top:6px"><button class="btn ghost" data-skpick="' + esc(x.band) + '" style="margin:0 6px 0 0">Picked up</button>' +
+      '<div class="u-mt-6"><button class="btn ghost" data-skpick="' + esc(x.band) + '" style="margin:0 6px 0 0">Picked up</button>' +
       (x.notFound ? '<button class="btn ghost" data-skfound="' + esc(x.band) + '" style="margin:0 6px 0 0">Found it</button>' : '') +
       (x.forfeited && mgr ? '<button class="btn" data-skdiscard="' + esc(x.band) + '" style="margin:0">Confirm discarded</button>' : '') + '</div></div>';
   }
@@ -14288,7 +14288,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : '<div class="status" data-sknoready>Nobody is waiting for a first text.</div>') +
       (cant.length ? '<div class="status" data-skcant>The pickup text cannot go to: ' + cant.map(x => esc(x.hunter || x.band) + ' (' + esc(x.cantWhy) + ')').join(', ') + '. Text them yourself from the deer’s card, or ring them.</div>' : '') +
       (unseen.length ? '<div class="status" data-skunseen>' + unseen.length + ' not seen in a check yet: no text until ' + (unseen.length === 1 ? 'it is' : 'they are') + ' scanned in the trailer.</div>' : '') +
-      (mgr ? '<button class="btn" id="sktexts" style="margin-top:8px"' + (ready.length ? '' : ' disabled') + '>Send pickup texts (' + ready.length + ')</button>'
+      (mgr ? '<button class="btn u-mt-8" id="sktexts"' + (ready.length ? '' : ' disabled') + '>Send pickup texts (' + ready.length + ')</button>'
         : (ready.length ? '<div class="status" data-skmgr>A manager sends the pickup texts.</div>' : '')) + '</div>' +
       (forf.length ? '<div class="card" id="skforf"><b>Forfeited: OK to discard (' + forf.length + ')</b><div class="status">Past the pickup day. A manager confirms each one as it is discarded. One collected before then is simply marked picked up.</div>' +
         forf.map(x => skullRowHtml(x, mgr)).join('') + '</div>' : '') +
@@ -14329,16 +14329,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!scanAudio) { try { const AC = window.AudioContext || window.webkitAudioContext; if (AC) scanAudio = new AC(); } catch (e) { scanAudio = null; } }
     try { if (scanAudio && scanAudio.state === 'suspended') scanAudio.resume(); } catch (e) {}
     frame('skulls', 'Skull trailer check',
-      '<div class="card" style="padding:10px"><div id="skwrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
+      '<div class="card u-p-10"><div id="skwrap" style="position:relative;border-radius:12px;overflow:hidden;background:#000;height:34vh;height:34svh;min-height:200px">' +
       '<video id="skv" playsinline muted autoplay style="width:100%;height:100%;object-fit:cover;display:block"></video>' +
       '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60%;aspect-ratio:1;max-height:88%;border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.28);pointer-events:none"></div></div>' +
-      '<div id="skmsg" style="min-height:44px;margin-top:6px">' + (said ? '<div class="note bad">' + esc(said) + '</div>' : '<p class="status center" style="margin:0">Scan the antler band on every skull in the trailer. The camera stays on.</p>') + '</div>' +
+      '<div class="u-mh-44 u-mt-6" id="skmsg">' + (said ? '<div class="note bad">' + esc(said) + '</div>' : '<p class="status center u-m-0">Scan the antler band on every skull in the trailer. The camera stays on.</p>') + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:6px"><label for="skb" class="sr-only" style="position:absolute;left:-9999px">Band number</label>' +
-        '<input id="skb" type="text" placeholder="Or type the number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done" style="flex:1;margin:0">' +
-        '<button class="btn" id="skadd" style="margin:0">Add it</button></div></div>' +
+        '<input class="u-fx-1 u-m-0" id="skb" type="text" placeholder="Or type the number" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" inputmode="numeric" enterkeyhint="done">' +
+        '<button class="btn u-m-0" id="skadd">Add it</button></div></div>' +
       '<div class="card"><b>Scanned: <span id="skcount">0</span></b> <span class="status" id="sksync"></span><div id="sklist"></div></div>' +
       '<button class="submit" id="skdone">Done: show what is missing</button>' +
-      '<button class="btn ghost" id="skback" style="width:100%">Back to the skull list</button>', false, 'scan');
+      '<button class="btn ghost u-w-full" id="skback">Back to the skull list</button>', false, 'scan');
     skullList();
     const add = () => { const i = document.getElementById('skb'), v = i.value.trim(); if (!v) return; skullTake(v, true); i.value = ''; };
     elOr('skadd').onclick = add;
@@ -14398,7 +14398,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     skullAt = { k: 'results', view: out };
     const seen = out.seen || [], missing = out.missing || [], un = out.unexpected || [];
     frame('skulls', 'Skull trailer check',
-      '<div class="card" id="skseen"><b>Scanned (' + seen.length + ')</b>' + (seen.length ? seen.map(x => '<div class="tlyrow" data-skseen="' + esc(x.band) + '"><span class="tlymark" style="color:var(--green)">✓</span><div><b>' + esc(x.band) + '</b> ' + esc(x.hunter || '') + '</div></div>').join('')
+      '<div class="card" id="skseen"><b>Scanned (' + seen.length + ')</b>' + (seen.length ? seen.map(x => '<div class="tlyrow" data-skseen="' + esc(x.band) + '"><span class="tlymark u-c-green">✓</span><div><b>' + esc(x.band) + '</b> ' + esc(x.hunter || '') + '</div></div>').join('')
         : '<p class="status">No skull we are holding was scanned.</p>') + '</div>' +
       '<div class="card" id="skmissing"><b>Expected but not scanned (' + missing.length + ')</b>' +
       (missing.length ? '<div class="status">The book says each of these should be in the trailer. Say what you know. Nothing is marked picked up unless you tap it.</div>' +
@@ -14412,7 +14412,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : '<p class="status">Nothing unexpected.</p>') + '</div>' +
       '<div class="err" id="skerr3"></div>' +
       '<button class="submit" id="sktolist">Skulls still here, and pickup texts</button>' +
-      '<button class="btn ghost" id="skmore" style="width:100%">Scan more</button>', false, 'results');
+      '<button class="btn ghost u-w-full" id="skmore">Scan more</button>', false, 'results');
     const err = m => { const e = document.getElementById('skerr3'); if (e) e.textContent = m; };
     const wire = () => $app.querySelectorAll('[data-skdo]').forEach(b => b.onclick = async () => {
       const bd = b.dataset.b, what = b.dataset.skdo, cell = $app.querySelector('[data-skans="' + CSS.escape(bd) + '"]');
@@ -14523,13 +14523,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function startedHtml(d, show) {
     if (!show || !d || d.Status !== 'Processing' || isViewer()) return '';
     const t = clockPM(hhmm(d['Processing started'] || '')), at = t ? ' at ' + t : '', who = first(d.Butcher || staffName(d['Processor number']) || 'Somebody');
-    if (onDeer(d)) return '<div class="card" id="startedby" data-mine="1" style="border-left:5px solid var(--green)"><b style="font-size:18px">' +
+    if (onDeer(d)) return '<div class="card" id="startedby" data-mine="1" style="border-left:5px solid var(--sage)"><b class="u-fs-18">' +
       (d['Processor number'] === st.staff.number ? 'You started this' + esc(at) + '.' : 'You are on the crew of this deer. ' + esc(who) + ' started it' + esc(at) + '.') + '</b>' +
-      '<p class="status" style="margin:4px 0 8px">' + (bdOwedD(d) ? 'When the meat is in lugs, tap Done breaking down.' : packOwedD(d) ? 'Packaging weighs the lugs before any grinding.' : 'Finish packaging when it’s done.') + '</p><button class="btn" id="sbfin">' +
+      '<p class="status u-m-4_0_8">' + (bdOwedD(d) ? 'When the meat is in lugs, tap Done breaking down.' : packOwedD(d) ? 'Packaging weighs the lugs before any grinding.' : 'Finish packaging when it’s done.') + '</p><button class="btn" id="sbfin">' +
       (bdOwedD(d) ? 'Done breaking down: meat is in lugs' : packOwedD(d) ? weighWord(d) : 'Finish packaging') + '</button></div>';   // v176: the next step by its name
-    return '<div class="card" id="startedby" data-mine="0" style="border-left:5px solid var(--brown)"><b style="font-size:18px">' + esc(who) + ' started this' + esc(at) + '.</b>' +
-      '<p class="status" style="margin:4px 0 8px">It is already being processed. It cannot be started again, and ' + esc(who) + ' stays its processor.</p>' +
-      '<button class="btn" id="sbjoin">Add me to the crew</button> <button class="btn ghost" id="sbback">Back</button></div>';
+    return '<div class="card" id="startedby" data-mine="0" style="border-left:5px solid var(--brown-edge)"><b class="u-fs-18">' + esc(who) + ' started this' + esc(at) + '.</b>' +
+      '<p class="status u-m-4_0_8">It is already being processed. It cannot be started again, and ' + esc(who) + ' stays its processor.</p>' +
+      '<div class="pair"><button class="btn" id="sbjoin">Add me to the crew</button><button class="btn ghost" id="sbback">Back</button></div></div>';
   }
   function startedWire(d, b) {
     const fin = document.getElementById('sbfin'), join = document.getElementById('sbjoin'), back = document.getElementById('sbback');
@@ -14554,10 +14554,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function finishAsk(fa, say, go) {
     const t = clockPM(fa.out);
     const through = keep => { if (!keep && st.home) { delete st.home.finishAsk; save(); } go(); };
-    say('<div class="form"><div class="card" id="finq" data-keep style="margin:10px 0 0;text-align:left"><b style="font-size:18px">' +
+    say('<div class="form"><div class="card u-m-10_0_0 u-ta-left" id="finq" data-keep><b class="u-fs-18">' +
       (fa.asked ? esc(fa.by || 'A manager') + ' is checking your shift of ' + esc(fa.date || '') + ', which ended at ' + esc(t) + '.' : 'Your last shift was closed automatically at ' + esc(t) + '.') + '</b>' +   // v184
       '<p class="status">' + (fa.left ? 'This phone was seen away from Home Ground and nobody answered. ' : '') + 'Shift of ' + esc(fa.date || '') + '. Is that when you finished?</p>' +
-      '<button class="btn" id="finyes">Yes</button> <button class="btn alt" id="finno">No, another time</button> <button class="btn ghost" id="finskip">Skip</button>' +
+      '<div class="pile"><button class="btn" id="finyes">Yes</button><button class="btn alt" id="finno">No, another time</button><button class="btn ghost" id="finskip">Skip</button></div>' +
       '<div id="finform" hidden><label for="fint">When did you finish?</label><input id="fint" type="time" value="' + esc(hm2(fa.out || '0:00')) + '">' +
       '<p class="status">Earlier is saved straight away. Later needs a manager’s approval, and the shift stays at ' + esc(t) + ' until one gives it.</p>' +
       '<button class="btn" id="finsave">' + (fa.asked ? 'Save' : 'Save and clock in') + '</button></div><div class="err" id="finerr"></div></div></div>');
@@ -14662,17 +14662,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        the latest moment with that time of day that is not after now. */
     const days = inn && !!h.anyStart;
     let day = 'today';
-    say('<div class="form"><div class="card" id="tpq" data-keep data-tpdir="' + dir + '" style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">' + (inn ? 'Clock in at' : 'Clock out at') + '</b>' +
+    say('<div class="form"><div class="card" id="tpq" data-keep data-tpdir="' + dir + '" style="margin:10px 0 0;text-align:left;color:var(--ink)"><b class="u-fs-18">' + (inn ? 'Clock in at' : 'Clock out at') + '</b>' +
       (wheel ? wheelHtml(hm0) : '<input id="tpt" type="time" value="' + hm0 + '" aria-label="' + (inn ? 'Clock-in time' : 'Clock-out time') + '">') +
-      (days ? '<div class="kindsw" id="tpday" style="margin:8px 0"><span class="status">Started:</span>' +
+      (days ? '<div class="kindsw u-m-8_0" id="tpday"><span class="status">Started:</span>' +
         [['today', 'Today'], ['yesterday', 'Yesterday']].map(k => '<button type="button" data-tpday="' + k[0] + '"' + (k[0] === day ? ' class="on"' : '') + '>' + k[1] + '</button>').join('') + '</div>' : '') +
       '<p class="status" id="tpsay"></p>' + (inn ? '' : darkNote()) +   // v237
-      (asks ? '<div class="kindsw" id="tpas" style="margin:8px 0"><span class="status">Clock in as:</span>' +
+      (asks ? '<div class="kindsw u-m-8_0" id="tpas"><span class="status">Clock in as:</span>' +
         ['Processing', 'Management'].map(k => '<button type="button" data-tpas="' + k + '"' + (as === k ? ' class="on"' : '') + '>' + k + '</button>').join('') + '</div>' : '') +
       /* v202 (Joe, 12/14/2026): clocking in at another time asks nothing. A clock-out may say why. */
       (inn ? '' : '<div id="tpwhybox" hidden><label for="tpwhy">Why is the time not now? <span class="hint">optional; a manager approves the time before payday</span></label>' +
       chips('clockout', 'tpwhy') + '<input id="tpwhy" type="text" maxlength="200" autocomplete="off" placeholder="or in your own words"></div>') +
-      '<div class="err" id="tperr"></div><button class="btn" id="tpgo">' + (inn ? 'Clock in' : 'Clock out') + '</button> <button class="btn ghost" id="tpx">Cancel</button></div></div>');
+      '<div class="err" id="tperr"></div><div class="pair"><button class="btn" id="tpgo">' + (inn ? 'Clock in' : 'Clock out') + '</button><button class="btn ghost" id="tpx">Cancel</button></div></div></div>');
     const g = id => document.getElementById(id), err = m => { const e = g('tperr'); if (e) e.textContent = m; };
     /* v182 (Joe, 8 December 2026): one button, not two. The card's own Clock in (or Clock out) is
        hidden while this form is open and comes back when the form goes; Cancel draws Home again. */
@@ -14741,13 +14741,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function mgmtAsk(o, say, done) {
     const today = !o.day, when = today ? 'today' : 'on ' + String(o.day).replace(/\/\d{4}$/, '');
     say('<div class="form"><div class="card" id="mgq" data-keep data-mgday="' + esc(o.day || '') + '" style="margin:10px 0 0;text-align:left;color:var(--ink)">' +
-      '<b style="font-size:18px">What management work did you do ' + esc(when) + '?</b> <span class="status">(optional)</span>' +
-      '<p class="status" id="mghours" style="margin:6px 0"><b>Management ' + esc(today ? 'today' : when) + ': ' + esc(hrsTxt(o.hours)) + ' h</b></p>' +
+      '<b class="u-fs-18">What management work did you do ' + esc(when) + '?</b> <span class="status">(optional)</span>' +
+      '<p class="status u-m-6_0" id="mghours"><b>Management ' + esc(today ? 'today' : when) + ': ' + esc(hrsTxt(o.hours)) + ' h</b></p>' +
       '<p class="status" id="mghelp">Optional. If you write something, it is saved as you type it. It helps to name who you spoke to, what you ordered or fixed, which deer or records you handled, and any problem and how you solved it.<br>' +
       'Example: ‘Called Friesla about the MHU-2 compressor, tech coming Tue 9 AM. Ordered 500 bands and 2 cases of vacuum bags (Uline, $212). Corrected 3 auto-closed shifts. Checked in 6 deer with Patrick. Pre-op and close-out signed.’</p>' +
       '<textarea id="mgtext" rows="5" maxlength="1500" style="width:100%" aria-label="Management work" placeholder="Optional"></textarea>' +
       '<div class="err" id="mgerr"></div><button class="btn" id="mggo">' + esc(o.go) + '</button> ' +
-      '<button class="btn ghost" id="mgskip">Skip</button> <button class="btn ghost" id="mgx">Cancel</button></div></div>');
+      '<div class="pair"><button class="btn ghost" id="mgskip">Skip</button><button class="btn ghost" id="mgx">Cancel</button></div></div></div>');
     const g = id => document.getElementById(id), err = m => { const e = g('mgerr'); if (e) e.textContent = m; };
     goNext(g('mgq'));   // v202
     elOr('mgx').onclick = () => showHome();
@@ -14778,8 +14778,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!c || !(c.hours >= c.cap) || said === today) return false;
     const tell = (c.tell || []).length ? c.tell.join(' and ') : 'The managers';
     const w = openSheet('<h2 id="pctitle">You’ve reached your ' + esc(c.cap) + ' processing hours this week.</h2>' +
-      '<p id="pctext" style="font-size:18px;margin:0 0 14px">Management comes first.</p>' +
-      '<button class="btn" id="pcgo" style="width:100%;margin:0 0 8px">Continue (' + esc(tell) + ' will be told)</button><button class="btn ghost" id="pcno" style="width:100%">Cancel</button>');
+      '<p class="u-fs-18 u-m-0_0_14" id="pctext">Management comes first.</p>' +
+      '<div class="pair"><button class="btn" id="pcgo">Continue (' + esc(tell) + ' will be told)</button><button class="btn ghost" id="pcno">Cancel</button></div>');
     w.dataset.sheet = 'proccap';
     qsOr(w, '#pcno').onclick = () => closeSheet();
     qsOr(w, '#pcgo').onclick = () => { closeSheet(); procSaid = today;
@@ -14807,7 +14807,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (!host) return;
         const list = log.filter(x => (!who || x.number === who) && (!week || x.week === week));
         host.innerHTML = list.length ? list.map(x => '<div class="card" data-mlrow data-mlwho="' + esc(x.number) + '" data-mlweek="' + esc(x.week) + '"><b>' + esc(x.date) + '</b> · ' + esc(x.name) + ' · <b>' + esc(hrsTxt(x.hours)) + ' h</b> of management' +
-          (x.none ? '<p style="margin:6px 0" class="status" data-mlnone>(none given)</p>' : '<p style="margin:6px 0;white-space:pre-wrap">' + esc(x.duties) + '</p>') +   // v200
+          (x.none ? '<p style="margin:6px 0" class="status" data-mlnone>(none given)</p>' : '<p class="u-m-6_0 u-ws-pre_wrap">' + esc(x.duties) + '</p>') +   // v200
           (x.at ? '<div class="status">Entered ' + esc(when(x.at)) + '</div>' : '') + '</div>').join('')
           : '<div class="card"><span class="status" id="mlnone">' + (log.length ? 'Nothing for that person and week.' : 'Nothing yet. A manager is asked what the management work was when he clocks out after management time; the answer is optional.') + '</span></div>';
       };
@@ -14849,7 +14849,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.hbdtabs{display:flex;gap:6px;margin:0 0 10px}.hbdtabs .btn{width:auto;padding:8px 14px;min-height:52px}' +
       '.hbdbtn{width:auto!important;padding:6px 12px;min-height:52px;margin:6px 6px 0 0}' +
       '.hbdchip{border:1px solid var(--green-dark);background:none;border-radius:14px;padding:4px 10px;font:inherit;color:var(--green-dark);cursor:pointer;margin:2px}' +
-      '.hbdreqs{border:2px solid var(--brown)}.hbdreq{border-top:1px solid #eee;padding:8px 0}';
+      '.hbdreqs{border:2px solid var(--brown-edge)}.hbdreq{border-top:1px solid #eee;padding:8px 0}';
     document.head.appendChild(c);
   }
   /* The day: ‹ the day before, a date picker bounded by the season, › the day after. */
@@ -14894,7 +14894,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     '<div data-f="orbox"' + (kind === 'Other' ? '' : ' hidden') + '><label>Other time for</label><select data-f="or">' + (reasons || []).map(r => '<option' + (r === or ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select></div>';
   /* A form inside `host`: fields [data-f], the error [data-f="err"], Cancel [data-f="x"]. */
   function hbdForm(host, html, go) {
-    host.innerHTML = '<div class="form" data-keep>' + html + '<div class="err" data-f="err"></div><button type="button" class="btn" data-f="go">Save</button> <button type="button" class="btn ghost" data-f="x">Cancel</button></div>';
+    host.innerHTML = '<div class="form" data-keep>' + html + '<div class="err" data-f="err"></div><div class="pair"><button type="button" class="btn" data-f="go">Save</button><button type="button" class="btn ghost" data-f="x">Cancel</button></div></div>';
     const q = k => host.querySelector('[data-f="' + k + '"]') || {}, v = k => String(q(k).value || '').trim(), err = m => { q('err').textContent = m; };
     if (q('kind').tagName) q('kind').onchange = () => { q('orbox').hidden = q('kind').value !== 'Other'; };
     q('x').onclick = () => { host.innerHTML = ''; };
@@ -14975,8 +14975,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     hbdCss();
     if (date) hdDay = date;
     if (tab) hdTab = tab;
-    frame('hoursday', 'At a glance', glTabs('hoursday') + '<div class="hbdtabs" id="hdtabs"><button type="button" class="btn' + (hdTab === 'day' ? '' : ' ghost') + '" id="hdtabday">Day</button>' +
-      '<button type="button" class="btn' + (hdTab === 'week' ? '' : ' ghost') + '" id="hdtabweek">Week</button></div><div id="hdbox"><p class="status">Loading…</p></div>');
+    frame('hoursday', 'At a glance', glTabs('hoursday') + '<div class="tabs" id="hdtabs"><button type="button" class="' + (hdTab === 'day' ? 'on' : '') + '" id="hdtabday">Day</button>' +
+      '<button type="button" class="' + (hdTab === 'week' ? 'on' : '') + '" id="hdtabweek">Week</button></div><div id="hdbox"><p class="status">Loading…</p></div>');
     elOr('hdtabday').onclick = () => showHoursDay('', 'day');
     elOr('hdtabweek').onclick = () => showHoursDay('', 'week');
     glTabsWire();   // v228: a tab of At a glance
@@ -15010,14 +15010,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const others = (out.waitingDays || []).filter(w => w.date !== out.date);
     const mine = p => String(p.number).toUpperCase() === me && !ownerMe();   // v223: the owner changes his own shifts
     box.innerHTML = (said ? '<div class="note ok" id="hdsaid">' + esc(said) + '</div>' : '') + hbdPicker(out, 'hd') +
-      (others.length ? '<div class="status" id="hdwaiting" style="margin:0 0 8px">Requests waiting on other days: ' + others.map(w => '<button type="button" class="hbdchip" data-hdgo="' + esc(w.date) + '">' + esc(hbdMd(w.date)) + ' (' + w.n + ')</button>').join('') + '</div>' : '') +
+      (others.length ? '<div class="status u-m-0_0_8" id="hdwaiting">Requests waiting on other days: ' + others.map(w => '<button type="button" class="hbdchip" data-hdgo="' + esc(w.date) + '">' + esc(hbdMd(w.date)) + ' (' + w.n + ')</button>').join('') + '</div>' : '') +
       (reqs.length ? '<div class="card hbdreqs" id="hdreqs"><b>Requests waiting for this day</b>' + reqs.map((r, i) => '<div class="hbdreq" data-hdreq="' + i + '" data-type="' + esc(r.type) + '">' +
         '<b>' + esc(r.name) + '</b> ' + (r.type === 'add' ? 'worked with no clock-in: ' + esc(hbdT(r.clockIn)) + ' – ' + esc(hbdT(r.clockOut)) + ' (' + esc(hbdH(r.hours)) + ' h, ' + esc(r.kind) + ')'
           : 'asks to correct the shift of ' + esc(hbdT(r.clockIn)) + ': ' + esc(r.say)) +
         (r.reason ? '<div class="status">' + esc(r.reason) + '</div>' : '') +
         (r.paid ? '<div><span class="hbdlate">Week already paid: approved, it is a late correction in the next open week</span></div>' : '') +
         (r.own && !ownerMe() ? '<div class="status" data-ownreq>Your own request: another manager answers it.</div>'
-          : '<button type="button" class="btn hbdbtn" data-hdok="' + i + '">Approve</button><button type="button" class="btn ghost hbdbtn" data-hdno="' + i + '">Reject</button>') +
+          : '<div class="pair"><button type="button" class="btn hbdbtn" data-hdok="' + i + '">Approve</button><button type="button" class="btn ghost hbdbtn" data-hdno="' + i + '">Reject</button></div>') +
         '<div data-form></div></div>').join('') + '</div>' : '') +
       (people.length ? people.map((p, pi) => '<div class="card" data-person="' + esc(p.number) + '"><div class="hbdrow"><b>' + esc(p.name) + '</b><span class="hbdhrs" data-daytotal>' + esc(hbdH(p.total)) + ' h</span></div>' +
         hbdFlags(p.flags) + (mine(p) ? '<div class="status">Your own shifts: another manager changes them. Use My hours to ask.</div>' : '') +
@@ -15025,7 +15025,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           '<button type="button" class="btn ghost hbdbtn" data-hddel="' + pi + ':' + i + '">Take out (duplicate)</button>')).join('') +
         (p.shifts.length ? '' : '<p class="status" data-noshift>No shift this day.</p>') +
         (mine(p) ? '' : '<button type="button" class="btn ghost hbdbtn" data-hdaddfor="' + pi + '">Add a shift for ' + esc(first(p.name) || p.name) + '</button><div data-addfor></div>') +
-        hbdTaps(p).replace('<div class="card" data-taps>', '<div data-taps style="margin-top:8px">') + '</div>').join('')
+        hbdTaps(p).replace('<div class="card" data-taps>', '<div class="u-mt-8" data-taps>') + '</div>').join('')
         : '<div class="card"><span class="status" id="hdnone">Nobody clocked in or tapped the app this day.</span></div>') +
       '<div class="card"><button type="button" class="btn ghost hbdbtn" id="hdadd">Add a missing shift</button><div id="hdaddbox"></div></div>';
     hbdPickWire('hd', out, d => showHoursDay(d, 'day'));
@@ -15138,8 +15138,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (dy.minNote ? '<p class="ydnote" data-ydmin>Minimum-wage top-up for the week is worked out on payday.</p>' : '') +
       ((dy.closes || []).some(x => x.held) ? '<p class="ydnote" data-ydheld><b>Pay not final:</b> a close-out is waiting for a manager check.</p>' : '') +   // v233
       (dy.payOpen ? '<p class="ydnote" data-ydpayopen><b>Pay not final:</b> ' + dy.payOpen + ' pay question' + (dy.payOpen === 1 ? '' : 's') + ' open this week.</p>' : '') +
-      (edit ? '<button type="button" class="btn ghost" data-ydmissing style="margin-top:12px">I worked a deer that’s missing</button><div data-ydmissbox></div>'
-        : '<button type="button" class="plain" data-ydedit style="margin-top:12px">If any of this is wrong, press here to edit</button>');
+      (edit ? '<button type="button" class="btn ghost u-mt-12" data-ydmissing>I worked a deer that’s missing</button><div data-ydmissbox></div>'
+        : '<button type="button" class="plain u-mt-12" data-ydedit>If any of this is wrong, press here to edit</button>');
   }
   function ydPeople(pre, tick) {
     const me = st.staff.number, list = ((st.home || {}).staff || []).slice();
@@ -15162,7 +15162,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label class="choice"><input type="radio" name="ydk" value="add"> <span>Someone else should be on this</span></label>' +
         '<div data-ydwho hidden><label>' + (alone ? 'Who did it? <span class="hint">if you know; a manager decides</span>' : 'Who should be on it?') + '</label>' + ydPeople('fix', []) + '</div>' +
         '<label for="ydnote">Note <span class="hint">optional</span></label><input id="ydnote" type="text" maxlength="300" autocomplete="off">' +
-        '<div class="err" data-yderr></div><button type="button" class="btn" data-ydsend>Send</button> <button type="button" class="btn ghost" data-ydx>Cancel</button>';
+        '<div class="err" data-yderr></div><div class="pair"><button type="button" class="btn" data-ydsend>Send</button><button type="button" class="btn ghost" data-ydx>Cancel</button></div>';
       b.parentNode.appendChild(p); b.hidden = true;
       const who = p.querySelector('[data-ydwho]'), err = m => { p.querySelector('[data-yderr]').textContent = m; };
       p.querySelectorAll('input[name="ydk"]').forEach(r => r.onchange = () => { who.hidden = !(r.value === 'add' || alone); });
@@ -15251,7 +15251,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.hgyd.ydon .ydc{transform:translateY(110vh)}.hgyd.ydon .ydc.up{transform:none}' +
       '.ydc .ydh{color:var(--green-dark);font-size:30px;padding-right:56px}.ydc .ydmeta{color:var(--muted);font-size:16px;margin:6px 0 10px}' +
       '.hgyd .ydsnd,.hgyd .ydskip{position:fixed;top:calc(12px + env(safe-area-inset-top));z-index:940;height:52px;border-radius:26px;cursor:pointer;font:inherit;font-weight:800}' +
-      '.hgyd .ydsnd{right:12px;width:48px;border:2px solid var(--green);background:var(--card);color:var(--green-dark);display:flex;align-items:center;justify-content:center;padding:0}' +
+      '.hgyd .ydsnd{right:12px;width:48px;border:2px solid var(--sage);background:var(--card);color:var(--green-dark);display:flex;align-items:center;justify-content:center;padding:0}' +
       '.hgyd .ydsnd svg{width:26px;height:26px}.hgyd .ydskip{left:12px;padding:0 20px;border:2px solid #F2C14E;background:rgba(0,0,0,.55);color:#F7E7B0;font-size:18px}' +
       '.ydc .ydsaving{margin:6px 0 10px}' +
       '.ydc .yddeer{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 12px;margin:8px 0}' +
@@ -15263,7 +15263,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.ydc .ydbig{text-align:center;margin:18px 0 8px;padding:16px 8px;border-radius:16px;background:var(--ok-bg)}' +
       '.ydc .ydbig small{display:block;font-size:16px;color:var(--muted);font-weight:600}' +
       '.ydc .ydamt{display:inline-block;font-size:56px;font-weight:900;color:var(--green-dark);line-height:1.1;font-variant-numeric:tabular-nums}' +
-      '.ydc .ydstar{color:var(--brown);font-size:34px;vertical-align:middle;margin-left:6px}' +
+      '.ydc .ydstar{color:#DD7D14;font-size:34px;vertical-align:middle;margin-left:6px}' +
       '.ydc .ydpb{display:inline-block;margin-top:8px;padding:8px 18px;border-radius:999px;background:linear-gradient(#F7D774,#D9A21B);color:#3A2600;font-weight:900;box-shadow:0 2px 0 #9A7010}' +
       '.ydc .ydthanks{text-align:center;font-size:24px;font-weight:800;color:var(--green-dark);margin:26px 0 6px}' +
       '.ydc .ydfoot{color:var(--muted);font-size:15px;margin:10px 0 0}.hgyd .ydc .ydbtn{background:var(--green-dark)}' +
@@ -15609,12 +15609,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (c.noDay) return '<p class="status" data-ydnoday>Your full day, every deer and what it paid, is in My numbers on your own phone.</p>' + ydcFootHtml(c);
     if (!dy && c.err) return '<div class="note bad" data-yderr>' + esc(c.err.offline ? 'Your numbers need signal. They are in My numbers any time this week.' : c.err.message) + '</div>' + ydcFootHtml(c);
     if (!dy) return c.pending && !navigator.onLine ? '<p class="status" data-ydworking>Your numbers show here when this phone has signal. They are in My numbers any time this week.</p>'
-      : '<div class="ydthanks" data-ydthanks>' + esc(c.closeSay || 'Thanks for coming in today') + '</div><p class="status" style="text-align:center" data-ydcoming>Your numbers are on their way.</p>' + ydcFootHtml(c);   // v222: never an empty screen
+      : '<div class="ydthanks" data-ydthanks>' + esc(c.closeSay || 'Thanks for coming in today') + '</div><p class="status u-ta-center" data-ydcoming>Your numbers are on their way.</p>' + ydcFootHtml(c);   // v222: never an empty screen
     const groups = [], at = {};
     L.forEach(l => { const k = band(l.band || '') || '~' + groups.length; if (!at[k]) { at[k] = []; groups.push(at[k]); } at[k].push(l); });
     const teams = ydcTeams(dy), tot = ydcTotal(dy), cel = ydcCelebrates(dy);
     if (!L.length && !(dy.close || dy.closePending)) return '<div class="ydthanks" data-ydthanks>Thanks for coming in today</div>' +
-      '<p class="status" style="text-align:center" data-ydhours>' + esc(one(dy.hours) + ' hours') + '</p>' + ydcFootHtml(c);
+      '<p class="status u-ta-center" data-ydhours>' + esc(one(dy.hours) + ' hours') + '</p>' + ydcFootHtml(c);
     return (cel && ydcReduced() ? '<div class="ydstill" data-ydstill>' + ydcDeerSvg({ pile: true }) + '</div>' : '') +
       '<div data-ydtasks>' + groups.map(gp => '<div class="yddeer" data-yddeer>' + gp.map(l => ydcTaskHtml(l, dy)).join('') + '</div>').join('') + '</div>' +
       ydcCloseHtml(dy) +
@@ -15628,7 +15628,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   const ydcFootHtml = c => '<p class="ydfoot" data-ydfoot>Minimum-wage top-up and overtime are worked out for the week on payday.</p>' +
     (c.door ? '<p class="ydfoot">To change anything, open Your day in My numbers on your own phone.</p>'
-      : '<button type="button" class="plain" data-ydedit style="margin-top:6px">If any of this is wrong, press here to edit</button>');
+      : '<button type="button" class="plain u-mt-6" data-ydedit>If any of this is wrong, press here to edit</button>');
   const ydcSpeaker = on => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/>' +
     (on ? '<path d="M16 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/>' : '<path d="M17 9l5 6M22 9l-5 6"/>') + '</svg>';
   function ydcMeta(c) {
@@ -16275,7 +16275,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   /* Where it goes, and how wide: 140 to 320 px, all of it in view. */
   function wtPlace(x) {
-    const note = document.getElementById('pendnote'), foot = note ? note.getBoundingClientRect().top : innerHeight, nav = $app.querySelector('.navrow'), head = nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0;
+    const note = document.getElementById('pendnote'), said = document.querySelector('#toast .note'), foot = Math.min(note ? note.getBoundingClientRect().top : innerHeight, said ? said.getBoundingClientRect().top - 4 : innerHeight), nav = $app.querySelector('.navrow'), head = nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 0;
     const fit = (room, wide) => { const p = Math.floor(Math.min(320, wide, (room - 58) * 16 / 9)); return p >= 140 ? p : 0; };
     if (!x.h) { const p = fit(foot - Math.max.apply(null, Array.from($app.children, e => e.getBoundingClientRect().bottom)), $app.clientWidth); return p ? { p: p, put: w => $app.appendChild(w) } : null; }
     const b = x.h.btn, sh = b.closest('#hgsheet'), root = sh || ($app.contains(b) ? $app : null); if (!root) return null;
@@ -16708,7 +16708,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (today && p.waiting ? '<h2>Deer waiting</h2><p data-schedwait>In the cooler: <b>' + esc(p.waiting.cooler) + '</b> · Skinned: <b>' + esc(p.waiting.skinned) + '</b> · In lugs: <b>' + esc(p.waiting.lugs) + '</b></p>' : '') +
       (crew.length ? '<div id="schedcompose" hidden style="margin-top:16px"><label for="schedtext">To the ' + crew.length + ' booked ' + (today ? 'today' : 'tomorrow') + ': ' + esc(crewNames.join(', ')) +
         ' <span class="hint">each gets it as a direct message</span></label><textarea id="schedtext" maxlength="1000" rows="3"></textarea>' + emPickHtml('schedtext') +
-        '<div class="err" id="schederr"></div><button class="schbtn" id="schedsend">Send</button></div><div class="status" id="schedsaid" style="margin-top:8px"></div>' +
+        '<div class="err" id="schederr"></div><button class="schbtn" id="schedsend">Send</button></div><div class="status u-mt-8" id="schedsaid"></div>' +
         '<button class="schbtn alt" id="schedmsg">Message the crew</button>' : '') +
       (p.pending && (isMgr() || ownerMe()) ? '<button class="schbtn alt" id="schedapprove">Approve shifts (' + esc(p.pending) + ')</button>' : '') +   // v225 (backend 199)
       '<button class="schbtn" id="schedgot">Got it</button></div>';
@@ -16773,9 +16773,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   function ydNumHtml(wk) {
     const days = ydDays(wk), today = days.length ? days[days.length - 1].iso : '';
-    return '<div class="card" id="ydnum"><b>Your day</b><div id="yddays" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">' +
+    return '<div class="card" id="ydnum"><b>Your day</b><div class="u-d-flex u-gap-6 u-fxw-wrap u-m-8_0" id="yddays">' +
       days.map(x => '<button type="button" class="btn' + (x.iso === today ? '' : ' ghost') + '" data-ydday="' + x.iso + '"' + (x.iso === today ? ' aria-current="true"' : '') + '>' + esc(x.say) + '</button>').join('') +
-      '</div><button type="button" class="btn alt" data-ydcard style="margin:0 0 8px">Show my day card</button><div id="ydnumbody"></div></div>';
+      '</div><button type="button" class="btn alt u-m-0_0_8" data-ydcard>Show my day card</button><div id="ydnumbody"></div></div>';
   }
   function ydNumWire(wk) {
     ydCss();
@@ -16805,8 +16805,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const door = !(Number(c.intakeFee) || Number(c.calloutFee) || Number(c.standby));
     const ex = c.example || {};
     return '<div class="card" id="pbrates"><b>How piece pay works</b> <span class="status">· every figure here is read from the Settings tab</span>' +
-      (c.next ? '<div class="note warn" data-pbnext style="margin-top:8px"><b>From ' + esc(c.next.fromSay) + ': skinning ' + pbMoney(c.next.skin) + ', breakdown ' + pbMoney(c.next.breakdown) + ', grind and package ' + pbMoney(c.next.pack) + '.</b> Deer started before then stay at the old rates.</div>' : '') +   // v234 (backend 207)
-      '<ul style="padding-left:18px;margin:8px 0">' +
+      (c.next ? '<div class="note warn u-mt-8" data-pbnext><b>From ' + esc(c.next.fromSay) + ': skinning ' + pbMoney(c.next.skin) + ', breakdown ' + pbMoney(c.next.breakdown) + ', grind and package ' + pbMoney(c.next.pack) + '.</b> Deer started before then stay at the old rates.</div>' : '') +   // v234 (backend 207)
+      '<ul class="u-pl-18 u-m-8_0">' +
       li('breakdown', '<b>Breakdown</b> (deboning into lugs): ' + pbMoney(c.breakdown) + ' a deer, split evenly among the breakdown crew.') +
       li('pack', '<b>Grind and package</b>: ' + pbMoney(c.pack) + ' a deer, split evenly among the packaging crew.') +
       li('skin', '<b>Skinning</b>: ' + pbMoney(c.skin) + ' a deer, to the skinner of record.') +
@@ -16822,13 +16822,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       /* v233 (Joe, 12/23/2026) */
       ((S().preopMove || {}).checkFrom ? li('poolrule', '<b>Close-out pay is earned when the area passes the next pre-op.</b> At ' + esc(S().preopMove.failAt) + '% or less, a manager who isn’t on either crew checks it with photos before any pay moves. ' +
         'If the work wasn’t done, the pool goes to the pre-op crew. If it was, the close-out crew is paid as usual. A close-out nobody signed before the next pre-op is checked the same way.') : '') +
-      '<li data-pbrate="side" style="margin:4px 0;color:var(--bad);font-weight:800">Sign only for the side you cleaned.</li>' +
+      '<li class="u-m-4_0 u-c-bad u-fw-800" data-pbrate="side">Sign only for the side you cleaned.</li>' +
       li('min', '<b>Minimum-wage guarantee</b>: if a week’s pay is under ' + pbMoney(c.minWage) + ' × hours worked, a top-up makes up the difference on payday.') +
       li('ot', '<b>Overtime</b>: hours over ' + esc(c.otHours || 40) + ' earn an extra half of the week’s regular rate.') +
       li('none', door ? 'No hourly pay, and no intake, call-out or standby pay.'
         : 'No hourly pay. At the door: intake ' + pbMoney(c.intakeFee) + ' a deer, call-out ' + pbMoney(c.calloutFee) + ', standby ' + pbMoney(c.standby) + ' a day.') +
       '</ul>' +   // v197 (Joe, 12/13/2026): the Managers line is gone; the pay rules behind it are not
-      '<details id="pbhist"><summary>Rate history</summary><ul style="padding-left:18px;margin:6px 0">' +
+      '<details id="pbhist"><summary>Rate history</summary><ul class="u-pl-18 u-m-6_0">' +
       '<li data-pbhist="old">Before ' + esc(c.crewFrom) + ': ' + pbMoney(c.oldPiece) + ' a deer to the processor of record.</li>' +
       (c.mid ? '<li data-pbhist="mid">' + esc(c.crewFrom) + '–' + esc(c.lastBeforePool) + ': ' + pbMoney(c.oldBreakdown) + ' breakdown / ' + pbMoney(c.oldPack) + ' grind and package' +
         (Number(c.closeFee) > 0 ? ', and a ' + pbMoney(c.closeFee) + ' close-out fee a day, split among the crew' : '') + '.</li>' : '') +
@@ -16837,24 +16837,24 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (S().areasFrom ? '<li data-pbhist="areas">From ' + esc(usDate(S().areasFrom)) + ': three close-out pools: MHU-1, MHU-2 cutting and MHU-2 packaging.</li>' : '') +   // v233
       (c.was ? '<li data-pbhist="new">From ' + esc(c.was.from) + ': ' + pbMoney(c.breakdown) + ' / ' + pbMoney(c.pack) + ', and skinning ' + pbMoney(c.skin) + ' (it was ' + pbMoney(c.was.skin) + ').</li>' : '') + '</ul>' +   // v234
       '<p class="status">Rates go by the date processing started' + (c.was || c.next ? ', and skinning by the day it was skinned' : '') + '.</p></details>' +
-      '<p id="pbexample" style="margin:8px 0 0"><b>Example:</b> a deer broken down by ' + esc(ex.b) + ' people and packaged by ' + esc(ex.k) + ': ' +
+      '<p class="u-m-8_0_0" id="pbexample"><b>Example:</b> a deer broken down by ' + esc(ex.b) + ' people and packaged by ' + esc(ex.k) + ': ' +
       pbMoney(ex.bShare) + ' each for breakdown, ' + pbMoney(ex.kShare) + ' to the packager.</p></div>';
   }
   function pbLookHtml(L) {
     const est = L.estimate ? ' <span class="warn" data-pbest>estimate until payday</span>' : '';
     const line = l => '<div class="trow" data-pbline="' + esc(l.kind) + '"' + (l.band ? ' data-pbband="' + esc(l.band) + '"' : '') + (l.late ? ' data-pblate="' + esc(l.from || '') + '"' : '') + '><div>' + esc(l.text) +   // v195: a late credit names its week
       (l.how || (l.day && l.kind === 'deer') ? '<div class="status">' + esc([l.how, l.kind === 'deer' ? l.day : ''].filter(String).join(' · ')) + '</div>' : '') +
-      (l.flag ? '<div class="note bad" data-pbflag style="margin:4px 0 0;padding:4px 8px">' + esc(l.flag) + '</div>' : '') +
+      (l.flag ? '<div class="note bad u-m-4_0_0 u-p-4_8" data-pbflag>' + esc(l.flag) + '</div>' : '') +
       '</div><div class="tval">' + sUsd(l.paid) + '</div></div>';   // v195: an adjustment reads -$35.00
     const sec = (key, title, list) => (list || []).length ? '<div data-pbsec="' + key + '" style="margin-top:8px"><b>' + title + '</b>' + list.map(line).join('') + '</div>' : '';
     const body = sec('deer', 'Deer', L.deer) + sec('skin', 'Skinning', L.skin) + sec('close', 'Close-out pool', L.close) + sec('other', 'Other pay', L.other) + sec('adjust', 'Pay adjustments', L.adjust);
     const shifts = (L.shifts || []).map(x => '<div class="trow" data-pbshift><div>' + esc(x.day + ' · ' + x.from + ' – ' + x.to + ' · ' + x.kind) +
-      (x.flag ? '<div class="note bad" data-pbflag style="margin:4px 0 0;padding:4px 8px">' + esc(x.flag) + '</div>' : '') + '</div><div class="tval" style="white-space:nowrap">' + esc(x.hours) + ' h</div></div>').join('');
+      (x.flag ? '<div class="note bad u-m-4_0_0 u-p-4_8" data-pbflag>' + esc(x.flag) + '</div>' : '') + '</div><div class="tval" style="white-space:nowrap">' + esc(x.hours) + ' h</div></div>').join('');
     const day = L.mode === 'day';
     const ot = L.overtime ? esc(L.overtime) + ' h over 40 at a ' + usd(L.regularRate) + ' regular rate: ' + usd(L.overtimePay) : 'none';
     return '<div class="card" id="pbres"><b>' + esc(L.name) + '</b> <span class="status">' + esc(L.number) + ' · ' + esc(L.label) + '</span>' + est +
       (L.asPaid ? ' <span class="status" data-pbpaid>· closed week, as paid</span>' : '') +   // v195
-      (L.paid === true ? ' <span class="ok" data-weekpaid style="font-weight:700">Paid</span>' : L.paid === false ? ' <span data-weeknotpaid style="font-weight:700">Not paid yet</span>' : '') +   // v219
+      (L.paid === true ? ' <span class="ok u-fw-700" data-weekpaid>Paid</span>' : L.paid === false ? ' <span class="u-fw-700" data-weeknotpaid>Not paid yet</span>' : '') +   // v219
       (body || '<p class="status" data-pbempty>No piece pay, skinning or close-out in this period.</p>') + '</div>' +
       '<div class="card" id="pbhours"><b>Hours worked: ' + esc(L.hours) + '</b>' + (day && L.from ? ' <span class="status">' + esc(L.from + ' – ' + L.to) + '</span>' : '') + shifts +
       '<div style="margin-top:8px"><b>' + (day ? 'For the ' + esc(L.weekLabel) : 'The week') + '</b>' + est + '</div>' +
@@ -16866,7 +16866,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (!day && L.owed !== L.total ? '<div class="trow" id="pbowed"><div>Due including top-up and overtime</div><div class="tval">' + usd(L.owed) + '</div></div>' : '') +
       (L.payOpen ? '<div class="status warn" data-pbflag>Pay not final: ' + esc(L.payOpen) + ' pay question' + (L.payOpen === 1 ? '' : 's') + ' open.</div>' : '') +
       (L.closePend ? '<div class="status warn" data-pbpend>Pay not final: ' + esc(L.closePend.n) + ' close-out pool' + (L.closePend.n === 1 ? '' : 's') + ' waiting for a manager check' + (L.closePend.pay ? ' (' + usd(L.closePend.pay) + ' of this week’s pay)' : '') + '.</div>' : '') +   // v233
-      (L.own ? '</div>' : '<button class="btn" id="pbcopy" style="margin-top:10px">Copy for text</button><div class="status" id="pbcopied"></div></div>');   // v219: not for your own
+      (L.own ? '</div>' : '<button class="btn u-mt-10" id="pbcopy">Copy for text</button><div class="status" id="pbcopied"></div></div>');   // v219: not for your own
   }
   async function showPayBreak() {
     if (isViewer()) return showHome();   // v219 (backend 193): every staff member, their own pay only
@@ -16875,7 +16875,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="card" id="pbpick" hidden><b>' + (mgr ? 'Look somebody up' : 'Your pay') + '</b>' +
       (mgr ? '<label for="pbwho">Staff member</label><select id="pbwho"></select>' : '') +
       '<label for="pbweek">Week</label><select id="pbweek" data-weekpick></select>' +
-      '<div id="pbdays" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0"></div></div><div id="pbout"></div>');
+      '<div class="u-d-flex u-gap-6 u-fxw-wrap u-m-8_0_0" id="pbdays"></div></div><div id="pbout"></div>');
     let out;
     try { out = await call({ action: 'paybreak' }); }
     catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
@@ -16937,20 +16937,20 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function coCheckDraw(out) {
     const box = document.getElementById('ckbox'); if (!box) return;
     tagCss();
-    const names = l => (l || []).map(x => esc(x.name)).join(', ') || 'nobody', lines = l => '<ul style="padding-left:18px;margin:4px 0">' + l + '</ul>';
-    const head = k => '<b style="font-size:18px">' + esc(k.unit + ' close-out of ' + k.date) + '</b><div data-ckscore>The next pre-op scored it <b>' + esc(k.score) + '%</b> <span class="status">' + esc('pre-op ' + k.preDate + (k.preBy ? ' by ' + k.preBy : '')) + '</span></div>';
+    const names = l => (l || []).map(x => esc(x.name)).join(', ') || 'nobody', lines = l => '<ul class="u-pl-18 u-m-4_0">' + l + '</ul>';
+    const head = k => '<b class="u-fs-18">' + esc(k.unit + ' close-out of ' + k.date) + '</b><div data-ckscore>The next pre-op scored it <b>' + esc(k.score) + '%</b> <span class="status">' + esc('pre-op ' + k.preDate + (k.preBy ? ' by ' + k.preBy : '')) + '</span></div>';
     const facts = k => (k.wasSigned ? '' : '<div class="note warn" data-ckunsigned>Nobody signed this close-out before the pre-op' + (k.signed ? '. ' + esc(k.signedBy) + ' signed it late, ' + esc(when(k.signedAt)) + '.' : '. It pays its crew only once somebody signs it.') + '</div>') +
-      '<div data-ckbad style="margin-top:8px"><b>What the pre-op marked unacceptable (' + k.badLines.length + ')</b>' + (k.badLines.length ? lines(k.badLines.map(x => '<li>' + esc(x.item) + (x.note ? ': ' + esc(x.note) : '') + '</li>').join('')) : '<div class="status">None: it failed because nobody had signed it.</div>') + '</div>' +
+      '<div class="u-mt-8" data-ckbad><b>What the pre-op marked unacceptable (' + k.badLines.length + ')</b>' + (k.badLines.length ? lines(k.badLines.map(x => '<li>' + esc(x.item) + (x.note ? ': ' + esc(x.note) : '') + '</li>').join('')) : '<div class="status">None: it failed because nobody had signed it.</div>') + '</div>' +
       (k.closeLines.length ? '<details data-cklines><summary>The close-out as signed (' + k.closeLines.length + ' lines' + (k.signedBy ? ', ' + esc(k.signedBy) : '') + ')</summary>' + lines(k.closeLines.map(x => '<li>' + esc(x.item) + ': <b>' + esc(x.status) + '</b>' + (x.note ? ' · ' + esc(x.note) : '') + '</li>').join('')) + '</details>' : '') +
-      '<div data-ckcrews style="margin-top:8px"><div><b>Close-out crew:</b> ' + names(k.crew) + '</div><div><b>Pre-op crew:</b> ' + names(k.preCrew) + '</div><div><b>Pool:</b> ' + usd(k.pool) + '</div></div>';
+      '<div class="u-mt-8" data-ckcrews><div><b>Close-out crew:</b> ' + names(k.crew) + '</div><div><b>Pre-op crew:</b> ' + names(k.preCrew) + '</div><div><b>Pool:</b> ' + usd(k.pool) + '</div></div>';
     const open = k => { const d = ckDraft[k.id] || (ckDraft[k.id] = { note: '', photos: [] });
       return '<div class="card" data-ck="' + esc(k.id) + '">' + head(k) + facts(k) +
         (k.weekClosed ? '<div class="note warn" data-ckclosed>That week is already paid, so its pay does not change. A fail is still recorded if the work wasn’t done.</div>' : '') +
         (!k.can ? '<div class="note" data-ckno>' + esc([k.why, k.nobody || (k.who.length ? 'Can decide: ' + andWords(k.who) + '.' : '')].filter(Boolean).join(' ')) + '</div>'
-          : '<div class="form" data-keep style="margin-top:10px"><b>Go and look at the area. Take at least one photo.</b>' + camBtn('ckcam-' + k.id) + '<div data-ckpics style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"></div>' +
+          : '<div class="form u-mt-10" data-keep><b>Go and look at the area. Take at least one photo.</b>' + camBtn('ckcam-' + k.id) + '<div class="u-d-flex u-fxw-wrap u-gap-8 u-mt-8" data-ckpics></div>' +
             '<label for="cknote-' + esc(k.id) + '">What did you see? <span class="hint">needed; it goes on the record</span></label><textarea id="cknote-' + esc(k.id) + '" data-cknote maxlength="500" rows="3">' + esc(d.note) + '</textarea>' +
             '<div class="err" data-ckerr role="alert"></div><div data-ckbtns>' +
-            '<button type="button" class="btn" data-cksay="notdone">Work wasn’t done</button> <button type="button" class="btn alt" data-cksay="done">Work was done</button></div><div data-cksure hidden></div></div>') + '</div>'; };
+            '<div class="pair"><button type="button" class="btn" data-cksay="notdone">Work wasn’t done</button><button type="button" class="btn alt" data-cksay="done">Work was done</button></div></div><div data-cksure hidden></div></div>') + '</div>'; };
     const done = k => '<div class="card" data-ckdone="' + esc(k.id) + '">' + head(k) + '<div><b>' + esc(k.status) + '</b> · ' + esc(k.by) + ', ' + esc(when(k.at)) + '</div><div>“' + esc(k.note) + '”</div>' +
       '<div class="status">' + (k.state === 'notdone' ? (k.moved ? 'The ' + usd(k.pool) + ' pool went to the pre-op crew: ' + names(k.preCrew) + '. Fail recorded.' : 'Fail recorded. That week was already paid, so the pool did not move.') : 'The close-out crew keeps its pool: ' + names(k.crew) + '. No fail recorded.') + '</div>' +
       Array.from({ length: k.photos }, (_, i) => '<button type="button" class="plain" data-ckpic="' + esc(k.id) + '" data-i="' + i + '">Photo ' + (i + 1) + '</button>').join(' ') + '<div data-ckshow></div></div>';
@@ -16961,7 +16961,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const card = box.querySelector('[data-ck="' + CSS.escape(k.id) + '"]'), d = ckDraft[k.id], err = m => { card.querySelector('[data-ckerr]').textContent = m; }, sure = card.querySelector('[data-cksure]'), btns = card.querySelector('[data-ckbtns]');
       const back = () => { sure.hidden = true; sure.innerHTML = ''; btns.hidden = false; };
       const pics = () => { const p = card.querySelector('[data-ckpics]');
-        p.innerHTML = d.photos.map((x, i) => '<span style="text-align:center"><img alt="Photo ' + (i + 1) + '" src="' + x + '" style="display:block;width:104px;height:78px;object-fit:cover;border-radius:8px"><button type="button" class="plain" data-ckrm="' + i + '">Remove</button></span>').join('');
+        p.innerHTML = d.photos.map((x, i) => '<span class="u-ta-center"><img alt="Photo ' + (i + 1) + '" src="' + x + '" style="display:block;width:104px;height:78px;object-fit:cover;border-radius:8px"><button type="button" class="plain" data-ckrm="' + i + '">Remove</button></span>').join('');
         p.querySelectorAll('[data-ckrm]').forEach(b => b.onclick = () => { d.photos.splice(Number(b.dataset.ckrm), 1); back(); pics(); }); };
       pics();
       onCam('ckcam-' + k.id, async f => { if (d.photos.length >= 6) return err('Six photos is the most it takes.');
@@ -16974,7 +16974,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const not = b.dataset.cksay === 'notdone';
         sure.innerHTML = '<div class="note warn"><b>' + (not ? 'The work wasn’t done.' : 'The work was done.') + '</b> ' + (not ? (k.weekClosed ? 'The fail is recorded for ' + names(k.crew) + '. The pool does not move: that week is already paid.'
           : 'The ' + usd(k.pool) + ' pool goes to ' + names(k.preCrew) + (k.preCrew.length > 1 ? ', ' + usd(k.preShare) + ' each' : '') + ', and the fail is recorded for ' + names(k.crew) + '.') : names(k.crew) + (k.crew.length > 1 ? ' keep' : ' keeps') + ' the pool and no fail is recorded.') +
-          ' It can’t be changed afterwards.</div><button type="button" class="btn" data-ckyes>Yes, save it</button> <button type="button" class="btn ghost" data-ckback>Go back</button>';
+          ' It can’t be changed afterwards.</div><div class="pair"><button type="button" class="btn" data-ckyes>Yes, save it</button><button type="button" class="btn ghost" data-ckback>Go back</button></div>';
         sure.hidden = false; btns.hidden = true;
         const cb = sure.querySelector('[data-ckback]'), cy = sure.querySelector('[data-ckyes]');
         if (cb) cb.onclick = back;
@@ -17112,8 +17112,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (/^\s*\|/.test(l)) { const rows = run(/^\s*\|/).map(r => r.trim().replace(/^\||\|$/g, '').split('|').map(x => x.trim())), hd = rows[1] && rows[1].every(x => /^:?-+:?$/.test(x));
         const body = hd ? rows.slice(2) : rows, th = hd && rows[0].some(Boolean) ? '<thead><tr>' + rows[0].map(x => '<th style="text-align:left;vertical-align:bottom;white-space:normal">' + inl(x) + '</th>').join('') + '</tr></thead>' : '';
         out.push('<div class="scroll" style="overflow-x:auto"><table>' + th + '<tbody>' + body.map(r => '<tr>' + r.map(x => '<td style="text-align:left;vertical-align:top;white-space:normal">' + inl(x) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'); continue; }
-      if (/^[-*]\s+/.test(l)) { out.push('<ul style="padding-left:20px">' + run(/^[-*]\s+/).map(x => { const t = x.replace(/^[-*]\s+/, ''), bx = t.match(/^\[[ xX]\]\s+(.*)$/); return '<li style="margin:6px 0' + (bx ? ';list-style:\'☐ \'' : '') + '">' + inl(bx ? bx[1] : t) + '</li>'; }).join('') + '</ul>'); continue; }
-      if (/^\d+\.\s+/.test(l)) { out.push('<ol style="padding-left:24px">' + run(/^\d+\.\s+/).map(x => '<li style="margin:6px 0">' + inl(x.replace(/^\d+\.\s+/, '')) + '</li>').join('') + '</ol>'); continue; }
+      if (/^[-*]\s+/.test(l)) { out.push('<ul class="u-pl-20">' + run(/^[-*]\s+/).map(x => { const t = x.replace(/^[-*]\s+/, ''), bx = t.match(/^\[[ xX]\]\s+(.*)$/); return '<li style="margin:6px 0' + (bx ? ';list-style:\'☐ \'' : '') + '">' + inl(bx ? bx[1] : t) + '</li>'; }).join('') + '</ul>'); continue; }
+      if (/^\d+\.\s+/.test(l)) { out.push('<ol style="padding-left:24px">' + run(/^\d+\.\s+/).map(x => '<li class="u-m-6_0">' + inl(x.replace(/^\d+\.\s+/, '')) + '</li>').join('') + '</ol>'); continue; }
       i++; out.push('<p>' + inl(l) + '</p>');
     }
     return out.join('');
@@ -17140,7 +17140,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const on = out.notices.filter(x => x.version), left = x => out.people.filter(p => p.items[x.id] && !p.items[x.id].done).length;
     b.innerHTML = (on.length ? '' : '<p class="status">Both notices are off.</p>') + on.map(x => '<p data-nscount="' + x.id + '"><b>' + esc(x.title) + '</b>, version ' + esc(x.version) + ': ' + (left(x) ? left(x) + ' of ' + out.people.length + ' still to read it' : 'everybody has read it') + '</p>').join('') +
       (on.length ? '<div class="card">' + out.people.map(p => '<div data-nsrow="' + esc(p.number) + '" style="border-top:1px solid var(--line);padding:8px 0"><b>' + esc(p.name) + '</b> <span class="status">' + esc(p.role || '') + '</span>' +
-        on.map(x => { const v = p.items[x.id] || {}; return '<div class="status" data-nsitem="' + x.id + '">' + esc(x.title) + ': ' + (v.done ? 'done ' + esc(when(v.at)) : '<b style="color:var(--bad)">not done</b>' + (v.last ? ' (read version ' + esc(v.last.version) + ', ' + esc(when(v.last.at)) + ')' : '')) + '</div>'; }).join('') + '</div>').join('') + '</div>' +
+        on.map(x => { const v = p.items[x.id] || {}; return '<div class="status" data-nsitem="' + x.id + '">' + esc(x.title) + ': ' + (v.done ? 'done ' + esc(when(v.at)) : '<b class="u-c-bad">not done</b>' + (v.last ? ' (read version ' + esc(v.last.version) + ', ' + esc(when(v.last.at)) + ')' : '')) + '</div>'; }).join('') + '</div>').join('') + '</div>' +
         '<p class="status">The owner and viewers are not asked. Every tick is on the Acknowledgments tab.</p>' : '');
   }
 
@@ -17155,22 +17155,22 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const me = st.staff.number, staff = ((st.home || {}).staff || []).slice();
     const what = q => (q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (ydStageWord[q.stage] || q.stage).replace(/^./, c => c.toUpperCase()) + ' of band ' + q.band + (q.hunter ? ' · ' + q.hunter : ''));
     const openHtml = q => '<div class="card" data-pq="' + esc(q.id) + '"><b>' + esc(q.by) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
-      '<div style="margin:6px 0"><b>' + esc(what(q)) + '</b></div>' +
+      '<div class="u-m-6_0"><b>' + esc(what(q)) + '</b></div>' +
       '<div class="status">On it now: ' + esc((q.crewNowNames || []).join(', ') || 'nobody') + '</div>' +
       ((q.removeNames || []).length ? '<div class="status">Take off: ' + esc(q.removeNames.join(', ')) + '</div>' : '') +
       ((q.addNames || []).length ? '<div class="status">Add: ' + esc(q.addNames.join(', ')) + '</div>' : '') +
       '<div class="status">Would be: <b>' + esc((q.wantNames || []).join(', ') || 'nobody named yet') + '</b>' + (q.share ? ' (' + esc(q.share) + ')' : '') + '</div>' +
-      (q.note ? '<div style="margin:6px 0">“' + esc(q.note) + '”</div>' : '') +
+      (q.note ? '<div class="u-m-6_0">“' + esc(q.note) + '”</div>' : '') +
       (q.byNum === me && !ownerMe() ? '<p class="status" data-pqown>You asked this one: another manager answers it.</p>'
         : '<details style="margin:6px 0"><summary>Change who is on it before approving</summary>' + staff.map(x => '<label class="choice"><input type="checkbox" data-pqp="' + esc(q.id) + '" value="' + esc(x.number) + '"' +
             ((q.want || []).indexOf(x.number) >= 0 ? ' checked' : '') + '> <span>' + esc(x.name) + '</span></label>').join('') + '</details>' +
           '<label for="pqn-' + esc(q.id) + '">Note <span class="hint">needed to reject; goes to whoever asked</span></label><input id="pqn-' + esc(q.id) + '" type="text" maxlength="300" autocomplete="off">' +
-          '<div class="err" data-pqerr="' + esc(q.id) + '"></div><button class="btn" data-pqok="' + esc(q.id) + '">Approve</button> <button class="btn ghost" data-pqno="' + esc(q.id) + '">Reject</button>') + '</div>';
+          '<div class="err" data-pqerr="' + esc(q.id) + '"></div><div class="pair"><button class="btn" data-pqok="' + esc(q.id) + '">Approve</button><button class="btn ghost" data-pqno="' + esc(q.id) + '">Reject</button></div>') + '</div>';
     const doneHtml = q => '<div class="card" data-pqdone="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' · ' + esc(q.by) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
       '<div>' + esc(what(q)) + '</div><div class="status">Was: ' + esc((q.crewWas || []).join(', ') || '—') + (q.status !== 'Rejected' ? ' · Now: ' + esc((q.crewAfter || []).join(', ') || '—') : '') + '</div>' +
       '<div class="status">' + esc(String(q.decidedBy || '').replace(/^\S+\s/, '')) + (q.decidedAt ? ' · ' + esc(q.decidedAt) : '') + (q.decision ? ' · ' + esc(q.decision) : '') + '</div></div>';
     box.innerHTML = ((out.open || []).length ? '<div class="note warn" id="pqfinal"><b>Pay not final</b> until these are settled.</div>' + out.open.map(openHtml).join('') : '<p class="status" id="pqnone">No pay questions waiting. A question shows here when someone asks about their pay.</p>') +
-      ((out.done || []).length ? '<h3 style="margin-top:18px">Answered in the last 14 days</h3>' + out.done.map(doneHtml).join('') : '');
+      ((out.done || []).length ? '<h3 class="u-mt-18">Answered in the last 14 days</h3>' + out.done.map(doneHtml).join('') : '');
     const send = async (id, approve) => {
       const q = out.open.find(x => x.id === id), e = box.querySelector('[data-pqerr="' + CSS.escape(id) + '"]'), note = (document.getElementById('pqn-' + id) || {}).value || '';
       const crew = Array.from(box.querySelectorAll('input[data-pqp="' + CSS.escape(id) + '"]')).filter(x => x.checked).map(x => x.value);
@@ -17191,7 +17191,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      where they always were: Your day, "If any of this is wrong". */
   async function showMyPayQs(said) {
     frame('payqs', 'Pay questions', (said ? '<div class="note ok" id="pqsaid">' + esc(said) + '</div>' : '') +
-      '<button class="btn" id="pqask" style="margin:0 0 10px">Ask a new question</button><div id="pqbox"><p class="status">Loading…</p></div>');
+      '<button class="btn u-m-0_0_10" id="pqask">Ask a new question</button><div id="pqbox"><p class="status">Loading…</p></div>');
     elOr('pqask').onclick = () => { showNumbers(''); toast('Pick the day, then tap “If any of this is wrong, press here to edit” and the line that is wrong.', true); };
     const box = document.getElementById('pqbox');
     let out;
@@ -17199,12 +17199,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (current !== 'payqs') return;
     const what = q => q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (q.stageWord || ydStageWord[q.stage] || q.stage || '').replace(/^./, c => c.toUpperCase()) + (q.band ? ' of band ' + q.band : '') + (q.hunter ? ' · ' + q.hunter : '');
     const card = q => '<div class="card" data-pqmine="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
-      '<div style="margin:6px 0">' + esc(what(q)) + '</div>' + (q.note ? '<div class="status">You wrote: “' + esc(q.note) + '”</div>' : '') +
+      '<div class="u-m-6_0">' + esc(what(q)) + '</div>' + (q.note ? '<div class="status">You wrote: “' + esc(q.note) + '”</div>' : '') +
       (q.status === 'Open' ? '<div class="status">Waiting for a manager. Pay is not final until it is settled.</div>'
         : '<div class="status" data-pqdecided>Decided by ' + esc(q.decidedBy || 'a manager') + (q.decidedAt ? ' · ' + esc(q.decidedAt) : '') + '</div>' +
-          (q.decision ? '<div data-pqnote style="margin:4px 0">Manager’s note: “' + esc(q.decision) + '”</div>' : '')) + '</div>';
+          (q.decision ? '<div class="u-m-4_0" data-pqnote>Manager’s note: “' + esc(q.decision) + '”</div>' : '')) + '</div>';
     box.innerHTML = ((out.open || []).length ? '<h3>Open</h3>' + out.open.map(card).join('') : '<p class="status" id="pqnone">You have no open pay questions. One shows here after you ask about your pay.</p>') +
-      ((out.done || []).length ? '<h3 style="margin-top:18px">Decided</h3>' + out.done.map(card).join('') : '');
+      ((out.done || []).length ? '<h3 class="u-mt-18">Decided</h3>' + out.done.map(card).join('') : '');
   }
 
   /* --- clocking out ---
@@ -17227,9 +17227,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const helper = !floor && !!cd.processed, ask = floor || helper;
     if (!ask && !lastOff) return send(b, { action: 'clock', dir: 'out' });
     // Inside .form with data-keep, so a background refresh of Home does not wipe the questions while they are being read.
-    say('<div class="form"><div class="card" id="coq" data-keep style="margin:10px 0 0;text-align:left">' +
-      (at ? '<p class="status" data-coat style="margin-top:0">Clocking out at <b>' + esc(pickSay(at)) + '</b>.</p>' : '') +
-      (lastOff ? '<div class="note warn" id="colast" style="margin-top:0"><b>No close-out has been signed today.</b> You are the last one on the floor. Sign it now' +
+    say('<div class="form"><div class="card u-m-10_0_0 u-ta-left" id="coq" data-keep>' +
+      (at ? '<p class="status u-mt-0" data-coat>Clocking out at <b>' + esc(pickSay(at)) + '</b>.</p>' : '') +
+      (lastOff ? '<div class="note warn u-mt-0" id="colast"><b>No close-out has been signed today.</b> You are the last one on the floor. Sign it now' +
           (others.length ? ', or say who still here will' : '') + '. You can clock out either way.</div>' +
         '<button class="btn" id="cosign">Sign the close-out now</button>' +
         (others.length ? '<label for="coleft">Or who still here will sign it?</label><select id="coleft"><option value="">Nobody named</option>' +
@@ -17240,7 +17240,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           : '<label class="choice"><input type="radio" name="coans" value="left"> <span>No, I’m leaving before close-out</span></label>') +
         (!cd.processed && !past ? '<label class="choice"><input type="radio" name="coans" value="notoday"> <span>Close-out isn’t today</span></label>' : '') +
         (floor ? '<label class="choice" style="margin-top:12px"><input type="checkbox" id="coclean" data-req> <span><b>My station and tools are clean.</b></span></label>' : '') : '') +
-      '<div class="err" id="coerr"></div><button class="btn" id="cogo">Clock out</button> <button class="btn ghost" id="cox">Cancel</button>' +
+      '<div class="err" id="coerr"></div><div class="pair"><button class="btn" id="cogo">Clock out</button><button class="btn ghost" id="cox">Cancel</button></div>' +
       (floor ? '<button class="plain" id="codirty">My station is not clean: clock out anyway</button>' : '') + '</div></div>');
     const err = m => { const e = document.getElementById('coerr'); if (e) e.textContent = m; };
     const body = clean => { const a = document.querySelector('input[name="coans"]:checked'), l = document.getElementById('coleft');
@@ -17274,7 +17274,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         ', split evenly among everybody ticked.';   // Joe, 5 December: a helper who worked no deer shares it too
     return '<div class="part" id="ccrewbox"><h3>Who did the close-out?</h3><p class="why">Nobody is ticked for you. Tick who actually helped, yourself too if you did. Listed: ' +
       (said.length ? 'who answered Yes at clock-out' + (here.length ? ', and who is still clocked in' : '') : here.length ? 'who is still clocked in' : 'nobody: add who helped below') + '. ' + pool + '</p>' +
-      '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
+      '<div class="crew u-m-10_0" data-crewbox="ccrew" data-keep>' +
       list.map(x => { const row = crewRow('ccrew', x, false, false, {});
         return said.indexOf(x.number) >= 0 ? row.replace('</span></label>', ' <span class="hint" data-saidyes>said Yes at clock-out</span></span></label>') : row; }).join('') +
       (rest.length ? '<select data-crewadd="ccrew" data-opt aria-label="Add somebody else" style="margin-top:6px"><option value="">Add somebody else…</option>' +
@@ -17303,7 +17303,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '. Untick anybody who did not help close it out: it is saved exactly as ticked. Somebody who helped and is not listed: Add somebody else.'
         : 'Nobody did ' + didIn + (forDate ? ' that day' : ' today') + ' on the record, so nobody is ticked. Tick who helped close it out.') +
       (areaDay(forDate || closeDefaultIso()) ? ' Somebody can be on more than one close-out’s crew. ' : ' Somebody can be on both units’ crews. ') + pool + '</p>' +
-      '<div class="crew" data-crewbox="ccrew" data-keep style="margin:10px 0">' +
+      '<div class="crew u-m-10_0" data-crewbox="ccrew" data-keep>' +
       list.map(x => { let row = crewRow('ccrew', x, tick(x.number), false, {});
         if (worked.indexOf(x.number) >= 0) row = row.replace('</span></label>', ' <span class="hint" data-workedin>worked in ' + esc(unit) + '</span></span></label>');
         if (left.indexOf(x.number) >= 0) row = row.replace('</span></label>', ' <span class="hint" data-leftco>said at clock-out they were leaving before close-out</span></span></label>');
@@ -17334,13 +17334,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const unitIsOk = (id, unit) => !!unit && unitOk[id] === unit && Date.now() - unitOkAt < 20 * 60000;
   /* v232 (backend 205): on a day of three close-outs the close-out's card asks which of the three (`areas`). */
   const unitSelHtml = (id, unit, areas) => { const ok = unitIsOk(id, unit);
-    return '<div data-seq data-ufirstbox><div class="card" id="' + id + 'box" data-ufirst' + (areas ? ' data-uareas' : '') + (ok ? '' : ' data-q') + '><b style="font-size:18px">' + (areas ? 'Which close-out is this?' : 'Which unit is this for?') + '</b>' +
+    return '<div data-seq data-ufirstbox><div class="card" id="' + id + 'box" data-ufirst' + (areas ? ' data-uareas' : '') + (ok ? '' : ' data-q') + '><b class="u-fs-18">' + (areas ? 'Which close-out is this?' : 'Which unit is this for?') + '</b>' +
     '<div style="display:flex;gap:' + (areas ? '8' : '10') + 'px;margin:10px 0 2px">' + (areas ? AREAS_ALL : UNITS_ALL).map(u => '<button type="button" class="btn' + (u === unit ? (ok ? '' : ' upre') : ' alt') + '" data-uask="' + id + '" data-u="' + u + '" aria-pressed="' + (ok && u === unit) + '" style="flex:1;font-size:' + (areas ? '17px;padding-left:6px;padding-right:6px' : '20px') + ';margin:0">' + u + (ok && u === unit ? ' ✓' : '') + '</button>').join('') + '</div>' +
     '<input type="hidden" id="' + id + '" value="' + esc(unit || '') + '">' +
-    (areas ? '<p class="status" data-uareasay style="margin:6px 0 0">MHU-2 has two close-outs, the cutting side and the packaging side. Each has its own list, crew and pool.</p>' : '') +
-    (!unit ? '<p class="status" data-unone style="margin:6px 0 0">' + (areas ? 'Pick the close-out to open its list.' : 'Pick the unit to open the form.') + '</p>'
-      : !ok ? '<p class="status" data-uprefill style="margin:6px 0 0"><b>' + esc(unit) + (unit === devUnit() ? ': this device’s unit today.' : areas && isArea(unit) ? ': where you worked today.' : '.') + '</b> Tap to confirm or pick ' + (areas ? 'another' : 'the other') + '.</p>'
-      : '<p class="status" data-uok style="margin:6px 0 0">' + esc(unit) + ' confirmed. Tap ' + (areas ? 'another' : 'the other one') + ' if this form is for it.</p>') + '</div></div>'; };
+    (areas ? '<p class="status u-m-6_0_0" data-uareasay>MHU-2 has two close-outs, the cutting side and the packaging side. Each has its own list, crew and pool.</p>' : '') +
+    (!unit ? '<p class="status u-m-6_0_0" data-unone>' + (areas ? 'Pick the close-out to open its list.' : 'Pick the unit to open the form.') + '</p>'
+      : !ok ? '<p class="status u-m-6_0_0" data-uprefill><b>' + esc(unit) + (unit === devUnit() ? ': this device’s unit today.' : areas && isArea(unit) ? ': where you worked today.' : '.') + '</b> Tap to confirm or pick ' + (areas ? 'another' : 'the other') + '.</p>'
+      : '<p class="status u-m-6_0_0" data-uok>' + esc(unit) + ' confirmed. Tap ' + (areas ? 'another' : 'the other one') + ' if this form is for it.</p>') + '</div></div>'; };
   /* The first look at a pre-op or close-out: the unit card at the top, focused and highlighted. */
   function unitLand(id) {
     setTimeout(() => { const c = document.getElementById(id + 'box'); if (c && c.matches('[data-q]') && !document.getElementById('hgsheet')) goNext(c.closest('[data-seq]')); }, 0);
@@ -17353,12 +17353,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const now = new Date(), today = isoDate(now), opts = [];
     for (let i = 0; i <= 7; i++) opts.push(isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
     if (opts.indexOf(day) < 0) opts.push(day);
-    return '<div class="card" id="codaybox"><div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">' +
-      '<b id="codayname" style="font-size:20px">Closing out ' + esc(shortDay(day)) + '</b>' +
+    return '<div class="card" id="codaybox"><div class="u-d-flex u-gap-10 u-ai-center u-jc-space_between u-fxw-wrap">' +
+      '<b class="u-fs-20" id="codayname">Closing out ' + esc(shortDay(day)) + '</b>' +
       '<label style="margin:0;font-weight:400">Change the day <select id="codaysel" aria-label="The day this close-out is for" style="width:auto;display:inline-block">' +
       opts.map(o => '<option value="' + o + '"' + (o === day ? ' selected' : '') + '>' + esc(shortDay(o) + (o === today ? ' (today)' : o === def ? ' (last night)' : '')) + '</option>').join('') + '</select></label></div>' +
-      (day === def && def !== today ? '<p class="status" data-coafter style="margin:6px 0 0">It is before ' + esc(workEndSay()) + ', so this is the close-out for ' + esc(shortDay(day)) + '. Change the day if it is for today.</p>' : '') +
-      (done ? '<div class="note warn" id="coalready" style="margin-top:8px"><b>' + esc((done.unit ? done.unit + ' on ' : '') + shortDay(day).replace(/^\S+ /, '') + ' was closed out at ' + t12(hhmm(done.at)) + ' by ' + (String(done.by || '').split(' ')[0] || 'somebody') + '.') + '</b> ' +
+      (day === def && def !== today ? '<p class="status u-m-6_0_0" data-coafter>It is before ' + esc(workEndSay()) + ', so this is the close-out for ' + esc(shortDay(day)) + '. Change the day if it is for today.</p>' : '') +
+      (done ? '<div class="note warn u-mt-8" id="coalready"><b>' + esc((done.unit ? done.unit + ' on ' : '') + shortDay(day).replace(/^\S+ /, '') + ' was closed out at ' + t12(hhmm(done.at)) + ' by ' + (String(done.by || '').split(' ')[0] || 'somebody') + '.') + '</b> ' +
         'Sign again to replace it? The first one stays on the record; only the latest counts for the close-out pay.</div>' : '') + '</div>';
   }
   function closeDayWire() { const sel = document.getElementById('codaysel'), us = document.getElementById('counit'), uv = () => us ? us.value : '';
@@ -17378,22 +17378,22 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const info = out.info || [], disp = out.disputes || [], le = out.leftEarly || {}, miss = out.closeMissing || [], site = out.site || null;
     const leRow = x => '<div class="trow" data-left="' + esc(x.number) + '" style="display:block"><b>' + esc(x.name) + '</b> · ' + esc((x.dates || []).join(', ')) + ' · ' + esc(x.count) + (x.count === 1 ? ' time' : ' times') + '</div>';
     return '<div class="card" id="hfinfo"><b>Managers past ' + esc(out.cap || 40) + ' hours</b> <span class="hint">information only: nothing to approve</span>' +
-        (info.length ? info.map(x => '<div class="trow" style="display:block"><b>' + esc(x.name) + '</b> clocked in ' + esc(when(x.clockIn)) + ' · ' + esc(x.note) + '</div>').join('')
-          : '<p class="status" style="margin:6px 0 0">None this week. A manager is not stopped at ' + esc(out.cap || 40) + ' hours; it is noted here.</p>') + '</div>' +
+        (info.length ? info.map(x => '<div class="trow u-d-block"><b>' + esc(x.name) + '</b> clocked in ' + esc(when(x.clockIn)) + ' · ' + esc(x.note) + '</div>').join('')
+          : '<p class="status u-m-6_0_0">None this week. A manager is not stopped at ' + esc(out.cap || 40) + ' hours; it is noted here.</p>') + '</div>' +
       '<div class="card" id="hfdisp"><b>Close-out answers not confirmed' + (disp.length ? ' (' + disp.length + ')' : '') + '</b>' +
         (disp.length ? disp.map((x, i) => '<div class="trow" data-disp="' + i + '" style="display:block"><b>' + esc(x.name) + '</b> answered <b>' + esc(x.said) + '</b> on ' + esc(x.date) + ' to “Did you take part in today’s close-out?”' +
           (dpUnits(x) ? x.forms.map(f => '<div class="status"><b>' + esc(f.signer) + '</b> signed the ' + esc(f.unit) + ' close-out and ticked: ' + esc((f.crew || []).join(', ') || 'nobody') + '.</div>').join('')
             : '<div class="status"><b>' + esc(x.signer) + '</b> signed that close-out and ticked: ' + esc((x.crew || []).join(', ') || 'nobody') + '.</div>') +
           '<label for="dpwhy' + i + '">Why <span class="hint">goes in the Log with your name</span></label><input id="dpwhy' + i + '" type="text" maxlength="200" autocomplete="off">' +
-          '<div style="margin-top:8px">' + (dpUnits(x) ? x.forms.map(f => '<button class="btn" data-dpadd="' + i + '" data-dpunit="' + esc(f.unit) + '">Add ' + esc(first(x.name)) + ' to the ' + esc(f.unit) + ' crew</button> ').join('')
+          '<div class="u-mt-8">' + (dpUnits(x) ? x.forms.map(f => '<button class="btn" data-dpadd="' + i + '" data-dpunit="' + esc(f.unit) + '">Add ' + esc(first(x.name)) + ' to the ' + esc(f.unit) + ' crew</button> ').join('')
             : '<button class="btn" data-dpadd="' + i + '">Add ' + esc(first(x.name)) + ' to the crew</button> ') + '<button class="btn ghost" data-dpoff="' + i + '">Leave ' + esc(first(x.name)) + ' off</button></div></div>').join('')
-          : '<p class="status" style="margin:6px 0 0">None. A Yes at clock-out that the person signing the close-out did not tick comes here, with both sides.</p>') + '</div>' +
+          : '<p class="status u-m-6_0_0">None. A Yes at clock-out that the person signing the close-out did not tick comes here, with both sides.</p>') + '</div>' +
       '<div class="card" id="hfleft"><b>Left before close-out</b> <span class="hint">this week' + (le.since ? ', from ' + esc(usDate(le.since)) : '') + '</span>' +
-        ((le.week || []).length ? le.week.map(leRow).join('') : '<p class="status" style="margin:6px 0 0">Nobody this week.</p>') +
-        ((le.last || []).length ? '<div class="status" style="margin-top:8px"><b>Last week</b></div>' + le.last.map(leRow).join('') : '') + '</div>' +
-      (miss.length ? '<div class="card" id="hfmiss"><b>No close-out signed</b>' + miss.map(x => '<div class="trow" style="display:block">' + esc(x.date) + ' · ' + (x.unit ? esc(x.unit) + ' · ' + esc(x.did || '') : esc(x.deer) + ' deer packaged') +
+        ((le.week || []).length ? le.week.map(leRow).join('') : '<p class="status u-m-6_0_0">Nobody this week.</p>') +
+        ((le.last || []).length ? '<div class="status u-mt-8"><b>Last week</b></div>' + le.last.map(leRow).join('') : '') + '</div>' +
+      (miss.length ? '<div class="card" id="hfmiss"><b>No close-out signed</b>' + miss.map(x => '<div class="trow u-d-block">' + esc(x.date) + ' · ' + (x.unit ? esc(x.unit) + ' · ' + esc(x.did || '') : esc(x.deer) + ' deer packaged') +
         ' <button class="btn ghost" data-hfsign="' + esc(x.iso) + '"' + (x.unit ? ' data-hfunit="' + esc(x.unit) + '"' : '') + '>Sign it</button></div>').join('') + '</div>' : '') +
-      '<div class="card" id="hfsite"><b>Away from Home Ground check</b><p class="status" style="margin:6px 0 8px" id="hfsitesay">' +
+      '<div class="card" id="hfsite"><b>Away from Home Ground check</b><p class="status u-m-6_0_8" id="hfsitesay">' +
         (site ? 'Home Ground is set. Anybody clocked in and more than ' + esc(feetTxt(site.radiusFt)) + ' ft from it is asked "Still working?": never those on "Away check exempt", never while a form is open, and never with something done in the app in the last 15 minutes.' : 'Not set, so nothing is checked. Stand at the facility and set it.') +
         ' Only a phone or tablet with real location is checked, and only a reading within 50 miles and surer than 300 ft counts; anything else is skipped and logged. Away readings are logged with the device and the reading.</p>' +
         '<button class="btn ghost" id="setsite">Use my current location as Home Ground</button><div class="status" id="setsitemsg"></div>' +
@@ -17431,7 +17431,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const sel = document.getElementById('x_type'), p = document.getElementById('x_type_hint'); if (!sel || !p) return;
     const to = sel.value, s = S(), sent = String(d['Sent to Martin'] || '').trim();
     if (!to || to === d.Type) { p.innerHTML = ''; return; }
-    if (to === 'Cold storage') p.innerHTML = (String(d['TFMV check sent'] || '').trim() ? '<b style="color:var(--bad)">Blocked: the TFMV check for this deer has been sent (' + esc(d['TFMV check sent']) + ').</b> ' : '') +
+    if (to === 'Cold storage') p.innerHTML = (String(d['TFMV check sent'] || '').trim() ? '<b class="u-c-bad">Blocked: the TFMV check for this deer has been sent (' + esc(d['TFMV check sent']) + ').</b> ' : '') +
       'To cold storage: the TFMV payment, the check status and the donation type are cleared, and a storage charge is raised' + (sent ? '. MassWildlife’s row is flagged for correcting' : '') + '.';
     else p.innerHTML = 'To donated: the TFMV payment is set to $' + esc(/doe/i.test(String(d['Deer'] || '')) ? nz(s.payDoe, 150) : nz(s.payBuck, 100)) + ', the check status to ' +
       (String(d['Hunter mailing address'] || '').trim() ? 'Owed' : 'Needs address') + ' and the donation type to whole' + (sent ? '. MassWildlife’s row is flagged for correcting' : '') + '.' +
@@ -17467,7 +17467,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function awayTell(then) {
     if (document.getElementById('awaytold')) return;
     const el = awaySheet('awaytold');
-    el.innerHTML = '<p style="margin:0 0 10px">While you are clocked in, the app checks every five minutes whether this phone is at Home Ground, so a forgotten clock-out can be put right. ' +
+    el.innerHTML = '<p class="u-m-0_0_10">While you are clocked in, the app checks every five minutes whether this phone is at Home Ground, so a forgotten clock-out can be put right. ' +
       'On site, it keeps only that you are on site. When this phone reads as away, the managers’ log gets the distance, the phone’s location reading and how sure it was, so a wrong reading can be seen for what it is.</p><button class="btn" id="awaytoldok">OK</button>';   // v185
     document.body.appendChild(el);
     elOr('awaytoldok').onclick = () => { try { localStorage.setItem('hg-away-told', '2'); } catch (e) {} el.remove(); then(); };   // v185
@@ -17562,11 +17562,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!AWAY.timer) AWAY.timer = setTimeout(() => { AWAY.timer = null; awayCheck('force'); }, Math.max(5000, a.asked + auto - Date.now() + 2000));
     if (document.getElementById('awayq')) return;
     const t = clockPM(hhmm(stamp(new Date(a.first.at)))), el = awaySheet('awayq');
-    el.innerHTML = '<b style="font-size:20px">Still working?</b>' +
-      '<p class="status" style="margin:4px 0 10px">This phone reads about ' + esc(feetTxt(a.first.dist)) + ' ft from Home Ground (first at ' + esc(t) + ').</p>' +
-      '<button class="btn" id="awayyes">Yes, still working</button> <button class="btn ghost" id="awayout">No, clock me out at ' + esc(t) + '</button>' +
+    el.innerHTML = '<b class="u-fs-20">Still working?</b>' +
+      '<p class="status u-m-4_0_10">This phone reads about ' + esc(feetTxt(a.first.dist)) + ' ft from Home Ground (first at ' + esc(t) + ').</p>' +
+      '<div class="pair"><button class="btn" id="awayyes">Yes, still working</button><button class="btn ghost" id="awayout">No, clock me out at ' + esc(t) + '</button></div>' +
       '<div style="margin-top:10px"><label for="awaywhy">Anything to add? <span class="hint">optional</span></label><input id="awaywhy" type="text" maxlength="200" autocomplete="off"></div>' +
-      '<p class="status" style="margin:8px 0 0">With no answer and nothing done in the app for ' + esc(awayMin('awayHoldMin', 30)) + ' minutes, a manager is told and the shift is closed 30 minutes after the last thing you did.</p>' +
+      '<p class="status u-m-8_0_0">With no answer and nothing done in the app for ' + esc(awayMin('awayHoldMin', 30)) + ' minutes, a manager is told and the shift is closed 30 minutes after the last thing you did.</p>' +
       '<div class="err" id="awayerr"></div>';
     document.body.appendChild(el);
     /* v188: opened over by a form (a deer arriving), the question steps aside until it is saved. */
@@ -17632,8 +17632,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function glTabs(cur) {
     if (!glanceMay()) return '';
     const tabs = [['glance', 'Today'], ['hoursday', 'Hours'], ['closeouts', 'Close-outs']];
-    return '<div id="gltabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px">' + tabs.map(t => '<button type="button" class="btn' + (t[0] === cur ? '' : ' ghost') + '" data-gltab="' + t[0] + '"' +
-      (t[0] === cur ? ' aria-current="page"' : '') + ' style="width:auto;padding:8px 14px;min-height:52px">' + t[1] + '</button>').join('') + '</div>';
+    return '<div id="gltabs" class="tabs">' + tabs.map(t => '<button type="button" class="' + (t[0] === cur ? 'on' : '') + '" data-gltab="' + t[0] + '"' +
+      (t[0] === cur ? ' aria-current="page"' : '') + '>' + t[1] + '</button>').join('') + '</div>';
   }
   function glTabsWire() {
     $app.querySelectorAll('[data-gltab]').forEach(b => b.onclick = () => {
@@ -17682,7 +17682,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const p = t => '<p class="glp">' + esc(t) + '</p>';
     const sec = (id, title, lines) => lines.length ? '<div class="card glsec" id="' + id + '"><h3>' + title + '</h3>' + lines.join('') + '</div>' : '';
     const att = (g.attention || []).map(a => a.go ? '<button type="button" class="glp" data-glgo="' + esc(a.go) + '">' + esc(a.text) + '</button>' : p(a.text));
-    bx.innerHTML = '<p class="status" id="glwhen" style="margin:0 2px 8px">' + esc((g.live ? 'Today, ' : '') + (g.words || '')) +
+    bx.innerHTML = '<p class="status u-m-0_2_8" id="glwhen">' + esc((g.live ? 'Today, ' : '') + (g.words || '')) +
       (g.built ? ' · as of ' + esc(t12(hhmm(g.built))) : '') + (cached ? ' · checking for anything newer…' : '') + '</p>' +
       (g.quiet ? '<div class="card glsec" id="glquiet"><p class="glp">' + esc(g.quiet) + '</p></div>' : '') +
       sec('glatt', 'Needs attention', att) +
@@ -17728,9 +17728,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const man = x.kind === 'manual', lim = Number(x.limit);
     const yn = '<div class="yn" id="caaff"><button type="button" data-v="Yes">Yes</button><button type="button" data-v="No">No</button></div>';
     frame('coldanswer', '', '<div class="card">' + masthead('Daily Cold Chain Management Log') +
-      '<p style="font-size:18px;margin:8px 0 2px"><b>' + esc(x.unit) + '</b> · ' + esc(x.day) + '</p><p id="casay" style="margin:0 0 6px">' + esc(coldSay(x.say)) + '</p>' +
+      '<p class="u-fs-18 u-m-8_0_2"><b>' + esc(x.unit) + '</b> · ' + esc(x.day) + '</p><p class="u-m-0_0_6" id="casay">' + esc(coldSay(x.say)) + '</p>' +
       (man ? '<label for="caf">Reading (°F) <span class="hint">limit ' + esc(x.limit) + '°F</span></label><input id="caf" type="number" step="0.1" inputmode="decimal" style="width:130px">' +
-          '<div class="yn" id="camode" style="margin-top:8px"><button type="button" data-v="off">Not in use that day</button><button type="button" data-v="none">No reading was taken</button></div>' +
+          '<div class="yn u-mt-8" id="camode"><button type="button" data-v="off">Not in use that day</button><button type="button" data-v="none">No reading was taken</button></div>' +
           '<div id="cawhybox" hidden><label for="cadone" id="cadonel">What was done about it?</label><textarea id="cadone" maxlength="300"></textarea>' +
           '<div id="caaffbox"><label>Was product affected?</label>' + yn + '</div></div>'
         : '<label for="cadone">What was done?</label><textarea id="cadone" maxlength="300" placeholder="The door was propped open during loading. Closed it and checked the product."></textarea>' +
@@ -17817,7 +17817,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     lineRecord({
       name: 'closelate', title: 'Close-out for ' + usDate(m.iso) + ' · ' + m.unit, formTitle: 'End-of-Shift Close-Out Record, ' + m.unit + ', signed late for ' + usDate(m.iso), action: 'closeout',
       crew: true, forDate: m.iso, closeDay: m.iso, unit: m.unit, items: () => closeItemsFor(m.unit),   /* v232: the area's own list */
-      top: '<div class="note bad" id="clwhy" style="font-size:17px"><b>' + esc(m.unit + ' wasn’t closed out on ' + md + '.') + '</b> ' +
+      top: '<div class="note bad u-fs-17" id="clwhy"><b>' + esc(m.unit + ' wasn’t closed out on ' + md + '.') + '</b> ' +
         (behalf ? esc((who || 'The crew') + ' worked it and can’t clock in until it is signed. You did not work in ' + m.unit + ' that day, so you sign for the crew, with a reason.')
           : 'You worked in ' + esc(m.unit) + ' that day' + (opts.clock ? ', so it is signed before you clock in' : '') + '. It goes on the record under your name.') +
         (m.checking ? ' The pre-op after it came first, so a manager checks the work before its pay moves; it is still signed so the record is complete.' : m.failed ? ' The pre-op after it has already counted it as failed; it is still signed so the record is complete.' : '') + '</div>' +
@@ -17877,7 +17877,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     ipCss();
     const L = inProcessLists(), lim = ipHours(), n = L.bd.length + L.ready.length + L.held.length + L.packing.length;
     const sec = (id, title, sub, list) => list.length ? '<div id="' + id + '" style="margin-top:12px"><b>' + title + ' (' + list.length + ')</b><div class="status">' + sub + '</div>' + list.map(ipRow).join('') + '</div>' : '';
-    return '<div class="card" id="lugstages"><b style="font-size:18px">By stage: ' + n + ' deer</b>' +
+    return '<div class="card" id="lugstages"><b class="u-fs-18">By stage: ' + n + ' deer</b>' +
       '<div class="status">' + (n ? 'How long each has been in its stage. Amber after ' + lim[0] + ' hours, red after ' + lim[1] + '. Tap a deer to open it.' : 'No deer is holding a lug. A deer shows here once its meat is in lugs.') + '</div>' +
       sec('ipbd', 'Breaking down', 'Processing started, not done breaking down yet', L.bd) +
       sec('ipready', 'Ready to grind', 'Done breaking down, no package numbers yet · oldest first', L.ready) +
@@ -17986,7 +17986,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function cupHomeHtml(h) {
     const c = h.cup; if (!cupMay() || !c) return ''; cupCss();
     return (c.invites || []).map(x => '<div class="card" data-cupinv="' + esc(x.id) + '"><b>Yield Cup: ' + esc(first(x.by)) + ' wants you on ' + esc(x.team) + '</b><p class="status">The spot is held for 3 days.</p><button class="btn" data-cupopen="team">See the invite</button></div>').join('') +
-      (c.intro && !c.team && !(c.invites || []).length ? '<div class="card" id="cuphome"><b>The Yield Cup</b><p class="status">Every pound we save feeds somebody on this island. This winter, let’s see which team does it best.</p><button class="btn" data-cupopen="about">See how it works</button> <button class="btn ghost" id="cupnot">Not now</button></div>' : '');
+      (c.intro && !c.team && !(c.invites || []).length ? '<div class="card" id="cuphome"><b>The Yield Cup</b><p class="status">Every pound we save feeds somebody on this island. This winter, let’s see which team does it best.</p><div class="pair"><button class="btn" data-cupopen="about">See how it works</button><button class="btn ghost" id="cupnot">Not now</button></div></div>' : '');
   }
   function cupNotNow() { if ((st.home || {}).cup) { st.home.cup.intro = false; save(); } call({ action: 'cupdo', op: 'notnow', clientId: uid() }).catch(() => { /* it is asked again next time Home is read */ }); }
   function cupHomeWire() {
@@ -18017,8 +18017,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const v = cupV, S1 = v.standings, tabs = ['about', 'team', 'standings', 'start', 'join', 'invite'], tab = cupTab = tabs.indexOf(cupTab) >= 0 ? cupTab : v.team || v.invites.length ? 'team' : v.closed || v.house ? 'standings' : 'about';
     const open = !v.closed, may = open && v.can && !v.house, on = tab === 'start' || tab === 'join' || tab === 'invite' ? 'team' : tab;
     const start = cupDate(v.starts), names = l => l.map(esc).join(', ');
-    const btns = '<div class="cupbtns"><button class="btn" data-cupgo="start">Start a team</button><button class="btn alt" data-cupgo="join">Join a team</button><button class="btn ghost" id="cupfind"' + (v.looking ? ' disabled' : '') + '>' + (v.looking ? 'The managers know you want a team' : 'Find me a team') + '</button></div>';
-    const invites = v.invites.map(x => '<div class="card" data-cupi="' + esc(x.id) + '"><b>' + esc(first(x.by)) + ' invited you to ' + esc(x.team) + '</b><p class="status">The spot is held until ' + esc(when(x.until)) + '.</p><button class="btn" data-cupyes="' + esc(x.id) + '">Accept</button> <button class="btn ghost" data-cupno="' + esc(x.id) + '">No thanks</button></div>').join('');
+    const btns = '<div class="cupbtns"><div class="pile"><button class="btn" data-cupgo="start">Start a team</button><button class="btn alt" data-cupgo="join">Join a team</button><button class="btn ghost" id="cupfind"' + (v.looking ? ' disabled' : '') + '>' + (v.looking ? 'The managers know you want a team' : 'Find me a team') + '</button></div></div>';
+    const invites = v.invites.map(x => '<div class="card" data-cupi="' + esc(x.id) + '"><b>' + esc(first(x.by)) + ' invited you to ' + esc(x.team) + '</b><p class="status">The spot is held until ' + esc(when(x.until)) + '.</p><div class="pair"><button class="btn" data-cupyes="' + esc(x.id) + '">Accept</button><button class="btn ghost" data-cupno="' + esc(x.id) + '">No thanks</button></div></div>').join('');
     let b = '';
     if (tab === 'about') b = '<div class="card cupintro"><p><b>The Yield Cup.</b> Every pound we save feeds somebody on this island. This winter, let’s see which team does it best.</p>' +
       '<p>Pick your team: ' + v.min + ' or ' + v.max + ' people and a name. Changed your mind? Switch freely until sign-ups close.</p>' +
@@ -18030,13 +18030,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (v.prize ? '<div class="cupprize" id="cupprize"><b>The prize:</b> ' + esc(v.prize) + '</div>' : '') + invites +
       (open && v.closes ? '<p class="status" id="cupcloses">Sign-ups close ' + esc(cupDate(v.closes)) + '.</p>' : '') +
       (v.team ? '<p class="status">You’re on ' + esc(v.team.name) + '.</p>' : v.house ? '<p class="status">You are The House: your deer show on the standings, for information only.</p>' : may ? btns + (v.notNow || !((st.home || {}).cup || {}).intro ? '' : '<button class="plain" id="cupnn">Not now</button>') : v.closed ? '<p class="status">Sign-ups have closed. A manager can add you to a team.</p>' : '');
-    else if (tab === 'start') b = '<div class="card"><label for="cupname">Team name</label><input id="cupname" type="text" maxlength="30" autocomplete="off"><p class="status">Who’s on it? Pick 2 or 3. Each gets an invite, and is on the team once they accept.</p>' + cupPeople(v, v.max - 1) + '</div><div class="cupbtns"><button class="btn" id="cupstart">Start the team</button><button class="btn ghost" data-cupgo="team">Cancel</button></div>';
-    else if (tab === 'invite') b = '<div class="card"><b>Invite to ' + esc((v.team || {}).name) + '</b><p class="status">Room for ' + ((v.team || {}).room || 0) + ' more. An invite holds the spot for 3 days.</p>' + cupPeople(v, (v.team || {}).room || 0) + '</div><div class="cupbtns"><button class="btn" id="cupinvite">Send the invite</button><button class="btn ghost" data-cupgo="team">Cancel</button></div>';
+    else if (tab === 'start') b = '<div class="card"><label for="cupname">Team name</label><input id="cupname" type="text" maxlength="30" autocomplete="off"><p class="status">Who’s on it? Pick 2 or 3. Each gets an invite, and is on the team once they accept.</p>' + cupPeople(v, v.max - 1) + '</div><div class="cupbtns"><div class="pair"><button class="btn" id="cupstart">Start the team</button><button class="btn ghost" data-cupgo="team">Cancel</button></div></div>';
+    else if (tab === 'invite') b = '<div class="card"><b>Invite to ' + esc((v.team || {}).name) + '</b><p class="status">Room for ' + ((v.team || {}).room || 0) + ' more. An invite holds the spot for 3 days.</p>' + cupPeople(v, (v.team || {}).room || 0) + '</div><div class="cupbtns"><div class="pair"><button class="btn" id="cupinvite">Send the invite</button><button class="btn ghost" data-cupgo="team">Cancel</button></div></div>';
     else if (tab === 'join') b = '<div class="card"><b>Join a team</b>' + (v.teams.length ? v.teams.map(x => '<div class="cuprow"><b>' + esc(x.name) + '</b><div class="status">' + names(x.members) + '</div>' + ((v.team || {}).id === x.id ? '<div class="status">Your team</div>' : x.room > 0 ? '<button class="btn" data-cupjoin="' + esc(x.id) + '">Join</button> <span class="status">' + cupPl(x.room, 'open spot') + '</span>' : '<div class="status">Full</div>') + '</div>').join('') : '<p class="status">No teams yet. Start the first one.</p>') + '</div>' + '<div class="cupbtns"><button class="btn ghost" data-cupgo="team">Back</button></div>';
     else if (tab === 'team') { const t = v.team;
-      b = invites + (t ? '<div class="card" id="cupteam"><h2 style="margin:0 0 6px">' + esc(t.name) + '</h2>' + t.members.map(x => '<div class="cuprow">' + esc(x.name) + (x.number === st.number ? ' <span class="status">you</span>' : '') + '</div>').join('') +
+      b = invites + (t ? '<div class="card" id="cupteam"><h2 class="u-m-0_0_6">' + esc(t.name) + '</h2>' + t.members.map(x => '<div class="cuprow">' + esc(x.name) + (x.number === st.number ? ' <span class="status">you</span>' : '') + '</div>').join('') +
           t.invites.map(x => '<div class="cuprow">' + esc(x.name) + ' <span class="status">invited, held until ' + esc(when(x.until)) + '</span></div>').join('') + '<div class="cuprow status" id="cuproom">' + (t.room ? cupPl(t.room, 'open spot') : t.members.length < v.max ? 'Every spot is taken or held' : 'The team is full') + (t.members.length < v.min ? ' · a team needs ' + v.min : '') + '</div></div>' +
-          (open ? '<div class="cupbtns">' + (t.room ? '<button class="btn" data-cupgo="invite">Invite someone</button>' : '') + '<button class="btn ghost" data-cupgo="join">Switch teams</button><button class="btn ghost" id="cupleave">Leave the team</button></div>' + cupRename(t)
+          (open ? '<div class="cupbtns">' + (t.room ? '<button class="btn" data-cupgo="invite">Invite someone</button>' : '') + '<div class="pile"><button class="btn ghost" data-cupgo="join">Switch teams</button><button class="btn ghost" id="cupleave">Leave the team</button></div></div>' + cupRename(t)
             : '<p class="status">Sign-ups have closed. A manager makes any change now, once a person.</p>') : (invites ? '' : '<p class="status">' + (v.house ? 'You are The House, so you can’t join a team.' : v.closed ? 'You’re not on a team. Sign-ups have closed: a manager can add you to one.' : 'You’re not on a team yet.') + '</p>') + (may ? btns : '')) +
         '<div class="card" id="cupteams"><b>The teams</b>' + (v.teams.length ? v.teams.map(x => '<div class="cuprow"><b>' + esc(x.name) + '</b><div class="status">' + (names(x.members) || 'Nobody') + (x.room && open ? ' · ' + cupPl(x.room, 'open spot') : '') + '</div>' + (isMgr() && (v.team || {}).id !== x.id ? cupRename(x) : '') + '</div>').join('') : '<p class="status">No teams yet.</p>') + '</div>' +
         (isMgr() && v.team && !open ? cupRename(v.team) : '') +
@@ -18066,7 +18066,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function cupStand(v, start) {
     const s = v.standings, pct = s.goal > 0 ? Math.min(100, Math.round(s.meals / s.goal * 100)) : 0, aw = (l, x) => '<div class="cupaw"><span>' + l + '</span><b>' + x + '</b></div>';
     const total = t => t.ranked ? (t.bonus !== null ? f1(t.yield) + ' + ' + f1(t.bonus) + ' safety = <b>' + f1(t.total) + '</b>' : '<b>' + f1(t.yield) + '</b>') : t.n < s.rankAt ? t.n + ' of ' + s.rankAt + ' deer' : 'Ranked once 2 people have deer in it';
-    const row = t => '<div class="card" data-cupt="' + esc(t.id) + '"><span class="cuprank' + (t.rank ? '' : ' off') + '">' + (t.rank ? (t.tie ? 'Tied for 1st' : t.rank === 1 ? '1st' : t.rank === 2 ? '2nd' : t.rank === 3 ? '3rd' : t.rank + 'th') : 'Not ranked yet') + '</span><div><b style="font-size:20px">' + esc(t.name) + '</b>' + (t.mine ? ' <span class="status">your team</span>' : '') + '</div><div class="cuptot">' + total(t) + '</div>' +
+    const row = t => '<div class="card" data-cupt="' + esc(t.id) + '"><span class="cuprank' + (t.rank ? '' : ' off') + '">' + (t.rank ? (t.tie ? 'Tied for 1st' : t.rank === 1 ? '1st' : t.rank === 2 ? '2nd' : t.rank === 3 ? '3rd' : t.rank + 'th') : 'Not ranked yet') + '</span><div><b class="u-fs-20">' + esc(t.name) + '</b>' + (t.mine ? ' <span class="status">your team</span>' : '') + '</div><div class="cuptot">' + total(t) + '</div>' +
       '<div class="status">' + (t.ranked ? 'Median yield ' + f1(t.yield) + '% · ' : '') + t.n + ' deer · ' + f1(t.per) + ' a member</div>' + (s.bonusOn && t.bonus === null ? '<div class="status">Food safety: ' + (t.answers < s.answersAt ? t.answers + ' of ' + s.answersAt + ' answers' : 'counts once 2 people have answered') + '</div>' : '') + '<div class="status">' + t.members.map(esc).join(', ') + '</div></div>';
     return (v.ended ? '<div class="cupprize" id="cupwon"><b>The Yield Cup is over.</b>' + ((s.won || []).length ? s.won.map(x => '<br>' + ((s.won.length > 1) ? 'Tied for first: ' : 'The winner: ') + '<b>' + esc(x.name) + '</b>' + (x.people.length ? ' · ' + x.people.map(esc).join(', ') : '')).join('') : '<br>No team was ranked.') + '</div>'
         : !v.started ? '<div class="note ok">Everyone starts at zero on ' + esc(start) + '.</div>' : '') +
@@ -18167,7 +18167,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (document.getElementById('ssop-css')) return;
     const c = document.createElement('style'); c.id = 'ssop-css';
     c.textContent =
-      '.mast{display:flex;align-items:center;gap:12px;padding:0 0 12px;border-bottom:2px solid var(--green);margin-bottom:4px}' +
+      '.mast{display:flex;align-items:center;gap:12px;padding:0 0 12px;border-bottom:2px solid var(--sage);margin-bottom:4px}' +
       '.mast img{width:46px;height:46px;flex:none}' +
       '.mast .co{font-size:16px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--green-dark);line-height:1.2}' +
       '.mast .ft{font-size:16px;font-weight:700;line-height:1.25;margin-top:1px}' +
@@ -18177,7 +18177,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.seg{display:flex;gap:5px;flex:none}' +
       '.seg button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:48px;height:52px;' +
       'font-size:16px;font-weight:800;color:var(--muted);cursor:pointer;padding:0 6px}' +
-      '.seg button.on.good{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
+      '.seg button.on.good{background:var(--green);color:var(--on-green);border-color:var(--green-edge)}' +
       '.seg button.on.bad{background:var(--bad);color:#fff;border-color:var(--bad)}' +
       '.seg button.on.na{background:#8A8372;color:#fff;border-color:#8A8372}' +
       '.fix{background:var(--bad-bg);border-radius:10px;padding:6px 12px 12px;margin:0 0 8px}' +
@@ -18191,7 +18191,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '.part>h3{font-size:17px;margin:14px 0 2px}.part>p.why{font-size:16px;color:var(--muted);margin:2px 0 0}' +
       '.yn{display:flex;gap:8px;margin:8px 0 0}' +
       '.yn button{border:1px solid var(--line);background:#fff;border-radius:9px;min-width:64px;height:52px;font-size:16px;font-weight:700;color:var(--muted);cursor:pointer}' +
-      '.yn button.on{background:var(--green);color:var(--on-green);border-color:var(--green)}' +
+      '.yn button.on{background:var(--green);color:var(--on-green);border-color:var(--green-edge)}' +
       '.rec{border-top:1px solid var(--line);padding:10px 0}.rec b{font-size:16px}' +
       '.rec .ln{font-size:16px;color:var(--muted)}.rec .ln.n{color:var(--bad);font-weight:700}' +
       // v249: the photos of a line, and the choice of room
@@ -18230,8 +18230,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<label for="sin">Your initials</label><input id="sin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '" autocorrect="off" autocomplete="off" spellcheck="false">' +
       '<p class="status">' + cfg.intro + '</p></div>' +
       '<div class="card" data-seq><button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>' +
-      '<p class="status" style="margin-top:8px">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
-      '<div style="margin-top:10px">' + items.map(row).join('') + '</div>' +
+      '<p class="status u-mt-8">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
+      '<div class="u-mt-10">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
       ((cfg.lugs || boardOn) && !boxLine ? lugBox() : '') +   // v214: no line names the lugs, so the panel comes before the crew; v216: the board list
       (cfg.crew ? closeCrewHtml(cfg.forDate, cfg.unit) : '') +
@@ -18252,8 +18252,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const bad = items.filter(it => state[it].status === cfg.badValue);
       const held = bad.filter(it => cfg.heldTest(state[it]));
       (document.getElementById('tally') || {}).innerHTML = done + ' of ' + items.length + ' marked' +
-        (bad.length ? ' · <b style="color:var(--bad)">' + bad.length + ' ' + esc(cfg.badWord) + '</b>' : '') +
-        (held.length ? ' · <b style="color:var(--bad)">' + held.length + ' ' + esc(cfg.heldWord) + '</b>' : '');
+        (bad.length ? ' · <b class="u-c-bad">' + bad.length + ' ' + esc(cfg.badWord) + '</b>' : '') +
+        (held.length ? ' · <b class="u-c-bad">' + held.length + ' ' + esc(cfg.heldWord) + '</b>' : '');
     };
     const paint = it => {
       const line = box.querySelector('[data-it="' + CSS.escape(it) + '"]');
@@ -18358,7 +18358,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
 
   /* v249: the photos of a line marked Unacceptable. Marking it opens the camera; the two buttons stay, for a second photo, for
      one already on the phone, and for a phone that would not open its camera by itself. */
-  const ppBoxHtml = (it, i, max) => '<div data-pics="' + esc(it) + '" data-q style="margin-top:10px"><div class="status" data-picsay style="margin:0"></div><div class="pprow" data-picrow></div>' + camBtn('pp' + i) + '</div>';
+  const ppBoxHtml = (it, i, max) => '<div data-pics="' + esc(it) + '" data-q style="margin-top:10px"><div class="status u-m-0" data-picsay></div><div class="pprow" data-picrow></div>' + camBtn('pp' + i) + '</div>';
   function ppBox(cfg, items, state, box) {
     const max = cfg.pics, id = it => 'pp' + items.indexOf(it), host = it => box.querySelector('[data-pics="' + CSS.escape(it) + '"]');
     let busy = 0, loading = false;
@@ -18395,13 +18395,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v249: which room. This device's own (two in MHU-2), or all three when it has no unit or somebody taps "Different unit". */
   function roomPickHtml(kind, all) {
     const list = all ? AREAS_ALL : devRooms();
-    return '<div class="card" id="roompick" data-kind="' + kind + '"><b style="font-size:18px">Which room is this ' + (kind === 'preop' ? 'pre-op' : 'record') + ' for?</b>' +
+    return '<div class="card" id="roompick" data-kind="' + kind + '"><b class="u-fs-18">Which room is this ' + (kind === 'preop' ? 'pre-op' : 'record') + ' for?</b>' +
       list.map(r => { const x = kind === 'preop' ? preRoomRow(r) : opRoomRow(r); return '<button type="button" class="btn alt roomgo" data-roomgo="' + esc(r) + '" data-chk="' + x.state + '"><b>' + esc(r) + (x.state === 'done' ? ' ✓' : '') + '</b><small>' + esc(x.line) + '</small></button>'; }).join('') +
       (devUnit() && !all ? '<p style="margin:12px 0 0"><button type="button" class="plain" data-roomall>Different unit</button></p>' : '') + '</div>';
   }
   const roomTopHtml = (kind, room) => { const b = kind === 'preop' ? preRoom(room) : opRoom(room);
-    return '<div class="card" id="roomtop"><b style="font-size:20px">' + esc(room) + '</b>' + (roomSay(room) ? '<div class="status" style="margin:0">' + esc(roomSay(room)) + '</div>' : '') +
-      (b.done ? '<p class="status" data-roomagain style="margin:6px 0 0">Signed today at ' + esc(clockSay(b.time)) + ' by ' + esc(b.initials || '') + '. Signing again adds a second record' + (kind === 'preop' ? ', and the latest answer to each line counts' : '') + '.</p>' : '') +
+    return '<div class="card" id="roomtop"><b class="u-fs-20">' + esc(room) + '</b>' + (roomSay(room) ? '<div class="status u-m-0">' + esc(roomSay(room)) + '</div>' : '') +
+      (b.done ? '<p class="status u-m-6_0_0" data-roomagain>Signed today at ' + esc(clockSay(b.time)) + ' by ' + esc(b.initials || '') + '. Signing again adds a second record' + (kind === 'preop' ? ', and the latest answer to each line counts' : '') + '.</p>' : '') +
       '<button type="button" class="plain" data-roomother style="padding:8px 0 0">' + (devUnit() === 'MHU-1' ? 'Different unit' : 'Different room') + '</button></div>'; };
   function roomWire(kind) {
     const go = kind === 'preop' ? showPreop : showOpSsop;
@@ -18490,7 +18490,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       intro: (by ? 'At least once on every day this room is used, and as often after that as you walk it.' : 'At least once every day the facility runs, and as often after that as you walk it.') + ' C = compliant, N = noncompliant, N/A = does not apply. Each walk is its own record.',
       allLabel: 'Mark every line C', allWhy: 'change any line you found a problem with.',
       saveLabel: 'Sign and save the record',
-      fixHtml: it => '<b>Noncompliant</b><p class="status" style="margin:2px 0 0">Say what you found' + (it === BOH_HYG ? ' and what was done about it.' : ', then fill in a corrective action record.') + '</p>' +
+      fixHtml: it => '<b>Noncompliant</b><p class="status u-m-2_0_0">Say what you found' + (it === BOH_HYG ? ' and what was done about it.' : ', then fill in a corrective action record.') + '</p>' +
         '<input type="text" data-note placeholder="What did you find?" maxlength="200">' +
         (it === BOH_HYG ? '<input type="text" data-do placeholder="What was done about it?" maxlength="200">' : ''),   // v212 (backend 186)
       extraCheck: (items, state) => { const x = state[BOH_HYG]; return x && x.status === 'N' && (!String(x.note || '').trim() || !String(x.done || '').trim())
@@ -18584,7 +18584,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<label for="cowhy">Why is the crew changing? (required)</label><textarea id="cowhy" data-cowhy maxlength="200" rows="2"></textarea>' +
       (c.weekPaid ? '<p class="status" data-copaidwarn>That week is marked paid' + (coData.paidThrough ? ' (Paid through ' + esc(usDate(coData.paidThrough)) + ')' : '') + '. The change shows in Pay History for that week.</p>' : '') +
       '<div class="err" data-coerr></div>' +
-      '<button type="button" class="btn" data-cosave="' + esc(c.form) + '">Save the new crew</button> <button type="button" class="btn ghost" data-cocancel>Cancel</button></div>';
+      '<div class="pair"><button type="button" class="btn" data-cosave="' + esc(c.form) + '">Save the new crew</button><button type="button" class="btn ghost" data-cocancel>Cancel</button></div></div>';
   }
   function drawCloseouts() {
     const box = document.getElementById('cobox'), o = coData;
@@ -18597,17 +18597,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div style="flex:1"><label for="coto">To</label><input id="coto" type="date" value="' + esc(q.to || '') + '"></div></div>' +
       '<label for="counitf">' + ((o.units || []).length > 2 ? 'Close-out' : 'Unit') + '</label><select id="counitf"><option value="">' + ((o.units || []).length > 2 ? 'Every close-out' : 'Both units') + '</option>' + (o.units || []).map(u => '<option' + (u === q.unit ? ' selected' : '') + '>' + esc(u) + '</option>').join('') + '</select>' +
       '<label for="coperson">Person</label><select id="coperson"><option value="">Anybody</option>' + opts.map(p => '<option value="' + esc(p.number) + '"' + (p.number === q.person ? ' selected' : '') + '>' + esc(p.name + ' (' + p.number + ')') + '</option>').join('') + '</select>' +
-      '<button type="button" class="btn" id="cogo" style="margin-top:10px">Search</button>' +
-      '<p class="status" id="cocount" style="margin:8px 0 0">' + o.closeouts.length + ' close-out' + (o.closeouts.length === 1 ? '' : 's') + ', ' + esc(usDate(o.from)) + (o.to !== o.from ? ' to ' + esc(usDate(o.to)) : '') +
+      '<button type="button" class="btn u-mt-10" id="cogo">Search</button>' +
+      '<p class="status u-m-8_0_0" id="cocount">' + o.closeouts.length + ' close-out' + (o.closeouts.length === 1 ? '' : 's') + ', ' + esc(usDate(o.from)) + (o.to !== o.from ? ' to ' + esc(usDate(o.to)) : '') +
         (o.unit ? ', ' + esc(o.unit) : '') + (o.person ? ', with ' + esc((opts.find(p => p.number === o.person) || { name: o.person }).name) : '') + '.' + (mgr ? '' : ' Only a manager changes a crew.') + '</p></div>';
     const one = c => '<div class="card" data-coentry="' + esc(c.form) + '" data-coiso="' + esc(c.iso) + '" data-counit="' + esc(c.unit) + '">' +
-      '<b style="font-size:18px">' + esc(c.date) + (c.unit ? ' · ' + esc(c.unit) : '') + '</b>' +
+      '<b class="u-fs-18">' + esc(c.date) + (c.unit ? ' · ' + esc(c.unit) : '') + '</b>' +
       '<div class="status" data-cosigned>Signed by ' + esc(c.signer.name) + ' at ' + esc(c.atSay) + '</div>' +
-      '<div data-cocrewlist style="margin-top:6px">Crew (' + c.crew.length + '): ' + c.crew.map(x => '<span data-cop="' + esc(x.number) + '"><b>' + esc(x.name) + '</b>' + (c.pool ? ' ' + coMoney(x.share) : '') + '</span>').join(' · ') + '</div>' +
+      '<div class="u-mt-6" data-cocrewlist>Crew (' + c.crew.length + '): ' + c.crew.map(x => '<span data-cop="' + esc(x.number) + '"><b>' + esc(x.name) + '</b>' + (c.pool ? ' ' + coMoney(x.share) : '') + '</span>').join(' · ') + '</div>' +
       '<div class="status" data-copool>' + (c.pool ? 'Pool ' + coMoney(c.pool) + ': ' + esc(c.how) + '. ' + (c.moved ? '' : coMoney(c.share) + ' each.') : 'Pool: ' + esc(c.how) + '.') + '</div>' +
       (c.grade ? '<div data-cograde="' + (c.grade.check && c.grade.check.state === 'waiting' ? 'waiting' : c.grade.fail ? 'fail' : 'pass') + '" style="margin-top:4px"><b' + (c.grade.fail ? ' style="color:var(--bad, #b3261e)"' : '') + '>' + esc(c.grade.say) + '</b>' +
         ' <span class="status">pre-op ' + esc(c.grade.preopDay) + (c.grade.by ? ' by ' + esc(c.grade.by) : '') + '</span>' + (c.grade.check && coBoss() ? ' <button type="button" class="plain" data-cockgo>Open the check</button>' : '') + '</div>' : '') +   // v221 (backend 195); v233
-      (c.moved ? '<div class="note warn" data-comoved style="margin-top:4px">' + esc(c.moved.say) + ' ' + c.moved.crew.map(x => esc(x.name) + ' ' + coMoney(x.share)).join(' · ') + '</div>' : '') +
+      (c.moved ? '<div class="note warn u-mt-4" data-comoved>' + esc(c.moved.say) + ' ' + c.moved.crew.map(x => esc(x.name) + ' ' + coMoney(x.share)).join(' · ') + '</div>' : '') +
       (c.original ? '<div class="status" data-coorig>As signed: ' + esc(c.original.map(x => x.name).join(', ')) + '</div>' : '') +
       (c.changes || []).map(x => '<div class="status" data-cochange>Changed ' + esc(x.when) + ' by ' + esc(x.by) + ': ' + esc(x.was.join(', ')) + ' → ' + esc(x.now.join(', ')) + '. Why: ' + esc(x.reason) + '</div>').join('') +
       (coSaid && coSaid.form === c.form ? '<div class="note" data-cosaved>' + esc(coSaid.text) + '</div>' : '') +
@@ -18677,7 +18677,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       intro: 'Last thing before you lock up. Walk it, do it, then mark it. Anything marked No needs a reason, and the managers are told straight away.',
       allLabel: 'Mark every line Done', allWhy: 'change any line you did not get to.',
       saveLabel: done ? 'Sign again and replace it' : 'Sign and close out',   // v187
-      fixHtml: () => '<b>Not done</b><p class="status" style="margin:2px 0 0">Say why. Waste or a drain left overnight needs a corrective action record too.</p>' +
+      fixHtml: () => '<b>Not done</b><p class="status u-m-2_0_0">Say why. Waste or a drain left overnight needs a corrective action record too.</p>' +
         '<input type="text" data-note placeholder="Why not?" maxlength="200">',
       extraCheck: (items, state, label) => {
         const why = items.filter(it => state[it].status === 'No' && !String(state[it].note || '').trim());
@@ -18738,7 +18738,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<label>Explain</label>' + ta('iii7') + '</div>' +
       '<div class="card" id="cnot"><b>Does anyone need to be notified?</b><p class="status">Suggested from the kind of issue. Change it if that is wrong. Whoever is ticked gets a notification on their phone.</p>' +
       ['managers', 'foodlead', 'facility', 'owner'].map(k => '<label class="choice"><input type="checkbox" data-nt="' + k + '"> <span>' + esc(caRoleLabel(k)) + '</span></label>').join('') +
-      '<p class="status" style="margin-top:12px"><b>Outside Home Ground.</b> The app never contacts these. Ticking one puts a task in front of the managers: "A manager needs to notify …", until one of them marks it done.</p>' +
+      '<p class="status u-mt-12"><b>Outside Home Ground.</b> The app never contacts these. Ticking one puts a task in front of the managers: "A manager needs to notify …", until one of them marks it done.</p>' +
       CA_PARTIES.map(p => '<label class="choice"><input type="checkbox" data-pt="' + esc(p) + '"> <span>' + esc(p) + '</span></label>').join('') + '</div>' +
       '<div class="err" id="cerr"></div><button class="submit" id="csave">Sign and save the record</button>' +
       '<div id="copen"></div>');
@@ -18808,8 +18808,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('[data-coup]').forEach(b => b.onclick = () => {
       const f = document.getElementById('coform'); let st2 = '';
       f.innerHTML = '<div data-keep><label for="conote">What was done since?</label><textarea id="conote" maxlength="600"></textarea>' +
-        '<div class="seg" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' + ['Fixed', 'In progress', 'Needs follow-up'].map(x => '<button type="button" data-cos="' + x + '">' + (x === 'Fixed' ? 'Fixed: close it' : x) + '</button>').join('') + '</div>' +
-        '<div class="err" id="coerr"></div><button class="btn" id="cosave" style="margin-top:8px">Save the update</button> <button class="btn ghost" id="cox">Cancel</button></div>';
+        '<div class="seg u-d-flex u-gap-6 u-fxw-wrap u-mt-8">' + ['Fixed', 'In progress', 'Needs follow-up'].map(x => '<button type="button" data-cos="' + x + '">' + (x === 'Fixed' ? 'Fixed: close it' : x) + '</button>').join('') + '</div>' +
+        '<div class="err" id="coerr"></div><div class="pair"><button class="btn" id="cosave">Save the update</button><button class="btn ghost" id="cox">Cancel</button></div></div>';
       goNext(f);   // v202
       f.querySelectorAll('[data-cos]').forEach(x => x.onclick = () => { st2 = x.dataset.cos; f.querySelectorAll('[data-cos]').forEach(y => { y.classList.toggle('on', y === x); y.classList.toggle('good', y === x); }); });
       elOr('cox').onclick = () => { f.innerHTML = ''; };
@@ -18832,7 +18832,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   // v239: one issue's banner. Home keeps a stop or product at risk out on its own, and puts the rest in Needs attention.
   const issueHtml = x => '<button class="note ' + (x.stop || x.risk ? 'bad' : 'warn') + '" data-issue="' + esc(x.id) + '" style="display:block;width:100%;text-align:left;border:0;font:inherit;cursor:pointer">' +
       '<b>' + esc(x.affected) + ': ' + esc(String(x.impact || '').toLowerCase()) + '</b>' + (x.stop ? ' · <b>no deer can be started</b>' : '') + (x.risk ? ' · product at risk' : '') +
-      '<div style="font-size:16px">Since ' + esc(x.started) + (x.by ? ' · logged by ' + esc(x.by) : '') + ' · tap to see it or mark it fixed</div></button>';
+      '<div class="u-fs-16">Since ' + esc(x.started) + (x.by ? ' · logged by ' + esc(x.by) : '') + ' · tap to see it or mark it fixed</div></button>';
   function issuesHtml() { return ((st.home || {}).issues || []).map(issueHtml).join(''); }
   /* Home, managers: the outside parties somebody has to tell. The app tells nobody outside. */
   /* ---------- v213 (backend 187; Joe, 12/16/2026): Needs your eye ----------
@@ -18862,7 +18862,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const l = isMgr() && !isViewer() ? ((st.home || {}).eye || []).filter(eyeLive) : [];
     if (!l.length) return '';
     const show = eyeShowAll ? l : l.slice(0, 6);
-    return '<div class="card" id="eyecard"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">' +
+    return '<div class="card" id="eyecard"><div class="u-d-flex u-jc-space_between u-ai-center u-gap-8">' +
       '<b>Needs your eye (' + l.length + ')</b>' + (l.length > 3 ? '<button class="btn ghost" id="eyeall" style="flex:0 0 auto">All done</button>' : '') + '</div>' +
       '<div class="status">Nothing here needed you at once. A tap opens it; Done clears it for every manager.</div>' +
       show.map(x => '<div data-eye="' + esc(x.id) + '" style="display:flex;gap:8px;align-items:flex-start;border-top:1px solid #e6e0d6;padding-top:8px;margin-top:8px">' +
@@ -18872,7 +18872,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           ['Retraining', 'Written warning', 'Final warning', 'Termination'].map(o => '<button class="btn ghost" data-cofo="' + o + '" style="margin:0;padding:6px 8px;font-size:16px">' + o + '</button>').join('') + '</div>'
           : /^cocheck-/.test(x.tag || '') ? '<button class="btn" data-eyeopen="' + esc(x.id) + '" style="flex:0 0 auto">Open</button>'   // v233: decided, never cleared
           : '<button class="btn" data-eyedone="' + esc(x.id) + '" style="flex:0 0 auto">Done</button>') + '</div>').join('') +
-      (l.length > show.length ? '<button class="btn ghost" id="eyemore" style="width:100%;margin-top:8px">Show all ' + l.length + '</button>' : '') + '</div>';
+      (l.length > show.length ? '<button class="btn ghost u-w-full u-mt-8" id="eyemore">Show all ' + l.length + '</button>' : '') + '</div>';
   }
   function eyeOpen(id) {
     const x = (((st.home || {}).eye) || []).find(y => y.id === id);
@@ -18946,7 +18946,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (b.picSign) o += big('picform', 'Sign the person in charge designation', b.picSign.status || 'Not signed yet', 'red');
     if ((b.toConfirm || []).length)
       conf = '<div class="card" id="haccpconf"><b>HACCP training to confirm</b><p class="status">They ticked that you trained them. Confirm under your own sign-in.</p>' +
-        b.toConfirm.map(x => '<div class="deer" style="margin-top:8px"><span>' + esc(x.name) + '</span><button class="btn alt" data-hconf="' + esc(x.number) + '">Confirm</button></div>').join('') + '</div>';
+        b.toConfirm.map(x => '<div class="deer u-mt-8"><span>' + esc(x.name) + '</span><button class="btn alt" data-hconf="' + esc(x.number) + '">Confirm</button></div>').join('') + '</div>';
     if (b.plan) {   // v228: Scheduled checks is gone (pre-op, op SSOP and close-out cover them)
       plan += group('Board of Health plan');
       if (b.plan) { const left = b.plan.filter(p => !p.done).length;
@@ -18994,7 +18994,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     });
     const ph = document.getElementById('pichand'), box = document.getElementById('picbox');
     if (ph && box) ph.onclick = () => { const b = bohH() || {};
-      box.innerHTML = '<div class="card" style="margin:0 0 10px"><b>Hand off to</b>' + (b.picsHere || []).filter(x => !b.pic || x.number !== b.pic.number)
+      box.innerHTML = '<div class="card u-m-0_0_10"><b>Hand off to</b>' + (b.picsHere || []).filter(x => !b.pic || x.number !== b.pic.number)
         .map(x => '<button class="btn alt" data-picto="' + esc(x.number) + '" style="margin:6px 6px 0 0">' + esc(x.name) + '</button>').join('') + '<div class="err" id="picerr"></div></div>';
       box.querySelectorAll('[data-picto]').forEach(t => t.onclick = async () => {
         try { const out = await call({ action: 'pichand', to: t.dataset.picto }); if (st.home.boh) st.home.boh.pic = out.pic; save(); showHome(esc(out.pic.name) + ' is the person in charge.'); }
@@ -19030,11 +19030,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const done = why => { lateSaid[lateKey(kind, d)] = { at: Date.now(), why: why || '' }; closeSheet(); go(); };
     const boss = isMgr() || ownerMe(), by = hourSay(x.h.close);
     const sheet = openSheet(!x.stop
-      ? '<h2 id="lateq">A breakdown takes about 2 hours, and close-out has to be done by ' + esc(by) + '. Start anyway?</h2><button class="btn" id="lateyes" style="width:100%;margin:0 0 8px">Start anyway</button><button class="btn ghost" id="lateno" style="width:100%">Not now</button>'
+      ? '<h2 id="lateq">A breakdown takes about 2 hours, and close-out has to be done by ' + esc(by) + '. Start anyway?</h2><div class="pair"><button class="btn" id="lateyes">Start anyway</button><button class="btn ghost" id="lateno">Not now</button></div>'
       : '<h2 id="lateq">No new skinning, breakdown or packaging starts from ' + esc(hourSay(x.h.stop)) + ' to ' + esc(hourSay(x.h.open)) + '.</h2>' +
         (boss ? '<label for="latewhy">Start this ' + LATE_STAGE[kind] + ' anyway? Say why <span class="hint">it goes on the Log</span></label><input id="latewhy" type="text" maxlength="300" autocomplete="off"><div class="err" id="lateerr"></div>' +
-            '<button class="btn" id="lateyes" style="width:100%;margin:8px 0">Start it</button><button class="btn ghost" id="lateno" style="width:100%">Not now</button>'
-          : '<p style="font-size:18px">' + (x.early ? '' : 'Finish the stage you’re on and start close-out. ') + 'A manager can start it, with a reason.</p><button class="btn" id="lateno" style="width:100%">OK</button>'));
+            '<div class="pair"><button class="btn" id="lateyes">Start it</button><button class="btn ghost" id="lateno">Not now</button></div>'
+          : '<p class="u-fs-18">' + (x.early ? '' : 'Finish the stage you’re on and start close-out. ') + 'A manager can start it, with a reason.</p><button class="btn u-w-full" id="lateno">OK</button>'));
     sheet.dataset.sheet = 'late';
     elOr('lateno').onclick = closeSheet;
     const y = sheet.querySelector('#lateyes');
@@ -19045,7 +19045,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* A clock-in before the facility opens: asked why, never stopped. */
   function earlyAsk(ms, say, go) {
     const x = hoursAt(ms); if (!x || !x.early) return go({});
-    say('<div class="form"><div class="card" id="earlyq" data-keep style="margin:10px 0 0;text-align:left;color:var(--ink)"><b style="font-size:18px">Work starts at ' + esc(hourSay(x.h.open)) + '.</b>' +
+    say('<div class="form"><div class="card u-m-10_0_0 u-ta-left u-c-ink" id="earlyq" data-keep><b class="u-fs-18">Work starts at ' + esc(hourSay(x.h.open)) + '.</b>' +
       '<label for="earlywhy">Why are you clocking in early? <span class="hint">the managers see it; all your time is paid</span></label><input id="earlywhy" type="text" maxlength="200" autocomplete="off">' +
       '<div class="err" id="earlyerr"></div><button class="btn" id="earlygo">Clock in</button> <button class="btn ghost" id="earlyx">Cancel</button><button class="plain" id="earlyskip">Clock in without a reason</button></div></div>');
     elOr('earlyx').onclick = () => showHome();
@@ -19066,7 +19066,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return x;
   }
   const isDark = ms => { const t = ms == null ? Date.now() : ms, d = new Date(t); return t < sunMs(d, true) || t >= sunMs(d, false); };
-  const darkNote = () => (hoursAt() && isDark() ? '<div class="note warn" data-dark style="font-size:17px"><b>' + DARK_WORDS + '</b></div>' : '');
+  const darkNote = () => (hoursAt() && isDark() ? '<div class="note warn u-fs-17" data-dark><b>' + DARK_WORDS + '</b></div>' : '');
   const BOOK_WORDS = 'You need an approved shift for today before you can start. Book one in Book a shift; Joe or Graham approves it.';
   const SAME_DAY_WORDS = 'Same-day bookings aren’t guaranteed. Shifts booked a day ahead get priority.';
   const FLOOR_KINDS = ['skin', 'skindone', 'start', 'bddone', 'grind', 'finish', 'weigh'];
@@ -19155,7 +19155,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         ' <span class="pill' + (x.priority === 'Advance' ? '' : ' wait') + '" data-appri>' + esc(x.priority || '') + '</span></div>' +
         '<div class="status">Booked ' + esc(x.booked ? (when(x.booked) || x.booked) : '') + '</div>' +
         '<input type="text" maxlength="300" data-apnote="' + esc(x.id) + '" placeholder="Note (optional)" style="margin-top:6px">' +
-        '<div style="display:flex;gap:8px;margin-top:6px"><button class="btn" data-apok="' + esc(x.id) + '" style="flex:1;margin:0">Approve</button>' +
+        '<div class="u-d-flex u-gap-8 u-mt-6"><button class="btn" data-apok="' + esc(x.id) + '" style="flex:1;margin:0">Approve</button>' +
         '<button class="btn ghost" data-apno="' + esc(x.id) + '" style="flex:1;margin:0">Decline</button></div></div>').join('') +
       '<button class="btn alt" data-apall="' + esc(d.date) + '" style="width:100%;margin-top:10px">Approve all for ' + esc(String(d.words || dayName(d.date)).split(',')[0]) + '</button></div>').join('');
     const note = id => { const i = box.querySelector('[data-apnote="' + id + '"]'); return i ? i.value.trim() : ''; };
@@ -19185,7 +19185,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (isMgr()) extra = picOverHtml();
     } else return false;
     if (!box) { toast(msg); return true; }
-    box.innerHTML = '<div class="note bad" id="bohgate" style="font-size:17px">' + esc(msg) + '</div>' + extra;
+    box.innerHTML = '<div class="note bad u-fs-17" id="bohgate">' + esc(msg) + '</div>' + extra;
     const g = document.getElementById('bohgo'); if (g) g.onclick = () => showHaccp();
     if (document.getElementById('pwgo')) picOverWire(again);
     return true;
@@ -19196,7 +19196,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     ssopCss();
     frame('hygiene', 'Employee Hygiene Program', '<div class="card" id="hygdoc">' + masthead('Employee Hygiene Program') +
       '<p class="status">Version ' + esc(v) + '</p><h3>Objective</h3><p>' + esc(HYG_OBJ) + '</p>' +
-      '<h3>Procedures</h3><ul style="padding-left:20px">' + HYG_PROCS.map(p => '<li style="margin:6px 0">' + esc(p) + '</li>').join('') + '</ul>' +
+      '<h3>Procedures</h3><ul class="u-pl-20">' + HYG_PROCS.map(p => '<li class="u-m-6_0">' + esc(p) + '</li>').join('') + '</ul>' +
       '<h3>Monitoring</h3><p>' + esc(HYG_MON) + '</p></div>' +
       '<div class="card">' + bohTick('hygok', 'I have read and will follow the Employee Hygiene Program.') + '<div class="err" id="hygerr"></div>' +
       '<button class="submit" id="hygsave">' + (atClock ? 'Acknowledge and clock in' : 'Acknowledge') + '</button></div>');
@@ -19218,11 +19218,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const b = bohH() || {}, hc = b.haccp || {}, v = hc.version || S().haccpVer || '';
     ssopCss();
     frame('haccp', 'HACCP training', '<div class="card">' + masthead('HACCP and ROP plan training') + '<p class="status">' + esc(v) + '</p>' +
-      '<p>For your duties:</p><ul style="padding-left:20px">' + HACCP_TOPICS.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div>' +
+      '<p>For your duties:</p><ul class="u-pl-20">' + HACCP_TOPICS.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div>' +
       (hc.ok ? '<div class="note ok" id="hcdone">Confirmed by ' + esc(hc.trainer) + ', ' + esc(when(hc.trainerAt)) + '.</div>'
         : '<div class="card">' + bohTick('hcok', 'I was trained on the HACCP plan and ROP plan procedures for my duties and can carry them out.', hc.mine, hc.mine) +
           (hc.mine ? '<p class="status" id="hcwait">Ticked ' + esc(when(hc.at)) + '. Waiting for a trainer to confirm it.</p>' : '<button class="btn" id="hcsave">Save my tick</button>') +
-          '<h3 style="margin-top:18px">A trainer is here?</h3><p class="status">' + esc(b.floor ? trainerSay(b) : b.trainerWords || 'A trainer') + ' can confirm it now with their own number and PIN. Neither is kept on this phone.</p>' +
+          '<h3 class="u-mt-18">A trainer is here?</h3><p class="status">' + esc(b.floor ? trainerSay(b) : b.trainerWords || 'A trainer') + ' can confirm it now with their own number and PIN. Neither is kept on this phone.</p>' +
           '<div class="grid2"><div><label for="hctn">Trainer’s number</label><input id="hctn" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>' +
           '<div><label for="hctp">Trainer’s PIN</label><input id="hctp" type="password" inputmode="numeric" autocomplete="off"></div></div>' +
           '<div class="err" id="hcerr"></div><button class="btn alt" id="hcconf">Trainer: confirm</button></div>'));
@@ -19337,7 +19337,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* Scheduled checks: Graham's, Joe the backup. */
   function showChecks(said) {
     const b = bohH() || {}, list = b.checks || [];
-    const stateSay = c => c.state === 'overdue' ? '<b style="color:var(--bad)">Overdue: due ' + esc(usDate(c.due)) + '</b>' : c.state === 'due' ? '<b>Due today</b>'
+    const stateSay = c => c.state === 'overdue' ? '<b class="u-c-bad">Overdue: due ' + esc(usDate(c.due)) + '</b>' : c.state === 'due' ? '<b>Due today</b>'
       : c.due ? 'Next due ' + esc(usDate(c.due)) : 'When the vendor visits';
     frame('bohchecks', 'Scheduled checks', (said ? '<div class="note ok">' + said + '</div>' : '') +
       '<p class="status">Graham’s, with Joe as backup. A check that is due reminds Graham that day and Joe the day after.</p>' +
@@ -19354,7 +19354,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const yn = (key, opts) => '<div class="yn" data-yn="' + esc(key) + '">' + opts.map(o => '<button type="button" data-v="' + esc(o) + '">' + esc(o) + '</button>').join('') + '</div>';
     let body = '';
     if (c.id === 'coolerfloor') body = '<label for="cksan">Sanitizer</label><input id="cksan" type="text" maxlength="80"><label for="ckppm">Concentration (ppm)</label><input id="ckppm" type="number" inputmode="numeric">';
-    else if (c.id === 'junctures') body = (c.areas || []).map(a => '<div style="margin-top:10px"><b>' + esc(a) + '</b>' + yn(a, ['OK', 'Needs sealing']) +
+    else if (c.id === 'junctures') body = (c.areas || []).map(a => '<div class="u-mt-10"><b>' + esc(a) + '</b>' + yn(a, ['OK', 'Needs sealing']) +
       '<div data-ckph="' + esc(a) + '" hidden><label>Photo of what needs sealing</label><input type="file" accept="image/*" capture="environment" data-ckfile="' + esc(a) + '"><span class="status" data-ckok="' + esc(a) + '"></span></div></div>').join('');
     else if (c.id === 'storage') body = '<p class="status">Storage 6 inches off the floor; premises clear of unused equipment and litter.</p>' + yn('result', ['OK', 'Not OK']);
     else body = '<label for="ckpests">Dead pests removed</label><input id="ckpests" type="number" inputmode="numeric" min="0">';
@@ -19410,7 +19410,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (p.accepted ? 'accepted ' + esc(when(p.acc.at)) + (p.acc.version !== d.version ? ' (an earlier version)' : '') : 'not accepted yet') + '</span></div>').join('');
     box.innerHTML = '<div class="note ' + (d.signed && (d.people || []).every(p => p.accepted) ? 'ok' : 'warn') + '" id="picstatus">' + esc(d.status) + '</div>' +
       '<div class="card"><div id="pictext" style="white-space:pre-wrap;font-size:16px;line-height:1.45">' + esc(d.text) + '</div><p class="status">Version ' + esc(d.version) + '</p></div>' +
-      '<div class="card"><b>Signatures</b><div class="deer" style="padding:6px 0"><span>' + esc(d.owner.name) + ' (owner)</span><span class="status" id="picsigned">' + (d.signed ? 'signed ' + esc(when(d.signed.at)) : 'not signed yet') + '</span></div>' + who + '</div>' +
+      '<div class="card"><b>Signatures</b><div class="deer u-p-6_0"><span>' + esc(d.owner.name) + ' (owner)</span><span class="status" id="picsigned">' + (d.signed ? 'signed ' + esc(when(d.signed.at)) : 'not signed yet') + '</span></div>' + who + '</div>' +
       (d.owner.me && !d.signed ? '<div class="card" id="picsignbox"><label for="picname">Type your full name to sign</label><input id="picname" type="text" autocomplete="name" placeholder="' + esc(d.owner.name) + '">' +
         '<div class="err" id="picerr"></div><button class="submit" id="picsign">Sign</button></div>' : '') +
       (d.mine && d.mine.can ? '<div class="card" id="picaccbox"><p>' + esc(first(d.owner.name)) + ' has named you a person in charge designee. Read it above, then accept.</p><div class="err" id="picerr"></div><button class="submit" id="picaccept">Accept</button></div>' : '') +
@@ -19442,7 +19442,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       picAskSeen = a.version;
       const w = openSheet('<h2 id="picaskh">' + esc(first(a.owner)) + ' has named you a person in charge designee. Read and accept.</h2>' +
         '<div style="white-space:pre-wrap;font-size:16px;line-height:1.4;max-height:50vh;overflow:auto;border:1px solid var(--line);padding:8px;margin:0 0 10px">' + esc(a.text) + '</div>' +
-        '<div class="err" id="picaskerr"></div><button class="btn" id="picaskok" style="width:100%;margin:0 0 8px">Accept</button><button class="btn ghost" id="picasklater" style="width:100%">Later</button>');
+        '<div class="err" id="picaskerr"></div><div class="pair"><button class="btn" id="picaskok">Accept</button><button class="btn ghost" id="picasklater">Later</button></div>');
       w.dataset.sheet = 'picask';
       qsOr(w, '#picasklater').onclick = () => closeSheet();
       const ok = qsOr(w, '#picaskok');
@@ -19489,8 +19489,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const hygN = list.filter(x => x.hyg.need).length, hacN = list.filter(x => !x.haccp.ok).length;
       box.innerHTML = '<b>Hygiene program and HACCP training</b><p class="status" id="bscount">' + hygN + ' of ' + list.length + ' still to acknowledge the hygiene program · ' + hacN + ' without confirmed HACCP training</p>' +
         list.map(x => '<div class="deer" data-bsrow="' + esc(x.number) + '" style="border-top:1px solid var(--line);padding:8px 0"><div><b>' + esc(x.name) + '</b>' +
-          '<div class="status">Hygiene: ' + (x.hyg.need ? '<b style="color:var(--bad)">not acknowledged</b>' : 'acknowledged ' + esc(when(x.hyg.at))) + '</div>' +
-          '<div class="status">HACCP: ' + (x.haccp.ok ? 'confirmed by ' + esc(x.haccp.trainer) : x.haccp.mine ? 'ticked, waiting for a trainer' : '<b style="color:var(--bad)">not trained on the record</b>') + '</div></div>' +
+          '<div class="status">Hygiene: ' + (x.hyg.need ? '<b class="u-c-bad">not acknowledged</b>' : 'acknowledged ' + esc(when(x.hyg.at))) + '</div>' +
+          '<div class="status">HACCP: ' + (x.haccp.ok ? 'confirmed by ' + esc(x.haccp.trainer) : x.haccp.mine ? 'ticked, waiting for a trainer' : '<b class="u-c-bad">not trained on the record</b>') + '</div></div>' +
           (x.hyg.need || !x.haccp.ok ? '<button class="btn alt" data-rem="' + esc(x.number) + '" data-what="' + (x.hyg.need ? 'hygiene' : 'haccp') + '">Send reminder</button>' : '') + '</div>').join('');
       box.querySelectorAll('[data-rem]').forEach(x => x.onclick = async () => {
         try { const r = await call({ action: 'bohremind', staff: x.dataset.rem, what: x.dataset.what }); toast(r.say || 'Reminder sent.', true); x.disabled = true; }
@@ -19580,7 +19580,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const opts = l => l.map(x => '<option>' + esc(x) + '</option>').join('');
     frame('issues', 'Equipment and facility issues',
       (said ? '<div class="note ok" id="iqsaid">' + said + '</div>' : '') +
-      '<button class="btn" id="iqnew" style="width:100%"' + (openForm ? ' hidden' : '') + '>Log an equipment or facility issue</button>' +
+      '<button class="btn u-w-full" id="iqnew"' + (openForm ? ' hidden' : '') + '>Log an equipment or facility issue</button>' +
       '<div class="card" id="iqform"' + (openForm ? '' : ' hidden') + '><b>Equipment or facility issue</b>' +
       '<label for="iqa">What is affected?</label><select id="iqa"><option value="">Choose…</option>' + opts(ISSUE_AFFECTED) + '</select>' +
       '<label for="iqs">When did it start?</label><input id="iqs" type="text" value="' + esc(stamp()) + '">' +
@@ -19615,7 +19615,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         st.home.issues = out.open || []; save();
         const found = v('iqa') + ': ' + v('iqi').toLowerCase() + (v('iqn') ? '. ' + v('iqn') : '');
         showIssues(false, 'Logged. The facility manager and the owner are being told.' +
-          (out.offerCorrective ? ' <b>Product is at risk:</b> <button class="btn alt" id="iqcorr" style="display:block;margin-top:8px">Open a corrective action for it</button>' : ''));
+          (out.offerCorrective ? ' <b>Product is at risk:</b> <button class="btn alt u-d-block u-mt-8" id="iqcorr">Open a corrective action for it</button>' : ''));
         const cb = document.getElementById('iqcorr'); if (cb) cb.onclick = () => showCorrective('', { id: out.id, found: found });
       } catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
     };
@@ -19631,7 +19631,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (x.cost ? '<div class="status">Cost or invoice: ' + esc(x.cost) + '</div>' : '') +
         (open && x.stop ? '<div class="note bad" data-iqstop><b>Processing is stopped until this is fixed.</b>' + (isMgr() ? ' <button class="btn ghost" data-iqclear="' + esc(x.id) + '" style="display:block;margin-top:6px">Clear the stop (processing can go on)</button>' : ' A manager can clear it.') + '</div>' : '') +
         (open && x.stopCleared ? '<div class="status">Stop cleared by ' + esc(x.stopCleared) + '</div>' : '') +
-        (open ? '<button class="btn" data-iqfix="' + esc(x.id) + '" style="margin-top:8px">Mark it fixed</button> <button class="btn ghost" data-iqcost="' + esc(x.id) + '" style="margin-top:8px">Add a cost or invoice note</button>'
+        (open ? '<div class="pair"><button class="btn" data-iqfix="' + esc(x.id) + '">Mark it fixed</button><button class="btn ghost" data-iqcost="' + esc(x.id) + '">Add a cost or invoice note</button></div>'
           : '<div class="status">Fixed ' + esc(x.fixedAt) + (x.fixedBy ? ' by ' + esc(x.fixedBy) : '') + ': ' + esc(x.done) + '</div>' +
             '<button class="btn ghost" data-iqcost="' + esc(x.id) + '" style="margin-top:8px">Add a cost or invoice note</button>') +
         '<div class="form" data-iqf="' + esc(x.id) + '"></div></div>';
@@ -19643,7 +19643,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const f = box.querySelector('[data-iqf="' + b.dataset.iqfix + '"]');
         f.innerHTML = '<div data-keep><label>What was done to fix it? <span class="hint">optional</span></label><textarea id="iqdone" maxlength="1000"></textarea>' +
           '<label>Fixed at</label><input id="iqfat" type="text" value="' + esc(stamp()) + '"><label>Cost or invoice note <span class="hint">optional</span></label><input id="iqfcost" type="text" maxlength="300">' +
-          '<div class="err" id="iqferr"></div><button class="btn" id="iqfsave" style="margin-top:8px">It is fixed</button> <button class="btn ghost" id="iqfx">Cancel</button></div>';
+          '<div class="err" id="iqferr"></div><div class="pair"><button class="btn" id="iqfsave">It is fixed</button><button class="btn ghost" id="iqfx">Cancel</button></div></div>';
         elOr('iqfx').onclick = () => { f.innerHTML = ''; };
         elOr('iqfsave').onclick = () => { const done = document.getElementById('iqdone').value.trim(), er = m => { (document.getElementById('iqferr') || {}).textContent = m; };
           send({ id: b.dataset.iqfix, fix: true, done: done, fixedAt: document.getElementById('iqfat').value.trim(), cost: document.getElementById('iqfcost').value.trim() }, er); };
@@ -19651,7 +19651,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       box.querySelectorAll('[data-iqcost]').forEach(b => b.onclick = () => {
         const f = box.querySelector('[data-iqf="' + b.dataset.iqcost + '"]');
         f.innerHTML = '<div data-keep><label>Cost or invoice note</label><input id="iqcnote" type="text" maxlength="300"><div class="err" id="iqcerr"></div>' +
-          '<button class="btn" id="iqcsave" style="margin-top:8px">Save the note</button> <button class="btn ghost" id="iqcx">Cancel</button></div>';
+          '<div class="pair"><button class="btn" id="iqcsave">Save the note</button><button class="btn ghost" id="iqcx">Cancel</button></div></div>';
         elOr('iqcx').onclick = () => { f.innerHTML = ''; };
         elOr('iqcsave').onclick = () => { const c = document.getElementById('iqcnote').value.trim(), er = m => { (document.getElementById('iqcerr') || {}).textContent = m; };
           if (!c) return er('Type the cost or the invoice number.');
@@ -19691,7 +19691,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   /** The day's records under a heading for each room. `none(room)`: what to say for a room with no record. */
   const byRoomHtml = (list, form, none) => AREAS_ALL.map(k => { const l = list.filter(f => roomOf(f.room) === k); return '<div class="grp" data-recroom="' + esc(k) + '" style="margin-top:14px">' + esc(k + (roomSay(k) ? ' · ' + roomSay(k) : '')) + '</div>' + (l.length ? l.map(form).join('') : none(k)); }).join('') +
-    list.filter(f => !roomOf(f.room)).map(f => '<div class="grp" style="margin-top:14px">' + esc(normU(f.room) === 'MHU-2' ? 'MHU-2, both rooms' : f.room || 'Whole building') + '</div>' + form(f)).join('');
+    list.filter(f => !roomOf(f.room)).map(f => '<div class="grp u-mt-14">' + esc(normU(f.room) === 'MHU-2' ? 'MHU-2, both rooms' : f.room || 'Whole building') + '</div>' + form(f)).join('');
   async function showRecords() {
     ssopCss();
     frame('records', 'Sanitation records', '<div id="rc"><p class="status">Loading…</p></div>');
@@ -19784,7 +19784,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       "show me it was cold", which a live dashboard cannot give. */
   async function showTempRecord(days) {
     const n = days || 30;
-    frame('temprecord', 'Temperature record', '<div id="tr"><p class="status">Loading…</p></div>');
+    ssopCss(); frame('temprecord', 'Temperature record', '<div id="tr"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'temprecord', days: n }); }
     catch (e) { (document.getElementById('tr') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
