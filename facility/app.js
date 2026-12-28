@@ -346,6 +346,15 @@
       try { localStorage.setItem(SCANS, JSON.stringify(o)); scWas[k] = JSON.stringify(m); } catch (e) { /* full: still in the big copy */ } });
   }
   scansIn();
+  /* v258: the print station's mark has a place of its own. Another open copy of the app saves all it holds, and used to wipe the mark with it.
+     Written only when the station is switched on or off, with when; on opening, the newer of the two counts. */
+  const STKEY = KEY + '-station';
+  function stationKeep() { const x = st.station || {}; try { localStorage.setItem(STKEY, JSON.stringify(x.on ? { on: true, key: x.key, since: x.since, at: x.at || 0 } : { on: false, at: x.at || 0 })); } catch (e) { /* full: still in the big copy */ } }
+  (function stationIn() {
+    let k = null; try { k = JSON.parse(localStorage.getItem(STKEY) || 'null'); } catch (e) { k = null; }
+    if (k && typeof k === 'object' && (!st.station || (st.station.at || 0) < (k.at || 0))) st.station = Object.assign({}, k);
+    else if (st.station && (k || st.station.on)) stationKeep();
+  })();
   /* v150. Several save() calls in one run of code are written once. One deer action called this
      five or six times in a row, each a full copy of everything the app holds (Home, the roster,
      the saved screens, the outbox) turned to text and written to the phone. The write happens as
@@ -8240,7 +8249,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let token = '';
     try { token = localStorage.getItem('hg-push-facility-token') || ''; } catch (e) { token = ''; }
     const out = await call({ action: 'stationset', on: on, token: token, device: st.device });
-    st.station = on ? { on: true, key: out.key, queued: out.queued || 0, pushed: !!out.pushed, since: stamp() } : { on: false };
+    st.station = on ? { on: true, key: out.key, queued: out.queued || 0, pushed: !!out.pushed, since: stamp(), at: Date.now() } : { on: false, at: Date.now() };
+    stationKeep();   // v258
     if (st.home && st.home.settings && out.queueOn !== undefined) st.home.settings.printQueue = out.queueOn;
     save();
     if (on) { stationAwake(); stationDrain(); } else stationSleep();
