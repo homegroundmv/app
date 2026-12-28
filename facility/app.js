@@ -606,7 +606,8 @@
     'missedtexts',             // v207
     'closeouts',               // v217
     'cochecks', 'cocheckimg', 'notices', 'handbook',   // v233 (backend 206)
-    'cup', 'safetylist'];   // v245 (backend 219)
+    'cup', 'safetylist',   // v245 (backend 219)
+    'clienterror'];   // v256: a report to the Log is not a save: it leaves the saved copies as they are
   const TICK_MS = CFG.TICK_MS != null ? Number(CFG.TICK_MS) : 1000;   // how long the green check stays up
   const SLOW_MS = CFG.SLOW_MS != null ? Number(CFG.SLOW_MS) : 4000, STALL_MS = CFG.STALL_MS != null ? Number(CFG.STALL_MS) : 20000;
   const acting = {};     // band -> requests in flight for that deer
@@ -1276,7 +1277,7 @@
       out = await Promise.race([
         callRaw({ action: 'cidcheck', ids: items.map(x => x.clientId), items: items.map(x => ({ clientId: x.clientId, action: x.action, fields: x.fields, at: x.at })) }),
         new Promise((res, rej) => setTimeout(() => rej(new Error('no answer in ' + Math.round(PEND_ASK_WAIT / 1000) + ' seconds')), PEND_ASK_WAIT))]);
-    } catch (e) { items.forEach(x => { x.askSaid = 'Couldn’t ask the server at ' + pendAt(at) + ': ' + e.message + '.'; }); save(); return { gone: [], err: e.message }; }
+    } catch (e) { items.forEach(x => { x.askSaid = 'Couldn’t ask the server at ' + pendAt(at) + ': ' + errSay(e) + '.'; }); save(); return { gone: [], err: errSay(e) }; }
     const has = (m, k) => !!m && Object.prototype.hasOwnProperty.call(m, k);
     const saved = (out && out.saved) || {}, done = (out && out.done) || {}, gone = [];
     items.forEach(x => {
@@ -1448,8 +1449,8 @@
                behind it. It is counted, its error kept for the notice, and the pass goes on; two in a
                row, or no signal at all, and the pass stops, as before. */
             delete it.goBy; delete it.goAt;   // v250
-            it.tries = (it.tries || 0) + 1; it.lastErr = e.message; it.lastTry = Date.now(); held[hk] = 1;
-            if (pendMsg[it.clientId]) pendMsg[it.clientId] = 'Tried again at ' + pendAt(it.lastTry) + ': ' + e.message;
+            it.tries = (it.tries || 0) + 1; it.lastErr = errSay(e); it.lastTry = Date.now(); held[hk] = 1;
+            if (pendMsg[it.clientId]) pendMsg[it.clientId] = 'Tried again at ' + pendAt(it.lastTry) + ': ' + errSay(e);
             if (e.busy) busyAgain();
             if (waiters[it.clientId] && waiters[it.clientId].onHeld) waiters[it.clientId].onHeld();
             save();
@@ -1549,8 +1550,8 @@
             if (before) toast('The board photo has saved now.', true);
           } catch (e) {
             if (e.offline || e.busy) { photoRetried.delete(it.id); break; }
-            it.error = e.message; await pPut(it);
-            if (e.message !== before) toast('The board photo did not save: ' + e.message);
+            it.error = errSay(e); await pPut(it);
+            if (errSay(e) !== before) toast('The board photo did not save: ' + errSay(e));
           }
           continue;
         }
@@ -1562,8 +1563,8 @@
             if (before) toast('The shot damage photo for band ' + it.band + ' has saved now.', true);
           } catch (e) {
             if (e.offline || e.busy) { photoRetried.delete(it.id); break; }
-            it.error = e.message; await pPut(it);
-            if (e.message !== before) toast('The shot damage photo for band ' + it.band + ' did not save: ' + e.message);
+            it.error = errSay(e); await pPut(it);
+            if (errSay(e) !== before) toast('The shot damage photo for band ' + it.band + ' did not save: ' + errSay(e));
           }
           continue;
         }
@@ -1578,8 +1579,8 @@
         } catch (e) {
           if (e.offline || e.busy) { photoRetried.delete(it.id); break; }   // v117: a busy server is not a refused photo
           if (/ yet\./.test(e.message)) { photoRetried.delete(it.id); continue; }
-          it.error = e.message; await pPut(it);
-          if (e.message !== before) toast('The tag photo for band ' + it.band + ' did not save: ' + e.message);
+          it.error = errSay(e); await pPut(it);
+          if (errSay(e) !== before) toast('The tag photo for band ' + it.band + ' did not save: ' + errSay(e));
         }
       }
     } finally { photoFlushing = false; }
@@ -1637,8 +1638,8 @@
         if (Date.now() - r.at > 7 * 864e5) ppGone(it); else { const rel = ppRel(); rel[it.id] = Object.assign({}, r, { next: Date.now() + (Date.now() - r.at > 10 * 60000 ? 20 * 60000 : 15000) }); ppRelSave(rel); }
         return true;
       }
-      const was = it.error || ''; it.error = e.message; photoRetried.add(it.id); await pPut(it);
-      if (e.message !== was) toast('A pre-op photo (' + r.item + ') did not save yet: ' + e.message);
+      const was = it.error || ''; it.error = errSay(e); photoRetried.add(it.id); await pPut(it);
+      if (errSay(e) !== was) toast('A pre-op photo (' + r.item + ') did not save yet: ' + errSay(e));
     }
     return true;
   }
@@ -1763,7 +1764,7 @@
       if (!held && !r.none) tagImgKeep(d.Band, kind, r);
       out.innerHTML = r.none ? '<div class="status">No photo on this deer.</div>'
         : '<div class="tagbox"><img class="tagpic" alt="' + (kind === 'tag' ? 'Tag photo' : 'Hunter\u2019s phone') + '" src="data:' + esc(r.mime) + ';base64,' + r.data + '"></div>';
-    } catch (e) { out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
+    } catch (e) { out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; }
   }
   /* v168 (backend 145): who may change a deer's photos after check-in. */
   const photoLocked = d => d.Status === 'Released' || d.Status === 'Discarded';
@@ -1803,7 +1804,7 @@
         if (after) after();
       } catch (x) {
         busy(false); stEl().textContent = '';
-        errEl().textContent = (x.offline ? 'No signal: the photo did not save.' : 'The photo did not save: ' + x.message) + ' ' + (has ? 'The old photo is unchanged.' : 'There is still no photo on this deer.') + ' Try again.';
+        errEl().textContent = (x.offline ? 'No signal: the photo did not save.' : 'The photo did not save: ' + errSay(x)) + ' ' + (has ? 'The old photo is unchanged.' : 'There is still no photo on this deer.') + ' Try again.';
       }
     });
   }
@@ -1823,9 +1824,9 @@
         slot.innerHTML = '<div class="status">Loading the photo\u2026</div>';
         try { const r = await call({ action: 'tagimg', band: d.Band, kind: b.dataset.phkind, hist: b.dataset.phshow });
           slot.innerHTML = '<img class="tagpic" alt="An earlier photo" src="data:' + esc(r.mime) + ';base64,' + r.data + '">'; }
-        catch (e) { slot.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
+        catch (e) { slot.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; }
       });
-    } catch (e) { box.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The earlier photos need signal.' : e.message) + '</div>'; }
+    } catch (e) { box.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The earlier photos need signal.' : errSay(e)) + '</div>'; }
   }
   /* ---- v133: a photo and a comment on a deer (backend 121) ----
      What somebody saw, on the deer's own record: the comment, who, when, and a photo if there is
@@ -1845,7 +1846,7 @@
       out.innerHTML = r.none ? '<div class="status">No photo on this note.</div>'
         : '<img class="tagpic" alt="Photo on this deer’s record" src="data:' + esc(r.mime) + ';base64,' + r.data + '">';
       if (!r.none) b.remove();
-    } catch (e) { b.disabled = false; out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
+    } catch (e) { b.disabled = false; out.innerHTML = '<div class="note warn">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; }
   });
   async function showDeerNotes(d, box, said, got) {
     tagCss();
@@ -1856,7 +1857,7 @@
     if (got) return paint(got);
     box.innerHTML = head + '<p class="status">Loading…</p>';
     try { paint((await call({ action: 'deernotes', band: d.Band })).notes || []); }
-    catch (e) { box.innerHTML = head + '<div class="note warn">' + esc(e.offline ? 'These need signal.' : e.message) + '</div>' + foot;
+    catch (e) { box.innerHTML = head + '<div class="note warn">' + esc(e.offline ? 'These need signal.' : errSay(e)) + '</div>' + foot;
       elOr('dnclose').onclick = () => { box.innerHTML = ''; }; }
   }
   function addDeerNote(d, box, after) {
@@ -1877,7 +1878,7 @@
         (document.getElementById('dnprev') || {}).innerHTML = '<img class="tagpic" data-keep="1" alt="The photo to be saved" src="' + photo + '">' +
           '<button class="plain" id="dnnophoto">Remove this photo</button>';
         elOr('dnnophoto').onclick = () => { photo = ''; (document.getElementById('dnprev') || {}).innerHTML = ''; };
-      } catch (x) { err(x.message); }
+      } catch (x) { err(errSay(x)); }
     });
     elOr('dnsave').onclick = async e => {
       const text = document.getElementById('dntext').value.trim();
@@ -1890,7 +1891,7 @@
         await showDeerNotes(d, box, 'Saved to band ' + band(d.Band) + '.', out.notes || []);
       } catch (x) {
         e.target.disabled = false; e.target.textContent = 'Save to this deer';
-        err(x.offline ? 'No signal: nothing has been saved yet. Your comment and photo are still here. Try again when you have signal.' : x.message);
+        err(x.offline ? 'No signal: nothing has been saved yet. Your comment and photo are still here. Try again when you have signal.' : errSay(x));
       }
     };
   }
@@ -2396,10 +2397,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function elOr(id) { return document.getElementById(id) || {}; }
   function qsOr(el, sel) { return (el && el.querySelector && el.querySelector(sel)) || {}; }
   const isCrash = e => e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError || e instanceof SyntaxError;
+  /* v257: a screen that failed while it was drawn never stays on "Loading…". Only a line that was there at the fault and is still there, on the same screen. */
+  const loadLines = () => [...document.querySelectorAll('#app *')].filter(el => !el.children.length && !el.closest('button, #sync') && /^Loading\b.{0,60}…$/.test(el.textContent.trim()));
+  function unstick() {
+    const on = current, was = loadLines();
+    if (was.length) setTimeout(() => { if (current === on) loadLines().forEach(el => { if (was.indexOf(el) >= 0) el.textContent = ERR_PLAIN; }); }, 400);
+  }
   function reportError(e, where) {
     try {
       const msg = String((e && e.message) || e || 'Unknown error').slice(0, 300), now = Date.now();
       if (/ResizeObserver loop/.test(msg)) return ERR_PLAIN;          // the browser's own, and nothing is wrong
+      unstick();
       if (errSeen[msg] && now - errSeen[msg] < 60000) return ERR_PLAIN;
       errSeen[msg] = now;
       try { toast(ERR_PLAIN); } catch (x) { /* no strip to say it in */ }
@@ -2411,7 +2419,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   /* What to show for something that was caught: the server's or the signal's own words; for a
      fault in the app itself, the plain line, and it is reported. */
-  const errSay = (e, where) => (isCrash(e) ? reportError(e, where) : (e && e.message) || ERR_PLAIN);
+  // v256: and the browser's own errors ("Failed to execute...") and Firebase's codes, which are no more use to anybody.
+  const rawErr = e => isCrash(e) || (typeof DOMException === 'function' && e instanceof DOMException) || !!(e && (e.name === 'FirebaseError' || /^messaging\//.test(String(e.code || ''))));
+  const errSay = (e, where) => (rawErr(e) ? reportError(e, where) : (e && e.message) || ERR_PLAIN);
   window.addEventListener('error', ev => { if (ev && (ev.error || ev.message)) reportError(ev.error || ev.message, 'uncaught'); });
   window.addEventListener('unhandledrejection', ev => { const r = ev && ev.reason;
     if (!r || r.offline || r.busy || r.fatal || !(isCrash(r) || (r instanceof Error && r.constructor === Error))) return;   // the server's no and the signal are not faults
@@ -3004,7 +3014,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try {
         const out = await call({ action: 'refuseddone', item: { clientId: it.clientId, action: it.action, fields: it.fields, at: it.at, by: it.by } });
         st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); superNote(it, (out && out.superseded) || 'Already done');
-      } catch (e) { b.disabled = false; b.textContent = 'This is already done'; if (er) er.textContent = e.message; }
+      } catch (e) { b.disabled = false; b.textContent = 'This is already done'; if (er) er.textContent = errSay(e); }
     });
     el.querySelectorAll('[data-supok]').forEach(b => b.onclick = () => { st.supers = (st.supers || []).filter(x => x.id !== b.dataset.supok); save(); status(); });
     el.querySelectorAll('[data-qretry]').forEach(b => b.onclick = () => { b.disabled = true; b.textContent = 'Sending…'; busyN = 0; flush(); });   // v184
@@ -3382,7 +3392,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         try { const out = await callRaw({ action: 'signoutdev', target: id, clientId: uid() });
           said.textContent = (out.name || 'That device') + ' is signed out. It goes back to the sign-in the next time it asks the server for anything.';
           row.querySelectorAll('button').forEach(b => b.remove()); setTimeout(() => { if (row.isConnected) gone(row); }, 4000); }
-        catch (e) { go.disabled = false; said.textContent = e.offline ? 'Signing it out needs signal. Try again in a moment.' : e.message; }
+        catch (e) { go.disabled = false; said.textContent = e.offline ? 'Signing it out needs signal. Try again in a moment.' : errSay(e); }
       };
     });
   }
@@ -3414,7 +3424,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const out = await call({ action: 'devset', name: document.getElementById('tdnm').value.trim(), shared: document.getElementById('tdsh').checked });
         devApply(out);
         showThisDevice(out.same ? 'Nothing changed.' : 'Saved. ' + (out.name || 'This device') + (out.shared ? ' is a shared device.' : ' is not shared.'));
-      } catch (x) { e.textContent = x.offline ? 'Saving needs signal. Try again in a moment.' : x.message; }
+      } catch (x) { e.textContent = x.offline ? 'Saving needs signal. Try again in a moment.' : errSay(x); }
     };
     tdList();
   }
@@ -3422,7 +3432,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const box = document.getElementById('tdlist'); if (!box) return;
     let out;
     try { out = await call({ action: 'devlist' }); }
-    catch (e) { box.innerHTML = '<p class="status">' + esc(e.offline ? 'No signal: the list needs a connection.' : e.message) + '</p>'; return; }
+    catch (e) { box.innerHTML = '<p class="status">' + esc(e.offline ? 'No signal: the list needs a connection.' : errSay(e)) + '</p>'; return; }
     if (!box.isConnected) return;
     const L = out.devices || [];
     box.innerHTML = L.length ? L.map(d => '<div class="card" data-tddev="' + esc(d.id) + '"><b>' + esc(d.name || (d.kind || 'Device') + ' \u2026' + String(d.id).slice(-4)) + '</b>' +
@@ -3435,7 +3445,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('[data-tddev]').forEach(c => {
       const id = c.dataset.tddev, er = c.querySelector('[data-tderr]');
       const send = async b => { try { const o = await call(Object.assign({ action: 'devset', target: id }, b)); devApply(o); tdList(); }
-        catch (x) { if (er) er.textContent = x.offline ? 'Needs signal. Try again in a moment.' : x.message; } };
+        catch (x) { if (er) er.textContent = x.offline ? 'Needs signal. Try again in a moment.' : errSay(x); } };
       const sv = c.querySelector('[data-tdsave]'); if (sv) sv.onclick = () => send({ name: c.querySelector('[data-tdnm]').value.trim() });
       const shb = c.querySelector('[data-tdsh]'); if (shb) shb.onclick = () => send({ shared: shb.dataset.tdsh === '1' });
     });
@@ -3462,7 +3472,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const out = me ? { staff: me } : await call({ action: 'login' });
         primeHome(first);
         st.staff = out.staff; st.number = out.staff.number; dropContactUnlessCounter(true); save(); tapNote(true); setTimeout(alsoSignedIn, 0); showHome(); refresh().then(() => { if (pendingBand) { const b = pendingBand; pendingBand = null; showDeer(b); } else if (pendingTap) { const t = pendingTap; pendingTap = null; tapWhole(t).then(openFromTag); } }); flush(); }
-      catch (e) { st.pin = ''; save(); showLogin(e.offline ? 'No signal. Sign-in needs a connection.' : e.message); }
+      catch (e) { st.pin = ''; save(); showLogin(e.offline ? 'No signal. Sign-in needs a connection.' : errSay(e)); }
     };
     elOr('go').onclick = go;
     document.getElementById('pin').onkeydown = e => { if (e.key === 'Enter') go(); };
@@ -4032,7 +4042,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         save();
         // v228 (backend 202): refused for a close-out nobody signed: that form, then the clock-in again.
         if (!out_ && x.needClose) { const nc = x.needClose; st.home.closeOwed = (st.home.closeOwed || []).filter(y => !(y.iso === nc.iso && y.unit === nc.unit)).concat(nc); save(); return showCloseLate(nc, { clock: true }); }
-        const why = x.offline ? 'Clocking in or out needs signal. Tell Joe the time if you can\'t get signal.' : x.message;
+        const why = x.offline ? 'Clocking in or out needs signal. Tell Joe the time if you can\'t get signal.' : errSay(x);
         toast((out_ ? 'You are STILL clocked in: clocking out did not go through. ' : 'You are NOT clocked in: it did not go through. ') + why);
         if (current === 'home') { showHome(); const e = document.getElementById('clock-err'); if (e) e.innerHTML = esc(why); }
         if (!x.offline) refresh(true);
@@ -4075,7 +4085,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         showHome(out.unchanged ? '' : 'Now on ' + (out.kind === 'Other' ? 'other time: ' + esc(out.reason || '') : 'processing time') + '.');
       } catch (e) {
         $app.querySelectorAll('[data-kind]').forEach(x => { x.disabled = false; });
-        clockErr('<div class="err">' + esc(e.offline ? 'Needs signal to switch.' : e.message) + '</div>');
+        clockErr('<div class="err">' + esc(e.offline ? 'Needs signal to switch.' : errSay(e)) + '</div>');
       }
     });
     { const op = document.getElementById('otherpick'), ow = document.getElementById('otherwhy');   // v171
@@ -4089,7 +4099,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       fixc.disabled = true;
       let shifts = [];
       try { shifts = (await call({ action: 'shiftlog', days: 7 })).shifts || []; }
-      catch (e) { fixc.disabled = false; return clockErr('<div class="err">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'); }
+      catch (e) { fixc.disabled = false; return clockErr('<div class="err">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'); }
       fixc.disabled = false;
       if (!shifts.length) return clockErr('<div class="status">No shifts in the last 7 days to correct.</div>');
       clockErr('<div class="form"><div class="card u-m-10_0_0 u-ta-left u-c-ink" id="ctq" data-keep><b class="u-fs-18">Correct my times</b>' +
@@ -4127,7 +4137,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (out.week) { st.home.week = out.week; save(); }
           showHome(out.owner ? 'Changed and approved (owner)' + (out.asked ? ': ' + esc(out.asked) : '') + '.' : out.waiting ? 'Sent to a manager: ' + esc(out.asked) + '. Your shift keeps its times until one of them approves it.'
             : 'Clock-out changed to ' + t12(hhmm(out.clockOut)) + ' — ' + out.hours + ' h.');
-        } catch (x) { b2.disabled = false; e2(x.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : x.message); }
+        } catch (x) { b2.disabled = false; e2(x.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(x)); }
       };
     };
     wireAlerts();
@@ -4347,7 +4357,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('[data-ack],[data-done]').forEach(b => b.onclick = async () => {
       b.disabled = true;
       try { const out = await call(b.dataset.ack ? { action: 'helpack', id: b.dataset.ack } : { action: 'helpdone', id: b.dataset.done }); st.home.alerts = out.alerts; save(); box.innerHTML = alertsHtml(); wireAlerts(); }
-      catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     });
   }
   // If notifications aren't on, at least buzz and show one when a new request arrives while the app is open.
@@ -4369,7 +4379,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!box || !window.HGPush) return;
     box.innerHTML = HGPush.panel();
     // v210: the notification request never goes up over a celebration: it waits for the end.
-    HGPush.wire(() => celUp() ? new Promise(r => celAfter('push', r)).then(() => HGPush.enable(sendPushToken, 'hg-push-facility')) : HGPush.enable(sendPushToken, 'hg-push-facility'));
+    HGPush.wire(() => (celUp() ? new Promise(r => celAfter('push', r)).then(() => HGPush.enable(sendPushToken, 'hg-push-facility')) : HGPush.enable(sendPushToken, 'hg-push-facility'))
+      .catch(e => { throw new Error(errSay(e, 'notifications')); }));   // v256
     HGPush.refresh(sendPushToken, 'hg-push-facility');
   }
 
@@ -4514,15 +4525,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const putBack = undoApply(d.Band, step, u.back);   // v226: shown at once
       try { done(await call({ action: 'undo', fields: { band: d.Band, step: step, reason: why } })); }
       catch (e) {
-        const here = stillOn(mk), msg = e.offline ? 'Needs signal to undo.' : e.message;
-        putBack(here ? '' : (e.offline ? 'Needs signal to undo. Nothing was changed.' : 'Band ' + band(d.Band) + ' not undone: ' + e.message));   // v226: as it was, and why
+        const here = stillOn(mk), msg = e.offline ? 'Needs signal to undo.' : errSay(e);
+        putBack(here ? '' : (e.offline ? 'Needs signal to undo. Nothing was changed.' : 'Band ' + band(d.Band) + ' not undone: ' + errSay(e)));   // v226: as it was, and why
         const now = e.undoNow;
         if (now) undoLocal(d.Band, now);
         if (!here) return;   // somebody has gone on to another screen: the toast says it
         host = hostNow(); if (!host || !host.isConnected) { toast('Not undone: ' + msg, false); return; }
         if (now && now.offer && now.step && now.step !== step) {
           host.innerHTML = '<div class="card" id="undonow"><b>That deer is now: ' + esc(now.label) + '. Undo that instead?</b>' +
-            '<div class="status" data-undosaid>' + esc(e.message) + '</div>' + what(now) +
+            '<div class="status" data-undosaid>' + esc(errSay(e)) + '</div>' + what(now) +
             '<div class="status">Why: “' + esc(why) + '”</div><div class="err" id="uerr2"></div>' +
             '<div class="pile"><button class="submit" id="uinstead">Undo ' + esc(undoName(now.step)) + '</button><button class="btn ghost" id="ux2">Keep it as it is</button></div></div>';
           qsOr(host, '#ux2').onclick = () => { host.innerHTML = ''; };
@@ -5157,7 +5168,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (redrawing && current === 'hoursflags' && document.getElementById('hfover')) return;   // a background redraw leaves the list, and a reason half typed, alone
     frame('hoursflags', 'Flagged shifts and hours', '<div id="hfbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('hfbox');
-    const fail = e => { const x = document.getElementById('hferr'); const m = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; if (x) x.textContent = m; else toast(m); };
+    const fail = e => { const x = document.getElementById('hferr'); const m = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e); if (x) x.textContent = m; else toast(m); };
     const draw = (out, note) => {
       if (current !== 'hoursflags') return;
       const reasons = out.reasons || [], over = out.over || [], shifts = out.shifts || [];
@@ -5218,7 +5229,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (!why) return e2('Say why it is being corrected. The reason is the record.');
           const body = { action: 'hourscheck', staff: x.number, clockIn: x.clockIn, reason: why, kind: k[0], otherReason: k[1] || '' };
           if (t.value && t.value !== t.dataset.was) body.out = t.value;
-          try { draw(await call(body), 'Corrected: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+          try { draw(await call(body), 'Corrected: ' + x.name + ', ' + when(x.clockIn) + '.'); refresh(true); } catch (e) { e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
         };
       });
       // v182: the change is applied as asked, or declined with a reason; the person is told either way.
@@ -5236,13 +5247,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           const why = (document.getElementById('askwhy').value || '').trim(), e2 = m => { (document.getElementById('askerr') || {}).textContent = m; };
           if (!why) return e2('Say why it is declined. The reason is the record.');
           try { draw(await call({ action: 'hourscheck', staff: x.number, clockIn: x.clockIn, ask: 'decline', reason: why }), 'Declined: ' + x.name + ', ' + x.asked.say + '. Nothing changed on the shift.'); refresh(true); }
-          catch (e) { e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+          catch (e) { e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
         };
       });
       hfWire(out, box, draw, fail);   // v175
     };
     try { draw(await call({ action: 'hoursflags' }), said); }
-    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
+    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This list needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; }
   }
 
   /* ---------- v171: the Day view (managers) ----------
@@ -5339,7 +5350,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     catch (e) {
       if (current !== 'day' || dayAt !== asked) return;
       const box = document.getElementById('daybox');
-      if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The Day view needs signal.' : e.message) + '</div>';
+      if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The Day view needs signal.' : errSay(e)) + '</div>';
     }
   }
   function drawDay() {
@@ -5800,7 +5811,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       elOr('cnin').onclick = async e => {
         e.target.disabled = true;
         try { await clockInNow(); if (box.isConnected) act(kind, d, box, after); }
-        catch (x) { e.target.disabled = false; if (cnErr) cnErr.textContent = x.offline ? 'Clocking in needs signal. Carry on without and tell Joe the time.' : x.message; }
+        catch (x) { e.target.disabled = false; if (cnErr) cnErr.textContent = x.offline ? 'Clocking in needs signal. Carry on without and tell Joe the time.' : errSay(x); }
       };
       return;
     }
@@ -6492,7 +6503,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             if (out.also && out.also.length) toast('Also changed: ' + out.also.join('; ') + '.', true);   // v175: what moved with the type, said last so it is the line that stays
             refresh(); if (after) after();
           })
-          .catch(e => { btn.disabled = false; err(e.offline ? 'Needs signal to correct a record.' : e.message); });
+          .catch(e => { btn.disabled = false; err(e.offline ? 'Needs signal to correct a record.' : errSay(e)); });
         return;
       }
       if (kind === 'discard') {
@@ -6507,7 +6518,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             showDiscarded(d, why, out || {}, after);
             refresh(true);
           })
-          .catch(e => { btn.disabled = false; btn.textContent = 'Discard this deer'; err(e.offline ? 'Needs signal to discard a deer. Nothing has been recorded yet.' : e.message); });
+          .catch(e => { btn.disabled = false; btn.textContent = 'Discard this deer'; err(e.offline ? 'Needs signal to discard a deer. Nothing has been recorded yet.' : errSay(e)); });
         return;
       }
       if (kind === 'void') {
@@ -6519,7 +6530,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         btn.disabled = true;
         call({ action: 'voiddeer', band: d.Band, reason: why })
           .then(() => { box.innerHTML = ''; toast('Voided ' + d.Band); refresh(); if (after) after(); })
-          .catch(e => { btn.disabled = false; err(e.offline ? 'Needs signal to void a check-in.' : e.message); });
+          .catch(e => { btn.disabled = false; err(e.offline ? 'Needs signal to void a check-in.' : errSay(e)); });
         return;
       }
       /* v149: every action below is queued through q(), which darkens this button and blocks a
@@ -6893,7 +6904,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         }
         // v175 (backend 152): already being processed. Not an error on a form: who has it, and what to do.
         if (e.already) { alreadyLocal(e.already); return showDeer(d.Band, false, 'already'); }
-        err(e.message);
+        err(errSay(e));
       });
     };
   }
@@ -7391,7 +7402,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to clear'; return; }
         try { const out = await call({ action: 'precheckdismiss', ref: b.dataset.predel }); if (precheckRef === b.dataset.predel) { precheckRef = ''; preTag = null; ['pretag', 'prescr'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = ''; }); }
           drawPrechecks(out.prechecks); }
-        catch (e) { toast(e.offline ? 'Clearing it needs signal.' : e.message); }
+        catch (e) { toast(e.offline ? 'Clearing it needs signal.' : errSay(e)); }
       });
     };
     if (atDoor() && !isViewer()) call({ action: 'prechecks' }).then(out => drawPrechecks(out.prechecks)).catch(() => {});
@@ -7418,7 +7429,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     };
     const wireCam = (id, prev, set) => onCam(id, async file => {
       try { const data = await shrinkPhoto(file); set(data); const im = document.getElementById(prev); im.src = data; im.hidden = false; (document.getElementById('err') || {}).textContent = ''; }
-      catch (x) { (document.getElementById('err') || {}).textContent = x.message; }
+      catch (x) { (document.getElementById('err') || {}).textContent = errSay(x); }
     });
     wireCam('tagcam', 'tagprev', x => { tagShot = x; });
     wireCam('scrcam', 'scrprev', x => { scrShot = x; });
@@ -8106,7 +8117,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       toast('Sent to the band printer.' + (pages === 'both' ? ' The ' + (d['Skull kept'] === 'Yes' ? 'SAVE FOR HUNTER' : 'OK TO DISCARD') + ' antler band prints second: put it round the antlers.' : ''), true);
     } catch (e) {
       printBar(job, e.offline ? 'nosignal' : 'refused', e.offline ? 'No signal: band ' + job.band + ' has NOT gone to the band printer.'
-        : 'Band ' + job.band + ' was not sent to the band printer: ' + e.message);
+        : 'Band ' + job.band + ' was not sent to the band printer: ' + errSay(e));
     }
   }
   /* A bar that stays until it is answered, on whatever screen is showing: a band that may not
@@ -8322,7 +8333,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
 
   async function printBandHere(d, withAntler) {
-    try { await loadQR(); } catch (e) { toast(e.message); return; }
+    try { await loadQR(); } catch (e) { toast(errSay(e)); return; }
     bandCss();
     const pages = [intakeBandHtml(d)];
     if (withAntler && antlerBandFor(d)) {
@@ -8389,7 +8400,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
 
   async function printAntlerHere(d) {
     if (!antlerBandFor(d)) { toast('No antler band: the skull question was not answered for this deer.'); return; }
-    try { await loadQR(); } catch (e) { toast(e.message); return; }
+    try { await loadQR(); } catch (e) { toast(errSay(e)); return; }
     bandCss();
     toast((d['Skull kept'] === 'Yes' ? 'SAVE FOR HUNTER' : 'OK TO DISCARD') + ' antler band for ' + band(d.Band) + '. Put it round the antlers.', true);
     printPages([antlerBandHtml(d)]);
@@ -8604,7 +8615,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (a === 'skullplaced') {
         x.onclick = async () => {
           try { const out = await call({ action: 'skullplaced', band: d.Band }); d['Skull in cooler'] = out.placed; ((st.home || {}).deer || []).forEach(x => { if (band(x.Band) === b) x['Skull in cooler'] = out.placed; }); save(); toast('Recorded: the head is in the original deer cooler.', true); showDeer(b); }
-          catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+          catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
         };
         return;
       }
@@ -8787,7 +8798,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         e.target.value = '';
         if (r.text && scanned(r.text)) return;
         if (!r.text) msg('<div class="note warn" id="sphotono">No band code found in that photo. Try again closer, with the band flat and in good light, or type the band number.</div>');
-      } catch (x) { msg('<div class="note warn">That photo could not be read: ' + esc(x.message) + '</div>'); }
+      } catch (x) { msg('<div class="note warn">That photo could not be read: ' + esc(errSay(x)) + '</div>'); }
     };
     if (!window.HGScanDecode) { msg('<div class="note warn">The band reader is not on this phone yet. Type the band number below.</div>'); typeBox(true); return; }
     window.HGScanDecode.ready().catch(() => {});
@@ -8871,7 +8882,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('shifts', 'Book a shift', '<div id="sched"><p class="status">Loading…</p></div>');
     const box = document.getElementById('sched');
     try { if (!data) data = await call({ action: 'shifts', kind: bookKind }); }
-    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Booking needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Booking needs signal.' : errSay(e)) + '</div>'; return; }
     if (data.kind) bookKind = data.kind;
     if (st.home && data.myShifts) { st.home.myShifts = data.myShifts; save(); }   // keep Home's "Next booking" current
     if (st.home && data.skinRoom) { st.home.skinRoom = data.skinRoom; save(); }
@@ -8942,7 +8953,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const go = async (b, body, done) => {
       if (b) b.disabled = true;
       try { const out = await call(body); if (done) done(out); }
-      catch (e) { if (b) b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      catch (e) { if (b) b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     };
     const book = (b, pick) => go(b, { action: 'book', date: pick.date, start: pick.start, end: pick.end, kind: bookKind }, out => {
       if (out.conflict) {   // someone got there first: show the server's view and its alternatives
@@ -9067,7 +9078,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       // way to that deer can be one tap rather than a hunt through the board.
       const m = /Band (\d{10}) is on the grinder/.exec(e.message || '');
       box.innerHTML = '<div class="note bad">' +
-        esc(e.offline ? 'Package numbers need signal — they are drawn from the state’s sequence, so they cannot be given out offline. The deer stays on the bench; try again when you are connected.' : e.message) +
+        esc(e.offline ? 'Package numbers need signal — they are drawn from the state’s sequence, so they cannot be given out offline. The deer stays on the bench; try again when you are connected.' : errSay(e)) +
         '</div>' +
         (m ? '<button class="btn" id="gother">Open ' + esc(m[1]) + '</button> ' : '') +
         '<button class="btn" id="gretry">Try again</button> ' +
@@ -9218,7 +9229,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (got.threads || []).forEach(t => { had[key(t)] = 1; });
           got = Object.assign({}, nx, { offset: got.offset || 0, threads: (got.threads || []).concat((nx.threads || []).filter(t => !key(t) || !had[key(t)])) });
           paint(got);
-        } catch (e) { ob.disabled = false; ob.textContent = 'Show older (' + got.more + ')'; toast(e.offline ? 'Older messages need signal.' : e.message); }
+        } catch (e) { ob.disabled = false; ob.textContent = 'Show older (' + got.more + ')'; toast(e.offline ? 'Older messages need signal.' : errSay(e)); }
       };
       return true;
     };
@@ -9231,8 +9242,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       updMsg('hboxupd', '');
       got = out; paint(out);
     } catch (e) {
-      if (kept && kept.d && document.getElementById('hbox')) { updMsg('hboxupd', e.offline ? 'No signal: this is the list saved at ' + clockOf(kept.at) + '.' : 'Could not update: ' + e.message); return; }
-      box.innerHTML = '<span class="status">' + esc(e.offline ? 'Hunters’ messages need signal.' : e.message) + '</span>';
+      if (kept && kept.d && document.getElementById('hbox')) { updMsg('hboxupd', e.offline ? 'No signal: this is the list saved at ' + clockOf(kept.at) + '.' : 'Could not update: ' + errSay(e)); return; }
+      box.innerHTML = '<span class="status">' + esc(e.offline ? 'Hunters’ messages need signal.' : errSay(e)) + '</span>';
     }
   }
   /* v160 (backend 141): the list is who to write to. The whole team, then groups with how many
@@ -9272,7 +9283,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (got.threads || []).forEach(t => { had[t.channel] = 1; });
           got = Object.assign({}, nx, { offset: got.offset || 0, threads: (got.threads || []).concat((nx.threads || []).filter(t => !had[t.channel])) });
           paint(got);
-        } catch (e) { ob.disabled = false; ob.textContent = 'Show older (' + got.more + ')'; toast(e.offline ? 'Older messages need signal.' : e.message); }
+        } catch (e) { ob.disabled = false; ob.textContent = 'Show older (' + got.more + ')'; toast(e.offline ? 'Older messages need signal.' : errSay(e)); }
       };
     };
     const kept = (st.screens || {})[cacheKey(ask)];
@@ -9284,8 +9295,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       updMsg('thupd', '');
       got = out; paint(out);
     } catch (e) {
-      if (kept && kept.d && document.getElementById('threads')) { updMsg('thupd', e.offline ? 'No signal: this is the list saved at ' + clockOf(kept.at) + '.' : 'Could not update: ' + e.message); return; }
-      box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span></div>';
+      if (kept && kept.d && document.getElementById('threads')) { updMsg('thupd', e.offline ? 'No signal: this is the list saved at ' + clockOf(kept.at) + '.' : 'Could not update: ' + errSay(e)); return; }
+      box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'Messages need signal.' : errSay(e)) + '</span></div>';
     }
   }
   /* v225 (backend 199): Messages lists the non-hunters' and staff threads too, newest first, by saved
@@ -9321,7 +9332,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('groups', 'Groups', (said ? '<div class="note ok">' + esc(said) + '</div>' : '') + '<div id="grbox"><div class="card"><span class="status">Loading…</span></div></div>');
     let g;
     try { g = await call({ action: 'groups' }); }
-    catch (e) { const b = document.getElementById('grbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Groups need signal.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('grbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Groups need signal.' : errSay(e)) + '</div>'; return; }
     const box = document.getElementById('grbox'); if (!box) return;
     const names = l => l.map(m => esc(first(m.name))).join(', ');
     const form = grp => '<div class="card" data-keep id="grform"><b>' + (grp ? 'Change ' + esc(grp.name) : 'New group') + '</b>' +
@@ -9346,7 +9357,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (!name) return er('Give the group a name.');
           if (!members.length) return er('Choose at least one person.');
           try { g = await call({ action: 'groupsave', fields: { id: grp ? grp.id : '', name: name, members: members } }); showGroups(grp ? 'Saved.' : name + ' made.'); }
-          catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+          catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
         };
         document.getElementById('grname').focus();
       };
@@ -9356,7 +9367,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         // Two taps. Its messages stay on the record; the group goes from the list.
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
         try { g = await call({ action: 'groupdelete', id: b.dataset.gdel }); showGroups('Deleted. Its messages stay on the record.'); }
-        catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); b.dataset.armed = '0'; b.textContent = 'Delete'; }
+        catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); b.dataset.armed = '0'; b.textContent = 'Delete'; }
       });
     };
     draw();
@@ -9424,7 +9435,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         try {
           await call({ action: 'contactset', phone: d, name: name, type: ty });
           showContacts(ty === 'hunter' ? 'hunters' : 'others', (name || (x && x.phone) || d) + ' saved as ' + ctWord(ty).toLowerCase() + '.');
-        } catch (e) { er(e.offline ? 'Saving a contact needs signal.' : e.message); }
+        } catch (e) { er(e.offline ? 'Saving a contact needs signal.' : errSay(e)); }
       };
       const fo = document.getElementById(x ? 'ctname' : 'ctphone'); if (fo) fo.focus();
     };
@@ -9440,8 +9451,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       updMsg('ctupd', '');
       got = out; paint();
     } catch (e) {
-      if (got && document.getElementById('ctlist')) { updMsg('ctupd', e.offline ? 'No signal: this is the list saved on this phone.' : 'Could not update: ' + e.message); return; }
-      const b = document.getElementById('ctlist'); if (b) b.innerHTML = '<span class="status">' + esc(e.offline ? 'Contacts need signal.' : e.message) + '</span>';
+      if (got && document.getElementById('ctlist')) { updMsg('ctupd', e.offline ? 'No signal: this is the list saved on this phone.' : 'Could not update: ' + errSay(e)); return; }
+      const b = document.getElementById('ctlist'); if (b) b.innerHTML = '<span class="status">' + esc(e.offline ? 'Contacts need signal.' : errSay(e)) + '</span>';
     }
   }
   async function showThread(ch) {
@@ -9513,7 +9524,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const g2 = e.target.closest && e.target.closest('[data-got]');
       if (g2) {
         try { await call({ action: 'gotit', id: g2.dataset.got }); await draw(false, true); }   // v203: the whole conversation, so the receipt is the server's
-        catch (x) { toast(x.offline ? 'No signal: Got it was not sent. Try again.' : x.message); }
+        catch (x) { toast(x.offline ? 'No signal: Got it was not sent. Try again.' : errSay(x)); }
         return;
       }
       const s4 = e.target.closest && e.target.closest('button[data-st]');
@@ -9536,7 +9547,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           convPut(ckey, { out: { label: out.label, kind: out.kind, members: out.members || [], rx: out.rx || {} }, list: have });
           lastHtml = ''; render({ label: out.label, kind: out.kind, members: out.members || [], rx: out.rx || {} });
           const b3 = document.getElementById('msgs'); if (b3) b3.scrollTop = 0;
-        } catch (e) { ob.disabled = false; ob.textContent = 'Load older messages'; toast(e.offline ? 'Older messages need signal.' : e.message); }
+        } catch (e) { ob.disabled = false; ob.textContent = 'Load older messages'; toast(e.offline ? 'Older messages need signal.' : errSay(e)); }
       };
       box.scrollTop = box.scrollHeight;
     };
@@ -9592,8 +9603,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       } catch (e) {
         if (tEnt) { optimDrop(tEnt); tEnt = null; if (trow) { trow.unread = trWas; save(); } }   // v224: not read after all: the count goes back
         if (pending.length || chatNow !== pace) return;   // v244
-        if (have.length && document.getElementById('msgs')) { updMsg('th-upd', e.offline ? 'No signal: these are the messages saved on this phone.' : 'Could not update: ' + e.message); return; }
-        const box = document.getElementById('msgs'); if (box) box.innerHTML = '<span class="status">' + esc(e.offline ? 'Messages need signal.' : e.message) + '</span>';
+        if (have.length && document.getElementById('msgs')) { updMsg('th-upd', e.offline ? 'No signal: these are the messages saved on this phone.' : 'Could not update: ' + errSay(e)); return; }
+        const box = document.getElementById('msgs'); if (box) box.innerHTML = '<span class="status">' + esc(e.offline ? 'Messages need signal.' : errSay(e)) + '</span>';
       }
       finally { rereading = false; }
       return later;
@@ -9608,7 +9619,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       lastTap = { el: null, at: 0 };
       chain = chain.then(async () => {
         try { await call({ action: 'send', channel: ch, text: e, clientId: p.cid, react: mid }); await draw(); }
-        catch (x) { toast('Your ' + e + ' was NOT sent. ' + (x.offline ? 'No signal.' : x.message)); }
+        catch (x) { toast('Your ' + e + ' was NOT sent. ' + (x.offline ? 'No signal.' : errSay(x))); }
         pendRx = pendRx.filter(y => y !== p); if (document.getElementById('msgs')) keepScroll();
       });
     };
@@ -9632,11 +9643,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         } catch (e) {
           pending = pending.filter(x => x !== m); failed = m;
           const t2 = document.getElementById('msg-text'), er = document.getElementById('err');
-          if (!t2 || !document.getElementById('msgs')) { toast('Your message was NOT sent: "' + m.text.slice(0, 60) + (m.text.length > 60 ? '…' : '') + '". ' + (e.offline ? 'No signal.' : e.message)); return; }
+          if (!t2 || !document.getElementById('msgs')) { toast('Your message was NOT sent: "' + m.text.slice(0, 60) + (m.text.length > 60 ? '…' : '') + '". ' + (e.offline ? 'No signal.' : errSay(e))); return; }
           paint();
           t2.value = t2.value.trim() ? m.text + '\n' + t2.value : m.text;
           if (t2.value !== m.text) failed = null;
-          er.textContent = e.offline ? 'No signal. Your message wasn\'t sent. It is back in the box.' : e.message;
+          er.textContent = e.offline ? 'No signal. Your message wasn\'t sent. It is back in the box.' : errSay(e);
         }
       });
     };
@@ -9662,7 +9673,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         refresh(true);
       } catch (e) {
         btn.disabled = false; btn.textContent = 'Send for help';
-        (document.getElementById('err') || {}).textContent = e.offline ? 'No signal, so it couldn\'t send. Shout, or call Joe at ' + (CFG.OFFICE_PHONE || '') + '.' : e.message;
+        (document.getElementById('err') || {}).textContent = e.offline ? 'No signal, so it couldn\'t send. Shout, or call Joe at ' + (CFG.OFFICE_PHONE || '') + '.' : errSay(e);
       }
     };
   }
@@ -9980,7 +9991,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       } catch (e) {
         waitSettle(false);
         p.state = 'failed';
-        p.err = e.offline ? 'No signal: the text has NOT gone.' : e.message;
+        p.err = e.offline ? 'No signal: the text has NOT gone.' : errSay(e);
         if (p.react) {   // v224: a reaction that did not go comes off, and says so
           const i = pend.indexOf(p); if (i >= 0) pend.splice(i, 1);
           if (box.isConnected && document.getElementById('dtlist')) relistStill();
@@ -10043,7 +10054,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           await call({ action: 'contactset', ref: lastRef(t), type: b.dataset.rem, name: ((document.getElementById('dtremname') || {}).value || '').trim() });   // v224: and the name
           remOpen = false;
           draw(await ask(), 'Remembered as ' + b.textContent.toLowerCase() + '. The next text from this number is sorted by that.');
-        } catch (e) { toast(e.offline ? 'Remembering a number needs signal.' : e.message); }
+        } catch (e) { toast(e.offline ? 'Remembering a number needs signal.' : errSay(e)); }
       });
       { const no = document.getElementById('dtnameopen'); if (no) no.onclick = () => { nameOpen = true; draw(t, ''); const f = document.getElementById('dtname'); if (f) f.focus(); }; }   // v224
       { const nn = document.getElementById('dtnameno'); if (nn) nn.onclick = () => { nameOpen = false; draw(t, ''); }; }
@@ -10055,7 +10066,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             await call({ action: 'contactset', ref: lastRef(t), name: nm, type: t.contact ? '' : guessType(t) });
             nameOpen = false;
             draw(await ask(), 'Saved: ' + nm + '. The name shows wherever this number does.');
-          } catch (e) { (document.getElementById('dtnameerr') || {}).textContent = e.offline ? 'Saving a name needs signal.' : e.message; }
+          } catch (e) { (document.getElementById('dtnameerr') || {}).textContent = e.offline ? 'Saving a name needs signal.' : errSay(e); }
         }; }
       const none = document.getElementById('dtnone');
       if (none) none.onclick = async () => {
@@ -10068,14 +10079,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           marked = true;
           draw(out && out.texts ? merge(out) : t, 'Marked handled. Nothing was sent.'); refresh(true);
         }
-        catch (e) { waitSettle(false); none.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+        catch (e) { waitSettle(false); none.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
       };
       const take = document.getElementById('dttake');
       if (take) take.onclick = async () => {
         take.disabled = true;
         const was = t.owner || 'The owner';
         try { draw(merge(await call(Object.assign({ action: 'huntertake' }, ref()))), 'This conversation is yours now. ' + was + ' has been told.'); refresh(true); }
-        catch (e) { take.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+        catch (e) { take.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
       };
       // v207: a quick reply shows at once too; a tap on one still being sent sends nothing.
       box.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => {
@@ -10118,8 +10129,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       } catch (e) {
         if (readEnt) { optimDrop(readEnt); readEnt = null; if (row0) { row0.fresh = readWas; save(); } }   // v224: not read after all
         if (!box.isConnected) return;
-        if (t) updMsg('dtupd', e.offline ? 'No signal: this is the conversation saved on this phone. A reply needs signal.' : 'Could not update: ' + e.message);
-        else { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The conversation needs signal.' : e.message) + '</div>' +
+        if (t) updMsg('dtupd', e.offline ? 'No signal: this is the conversation saved on this phone. A reply needs signal.' : 'Could not update: ' + errSay(e));
+        else { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The conversation needs signal.' : errSay(e)) + '</div>' +
           '<button class="btn ghost" id="dtback">Back</button>'; elOr('dtback').onclick = back; return; }
       }
     }
@@ -10156,7 +10167,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           ? (out.raised ? 'A drop-off is raised and the team is told.' : 'This number already has an open drop-off.')
           : out.released ? 'Its drop-off was released. Nothing was deleted.' : 'Nothing else changed.'));
         refresh(true);
-      } catch (x) { mv.forEach(optimDrop); toast(x.offline ? 'Moving a text needs signal.' : x.message); }
+      } catch (x) { mv.forEach(optimDrop); toast(x.offline ? 'Moving a text needs signal.' : errSay(x)); }
     };
     /* Read it again while it is open (v244: chatPace says when). Only the list of texts is replaced, so a
        reply half typed is left alone. frame() stops this when the screen is left. */
@@ -10205,7 +10216,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         st.home.drops = await call({ action: 'turnawaydrop', id: id, reason: /^Other/.test(why) ? 'Other' : why, note: note }); save();
         showHome('Logged as turned away.');
         refresh(true);
-      } catch (x2) { e.target.disabled = false; err(x2.offline ? 'Needs signal. Nothing has been recorded yet.' : x2.message); }
+      } catch (x2) { e.target.disabled = false; err(x2.offline ? 'Needs signal. Nothing has been recorded yet.' : errSay(x2)); }
     };
   }
   function wireDrops(box) {
@@ -10227,7 +10238,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         st.home.drops = out; save();
         showHome(why === 'done' ? 'Closed: already checked in.' : 'Closed.');
         refresh(true);
-      } catch (e) { if (er) er.textContent = (e.offline ? 'Not closed: there is no signal. Try again when there is.' : 'Not closed: ' + e.message); }
+      } catch (e) { if (er) er.textContent = (e.offline ? 'Not closed: there is no signal. Try again when there is.' : 'Not closed: ' + errSay(e)); }
     });
     (box || $app).querySelectorAll('[data-claim]').forEach(b => b.onclick = async () => {
       const er = (box || $app).querySelector('[data-droperr="' + b.dataset.claim + '"]');
@@ -10236,7 +10247,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         st.home.drops = out; save();
         showHome('It\'s yours. Check the deer in when it arrives and this closes itself.');
         refresh(true);
-      } catch (e) { if (er) er.textContent = (e.offline ? 'Not taken: there is no signal.' : 'Not taken: ' + e.message); else toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      } catch (e) { if (er) er.textContent = (e.offline ? 'Not taken: there is no signal.' : 'Not taken: ' + errSay(e)); else toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     });
   }
 
@@ -10252,7 +10263,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         st.home.drops = await call({ action: 'unclaimdrop', id: b.dataset.dropback }); save();
         showHome('Handed back. The team has been asked again.');
         refresh(true);
-      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. It is still ' + (mine ? 'yours' : 'claimed') + '.' : e.message); }
+      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. It is still ' + (mine ? 'yours' : 'claimed') + '.' : errSay(e)); }
     });
   }
 
@@ -10285,7 +10296,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try { const out = await call({ action: 'raisedrop', fields: f }); st.home.drops = out; save();
         showHome('The team has been told. You\'ll see who takes it.'); refresh(true); }
       catch (e) { b.disabled = false; b.textContent = 'Tell the team';
-        (document.getElementById('err') || {}).textContent = e.offline ? 'No signal, so nobody was told. Call someone.' : e.message; }
+        (document.getElementById('err') || {}).textContent = e.offline ? 'No signal, so nobody was told. Call someone.' : errSay(e); }
     };
   }
 
@@ -10320,7 +10331,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('oncall', 'On call', '<div id="oc"><p class="status">Loading…</p></div>');
     let d;
     try { d = await call({ action: 'oncall' }); }
-    catch (e) { (document.getElementById('oc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('oc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     const box = document.getElementById('oc');
     const gaps = d.gaps === undefined ? d.days.filter(x => !x.number).length : d.gaps;
     const sb = Number(d.standby) > 0, cf = Number(d.calloutFee) > 0;   // v182 (backend 159): said only while there is a rate
@@ -10350,7 +10361,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('select[data-oc]').forEach(sel => sel.onchange = async () => {
       sel.disabled = true;
       try { await call({ action: 'setoncall', date: sel.dataset.oc, number: sel.value }); showOnCall(); }
-      catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     });
   }
 
@@ -10466,7 +10477,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('desk', 'Front desk', '<div id="dk"><p class="status">Loading…</p></div>');
     let d;
     try { d = await call({ action: 'desk' }); }
-    catch (e) { (document.getElementById('dk') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('dk') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     drawDesk(d, d.fromCache || 0);
   }
 
@@ -10804,7 +10815,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     } catch (e) {
       coldFeesAt = Date.now();   // so a failure is not asked again on every redraw
       const b = document.getElementById('coldfees');
-      if (b && coldFeesOpen && !coldFees) b.innerHTML = '<div class="note bad" id="cferr">' + esc(e.offline ? 'The fees need signal.' : e.message) + '</div>' +
+      if (b && coldFeesOpen && !coldFees) b.innerHTML = '<div class="note bad" id="cferr">' + esc(e.offline ? 'The fees need signal.' : errSay(e)) + '</div>' +
         '<button class="plain u-d-block u-m-4_auto_0" id="cfclose">Hide fees and collection</button>';
       const c = document.getElementById('cfclose'); if (c) c.onclick = () => { coldFeesOpen = false; if (current === 'board') showBoard(); };
     } finally { coldFeesBusy = false; }
@@ -10843,7 +10854,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const go = async (fields, action) => {
       const e = document.getElementById('serr'); e.textContent = '';
       try { await call({ action: action, fields: fields }); done(); }
-      catch (err) { const e2 = document.getElementById('serr'); if (e2) e2.textContent = err.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : err.message; }
+      catch (err) { const e2 = document.getElementById('serr'); if (e2) e2.textContent = err.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(err); }
     };
     elOr('sc').onclick = () => go({ band: band, how: 'called' }, 'storagecontact');
     const sp = document.getElementById('sp');
@@ -11208,7 +11219,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try { err(''); await bpTake(await shrinkPhoto(file)); w.remove();
         toast(navigator.onLine === false ? 'Board photo saved on this phone. It uploads when there is signal.' : 'Board photo saved.', true);
         if (go) go(); }
-      catch (x) { err(x.message || 'That photo could not be saved. Take it again.'); }
+      catch (x) { err((x.message && errSay(x)) || 'That photo could not be saved. Take it again.'); }
       finally { try { e.target.value = ''; } catch (x2) { /* some browsers refuse */ } }
     };
     if (clock) {
@@ -11250,13 +11261,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const box = document.getElementById('cboardbox'); if (!box || !box.dataset.bp) return;
     const img = document.getElementById('cbpimg');
     if (img && box.dataset.bpid) bpImgSrc(box.dataset.bpid).then(src => { img.src = src; img.hidden = false; const l = document.getElementById('cbpload'); if (l) l.remove(); })
-      .catch(e => { const l = document.getElementById('cbpload'); if (l) l.textContent = e.offline ? 'No signal: the photo shows here when there is. It is on record.' : 'The photo could not be shown here: ' + e.message; });
+      .catch(e => { const l = document.getElementById('cbpload'); if (l) l.textContent = e.offline ? 'No signal: the photo shows here when there is. It is on record.' : 'The photo could not be shown here: ' + errSay(e); });
     const cam = document.getElementById('cbpcam');
     if (cam) cam.onchange = async e => {
       const file = e.target.files && e.target.files[0]; if (!file) return;
       const er = document.getElementById('cbperr');
       try { await bpTake(await shrinkPhoto(file)); cbPhotoNow(); toast('Board photo saved.', true); }   // v216: the list and its answers stay as they are
-      catch (x) { if (er) er.textContent = x.message || 'That photo could not be saved. Take it again.'; }
+      catch (x) { if (er) er.textContent = (x.message && errSay(x)) || 'That photo could not be saved. Take it again.'; }
       finally { try { e.target.value = ''; } catch (x2) { /* some browsers refuse */ } }
     };
   }
@@ -11277,7 +11288,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const img = document.querySelector('[data-bpshow="' + CSS.escape(btn.dataset.bpimg) + '"]');
       btn.disabled = true; btn.textContent = 'Loading…';
       try { img.src = await bpImgSrc(btn.dataset.bpimg); img.hidden = false; btn.remove(); }
-      catch (e) { btn.disabled = false; btn.textContent = e.offline ? 'Needs signal: try again' : 'Couldn’t load it: ' + e.message; }
+      catch (e) { btn.disabled = false; btn.textContent = e.offline ? 'Needs signal: try again' : 'Couldn’t load it: ' + errSay(e); }
     });
   }
 
@@ -11418,7 +11429,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       delete coLug.ans[k]; coLug.gone = coLug.gone.filter(x => x.lug !== k).concat({ lug: k, band: b, hunter: hunter, ans: 'empty', reason: why });
       toast('Lug ' + lugTxt([k]) + ' freed.' + (out && out.noLug ? ' Band ' + b + ' has no lug now: set it from the deer\'s card.' : '') + ' Corrective action logged.', true);
       back.redraw();
-    } catch (err) { e.textContent = err.offline ? 'Freeing a lug needs signal. Try again in a moment.' : err.message; }
+    } catch (err) { e.textContent = err.offline ? 'Freeing a lug needs signal. Try again in a moment.' : errSay(err); }
   }
   function coLugCfg(day, unit) {
     const key = day + '|' + (unit || '');
@@ -11463,7 +11474,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           : out.again ? out.told + ' has already been asked and will free the lugs that are empty.'
           : out.told + (out.how === 'not clocked in' ? ' (not clocked in)' : '') + ' has been asked to free lugs.';
         if (!out.none) ask.remove();   // asked: once is enough (a disabled button is put back by the press helper)
-      } catch (e) { said.textContent = e.offline ? 'Asking a manager needs signal. Try again in a moment.' : e.message; }
+      } catch (e) { said.textContent = e.offline ? 'Asking a manager needs signal. Try again in a moment.' : errSay(e); }
     };
     if (navigator.onLine !== false) call({ action: 'lugs' }).then(bd => { const l = nf.isConnected && nf.querySelector('#nflist'); if (l && bd && bd.lugs) l.innerHTML = lugsFullList(lugsFullHeld(bd, d)); }, () => {});
   }
@@ -11594,7 +11605,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (said ? '<div class="note ok" id="doorsaid">' + esc(said) + '</div>' : '') + '<div id="doorbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('doorbox');
     let out;
-    try { out = await call({ action: 'doorlist' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    try { out = await call({ action: 'doorlist' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     if (current !== 'door') return;
     doorDraw(out.door || [], box);
     clearInterval(doorT);
@@ -11631,7 +11642,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           showDoor(r.said); refresh(true).catch(() => {});
           try { yourDayDoor(x, r); } catch (e) { /* v192: never in the way */ }
           celClockOut('d:' + num + ':' + ((r && r.at) || stamp()), { door: true });   // v204
-        } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+        } catch (e) { pin.value = ''; e2(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
       };
       elOr('doorgo').onclick = go;
       pin.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } };
@@ -11660,7 +11671,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (st.home && st.home.settings) { st.home.settings.site = r.site; save(); }
         msg('Home Ground is set (accurate to about ' + feetTxt(acc) + ' ft' + (r.moved != null ? ', moved ' + feetTxt(r.moved) + ' ft' : '') + '). The check starts with the next reading.');
         if (done) done();
-      } catch (e) { msg(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      } catch (e) { msg(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
       if (btn) btn.disabled = false;
     }, () => { if (btn) btn.disabled = false; msg('Location is off or was refused for this app. Turn it on and try again.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   }
@@ -11690,7 +11701,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const send = async (body, btn) => {
       btn.disabled = true;
       try { const r = await call(Object.assign({ action: 'clockqs', clockIn: h.clockQs.clockIn }, body)); st.home.clockQs = r.clockQs || null; save(); showHome(body.skip ? '' : 'Thanks. Saved.'); }
-      catch (e) { btn.disabled = false; const z = document.getElementById('cqerr'); if (z) z.textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; }
+      catch (e) { btn.disabled = false; const z = document.getElementById('cqerr'); if (z) z.textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e); }
     };
     const cs = document.getElementById('cqsave');
     if (cs) cs.onclick = () => {
@@ -11713,7 +11724,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let out;
     try { out = await call(Object.assign({ action: 'stats' }, numWeek ? { week: numWeek } : {})); }
     catch (e) { if (numWeek) { numWeek = ''; return showNumbers(); }
-      out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; } }
+      out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; } }
     if (current !== 'numbers') return;
     const m = out.mine, s = S(), wsun = numWeek && out.week && out.week.weekOf ? out.week.weekOf : '';
     box.innerHTML = '<button class="seasonline" id="mhlink" data-go="myhours"><span><b>My hours</b>: any day this season, each shift and how it ended</span><span class="ch">›</span></button>' +   // v200
@@ -11987,7 +11998,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const door = Number(nz(S().intakeFee, 10)) > 0 || (out.people || []).some(p => p.week && p.week.intakePay), now = !teamWeek;
       teamData = { people: out.people || [], totals: out.totals || {}, week: out.week || {}, weeks: out.weeks || [], door: door, now: now, when: now ? 'this week' : (out.week || {}).label === 'Last week' ? 'last week' : 'that week' };
       teamDraw(); if (keep) elOr('teamlist').scrollTop = keep;
-    } catch (e) { if (teamWeek) { teamWeek = ''; return showTeam(); } box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
+    } catch (e) { if (teamWeek) { teamWeek = ''; return showTeam(); } box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; }
   }
 
   /* ---------- daily log ---------- */
@@ -12054,7 +12065,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (current === 'status') { (document.getElementById('fs') || {}).innerHTML = statusHtml(out.status); wireStatus(); }
     } catch (e) {
       const box = document.getElementById('fs');
-      if (box) box.insertAdjacentHTML('afterbegin', '<div class="note bad">' + esc(e.offline ? 'No signal. Showing the last status you loaded.' : e.message) + '</div>');
+      if (box) box.insertAdjacentHTML('afterbegin', '<div class="note bad">' + esc(e.offline ? 'No signal. Showing the last status you loaded.' : errSay(e)) + '</div>');
     }
     wireStatus();
   }
@@ -12206,12 +12217,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           const r = await call({ action: 'raisesupply', fields: { item: item, note: document.getElementById('snote').value.trim(), urgency: document.getElementById('surg').value },
             clientId: 'sup-' + Date.now() });
           showSupplies(r.already ? (r.upgraded ? item + ' was already flagged — now marked as out.' : item + ' is already on the list.') : item + ': the managers know.');
-        } catch (e) { btn.disabled = false; (document.getElementById('serr') || {}).textContent = e.offline ? 'Needs signal — try again when you have a bar.' : e.message; }
+        } catch (e) { btn.disabled = false; (document.getElementById('serr') || {}).textContent = e.offline ? 'Needs signal — try again when you have a bar.' : errSay(e); }
       };
       box.querySelectorAll('[data-sup]').forEach(sel => sel.onchange = async () => {
         sel.disabled = true;
         try { const r = await call({ action: 'setsupply', id: sel.dataset.sup, status: sel.value }); draw(Object.assign({ quick: quick }, r)); }
-        catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+        catch (e) { sel.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
       });
     };
     const rowHtml = x => '<div class="trow"><div><span><b>' + esc(x.item) + '</b>' +
@@ -12224,7 +12235,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         ['Open', 'Ordered', 'Received', 'Not needed'].map(s => '<option' + (s === x.status ? ' selected' : '') + '>' + esc(s) + '</option>').join('') +
         '</select></div>' : '') + '</div>';
     call({ action: 'supplies' }).then(draw)
-      .catch(e => { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Try again when connected.' : e.message) + '</div>'; });
+      .catch(e => { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Try again when connected.' : errSay(e)) + '</div>'; });
   }
 
   /* Speed test was a screen here until v155: it timed `ping`, the front desk and Home, to say
@@ -12255,7 +12266,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         st.home.settings = Object.assign({}, st.home.settings || {}, { privateOpen: out.privateOpen, privateNote: out.privateNote || '' }); save();
         showHome(out.privateOpen ? 'Private processing resumed.' : 'Private processing paused. The public pages show it within a minute.');
       } catch (e) {
-        (document.getElementById('pperr') || {}).textContent = e.offline ? 'This needs signal. Try again in a moment.' : e.message;
+        (document.getElementById('pperr') || {}).textContent = e.offline ? 'This needs signal. Try again in a moment.' : errSay(e);
         b.disabled = false; b.textContent = paused ? 'Resume private processing' : 'Pause private processing';
       }
     };
@@ -12330,7 +12341,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       return { say: 'Lug ' + p2 + ' is empty.' + (x.last ? ' It last held band ' + x.last.band + (x.last.hunter ? ' (' + x.last.hunter + ')' : '') + ', ' + String(x.last.action || '').toLowerCase() + ' ' + when(x.last.at) + '.' : '') };
     } catch (e) {
       const h = lugHolderD(k, '');
-      return h ? { band: band(h.Band) } : { say: e.offline ? 'Looking up a lug needs signal.' : e.message };
+      return h ? { band: band(h.Band) } : { say: e.offline ? 'Looking up a lug needs signal.' : errSay(e) };
     }
   }
   async function showLugs(said) {
@@ -12342,7 +12353,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('lugs', 'Lugs', '<div id="lugbox"><div class="card"><span class="status">Loading…</span></div></div>');
     let out;
     try { out = await call({ action: 'lugs' }); }
-    catch (e) { const bx = document.getElementById('lugbox'); if (bx) bx.innerHTML = '<div class="card"><div class="note warn">' + esc(e.offline ? 'The lug board needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div></div>'; return; }
+    catch (e) { const bx = document.getElementById('lugbox'); if (bx) bx.innerHTML = '<div class="card"><div class="note warn">' + esc(e.offline ? 'The lug board needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div></div>'; return; }
     drawLugs(out, said);
   }
   function drawLugs(out, said) {
@@ -12405,7 +12416,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (mvT) { clearTimeout(mvT); nsClose(); }
         if (mvL && (e.offline || e.busy)) nsShow({ head: mvHead, text: 'Couldn’t reach the server, so lug ' + lugTxt(mvL) + ' does not hold band ' + band(x.band) + ' yet. ' + nsDont(mvL),
           retry: () => { nsClose(); b.click(); }, bgLabel: 'Close' });
-        say(e.offline ? 'Freeing a lug needs signal.' : e.message); }
+        say(e.offline ? 'Freeing a lug needs signal.' : errSay(e)); }
     });
   }
   /* v163: quick check-ins still owing their details. Managers and intake, the people who finish them. */
@@ -12455,7 +12466,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return out;
   }
   async function printBandsHere(list) {
-    try { await loadQR(); } catch (e) { toast(e.message); return; }
+    try { await loadQR(); } catch (e) { toast(errSay(e)); return; }
     bandCss();
     const pages = [];
     list.forEach(d => { pages.push(intakeBandHtml(d)); if (antlerBandFor(d)) pages.push(antlerBandHtml(d)); });
@@ -12805,10 +12816,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           draw(await call({ action: 'confreject', id: b.dataset.cfno }), confSay('Rejected. Nothing was written to the deer; it still owes its number.'));
         }
         refresh(true);
-      } catch (x) { err(x.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : x.message); }
+      } catch (x) { err(x.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(x)); }
     };
     try { draw(await call({ action: 'confowed' }), said); }
-    catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</span></div>'; }
+    catch (e) { box.innerHTML = '<div class="card"><span class="status">' + esc(e.offline ? 'This list needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</span></div>'; }
   }
   /* ---------- v173: a refused check-in jumps to what is missing ----------
      items: { el } for a box, or { els: [...] } for a radio group or a tick box (outlined as a
@@ -12982,7 +12993,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       ids.forEach(id => {
         whenLanded(id, () => { if (!state[id]) { state[id] = { held: true }; done(); } })
           .then(() => { state[id] = { ok: true }; if (shown) { shown = false; } done(); },
-            e => { st.outbox = st.outbox.filter(x => x.clientId !== id); save(); status(); state[id] = { error: e.message }; done(); });
+            e => { st.outbox = st.outbox.filter(x => x.clientId !== id); save(); status(); state[id] = { error: errSay(e) }; done(); });
       });
       setTimeout(() => { ids.forEach(id => { if (!state[id]) state[id] = { held: true }; }); done(); }, 20000);
     };
@@ -13171,20 +13182,20 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       tallyResults(tallyView, place, out.movedNow ? 'Moved ' + out.movedNow + ' deer to ' + place + '.' : '');
     } catch (e) {
       if (btn) { btn.disabled = false; btn.textContent = 'Done with ' + place; }
-      err(e.offline ? 'Working a place out needs signal. Your scans are kept on this phone: tap Done again when there is signal.' : e.message);
+      err(e.offline ? 'Working a place out needs signal. Your scans are kept on this phone: tap Done again when there is signal.' : errSay(e));
       if (current === 'tally') tallyScan();
     }
   }
   async function tallyOpen(sid) {
     frame('tally', 'Deer tally', '<div id="tlybox"><p class="status">Loading…</p></div>', false, 'read|' + sid);
     try { const out = await call({ action: 'tally', session: sid }); if (current !== 'tally') return; tallyResults(out.session, ''); }
-    catch (e) { const b = document.getElementById('tlybox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The tally needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
+    catch (e) { const b = document.getElementById('tlybox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The tally needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; }
   }
   async function tallyFinish() {
     const t = tallyMine(); if (!t) return;
     if (!(await tallySend())) { toast('Finishing the tally needs signal. Your scans are kept on this phone.'); return; }
     try { const out = await call({ action: 'tallyfinish', session: t.id }); st.tally = null; save(); tallyView = null; tallyResults(out.session, '', 'Tally finished. It is on the Day view.'); }
-    catch (e) { toast(e.offline ? 'Finishing the tally needs signal.' : e.message); }
+    catch (e) { toast(e.offline ? 'Finishing the tally needs signal.' : errSay(e)); }
   }
   /* The results. `view` is the backend's session; read-only when it is not open, or not mine. */
   function tallyResults(view, focus, said) {
@@ -13242,14 +13253,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const why = u.querySelector('[data-tlyundowhy]').value.trim(), er = u.querySelector('.err');
         if (!why) { er.textContent = 'Say why. An undo with no reason is a hole in the record.'; return; }
         try { const out = await call({ action: 'tallyundo', session: view.id, place: place, reason: why }); redraw(out, 'Undone: ' + out.undone.length + ' deer put back where the app had them.'); }
-        catch (e) { er.textContent = e.offline ? 'Undoing needs signal. Move to where your phone has signal, then try again.' : e.message; }
+        catch (e) { er.textContent = e.offline ? 'Undoing needs signal. Move to where your phone has signal, then try again.' : errSay(e); }
       };
     });
     $app.querySelectorAll('[data-tlyres="notscanned"]').forEach(row => {
       const b = row.dataset.tlyrow, place = row.closest('[data-tlyp]').dataset.tlyp, er = row.querySelector('.err');
       const item = ((view.places.find(p => p.place === place) || {}).notScanned || []).find(x => x.band === b) || {};
       const note = didText => call({ action: 'tallynote', session: view.id, place: place, band: b, did: didText });
-      const fail = e => { if (er) er.textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; };
+      const fail = e => { if (er) er.textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e); };
       const live1 = (action, fields) => call({ action: action, fields: fields, at: stamp(), clientId: uid() });
       row.querySelectorAll('[data-tlyact]').forEach(a => a.onclick = async () => {
         const k = a.dataset.tlyact; if (er) er.textContent = '';
@@ -13390,7 +13401,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         stopWatch();
       } catch (e) {
         get.disabled = false; get.textContent = getWord;
-        stopSaid((e.offline || e.busy ? 'That needs signal and there is none. Go and find a manager now.' : esc(e.message)) + stopOffice());
+        stopSaid((e.offline || e.busy ? 'That needs signal and there is none. Go and find a manager now.' : esc(errSay(e))) + stopOffice());
       }
     };
     const ap = document.getElementById('stopapprove');
@@ -13399,7 +13410,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (!why) { stopSaid('Say why it is approved. The reason is the record.'); return; }
       ap.disabled = true;
       try { const out = await callRaw({ action: 'yieldapprove', id: o.id, reason: why, clientId: uid() }); stopState(out.refusal); }
-      catch (e) { ap.disabled = false; stopSaid(e.offline || e.busy ? 'Approving it needs signal. Move to where your phone has signal, then try again.' : esc(e.message)); }
+      catch (e) { ap.disabled = false; stopSaid(e.offline || e.busy ? 'Approving it needs signal. Move to where your phone has signal, then try again.' : esc(errSay(e))); }
     };
     // The second refusal in 15 minutes told the managers as it was written down.
     if (o.told && o.told.length) { stopSaid('<span id="stopsent">The managers were told as this was refused: ' + esc(o.told.join(' and ')) + '.</span> Waiting for one of them to open it…'); get.disabled = true; get.textContent = 'A manager has been told'; stopWatch(); }
@@ -13415,7 +13426,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try {
       if (id) one = (await callRaw({ action: 'refusalseen', id: id })).refusal;
       list = (await call({ action: 'refusals' })).refusals || [];
-    } catch (e) { fail = e.offline ? 'The refusals need signal.' : e.message; }
+    } catch (e) { fail = e.offline ? 'The refusals need signal.' : errSay(e); }
     if (current !== 'stops') return;
     if (id && st.home && st.home.stops) { st.home.stops = st.home.stops.filter(x => x.id !== id); save(); }
     // v194 (backend 170): a repeat tap of something already saved is closed, and not counted.
@@ -13446,7 +13457,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (!why) { er.textContent = 'Say why it is approved. The reason is the record.'; return; }
       ap.disabled = true;
       try { await callRaw({ action: 'yieldapprove', id: one.id, reason: why, clientId: uid() }); showStop(one.id, 'Approved. ' + first(one.who) + ' has been told to save it again.'); }
-      catch (e) { ap.disabled = false; er.textContent = e.offline ? 'Approving it needs signal. Move to where your phone has signal, then try again.' : e.message; }
+      catch (e) { ap.disabled = false; er.textContent = e.offline ? 'Approving it needs signal. Move to where your phone has signal, then try again.' : errSay(e); }
     };
   }
 
@@ -13492,7 +13503,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     w.querySelectorAll('[data-v]').forEach(b => { b.onclick = () => { w.querySelectorAll('[data-v]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
       (document.getElementById('wsdph') || {}).hidden = b.dataset.v !== 'Heavy'; }; });
     onCam('wsdcam', async file => { const p = document.getElementById('wsdprev');
-      try { shotData = await shrinkPhoto(file); document.querySelectorAll('#app .err').forEach(e => { if (/Heavy shot damage needs/.test(e.textContent)) e.textContent = ''; }); if (p) p.innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + shotData + '">'; } catch (x) { shotData = ''; if (p) p.innerHTML = '<div class="err">' + esc(x.message) + '</div>'; } });
+      try { shotData = await shrinkPhoto(file); document.querySelectorAll('#app .err').forEach(e => { if (/Heavy shot damage needs/.test(e.textContent)) e.textContent = ''; }); if (p) p.innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + shotData + '">'; } catch (x) { shotData = ''; if (p) p.innerHTML = '<div class="err">' + esc(errSay(x)) + '</div>'; } });
   }
   function sureAsk(title, text, noWord, yesWord, onYes, onNo) {
     const w = openSheet('<h2 id="suretitle">' + esc(title) + '</h2><p class="u-fs-18 u-m-0_0_14" id="suretext">' + esc(text) + '</p>' +
@@ -13652,7 +13663,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const box = document.getElementById('mtbox');
     let out;
     try { out = await call({ action: 'missedtexts' }); }
-    catch (e) { if (box && current === 'missedtexts') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Missed texts need signal.' : e.message) + '</div>'; return; }
+    catch (e) { if (box && current === 'missedtexts') box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Missed texts need signal.' : errSay(e)) + '</div>'; return; }
     if (current !== 'missedtexts' || !box) return;
     drawMissed(box, out);
   }
@@ -13676,7 +13687,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (ok) ok.onclick = async () => {
         const er = card.querySelector('[data-mterr]');
         try { const o2 = await call({ action: 'missedfollowed', id: x.id }); if (current === 'missedtexts' && box.isConnected) drawMissed(box, o2); refresh(true); }
-        catch (e) { if (er) er.textContent = e.offline ? 'This needs signal. Nothing was marked.' : e.message; }
+        catch (e) { if (er) er.textContent = e.offline ? 'This needs signal. Nothing was marked.' : errSay(e); }
       };
     });
   }
@@ -14269,7 +14280,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (note !== undefined) skullNote = note || '';
     frame('skulls', 'Skull trailer check', '<div id="skbox"><p class="status">Loading…</p></div>', false, 'start');
     try { skullView = await call({ action: 'skulls' }); }
-    catch (e) { const b = document.getElementById('skbox'); if (b && current === 'skulls') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The skull list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('skbox'); if (b && current === 'skulls') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The skull list needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     if (current !== 'skulls' || skullAt.k !== 'start') return;
     skullDraw();
   }
@@ -14297,7 +14308,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         v.unexpected.map(u => '<div class="trow" data-skunexp="' + esc(u.band) + '" style="display:block"><b>' + esc(u.band) + '</b> <span class="status">' + esc(when(u.at)) + '</span><div class="status">' + esc(u.why) + '</div>' +
           (mgr ? '<button class="btn ghost" data-sknote="' + esc(u.id) + '" style="margin:6px 0 0">Seen</button>' : '') + '</div>').join('') + '</div>' : '');
     const err = m => { const e = document.getElementById('skerr'); if (e) { e.textContent = m; if (m && e.scrollIntoView) e.scrollIntoView({ block: 'center' }); } };
-    const fail = e => err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message);
+    const fail = e => err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e));
     /* A tap that cannot be taken back is tapped twice: the button says what the second tap does. */
     const twice = (b, words, go) => { b.onclick = () => { if (b.dataset.armed) { b.disabled = true; go(); return; } b.dataset.armed = '1'; b.textContent = words; setTimeout(() => { if (b.isConnected && !b.disabled) { delete b.dataset.armed; skullDraw(); } }, 6000); }; };
     elOr('skstart').onclick = () => { if (!skullMine()) skullNew(); skullScan(); };
@@ -14386,7 +14397,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       refresh(true).catch(() => {});
       skullResults(out);
     } catch (e) {
-      if (current === 'skulls') skullScan(e.offline ? 'Working the check out needs signal. Your scans are kept on this phone: tap Done again when there is signal.' : e.message);
+      if (current === 'skulls') skullScan(e.offline ? 'Working the check out needs signal. Your scans are kept on this phone: tap Done again when there is signal.' : errSay(e));
     }
   }
   const SK_ANS = { 'picked up': 'Picked up: recorded.', 'not found': 'Can’t find: flagged for a manager.', 'skipped': 'Skipped: still on the list.' };
@@ -14423,7 +14434,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (cell) cell.innerHTML = skAnsHtml(bd, r.done);
         err(''); wire();
         if (what === 'pickedup') refresh(true).catch(() => {});
-      } catch (e) { $app.querySelectorAll('[data-skdo][data-b="' + CSS.escape(bd) + '"]').forEach(x => { x.disabled = false; }); err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      } catch (e) { $app.querySelectorAll('[data-skdo][data-b="' + CSS.escape(bd) + '"]').forEach(x => { x.disabled = false; }); err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     });
     wire();
     elOr('sktolist').onclick = () => showSkulls('');
@@ -14831,7 +14842,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const hbdSay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'numeric', day: 'numeric', year: 'numeric' });
   const hbdMd = iso => usDate(iso).replace(/\/\d{4}$/, '');
   const hbdFlags = list => (list || []).map(f => '<span class="hbdflag" data-flag="' + esc(f) + '">' + esc(HBD_FLAG[f] || f) + '</span>').join('');
-  const hbdErr = e => (e && e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : (e && e.message) || 'That did not save.');
+  const hbdErr = e => (e && e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : (e && e.message && errSay(e)) || 'That did not save.');
   function hbdCss() {
     if (document.getElementById('hbdcss')) return;
     const c = document.createElement('style'); c.id = 'hbdcss';
@@ -15178,7 +15189,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           const msg = out.applied ? 'Done: you’re off ' + (l.band ? 'band ' + l.band + '’s ' + ydStageWord[l.stage] : 'the ' + (l.unit ? l.unit + ' ' : '') + 'close-out') + '. ' + (out.crew || []).join(' and ') + (out.crew && out.crew.length > 1 ? ' were' : ' was') + ' told their share went up.'
             : 'Sent to a manager. You will be told when it is decided.';
           reload(msg);
-        } catch (x) { err(x.offline ? 'This needs signal. Nothing was sent.' : x.message); }
+        } catch (x) { err(x.offline ? 'This needs signal. Nothing was sent.' : errSay(x)); }
       };
     });
     const mi = root.querySelector('[data-ydmissing]');
@@ -15204,7 +15215,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         try {
           await call({ action: 'payask', kind: 'missing', band: b, stage: stg.value, date: dy.date, people: people, note: document.getElementById('ydmnote').value.trim() });
           reload('Sent to a manager. You will be told when it is decided.');
-        } catch (x) { err(x.offline ? 'This needs signal. Nothing was sent.' : x.message); }
+        } catch (x) { err(x.offline ? 'This needs signal. Nothing was sent.' : errSay(x)); }
       };
     };
   }
@@ -15214,7 +15225,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const out = await call(Object.assign({ action: 'myday' }, date ? { date: date } : {}));
       ydcKeep(st.number, out.day);   // v192: what the clock-out card can draw from before the server answers
       ydDraw(root, out.day, false, msg => ydLoad(root, date, msg), said);
-    } catch (x) { root.innerHTML = '<div class="note bad" data-yderr>' + esc(x.offline ? 'Your day needs signal. It is in My numbers any time this week.' : x.message) + '</div>'; }
+    } catch (x) { root.innerHTML = '<div class="note bad" data-yderr>' + esc(x.offline ? 'Your day needs signal. It is in My numbers any time this week.' : errSay(x)) + '</div>'; }
   }
   /* CFG.YOUR_DAY === false only in the browser suites written before the card. */
   /* ---------- v192 (Joe, 12/11/2026): the clock-out card, with a gold-pooping deer that explodes into cash ----------
@@ -15607,7 +15618,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function ydcBodyHtml(c) {
     const dy = c.dy, L = (dy && dy.lines || []).filter(l => l.stage !== 'old' || ydcPayOf(l));
     if (c.noDay) return '<p class="status" data-ydnoday>Your full day, every deer and what it paid, is in My numbers on your own phone.</p>' + ydcFootHtml(c);
-    if (!dy && c.err) return '<div class="note bad" data-yderr>' + esc(c.err.offline ? 'Your numbers need signal. They are in My numbers any time this week.' : c.err.message) + '</div>' + ydcFootHtml(c);
+    if (!dy && c.err) return '<div class="note bad" data-yderr>' + esc(c.err.offline ? 'Your numbers need signal. They are in My numbers any time this week.' : errSay(c.err)) + '</div>' + ydcFootHtml(c);
     if (!dy) return c.pending && !navigator.onLine ? '<p class="status" data-ydworking>Your numbers show here when this phone has signal. They are in My numbers any time this week.</p>'
       : '<div class="ydthanks" data-ydthanks>' + esc(c.closeSay || 'Thanks for coming in today') + '</div><p class="status u-ta-center" data-ydcoming>Your numbers are on their way.</p>' + ydcFootHtml(c);   // v222: never an empty screen
     const groups = [], at = {};
@@ -16725,7 +16736,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       said.textContent = 'Sending to ' + crew.length + '…';   // at once
       lastTap = { el: null, at: 0 };
       const res = await Promise.all(crew.map((k, i) => call({ action: 'send', channel: [me, k].sort().join('|'), text: text, clientId: uid() })
-        .then(() => null, e => crewNames[i] + ' (' + (e.offline ? 'no signal' : e.message) + ')')));
+        .then(() => null, e => crewNames[i] + ' (' + (e.offline ? 'no signal' : errSay(e)) + ')')));
       const bad = res.filter(Boolean);
       if (!document.getElementById('hgsched')) { if (bad.length) toast('Not sent to ' + bad.join(', ') + '.'); return; }
       said.textContent = bad.length ? 'Sent to ' + (crew.length - bad.length) + ' of ' + crew.length + '. Not sent to ' + bad.join(', ') + '. Your words are back in the box.' : 'Sent to ' + crew.length + '.';
@@ -16878,7 +16889,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="u-d-flex u-gap-6 u-fxw-wrap u-m-8_0_0" id="pbdays"></div></div><div id="pbout"></div>');
     let out;
     try { out = await call({ action: 'paybreak' }); }
-    catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('pbcardbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     if (current !== 'paybreak') return;
     (document.getElementById('pbcardbox') || {}).innerHTML = pbCardHtml(out.card || {});
     const who = document.getElementById('pbwho'), wsel = document.getElementById('pbweek'), days = document.getElementById('pbdays'), res = document.getElementById('pbout');
@@ -16901,7 +16912,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       res.innerHTML = '<p class="status">Working it out…</p>';
       let r;
       try { r = await call(Object.assign({ action: 'paybreak', mode: pbPick.day ? 'day' : 'week', date: pbPick.day || pbPick.week }, mgr ? { staff: pbPick.who } : {})); }
-      catch (e) { if (mine === ask) res.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+      catch (e) { if (mine === ask) res.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
       if (mine !== ask || current !== 'paybreak') return;
       const L = Object.assign({}, r.look, { own: !!r.own });
       res.innerHTML = pbLookHtml(L);
@@ -16929,7 +16940,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('cochecks', 'Close-out checks', '<div id="ckbox"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'cochecks' }); }
-    catch (e) { const b = document.getElementById('ckbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Close-out checks need signal.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('ckbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Close-out checks need signal.' : errSay(e)) + '</div>'; return; }
     if (current !== 'cochecks') return;
     if (st.home) { st.home.coChecks = (out.waiting || []).length; save(); }
     coCheckDraw(out);
@@ -16965,7 +16976,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         p.querySelectorAll('[data-ckrm]').forEach(b => b.onclick = () => { d.photos.splice(Number(b.dataset.ckrm), 1); back(); pics(); }); };
       pics();
       onCam('ckcam-' + k.id, async f => { if (d.photos.length >= 6) return err('Six photos is the most it takes.');
-        try { d.photos.push(await shrinkPhoto(f)); err(''); back(); pics(); } catch (e) { err(e.message); } });
+        try { d.photos.push(await shrinkPhoto(f)); err(''); back(); pics(); } catch (e) { err(errSay(e)); } });
       card.querySelectorAll('[data-cknote]').forEach(x => { x.oninput = e => { d.note = e.target.value; }; });
       card.querySelectorAll('[data-cksay]').forEach(b => b.onclick = () => {
         if (!d.photos.length) return err('Take at least one photo of the area.');
@@ -16982,12 +16993,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           try { const r = await call({ action: 'cocheckdecide', id: k.id, decision: b.dataset.cksay, note: d.note.trim(), photos: d.photos.slice() });
             delete ckDraft[k.id]; ckSaid = 'Saved. ' + r.say; if (st.home) { if (r.eye && isMgr()) st.home.eye = r.eye; st.home.coChecks = r.waiting; save(); }
             if (current === 'cochecks') showCoChecks(); }
-          catch (x) { y.disabled = false; err(x.offline ? 'No signal: nothing was saved. Your note and photos are still here.' : x.message); } };
+          catch (x) { y.disabled = false; err(x.offline ? 'No signal: nothing was saved. Your note and photos are still here.' : errSay(x)); } };
       });
     });
     box.querySelectorAll('[data-ckpic]').forEach(b => b.onclick = async () => { const to = b.parentNode.querySelector('[data-ckshow]'); to.innerHTML = '<p class="status">Loading the photo…</p>';
       try { const p = await call({ action: 'cocheckimg', id: b.dataset.ckpic, i: Number(b.dataset.i) }); to.innerHTML = '<img class="tagpic" alt="Photo from the check" src="data:' + esc(p.mime) + ';base64,' + p.data + '">'; }
-      catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; } });
+      catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; } });
     if (ckAt) { const at = box.querySelector('[data-ck="' + CSS.escape(ckAt) + '"], [data-ckdone="' + CSS.escape(ckAt) + '"]'); if (at) at.scrollIntoView({ block: 'start' }); ckAt = ''; }
   }
 
@@ -17090,7 +17101,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div class="err" id="noerr" role="alert"></div><button class="submit" id="nosave">Save my tick</button></div>';
       noticeWire(x); };
     if (card) return draw(card);
-    call({ action: 'paybreak' }).then(o => draw(o.card || {})).catch(e => { const b = document.getElementById('nobox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; });
+    call({ action: 'paybreak' }).then(o => draw(o.card || {})).catch(e => { const b = document.getElementById('nobox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; });
   }
   function noticeWire(x) {
     elOr('nosave').onclick = () => {
@@ -17124,7 +17135,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('handbook', 'Employee Handbook', '<div id="hbbox"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'handbook' }); }
-    catch (e) { const b = document.getElementById('hbbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The handbook needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('hbbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The handbook needs signal.' : errSay(e)) + '</div>'; return; }
     const b = document.getElementById('hbbox'); if (!b || current !== 'handbook') return;
     b.innerHTML = '<div class="card" id="hbtext">' + mdHtml(out.text) + '</div>' + (x ? '<div class="card"><p class="status">Version ' + esc(x.version) + '. Your tick here takes the place of the signature lines above.</p>' + bohTick('nook', 'I have read this handbook and agree to the Acknowledgment above.') +
       '<div class="err" id="noerr" role="alert"></div><button class="submit" id="nosave">Save my tick</button></div>' : '');
@@ -17135,7 +17146,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('noticestaff', 'Pay notice and handbook', '<div id="nsbox"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'notices' }); }
-    catch (e) { const b = document.getElementById('nsbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('nsbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     const b = document.getElementById('nsbox'); if (!b || current !== 'noticestaff') return;
     const on = out.notices.filter(x => x.version), left = x => out.people.filter(p => p.items[x.id] && !p.items[x.id].done).length;
     b.innerHTML = (on.length ? '' : '<p class="status">Both notices are off.</p>') + on.map(x => '<p data-nscount="' + x.id + '"><b>' + esc(x.title) + '</b>, version ' + esc(x.version) + ': ' + (left(x) ? left(x) + ' of ' + out.people.length + ' still to read it' : 'everybody has read it') + '</p>').join('') +
@@ -17150,7 +17161,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('payqs', 'Pay questions', (said ? '<div class="note ok" id="pqsaid">' + esc(said) + '</div>' : '') + '<div id="pqbox"><p class="status">Loading…</p></div>');
     const box = document.getElementById('pqbox');
     let out;
-    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     if (st.home) { st.home.payQs = (out.open || []).length; save(); }
     const me = st.staff.number, staff = ((st.home || {}).staff || []).slice();
     const what = q => (q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (ydStageWord[q.stage] || q.stage).replace(/^./, c => c.toUpperCase()) + ' of band ' + q.band + (q.hunter ? ' · ' + q.hunter : ''));
@@ -17180,7 +17191,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try {
         const r = await call(Object.assign({ action: 'payanswer', id: id, approve: approve, note: note.trim() }, approve && changed ? { crew: crew } : {}));
         showPayQs(r.status === 'Approved' ? 'Approved: ' + what(q) + ' is now ' + (r.crew || []).join(', ') + '. Everyone affected was told.' : 'Not approved. ' + q.by + ' was told why.');
-      } catch (x) { if (e) e.textContent = x.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : x.message; }
+      } catch (x) { if (e) e.textContent = x.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(x); }
     };
     box.querySelectorAll('[data-pqok]').forEach(b => b.onclick = () => send(b.dataset.pqok, true));
     box.querySelectorAll('[data-pqno]').forEach(b => b.onclick = () => send(b.dataset.pqno, false));
@@ -17195,7 +17206,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     elOr('pqask').onclick = () => { showNumbers(''); toast('Pick the day, then tap “If any of this is wrong, press here to edit” and the line that is wrong.', true); };
     const box = document.getElementById('pqbox');
     let out;
-    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    try { out = await call({ action: 'payquestions' }); } catch (e) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     if (current !== 'payqs') return;
     const what = q => q.stage === 'closeout' ? 'The ' + (isArea(q.unit) ? normArea(q.unit) + ' ' : '') + 'close-out of ' + q.day : (q.stageWord || ydStageWord[q.stage] || q.stage || '').replace(/^./, c => c.toUpperCase()) + (q.band ? ' of band ' + q.band : '') + (q.hunter ? ' · ' + q.hunter : '');
     const card = q => '<div class="card" data-pqmine="' + esc(q.id) + '"><b>' + esc(q.status) + '</b> · ' + esc(q.kind) + ' <span class="status">· ' + esc(q.day || '') + '</span>' +
@@ -17583,7 +17594,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         quiet(); toast('Noted. You stay clocked in, and the app will not ask again for two hours.', true);
       } catch (x) {
         if (x.offline) { quiet(); toast('Noted on this phone. You stay clocked in.', true); return; }   // the Yes counts without signal
-        e.target.disabled = false; err(x.message);
+        e.target.disabled = false; err(errSay(x));
       }
     };
   }
@@ -17604,7 +17615,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     } catch (e) {
       /* v188: held by the backend (something done in the app, or exempt): not clocked out, asked again later. */
       if (auto && !e.offline) { if (/exempt/i.test(e.message || '')) awayReset(); else { a.asked = Date.now(); save(); } AWAY.out = false; return; }
-      const x = document.getElementById('awayerr'); if (x) x.textContent = e.offline ? 'Clocking out needs signal. It will be tried again.' : e.message;
+      const x = document.getElementById('awayerr'); if (x) x.textContent = e.offline ? 'Clocking out needs signal. It will be tried again.' : errSay(e);
     }
     finally { AWAY.out = false; }
   }
@@ -17773,7 +17784,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const out = await call(body);
         if (st.home && st.home.boh) { st.home.boh.coldOwed = out.coldOwed || []; save(); }
         showHome(out.already ? 'That one was already recorded.' : 'Saved to the cold chain log: ' + esc(x.unit) + ', ' + esc(x.day) + '.');
-      } catch (e) { err(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+      } catch (e) { err(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
     };
   }
   /* The log when it fills itself: what is waiting on this person, and a day to print. */
@@ -17832,7 +17843,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (bh && why.length < 3) { bh.classList.add('bad'); return err('Say why you are signing for the crew.'); }
         const btn = elOr('ssave');
         try { await call({ action: 'closeout', fields: Object.assign({}, f, { late: true }, why ? { behalf: why } : {}), at: stamp(), clientId: cid }); }
-        catch (e) { btn.disabled = false; return err(e.offline ? 'Signing this needs signal. Try again in a moment.' : e.message); }
+        catch (e) { btn.disabled = false; return err(e.offline ? 'Signing this needs signal. Try again in a moment.' : errSay(e)); }
         const same = y => y.iso === m.iso && (y.unit || '') === m.unit;
         st.home.closeOwed = (st.home.closeOwed || []).filter(y => !same(y));
         st.home.closeMissing = (st.home.closeMissing || []).filter(y => !same(y));
@@ -17951,7 +17962,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   async function showSafety(num, said) {
     if (isViewer() || stationOn()) return showHome(); const who = num || st.number;
     frame('safety', 'Food safety answers', (said ? '<div class="note ok">' + esc(said) + '</div>' : '') + '<div id="sfbox"><p class="status">Loading…</p></div>');
-    let r; try { r = await call({ action: 'safetylist', staff: who }); } catch (e) { const b = document.getElementById('sfbox'); if (b && current === 'safety') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    let r; try { r = await call({ action: 'safetylist', staff: who }); } catch (e) { const b = document.getElementById('sfbox'); if (b && current === 'safety') b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     const box = document.getElementById('sfbox'); if (!box || current !== 'safety') return;
     const one = x => '<b>' + esc(x.q) + '</b><div class="status">' + esc(when(x.when)) + ' · <b style="color:var(' + (x.ok ? '--green-dark' : '--bad') + ')">' + (x.ok ? 'Right' : 'Not right') + '</b></div><div>Picked: ' + esc(x.picked) + (x.ok ? '' : '<br>Right answer: <b>' + esc(x.right) + '</b><br>' + esc(x.why)) + '</div><div class="status">' + esc(x.src) +
       (x.follow ? '<br>' + esc(x.follow) + ', ' + esc(x.followBy.replace(/^\S+\s+/, '')) + ', ' + esc(when(x.followAt)) : '') + '</div>';
@@ -17963,7 +17974,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     cupCss(); elOr('sfwho').onchange = e => showSafety(e.target.value);
     box.querySelectorAll('[data-sfdone]').forEach(b => { b.onclick = async () => { b.disabled = true;
       try { const o = await call({ action: 'safetydone', id: b.dataset.sfdone, note: (document.getElementById('sfn-' + b.dataset.sfdone) || {}).value || '', clientId: uid() }); st.home.safetyGo = (o.goOver || []).length; save(); showSafety(who, 'Marked done, with your name and today’s date.'); }
-      catch (e) { b.disabled = false; (document.getElementById('sferr') || {}).textContent = e.offline ? 'This needs signal. Try again in a moment.' : e.message; } }; });
+      catch (e) { b.disabled = false; (document.getElementById('sferr') || {}).textContent = e.offline ? 'This needs signal. Try again in a moment.' : errSay(e); } }; });
   }
 
   /* ================= v245 (backend 219): the Yield Cup =================
@@ -17998,7 +18009,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (!cupMay()) return showHome(); if (tab) cupTab = tab; cupCss(); const t0 = cupAt = Date.now();
     if (cupV) cupDraw(); else frame('cup', 'The Yield Cup', '<p class="status">Loading…</p>');
     try { const r = await call({ action: 'cup' }); if (cupAt !== t0) return; cupV = r.cup; if (current === 'cup' && !ycForm()) cupDraw(); }
-    catch (e) { if (current === 'cup' && !cupV) frame('cup', 'The Yield Cup', '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'); }
+    catch (e) { if (current === 'cup' && !cupV) frame('cup', 'The Yield Cup', '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'); }
   }
   async function cupDo(op, o, tab, said, btn) {
     if (btn) btn.disabled = true; const er = m => { if (btn) btn.disabled = false; const e = document.getElementById('cuperr'); if (e) { e.textContent = m; e.scrollIntoView({ block: 'nearest' }); } };
@@ -18009,7 +18020,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (current === 'cup') { cupTab = tab || cupTab; cupDraw(said); }
     } catch (e) {
       if (e.ask === 'sure') { if (btn) btn.disabled = false; return sureAsk('Are you sure?', e.message, 'Stay on my team', 'Yes, leave it', () => cupDo(op, Object.assign({}, o, { sure: true }), tab, said, btn)); }
-      er(e.offline ? 'This needs signal. Try again in a moment.' : e.message);
+      er(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e));
     }
   }
   function cupDraw(said) {
@@ -18378,7 +18389,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (state[it].status !== cfg.badValue || state[it].pics.length >= max) return ppDrop([k]);
         state[it].pics.push(k);
         const h = host(it); if (!h || !h.isConnected) poDraftPic(cfg.draftKey, it, k);   // the form was left in the meantime: the photo joins what was kept of it
-      } catch (e) { toast(e.message || 'That photo could not be read. Take it again.'); }
+      } catch (e) { toast((e.message && errSay(e)) || 'That photo could not be read. Take it again.'); }
       finally { busy--; say[it] = ''; if (host(it)) paint(it); keep(); }
     };
     items.forEach(it => onCam(id(it), f => take(it, f)));
@@ -18817,7 +18828,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (!note) return er('Say what was done since.');
         if (!st2) return er('Say where it stands now.');
         try { await call({ action: 'correctiveupdate', fields: { id: b.dataset.coup, status: st2, note: note } }); correctiveOpenList(st2 === 'Fixed' ? 'Closed.' : 'Updated.'); }
-        catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+        catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
       };
     });
   }
@@ -18886,11 +18897,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (note === null) return;
     if (outcome === 'Termination' && !confirm('Record that a manager decided on termination? The app only records the decision.')) return;
     try { const out = await call({ action: 'cofaildone', id: id, outcome: outcome, note: note }); if (out.eye) { st.home.eye = out.eye; save(); } showHome('Recorded: ' + outcome + '.'); }
-    catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+    catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
   }
   async function eyeDone(id) {
     try { const out = await call({ action: 'eyedone', id: id }); st.home.eye = out.eye || []; save(); showHome(id === 'all' ? 'All cleared.' : 'Done.'); }
-    catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+    catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
   }
   const taskHtml = x => '<div class="card alert amber" data-task="' + esc(x.id) + '"><b>' + esc(x.task) + '</b><div class="status">' + esc(x.about) + (x.by ? ' · raised by ' + esc(x.by) : '') + '</div>' +
       '<button class="btn" data-taskdone="' + esc(x.id) + '" style="margin-top:8px">Done: ' + esc(x.party) + ' has been told</button></div>';   // v239: one task's card
@@ -18980,7 +18991,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (why.length < 3) return err('Say why.');
       try { const out = await call({ action: 'picoverride', reason: why }); if (st.home.boh) st.home.boh.picOver = out.override; save();
         toast('Override recorded. Joe and Graham have been told.', true); done(); }
-      catch (e) { err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      catch (e) { err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     };
   }
   function bohHomeWire() {
@@ -18989,7 +19000,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try { const out = await call({ action: 'haccpconfirm', staff: btn.dataset.hconf }), b = bohH();
         if (b) b.toConfirm = (b.toConfirm || []).filter(x => x.number !== btn.dataset.hconf); save();
         showHome('HACCP training confirmed' + (out.already ? ' (it already was)' : '') + '.'); }
-      catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+      catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
     });
     const ph = document.getElementById('pichand'), box = document.getElementById('picbox');
     if (ph && box) ph.onclick = () => { const b = bohH() || {};
@@ -18997,7 +19008,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         .map(x => '<button class="btn alt" data-picto="' + esc(x.number) + '" style="margin:6px 6px 0 0">' + esc(x.name) + '</button>').join('') + '<div class="err" id="picerr"></div></div>';
       box.querySelectorAll('[data-picto]').forEach(t => t.onclick = async () => {
         try { const out = await call({ action: 'pichand', to: t.dataset.picto }); if (st.home.boh) st.home.boh.pic = out.pic; save(); showHome(esc(out.pic.name) + ' is the person in charge.'); }
-        catch (e) { (document.getElementById('picerr') || {}).textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message; }
+        catch (e) { (document.getElementById('picerr') || {}).textContent = e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e); }
       }); };
     const po = document.getElementById('picover');
     if (po && box) po.onclick = () => { box.innerHTML = picOverHtml(); picOverWire(() => showHome()); };
@@ -19139,7 +19150,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('approve', 'Shifts to approve', '<div id="apmsg"></div><div id="apbox"><div class="card"><span class="status">Loading…</span></div></div>');
     let data;
     try { data = await call({ action: 'shiftsapprove' }); }
-    catch (e) { const b = document.getElementById('apbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Approving shifts needs signal.' : e.message) + '</div>'; return; }
+    catch (e) { const b = document.getElementById('apbox'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Approving shifts needs signal.' : errSay(e)) + '</div>'; return; }
     approveDraw(data.toApprove || []);
   }
   function approveDraw(days) {
@@ -19164,7 +19175,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const out = await call(Object.assign({ action: 'shiftdecide' }, body));
         const m = document.getElementById('apmsg'); if (m) m.innerHTML = '<div class="note ok" id="apsaid">' + esc(word(out.decided || 0)) + '</div>';
         approveDraw(out.toApprove || []);
-      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      } catch (e) { b.disabled = false; toast(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     };
     box.querySelectorAll('[data-apok]').forEach(b => b.onclick = () => go(b, { id: b.dataset.apok, decision: 'Approved', note: note(b.dataset.apok) }, () => 'Approved. They have been told.'));
     box.querySelectorAll('[data-apno]').forEach(b => b.onclick = () => go(b, { id: b.dataset.apno, decision: 'Declined', note: note(b.dataset.apno) }, () => 'Declined. They have been told.'));
@@ -19243,7 +19254,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try { const out = await callRaw({ action: 'haccpconfirm', trainer: tn, tpin: pin, clientId: uid() });
         if (st.home.boh && out.haccp) st.home.boh.haccp = out.haccp; if (out.haccp && out.haccp.ok) floorDone('haccp'); save();   // v235
         showHome('HACCP training confirmed by ' + esc(out.by || 'the trainer') + '.'); }
-      catch (e) { cf.disabled = false; err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      catch (e) { cf.disabled = false; err(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     };
   }
 
@@ -19297,7 +19308,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   async function printColdDay(iso) {
     try { const d = await call({ action: 'coldchainday', date: iso }); bohPrint(coldDayHtml(d)); }
-    catch (e) { toast(e.offline ? 'Printing the log needs signal.' : e.message); }
+    catch (e) { toast(e.offline ? 'Printing the log needs signal.' : errSay(e)); }
   }
   const bohTable = (cols, rows) => '<table><tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr>' +
     rows.map(r => '<tr>' + r.map(v => '<td>' + v + '</td>').join('') + '</tr>').join('') + '</table>';
@@ -19366,7 +19377,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     box.querySelectorAll('[data-ckfile]').forEach(inp => inp.onchange = async () => {
       const a = inp.dataset.ckfile, f = inp.files && inp.files[0]; if (!f) return;
       try { photos[a] = await shrinkPhoto(f, 1600); box.querySelector('[data-ckok="' + CSS.escape(a) + '"]').textContent = 'Photo ready.'; }
-      catch (e) { box.querySelector('#ckerr').textContent = e.message; }
+      catch (e) { box.querySelector('#ckerr').textContent = errSay(e); }
     });
     elOr('cksave').onclick = async () => {
       const err = m => { box.querySelector('#ckerr').textContent = m; }, v = id => ((box.querySelector('#' + id) || {}).value || '').trim();
@@ -19378,7 +19389,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       else { if (!/^\d{1,4}$/.test(v('ckpests'))) return err('How many dead pests were removed? 0 if none.'); fields.pests = v('ckpests'); }
       try { const out = await call({ action: 'checkdone', check: c.id, fields: fields, photos: photos });
         if (st.home.boh && out.checks) st.home.boh.checks = out.checks; save(); showChecks('Saved: ' + esc(c.name) + '.'); }
-      catch (e) { err(e.offline ? 'This needs signal (it has a photo or goes straight on the record). Try again in a moment.' : e.message); }
+      catch (e) { err(e.offline ? 'This needs signal (it has a photo or goes straight on the record). Try again in a moment.' : errSay(e)); }
     };
   }
 
@@ -19422,13 +19433,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       sg.disabled = true;
       try { await call({ action: 'picsign', name: nm, version: d.version }); if (st.home && st.home.boh) { delete st.home.boh.picSign; save(); }
         if (current === 'picform') showPicForm('Signed. Each designee is asked to accept at their next sign-in.'); refresh(true); }
-      catch (e) { sg.disabled = false; er(e.offline ? 'Signing needs signal.' : e.message); }
+      catch (e) { sg.disabled = false; er(e.offline ? 'Signing needs signal.' : errSay(e)); }
     };
     const ac = box.querySelector('#picaccept');
     if (ac) ac.onclick = async () => {
       ac.disabled = true;
       try { await call({ action: 'picaccept', version: d.version }); if (st.home && st.home.boh) { delete st.home.boh.picAsk; save(); } if (current === 'picform') showPicForm('Accepted. You count as person in charge when you clock in.'); refresh(true); }
-      catch (e) { ac.disabled = false; er(e.offline ? 'Accepting needs signal.' : e.message); }
+      catch (e) { ac.disabled = false; er(e.offline ? 'Accepting needs signal.' : errSay(e)); }
     };
     qsOr(box, '#picprint').onclick = () => bohPrint(picDesigPage(d, stamp(), (st.staff || {}).name));
   }
@@ -19448,7 +19459,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       ok.onclick = async () => {
         ok.disabled = true;
         try { await call({ action: 'picaccept', version: a.version }); if (st.home && st.home.boh) { delete st.home.boh.picAsk; save(); } closeSheet(); toast('Accepted: you count as person in charge when you clock in.', true); refresh(true); }
-        catch (e) { ok.disabled = false; qsOr(w, '#picaskerr').textContent = e.offline ? 'Needs signal: tap Accept again when you have it.' : e.message; }
+        catch (e) { ok.disabled = false; qsOr(w, '#picaskerr').textContent = e.offline ? 'Needs signal: tap Accept again when you have it.' : errSay(e); }
       };
     } catch (e) { /* never in the way */ }
   }
@@ -19465,7 +19476,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     $app.querySelectorAll('[data-plantick]').forEach(x => x.onclick = async () => {
       try { const out = await call({ action: 'bohplan', id: x.dataset.plantick, done: x.dataset.done === '1' }), all = (out.plan || []).every(p => p.done);
         if (st.home.boh) st.home.boh.plan = all ? null : out.plan; save(); all ? showHome('Every item on the Board of Health plan is done.') : showBohPlan(); }
-      catch (e) { toast(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+      catch (e) { toast(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
     });
     $app.querySelectorAll('[data-go="picform"]').forEach(x => x.onclick = () => showPicForm());   // v226
   }
@@ -19493,7 +19504,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           (x.hyg.need || !x.haccp.ok ? '<button class="btn alt" data-rem="' + esc(x.number) + '" data-what="' + (x.hyg.need ? 'hygiene' : 'haccp') + '">Send reminder</button>' : '') + '</div>').join('');
       box.querySelectorAll('[data-rem]').forEach(x => x.onclick = async () => {
         try { const r = await call({ action: 'bohremind', staff: x.dataset.rem, what: x.dataset.what }); toast(r.say || 'Reminder sent.', true); x.disabled = true; }
-        catch (e) { toast(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : e.message); }
+        catch (e) { toast(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e)); }
       });
     } catch (e) { if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'This needs signal. Move to where your phone has signal, then try again.' : errSay(e, 'board of health')) + '</div>'; }
   }
@@ -19514,7 +19525,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       }
       err('');
       bohPrint(bohRecordsHtml(r, imgs));
-    } catch (e) { err(e.offline ? 'The records need signal.' : e.message); }
+    } catch (e) { err(e.offline ? 'The records need signal.' : errSay(e)); }
   }
   /* v249: the PDF reports of the pre-ops in these dates, to open beside the printout. */
   function brReports(r) {
@@ -19571,7 +19582,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const ea = document.getElementById('eyeall'); if (ea) ea.onclick = () => { if (confirm('Mark everything on Needs your eye done?')) eyeDone('all'); };
     $app.querySelectorAll('[data-taskdone]').forEach(b => b.onclick = async () => {
       try { const out = await call({ action: 'taskdone', id: b.dataset.taskdone }); st.home.tasks = out.tasks || []; save(); showHome('Marked done.'); }
-      catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+      catch (e) { toast(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
     });
   }
   async function showIssues(openForm, said) {
@@ -19599,7 +19610,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     $app.querySelectorAll('#iqr [data-v]').forEach(b => b.onclick = () => { risk = b.dataset.v; $app.querySelectorAll('#iqr [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
     onCam('iqcam', async file => {
       try { photo = await shrinkPhoto(file); (document.getElementById('iqprev') || {}).innerHTML = '<img class="tagpic" alt="The photo to be saved" src="' + photo + '">'; }
-      catch (x) { (document.getElementById('iqerr') || {}).textContent = x.message; }
+      catch (x) { (document.getElementById('iqerr') || {}).textContent = errSay(x); }
     });
     const cid = 'iss-' + uid();
     elOr('iqsave').onclick = async () => {
@@ -19616,10 +19627,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         showIssues(false, 'Logged. The facility manager and the owner are being told.' +
           (out.offerCorrective ? ' <b>Product is at risk:</b> <button class="btn alt u-d-block u-mt-8" id="iqcorr">Open a corrective action for it</button>' : ''));
         const cb = document.getElementById('iqcorr'); if (cb) cb.onclick = () => showCorrective('', { id: out.id, found: found });
-      } catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : e.message); }
+      } catch (e) { er(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); }
     };
     let data;
-    try { data = await call({ action: 'issues' }); } catch (e) { const b = document.getElementById('iqlist'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The list needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    try { data = await call({ action: 'issues' }); } catch (e) { const b = document.getElementById('iqlist'); if (b) b.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The list needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     const draw = d2 => {
       const box = document.getElementById('iqlist'); if (!box || current !== 'issues') return;
       st.home.issues = d2.open || []; save();
@@ -19636,7 +19647,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<div class="form" data-iqf="' + esc(x.id) + '"></div></div>';
       box.innerHTML = '<h2>Open (' + d2.open.length + ')</h2>' + (d2.open.length ? d2.open.map(x => row(x, true)).join('') : '<p class="status" id="iqnone">Nothing is open. An equipment issue shows here once it is logged.</p>') +
         (d2.fixed.length ? '<h2>Fixed lately</h2>' + d2.fixed.map(x => row(x, false)).join('') : '');
-      const send = async (fields, er) => { try { draw(await call({ action: 'issueupdate', fields: fields })); refresh(true); } catch (e) { (er || toast)(e.offline ? 'This needs signal. Try again in a moment.' : e.message); } };
+      const send = async (fields, er) => { try { draw(await call({ action: 'issueupdate', fields: fields })); refresh(true); } catch (e) { (er || toast)(e.offline ? 'This needs signal. Try again in a moment.' : errSay(e)); } };
       box.querySelectorAll('[data-iqclear]').forEach(b => b.onclick = () => send({ id: b.dataset.iqclear, unblock: true }));
       box.querySelectorAll('[data-iqfix]').forEach(b => b.onclick = () => {
         const f = box.querySelector('[data-iqf="' + b.dataset.iqfix + '"]');
@@ -19672,7 +19683,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (to.dataset.on === id) { to.dataset.on = ''; to.innerHTML = ''; return; }
       to.dataset.on = id; to.innerHTML = '<p class="status">Loading the photo…</p>';
       try { const p = ppPics[id] || (ppPics[id] = await call({ action: 'preopimg', id: id })); if (to.dataset.on === id) to.innerHTML = '<img alt="Photo from the pre-op" src="data:' + esc(p.mime) + ';base64,' + p.data + '">'; }
-      catch (e) { to.dataset.on = ''; to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; } });
+      catch (e) { to.dataset.on = ''; to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The photo needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; } });
     box.querySelectorAll('[data-ppdf]').forEach(b => b.onclick = () => ppPdf(b.dataset.ppdf, b.closest('[data-pdfout]')));
   }
   /* The PDF is fetched first and opened with a second tap: a phone opens a file only on a tap, not some seconds after one. */
@@ -19686,7 +19697,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       to.innerHTML = '<a class="btn" data-pdfopen href="' + url + '" target="_blank" rel="noopener"' + (devKind() === 'Computer' ? '' : ' download="' + esc(r.name) + '"') + ' style="display:inline-block;text-decoration:none">Open the PDF</a>' +
         (file ? ' <button type="button" class="btn ghost" data-pdfshare>Print or send it</button>' : '') + '<div class="status">' + esc(r.name) + '</div>';
       const sh = to.querySelector('[data-pdfshare]'); if (sh) sh.onclick = () => { navigator.share({ files: [file] }).catch(() => { /* closed without sending */ }); };
-    } catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The report needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div><button type="button" class="btn ghost" data-ppdf="' + esc(id) + '">Get the PDF</button>'; ppWire(to.parentNode); }
+    } catch (e) { to.innerHTML = '<div class="note bad">' + esc(e.offline ? 'The report needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div><button type="button" class="btn ghost" data-ppdf="' + esc(id) + '">Get the PDF</button>'; ppWire(to.parentNode); }
   }
   /** The day's records under a heading for each room. `none(room)`: what to say for a room with no record. */
   const byRoomHtml = (list, form, none) => AREAS_ALL.map(k => { const l = list.filter(f => roomOf(f.room) === k); return '<div class="grp" data-recroom="' + esc(k) + '" style="margin-top:14px">' + esc(k + (roomSay(k) ? ' · ' + roomSay(k) : '')) + '</div>' + (l.length ? l.map(form).join('') : none(k)); }).join('') +
@@ -19696,7 +19707,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('records', 'Sanitation records', '<div id="rc"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'ssop' }); }
-    catch (e) { (document.getElementById('rc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('rc') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     const lines = (f, showFix) => f.lines.map(l => '<div class="ln' + (/^(U|N|No)$/.test(l.status) ? ' n' : '') + '">' +
       esc(l.status) + ' · ' + esc(l.item) + (l.note ? ' — ' + esc(l.note) : '') +
       (showFix && /^U$/.test(l.status) ? ' [' + FIXES.filter(x => l[x[0]]).map(x => x[1]).join(', ') + (l.released ? '' : ' — NOT RELEASED') + ']' : '') + '</div>' + ((l.photos || []).length ? '<div>' + ppLinks(l) + '</div>' : '')).join('');   // v249
@@ -19739,7 +19750,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     frame('sensors', 'Sensors', '<div id="sn"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'sensors' }); }
-    catch (e) { (document.getElementById('sn') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('sn') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     const box = document.getElementById('sn');
     const chip = (s) => s.offline ? '<span class="tag prv">OFFLINE</span>' : s.silent ? '<span class="tag prv">QUIET</span>'
       : s.noProbe ? '<span class="tag prv">NO PROBE READING</span>' : s.over ? '<span class="tag prv">OVER LIMIT</span>' : '<span class="tag don">OK</span>';
@@ -19774,7 +19785,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const id = sel.dataset.sid, space = sel.value;
       sel.disabled = true;
       try { await call({ action: 'assignsensor', id: id, space: space }); showSensors(); }
-      catch (e) { sel.disabled = false; toast(e.message, false); }
+      catch (e) { sel.disabled = false; toast(errSay(e), false); }
     });
     const rb = document.getElementById('sn-rec'); if (rb) rb.onclick = () => showTempRecord();
   }
@@ -19786,7 +19797,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     ssopCss(); frame('temprecord', 'Temperature record', '<div id="tr"><p class="status">Loading…</p></div>');
     let out;
     try { out = await call({ action: 'temprecord', days: n }); }
-    catch (e) { (document.getElementById('tr') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; return; }
+    catch (e) { (document.getElementById('tr') || {}).innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; }
     const byDate = {};
     (out.rows || []).forEach(r => { (byDate[r.date] = byDate[r.date] || []).push(r); });
     const dates = Object.keys(byDate).sort().reverse();
