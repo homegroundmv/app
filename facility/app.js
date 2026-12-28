@@ -17667,15 +17667,14 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     glTabsWire();
     elOr('gldate').onchange = e => showGlance(e.target.value || '');
     { const bt = document.getElementById('gltoday'); if (bt) bt.onclick = () => showGlance(''); }
-    let out;
-    try { out = await call({ action: 'glance', date: day }); }
-    catch (e) {
+    try {
+      const out = await call({ action: 'glance', date: day });
+      if (current !== 'glance' || (glDay || today) !== day) return;
+      glDraw(out.glance || {}, !!out.fromCache);
+    } catch (e) {
       const bx = document.getElementById('glbox');
-      if (bx && current === 'glance') bx.innerHTML = '<div class="note warn">' + esc(e.offline ? 'At a glance needs signal the first time a day is opened. After that it opens from this phone’s copy.' : e.message) + '</div>';
-      return;
+      if (bx && current === 'glance') bx.innerHTML = '<div class="note warn">' + esc(e.offline ? 'At a glance needs signal the first time a day is opened. After that it opens from this phone’s copy.' : errSay(e, 'at a glance')) + '</div>';   // v255: never the raw error
     }
-    if (current !== 'glance' || (glDay || today) !== day) return;
-    glDraw(out.glance || {}, !!out.fromCache);
   }
   function glDraw(g, cached) {
     const bx = document.getElementById('glbox'); if (!bx) return;
@@ -18567,7 +18566,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     } catch (e) {
       if (current !== 'closeouts') return;
       const box = document.getElementById('cobox');
-      if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Close-outs need signal.' : e.message) + '</div>';
+      if (box) box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Close-outs need signal.' : errSay(e, 'close-outs')) + '</div>';
     }
   }
   function coEditHtml(c) {
@@ -18635,7 +18634,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           const out = await call(Object.assign({ action: 'closeouts', __fresh: true }, coQ || {}));
           if (current !== 'closeouts') return;
           coData = out; drawCloseouts();
-        } catch (x) { b.disabled = false; er.textContent = x.offline ? 'No signal: nothing was changed. Try again with signal.' : x.message; }
+        } catch (x) { b.disabled = false; er.textContent = x.offline ? 'No signal: nothing was changed. Try again with signal.' : errSay(x, 'close-out crew'); }
       };
     });
   }
