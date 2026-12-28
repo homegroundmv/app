@@ -3208,7 +3208,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       /* Sign out left the header in v99. It was a 59 by 18 px link beside the version number, at
          the top of every screen, acting on one touch: a gloved thumb reaching for Home signed
          people out, and signing back in needs signal and a PIN. It is at the foot of Home now. */
-      '<div class="sub">Home Ground Facility ' + esc(APP_VERSION) + unitChipHtml() + '</div></div>' +
+      '<div class="sub"><span class="subl">Home Ground Facility </span>' + esc(APP_VERSION) + unitChipHtml() + '</div></div>' +
       '<div class="topmsg" id="topmsg">' + msgIconsHtml() + '</div></header>' +   // v143: the two message icons
       /* v130: two real buttons, side by side, that stay at the top of the screen while it scrolls.
          It was one underlined word, "Home", that scrolled away with the page. */
@@ -10877,10 +10877,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v219 (backend 193): a week of the season, from the backend's list. '' is this week. */
   function weekPickHtml(id, weeks, cur) {
     if (!(weeks || []).length) return '';
-    return '<div class="card" data-weekbox><label for="' + id + '">Week</label><select id="' + id + '" data-weekpick>' +
-      weeks.map((w, i) => '<option value="' + (i ? esc(w.week) : '') + '"' + ((i ? w.week : '') === (cur || '') ? ' selected' : '') + '>' +
-        esc(w.label + (w.label === 'This week' || w.label === 'Last week' ? ' (' + w.range + ')' : '') + (w.paid ? ' · Paid' : '')) + '</option>').join('') + '</select></div>';
+    return '<div class="card" data-weekbox><label for="' + id + '">Week</label><select id="' + id + '" data-weekpick>' + weekOptsHtml(weeks, cur) + '</select></div>';
   }
+  const weekOptsHtml = (weeks, cur) => weeks.map((w, i) => '<option value="' + (i ? esc(w.week) : '') + '"' + ((i ? w.week : '') === (cur || '') ? ' selected' : '') + '>' +
+    esc(w.label + (w.label === 'This week' || w.label === 'Last week' ? ' (' + w.range + ')' : '') + (w.paid ? ' · Paid' : '')) + '</option>').join('');
   /* A week's state in words: Paid, or Not paid yet, and Pay not final while questions are open. */
   const weekStateHtml = w => w.paid === undefined ? '' : w.paid ? ' <span class="ok" data-weekpaid style="font-weight:700">Paid</span>'
     : ' <span data-weeknotpaid style="font-weight:700">Not paid yet</span>' + (w.payOpen || w.closePend ? ' <span class="warn" data-weeknotfinal style="font-weight:700">· Pay not final</span>' : '');
@@ -11742,35 +11742,251 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       cf.actions.map(a => '<div class="note ' + (a.open ? 'warn' : 'ok') + '" data-coca style="margin-top:6px">Corrective action ' + (a.open ? '<b>open</b>: a manager will talk with you about it.' : 'closed: ' + esc(a.outcome) + '.') + '</div>').join('') +
       (s.failAt != null ? '<div class="status" style="margin-top:4px">A close-out fails when the next pre-op scores it ' + esc(s.failAt) + '% or less' + (s.checkFrom ? ' and a manager on neither crew finds the work wasn’t done' : '') + '.</div>' : '') + '</div>';
   }
+  /* ---------- v253 (Joe, 12/27/2026): Team numbers on one screen ----------
+     It was one table of 22 columns that scrolled sideways. Now: a week or the season, a few columns each, and the rest of a
+     person's figures a tap away, in place. The look is the Deer Board's (a white card of rows that open where they are, an
+     amber edge on what a manager has to look at) with the olive band of the public dashboard for the facility's figures.
+
+     THREE WAYS TO DRAW THE SAME ROWS, picked by measuring, never by guessing from the device: `w` one line a person, `p` two
+     lines (the name over the figures: a phone), `f` each figure with its own label (a very narrow screen or very large text).
+     teamFit() takes the first that holds every figure whole, so nothing scrolls sideways and nothing is cut off. A wide screen
+     too short for everybody gets two lists side by side. The page is exactly one screen tall; only the list scrolls.
+
+     A TOP-UP OR OVERTIME IS ALWAYS ON THE ROW, in both views, whatever else there is to check: never behind a tap. */
+  const TEAM_COLS = {
+    week: [['Deer', 1], ['Skinned'], ['Hours', 1], ['Pay'], ['$/hr']],
+    season: [['Deer', 1], ['Skinned'], ['Donated', 1], ['lb packaged', 1], ['Yield', 1, '%']]
+  };
+  let teamData = null, teamView = '', teamOpen = '', teamRest = false;
+  const teamViewSaved = () => { try { return localStorage.getItem('hg-team-view') === 'season' ? 'season' : 'week'; } catch (e) { return 'week'; } };
+  const teamH = n => hrsTxt(n) + '\u00a0h';
+  const teamCash = n => usd(n).replace(/\.00$/, '');   // $12, or $11.55
+  function teamCss() {
+    if (document.getElementById('teamcss')) return;
+    const c = document.createElement('style'); c.id = 'teamcss';
+    const A = '#app[data-screen=team]';
+    c.textContent =
+      /* The page: one screen tall. The header and the tabs give their parts to the grid (display: contents). */
+      A + '{display:grid;max-width:900px;padding:0 8px 2px;height:100vh;height:calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));grid-template-columns:minmax(0,1fr) auto;' +
+        'grid-template-rows:repeat(8,auto) minmax(230px,1fr);grid-template-areas:"shr shr" "drp drp" "dem dem" "nav ico" "ttl myn" "who myn" "syn myn" "ful ful" "lst lst"}' +
+      // In @supports, not one line after the other: a browser without svh would keep the env() line and find it empty only later, which is no height at all.
+      '@supports (height:100svh){' + A + '{height:calc(100svh - env(safe-area-inset-top) - env(safe-area-inset-bottom))}}' +
+      A + '>#sharedbar{grid-area:shr}' + A + '>.dropline{grid-area:drp;margin:0}' + A + '>.note{grid-area:dem;margin:4px 0}' + A + '>#msg{grid-area:ful}' +
+      A + '>header.top,' + A + '>#numtabs{display:contents!important}' + A + '>header.top>img{display:none}' +
+      A + ' .topmsg{grid-area:ico;margin:2px 0 0 6px!important;gap:0!important}' + A + ' .mico{min-width:50px;min-height:48px}' +
+      A + '>header.top>div:not(.topmsg){grid-area:who;font-size:13px;line-height:14px;color:var(--muted)}' + A + ' .who,' + A + ' .sub{display:inline;font-size:13px;font-weight:400;color:var(--muted)}' + A + ' .sub::before{content:" · "}' + A + ' .subl{display:none}' +
+      A + '>.navrow{grid-area:nav;position:static;margin:2px 0;padding:0;border:0;gap:6px}' + A + ' .navb{min-height:48px;padding:0 6px}' +
+      A + '>h1{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}' +   /* the tab says it, and is drawn as the title */
+      A + ' [data-numtab=team]{grid-area:ttl;justify-self:start;min-height:0!important;padding:0!important;border:0;background:none;color:var(--ink);font-size:18px;line-height:19px;font-weight:700;text-align:left;cursor:default}' +
+      A + ' [data-numtab=numbers]{grid-area:myn;align-self:center;min-height:48px!important;margin-left:6px;padding:8px 11px!important;font-size:16px}' +
+      A + '>#sync{grid-area:syn;font-size:13px;line-height:15px}' + A + '>#sync .pill,' + A + '>#sync .status,' + A + '>#sync button.plain{font-size:13px;line-height:15px;padding-top:0;padding-bottom:0}' + A + '>#sync .pill{padding-left:6px;padding-right:6px}' +
+      A + ' [data-numtab],' + A + '>#sync button.plain,.tfac .twhat{font-family:inherit}' + A + '>#sync:has(.note,.htban,#qbtn){grid-area:ful}' +
+      A + '>#team{grid-area:lst;display:flex;flex-direction:column;min-height:0;margin-top:3px}' +
+      '@media (max-width:359px){.tfold{font-size:14px!important}.tsw{flex:1 1 100%!important}.tsw button{flex:1}' + A + ' .navb{font-size:16px;padding:0 2px}' + A + ' .mico{min-width:42px;padding:4px 0 2px}}' +
+      /* The week, and which figures. */
+      '.tctl{flex:none;display:flex;flex-wrap:wrap;align-items:stretch;gap:4px 6px}' +
+      '.tpick{position:relative;flex:1 1 170px;min-width:0;min-height:48px;padding:3px 24px 3px 9px;border:1px solid var(--line);border-radius:12px;background:var(--card);display:flex;flex-direction:column;justify-content:center;line-height:18px}' +
+      '.tpick b{font-size:15px}.tpick span{font-size:13px;color:var(--muted)}.tpick .warn{color:var(--warn)}.tpick .ok{color:var(--green-dark)}' +
+      '.tpick::after{content:"";position:absolute;right:10px;top:50%;width:8px;height:8px;margin-top:-7px;border:solid var(--green-dark);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}' +
+      '.tpick select{position:absolute;top:-1px;left:-1px;width:calc(100% + 2px);height:calc(100% + 2px);min-height:0;opacity:0;cursor:pointer;font-size:16px}.tpick:focus-within{outline:3px solid var(--green-dark);outline-offset:1px}' +
+      '.tsw{flex:0 0 auto;margin:0;gap:4px;flex-wrap:nowrap}.tsw button{min-height:48px;padding:6px 10px;white-space:nowrap}' +
+      /* The facility, on the dashboard's olive. */
+      '.tfac{position:relative;flex:1 1 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:flex-end;gap:0 10px;padding:2px 8px 4px;border-radius:12px;background:#4B5320;color:#FAF7F0}' +
+      '.tfac h2{flex:1 1 auto;margin:0;font-size:13px;line-height:17px;font-weight:700;color:#F4B66A}' +
+      '.tfac .twhat{position:relative;z-index:1;flex:none;margin:0 -8px -30px 0;padding:0 8px 30px;min-height:48px;font-size:14px;line-height:18px;color:#FAF7F0}' +   /* 48px to tap, reaching down over figures that are not buttons */
+      '.tfigs{flex:1 1 100%;min-width:0;display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:2px 4px}.tfigs.two{grid-template-columns:repeat(2,minmax(0,1fr))}.tfig b{display:block;font-size:19px;line-height:21px;font-weight:700;font-variant-numeric:tabular-nums}.tfig span{display:block;font-size:13px;line-height:15px}' +
+      '.tfat{flex:1 1 100%;font-size:14px;line-height:18px;padding-top:3px}' +
+      /* The people. */
+      '.tcard{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;margin-top:4px;border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden}' +
+      '.tlist{flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;position:relative}' +
+      '.tcols{display:flex;align-items:flex-start}.tcols table{display:block;flex:1 1 0;min-width:0;font-size:16px;line-height:20px}.tcols table+table{border-left:1px solid var(--line)}' +
+      '.tcols tbody,.tcols thead{display:block}.tcols thead{position:sticky;top:0;z-index:2;background:#EEF0E0;box-shadow:0 1px 0 var(--line)}' +
+      '.tcols tr{display:grid;align-items:center;padding:0 8px 0 6px;border-left:4px solid transparent}.tcols thead tr{align-items:end;padding-top:2px;padding-bottom:2px}' +
+      '.tcols th,.tcols td{display:block;padding:0;border:0;min-width:0;white-space:normal}.tcols th{font-size:14px;line-height:15px;font-weight:700;color:var(--green-dark)}' +
+      '.tcols tbody tr{min-height:var(--trow,44px);border-bottom:1px solid var(--line);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}.tcols tbody tr:nth-child(even):not(.tdet){background:#FCFAF5}' +
+      '.tcols tbody tr:last-child{border-bottom:0}.tcols tbody tr.tlook{border-left-color:#D99A00}.tcols tbody tr[data-teamp]:active{background:var(--ok-bg)}.tcols tbody tr.topen{background:var(--ok-bg)!important;border-bottom-color:transparent}' +
+      '.tnum{text-align:right;font-variant-numeric:tabular-nums}.tnum>span{display:inline-block;white-space:nowrap}.tcols th.tnum>span{white-space:normal}.tpay>span{font-weight:700;color:var(--green-dark)}' +
+      '.tnm{display:inline;padding:0;border:0;background:none;font:inherit;font-weight:700;color:var(--ink);text-align:left;cursor:pointer;overflow-wrap:break-word}.tnm:focus-visible{outline:3px solid var(--green-dark);outline-offset:2px}' +
+      '.tno{display:block;font-size:13px;color:var(--muted);white-space:nowrap}.tcols .tck{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;margin-right:-6px;row-gap:2px}.tck .tchk{margin-right:6px}' +
+      '.tcols .tnmc{display:flex;flex-wrap:wrap;align-items:baseline}.tnmc .tnm,.tnmc .tchk{flex:0 1 auto;margin-right:6px}.tnmc .tno{flex:1 0 100%}.meas .tnmc .tno{flex:0 0 auto}' +
+      '.tchk{display:inline-block;padding:0 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn);font-size:14px;line-height:19px;font-weight:700;text-align:center;box-shadow:inset 0 0 0 1px #EBD398}' +
+      '.meas th.tnum>span,.meas th.tckh>span{width:min-content;display:inline-block}' +
+      /* w: one line a person. */
+      '.tl-w tbody tr[data-teamp]{padding-top:3px;padding-bottom:3px}.tl-w .tno{line-height:16px}.tl-w th.tckh{text-align:right}.tl-w .tck{padding-left:12px}' +
+      /* p: the name over the figures. */
+      '.tl-p tr{align-items:end;align-content:center}.tl-p tbody tr[data-teamp]{padding-top:1px;padding-bottom:2px}.tl-p .tnmc,.tl-p th:first-child{grid-column:1/-1;grid-row:1/span 2}.tl-p .tnum{grid-row:2}.tl-p .tnum:nth-child(2){grid-column:2}.tl-p .tnum:nth-child(3){grid-column:3}.tl-p .tnum:nth-child(4){grid-column:4}.tl-p .tnum:nth-child(5){grid-column:5}.tl-p .tnum:nth-child(6){grid-column:6}.tl-p .tno{line-height:20px}' +
+      '.tl-p .tck{grid-column:1/-1;grid-row:1;justify-self:end;align-self:start;text-align:right}.tl-p tr.tbr .tck{grid-row:3}.tl-p .tck:empty{display:none}' +
+      '.tl-p th.tckh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}' +   /* two lines: each mark says what it is, beside the name; the heading is there for a screen reader */
+      '.tin .tnmc{grid-row:1!important}.tin .tnmc .tno{flex:0 0 auto;margin-right:6px}.tin .tnmc .tchk{order:1}.tin th:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.tsm table{font-size:14px}.tsm th{font-size:13px}.tsm .tno{font-size:12px}.tsm .tnm{font-size:16px}' +
+      /* f: each figure with its label. */
+      '.tl-f thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.tl-f tbody tr[data-teamp]{display:block;padding-top:6px;padding-bottom:6px}.tl-f td.tnum{display:inline-block;margin-right:14px}.tl-f td.tnum::before{content:attr(data-h) " ";color:var(--muted);font-weight:400;font-size:14px}.tl-f .tck{justify-content:flex-start}' +
+      /* A person opened, and the line at the foot. */
+      '.tcols tr.tdet{display:block;padding:2px 10px 10px 8px;background:var(--ok-bg);cursor:default}.tdet h3{margin:6px 0 2px;font-size:14px;line-height:18px;color:var(--green-dark)}' +
+      '.tdet dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17em),1fr));gap:0 24px}.tdet dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:3px 0;border-top:1px solid var(--line)}' +
+      '.tdet dt{font-weight:400}.tdet dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}.tdet .warn dd{color:var(--warn)}' +
+      '.tnone{padding:14px 12px;margin:0}.tfold{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 12px;border:0;border-top:1px solid var(--line);background:var(--card);color:var(--green-dark);font:inherit;font-size:16px;font-weight:700;text-align:left;cursor:pointer}.tfold span{flex:1}' +
+      '@media (max-width:599px){.tpick .tnp{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}' +   /* a phone: "Pay not final" says it is not paid */
+      '.sronly{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}' +
+      /* Room to spare: the top is two lines, and the facility's figures sit beside the switch when they fit. */
+      '@media (min-width:600px){' + A + '{max-width:1280px;padding:0 16px 8px;grid-template-columns:minmax(200px,290px) auto minmax(0,1fr) auto;grid-template-rows:repeat(6,auto) minmax(230px,1fr);' +
+        'grid-template-areas:"shr shr shr shr" "drp drp drp drp" "dem dem dem dem" "nav ttl myn ico" "who who syn syn" "ful ful ful ful" "lst lst lst lst"}' +
+        A + ' [data-numtab=team]{align-self:center;margin-left:16px}' + A + ' [data-numtab=numbers]{justify-self:start;margin-left:14px}' + A + '>#sync{text-align:right}' + A + '>#sync:has(.note,.htban,#qbtn){text-align:left}' +
+        '.tpick{flex:0 1 270px}.tfac{flex:1 1 430px;padding:4px 12px 6px}.tfac h2{flex:0 0 auto}.tfac .twhat{margin-left:auto}}' +
+      '@media (min-width:600px) and (max-height:520px){.tpick .tnp{display:none}' + A + '{grid-template-rows:repeat(6,auto) minmax(150px,1fr)}.tpick{flex-basis:205px}.tfac{flex-basis:390px}}' +
+      /* Text so large that the top cannot stay put: one plain column, and the page scrolls like any other. */
+      A + '.tflow{height:auto!important;min-height:0;padding-bottom:16px;grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"shr" "drp" "dem" "nav" "ico" "ttl" "who" "syn" "ful" "myn" "lst"}' + A + '.tflow .topmsg{justify-self:start;margin-left:0!important}' + A + '.tflow [data-numtab]{justify-self:start;margin:4px 0}' + A + '.tflow>.navrow{flex-wrap:wrap}' +
+      A + '.tflow>#sync{text-align:left}.tflow .tcard,.tflow .tlist{overflow:visible}.tflow .tsw{flex-wrap:wrap}.tflow .tfac .twhat{margin:0;padding:0}.tflow .tcols thead{top:env(safe-area-inset-top)}';
+    document.head.appendChild(c);
+  }
+  /* What a manager has to look at in somebody's week. `law`: a top-up or overtime, which is on the row by name whatever else there is. */
+  function teamChecks(w) {
+    const l = [];
+    if (w.topUp) l.push({ k: 'topup', law: true, say: 'Top-up ' + teamCash(w.topUp) });
+    if (w.overtime) l.push({ k: 'ot', law: true, say: 'Overtime ' + teamH(w.overtime) });
+    if (w.uncheckedHours) l.push({ k: 'unchecked', say: 'Unchecked ' + teamH(w.uncheckedHours) });
+    if (w.otherTapHours) l.push({ k: 'taps', say: 'Other time with taps ' + teamH(w.otherTapHours) });
+    return l;
+  }
+  const teamPay = w => (w.total === undefined ? w.pay : w.total);
+  const teamIdle = p => { const w = p.week; return !w.deer && !w.skinned && !w.hours && !teamPay(w) && !(teamData.door && w.intakes) && !teamChecks(w).length; };
+  /* The figures of a row. In a column of tenths every figure has its tenth, so the points line up. */
+  function teamFigs(list, view) {
+    const raw = list.map(p => { const w = p.week, s = p.season;
+      return view === 'week' ? [w.deer, w.skinned || 0, w.hours, usd(teamPay(w)), w.hours ? '$' + one(w.perHour) : '—'] : [s.deer, s.skinned || 0, s.donated, s.packagedLb, s.avgYield || '—']; });
+    return raw.map(r => r.map((v, i) => { const C = TEAM_COLS[view][i]; if (!C[1] || v === '—') return String(v);
+      const tenths = raw.some(q => q[i] !== '—' && Math.round((Number(q[i]) || 0) * 10) % 10 !== 0);
+      return (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: tenths ? 1 : 0, maximumFractionDigits: tenths ? 1 : 0 }) + (C[2] || ''); }));
+  }
+  function teamMoreHtml(p, d) {
+    const w = p.week, s = p.season, mgr = /manager/i.test(p.role || ''), wt = d.week || {};
+    const li = (label, v, hook, warn) => '<div' + (warn ? ' class="warn"' : '') + '><dt>' + label + '</dt><dd' + (hook ? ' ' + hook : '') + '>' + esc(v) + '</dd></div>', hrs = teamH;
+    const wk = '<h3>' + esc(wt.label || 'This week') + (wt.range && String(wt.label).indexOf(wt.range) < 0 ? ' (' + esc(wt.range) + ')' : '') + '</h3><dl>' +
+      // v179: a manager's week, split: management (Other time) and processing (skinning included)
+      (mgr ? li('Management hours', hrs(w.mgmtHours != null ? w.mgmtHours : w.otherHours), 'data-teammgmt') +
+        li('Processing hours', hrs(w.floorHours != null ? w.floorHours : (Number(w.procHours) || 0) + (Number(w.skinHours) || 0)), 'data-teamproc') : '') +
+      li('Close-out', w.closePay ? usd(w.closePay) : 'None', 'data-teamclose') + (d.door ? li('The door', String(w.intakes || 0), 'data-teamdoor') : '') +
+      li('Minimum-wage top-up (required by law)', w.topUp ? usd(w.topUp) : 'None', 'data-teamtopup', w.topUp) +
+      li('Overtime (required by law)', w.overtime ? hrs(w.overtime) + (w.overtimePay ? ', ' + usd(w.overtimePay) : '') : 'None', 'data-teamot', w.overtime) +
+      li('Unchecked hours', w.uncheckedHours ? hrs(w.uncheckedHours) : 'None', 'data-teamunchecked', w.uncheckedHours) +
+      li('Other time with taps', w.otherTapHours ? hrs(w.otherTapHours) : 'None', 'data-teamtaps', w.otherTapHours) + '</dl>';
+    const se = '<h3>Season so far</h3><dl>' + li('At the door', String(s.checkedIn || 0), 'data-teamsdoor') + li('Turned away', String(s.turnedAway || 0), 'data-teamaway') + li('lb ground venison', fmt(s.groundVenisonLb), 'data-teamground') + '</dl>';
+    return teamView === 'season' ? se + wk : wk + se;
+  }
+  function teamTable(rows, figs, from) {
+    const V = teamView, C = TEAM_COLS[V], d = teamData;
+    const chip = (k, say) => '<span class="tchk" data-tchk="' + k + '">' + esc(say) + '</span>';
+    return '<table role="table" aria-label="' + (V === 'week' ? 'Each person’s week' : 'Each person’s season') + '"><thead role="rowgroup"><tr role="row"><th role="columnheader">Name</th>' +
+      C.map(c => '<th role="columnheader" class="tnum"><span>' + esc(c[0]) + '</span></th>').join('') + (V === 'week' ? '<th role="columnheader" class="tckh"><span>To check</span></th>' : '') + '</tr></thead><tbody role="rowgroup">' +
+      rows.map((p, i) => { const on = p.number === teamOpen, l = teamChecks(p.week), law = l.filter(x => x.law), f = figs[from + i], look = V === 'week' ? l.length : law.length;
+        // One thing is said by name. More than one: how many, and a top-up or overtime by name as well, always.
+        const shown = l.length > 1 ? chip('many', l.length + ' to check') + law.map(x => chip(x.k, x.say)).join('') : l.map(x => chip(x.k, x.say)).join('');
+        return '<tr role="row" data-teamp="' + esc(p.number) + '"' + (on || look ? ' class="' + (on ? 'topen' : '') + (look ? ' tlook' : '') + '"' : '') + '><td role="cell" class="tnmc"><button type="button" class="tnm" aria-expanded="' + on + '">' + esc(p.name) + '</button>' +
+          (V === 'season' ? law.map(x => chip(x.k, x.say + ' ' + d.when)).join('') : '') + '<span class="tno">' + esc(p.number) + '</span></td>' +
+          f.map((v, j) => '<td role="cell" class="tnum' + (C[j][0] === 'Pay' ? ' tpay' : '') + '" data-h="' + esc(C[j][0]) + '"><span>' + esc(v) + '</span></td>').join('') +
+          (V === 'week' ? '<td role="cell" class="tck" data-teamcheck>' + shown + '</td>' : '') + '</tr>' +
+          (on ? '<tr role="row" class="tdet" data-teamdet="' + esc(p.number) + '"><td role="cell" colspan="' + (C.length + 2) + '">' + teamMoreHtml(p, d) + '</td></tr>' : ''); }).join('') + '</tbody></table>';
+  }
+  /* The rows, in one list or two, drawn the first way that holds every figure. */
+  function teamFit() {
+    const list = document.getElementById('teamlist'), box = document.getElementById('team');
+    if (!list || !box || !teamData || current !== 'team') return;
+    const app = document.getElementById('app'), fg = box.querySelector('.tfigs'); app.classList.remove('tflow');
+    if (fg) { fg.classList.remove('two'); if (fg.scrollWidth > fg.clientWidth + 1) fg.classList.add('two'); }
+    const d = teamData, V = teamView, idle = V === 'week' ? d.people.filter(teamIdle) : [], rows = idle.length && !teamRest ? d.people.filter(p => !teamIdle(p)) : V === 'week' ? d.people.filter(p => !teamIdle(p)).concat(idle) : d.people;
+    if (!rows.length) return void (list.innerHTML = '<p class="tnone">' + (d.now ? 'Nobody has any deer, hours or pay this week yet.' : 'Nobody had any deer, hours or pay that week.') + '</p>');
+    const figs = teamFigs(rows, V), W = list.clientWidth, top0 = list.scrollTop, em = parseFloat(getComputedStyle(list).fontSize) || 16;
+    const fold = document.getElementById('teamrest'), room = box.getBoundingClientRect().bottom - list.getBoundingClientRect().top - (fold ? fold.offsetHeight : 0);
+    const draw = (cols, how) => { const n = Math.ceil(rows.length / cols); let h = ''; for (let i = 0; i < cols; i++) h += teamTable(rows.slice(i * n, i * n + n), figs, i * n); list.innerHTML = '<div class="tcols tl-' + how + '" data-teamhow="' + how + '" data-teamcols="' + cols + '">' + h + '</div>'; return list.firstChild; };
+    const size = cols => { const box = draw(cols, 'w'), wide = Math.floor(W / cols) - 19; box.classList.add('meas');
+      const C = TEAM_COLS[V].length, q = s => [...box.querySelectorAll(s)], w = e => Math.ceil(e.getBoundingClientRect().width);
+      const look = () => { const max = Array(C).fill(0); q('tr:not(.tdet)').forEach(r => [...r.querySelectorAll('.tnum>span')].forEach((e, i) => { max[i] = Math.max(max[i], w(e)); })); return max; }, sum = (m, g) => m.reduce((a, x) => a + x + g, 0);
+      const name = Math.max.apply(null, q('.tnm').map(w)), marks = V === 'week' ? Math.max.apply(null, q('.tckh>span').map(w).concat(q('.tck').map(k => [...k.children].reduce((a, e) => a + w(e) + 6, -6)))) : 0;
+      let max = look(), chip = Math.min(marks, Math.max(9 * em, wide - sum(max, 12) - 12 - Math.min(name + 8, 16 * em))), no = Math.max.apply(null, q('.tno').map(w)), gap = 12, how = sum(max, 12) + (chip ? chip + 12 : 0) + Math.min(name, 10 * em) <= wide ? 'w' : 'p', small = false, inn = false;
+      if (how === 'p') { gap = 9; if (sum(max, gap) + no > wide) { box.classList.add('tsm'); small = true; gap = 6; max = look(); no = Math.max.apply(null, q('.tno').map(w)); if (sum(max, gap) + no > wide) { if (sum(max, gap) <= wide) inn = true; else { how = 'f'; small = false; box.classList.remove('tsm'); } } }
+        if (how === 'p') { q('th.tnum>span').forEach(e => { e.style.whiteSpace = 'nowrap'; e.style.width = 'auto'; }); const one = look(); if (sum(one, gap) + (inn ? 0 : no) <= wide) max = one; q('th.tnum>span').forEach(e => { e.style.whiteSpace = e.style.width = ''; }); } }
+      box.classList.remove('meas');
+      return { box, max, how, small, inn, chip, gap }; };
+    const lay = z => { z.box.className = 'tcols tl-' + z.how + (z.small ? ' tsm' : '') + (z.inn ? ' tin' : ''); z.box.dataset.teamhow = z.how;
+      if (z.how !== 'f') { const t = z.max.map(x => (x + z.gap) + 'px').join(' '), g = 'minmax(0,1fr) ' + t + (z.how === 'w' && z.chip ? ' ' + (z.chip + z.gap) + 'px' : '');
+        z.box.querySelectorAll('tr:not(.tdet)').forEach(r => { r.style.gridTemplateColumns = g; }); }
+      // Marks that do not fit on one line (beside the name, in `p`). When all there is to check is a top-up and overtime, both on the row by
+      // name, the count goes first, and may be all that has to. If not, in `p`, the marks go under the figures.
+      if (z.how !== 'f') z.box.querySelectorAll('tbody tr[data-teamp]').forEach(r => { const k = r.querySelector('.tck'), n = r.querySelector('.tnm'), many = k && k.querySelector('[data-tchk="many"]'); if (!k || !k.firstChild) return;
+        const fits = () => k.offsetHeight < n.offsetHeight * 1.5 && (z.how === 'w' || n.getBoundingClientRect().right + 6 <= k.getBoundingClientRect().left); if (fits()) return;
+        if (many && k.children.length - 1 === parseInt(many.textContent, 10)) { many.style.display = 'none'; if (fits()) return; many.style.display = ''; }
+        if (z.how === 'p') r.classList.add('tbr'); });
+      return z; };
+    let z = lay(size(1));
+    // Two lists side by side on a wide screen when one does not fit its height. Opening a person does not change which.
+    if (W >= 1000 && (teamOpen ? list.dataset.cols === '2' : z.box.offsetHeight > room + 1)) z = lay(size(2));
+    const cols = Number(z.box.dataset.teamcols); list.dataset.cols = cols;
+    // Room to spare (a tablet, a few people): taller rows. An open person does not change them.
+    if (!teamOpen || !list.dataset.trow) { const n = Math.ceil(rows.length / cols), spare = room - z.box.offsetHeight; list.dataset.trow = Math.min(58, 44 + Math.max(0, Math.floor((spare - 2) / n))); }
+    z.box.style.setProperty('--trow', list.dataset.trow + 'px');
+    // The top must leave the list a few rows, and nothing may run off the side; if not, the page scrolls as a whole.
+    if (list.clientHeight < Math.min(8 * em, z.box.offsetHeight) || app.scrollWidth > app.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth) app.classList.add('tflow');
+    list.scrollTop = top0;
+  }
+  function teamDraw() {
+    const box = document.getElementById('team'), d = teamData; if (!box || !d) return;
+    const V = teamView, t = d.totals, wt = d.week || {}, idle = V === 'week' ? d.people.filter(teamIdle).length : 0, some = idle < d.people.length;
+    const fig = (n, l) => '<div class="tfig"><b class="n">' + esc(n) + '</b><span class="l">' + l + '</span></div>', wk = d.now ? 'This week' : wt.label === 'Last week' ? 'Last week' : 'That week';
+    box.innerHTML = '<div class="tctl">' +
+      ((d.weeks || []).length ? '<div class="tpick" data-weekbox><label class="sronly" for="teamweek">Week</label><div id="teamstate" data-teamweek><b>' + esc(wt.label || 'This week') + '</b>' +
+        '<br><span>' + [wt.range && String(wt.label).indexOf(wt.range) < 0 ? esc(wt.range) : '', wt.paid === undefined ? '' : wt.paid ? '<span class="ok" data-weekpaid>Paid</span>' :
+          wt.payOpen || wt.closePend ? '<span class="tnp" data-weeknotpaid>Not paid yet · </span><span class="warn" data-weeknotfinal>Pay not final</span>' : '<span data-weeknotpaid>Not paid yet</span>'].filter(String).join(' · ') + '</span></div><select id="teamweek" data-weekpick aria-describedby="teamstate">' + weekOptsHtml(d.weeks, teamWeek) + '</select></div>' : '') +   // v219
+      '<div class="kindsw tsw" role="group" aria-label="Which figures">' + [['week', wk], ['season', 'Season']].map(x => '<button type="button" data-teamview="' + x[0] + '" aria-pressed="' + (V === x[0]) + '"' + (V === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>').join('') + '</div>' +
+      '<div class="tfac"><h2>Facility, season so far</h2><button type="button" class="plain twhat" id="teamwhat">What these mean</button><div class="tfigs">' + fig(fmt(t.deer), 'Deer processed') + fig(fmt(t.donated), 'Donated deer') +
+        fig(fmt(t.packagedLb), 'lb packaged') + fig(fmt(t.groundVenisonLb), 'lb ground venison') + '</div>' + (V === 'season' ? '<div class="tfat">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div>' : '') + '</div></div>' +
+      '<div class="tcard"><div class="tlist" id="teamlist"></div>' +
+      (idle ? '<button type="button" class="tfold" id="teamrest" aria-expanded="' + teamRest + '"><span>' + idle + (some ? idle === 1 ? ' other' : ' others' : idle === 1 ? ' person' : ' people') + ' with nothing ' + (d.now ? 'this' : 'that') + ' week</span>' + (teamRest ? 'Hide' : 'Show') + '</button>' : '') + '</div>';
+    teamFit();
+    const pk = document.getElementById('teamweek'); if (pk) pk.onchange = () => showTeam(pk.value);
+    box.querySelectorAll('[data-teamview]').forEach(b => b.onclick = () => { if (teamView === b.dataset.teamview) return; teamView = b.dataset.teamview; teamOpen = '';
+      try { localStorage.setItem('hg-team-view', teamView); } catch (e) { /* not remembered, that is all */ }
+      teamDraw(); const f = box.querySelector('[data-teamview="' + teamView + '"]'); if (f) f.focus({ preventScroll: true }); });
+    elOr('teamwhat').onclick = () => teamWhat();
+    const rs = document.getElementById('teamrest'); if (rs) rs.onclick = () => { teamRest = !teamRest; teamDraw(); const f = document.getElementById('teamrest'), l = document.getElementById('teamlist'); if (f) f.focus({ preventScroll: true }); if (l && teamRest) l.scrollTop = l.scrollHeight; };
+    const li = document.getElementById('teamlist');
+    li.onclick = e => { const r = e.target.closest && e.target.closest('tr[data-teamp]'); if (!r) return;
+      teamOpen = teamOpen === r.dataset.teamp ? '' : r.dataset.teamp; const was = r.dataset.teamp; teamFit();
+      const n = [...li.querySelectorAll('tr[data-teamp]')].find(x => x.dataset.teamp === was); if (!n) return;
+      n.querySelector('.tnm').focus({ preventScroll: true });
+      // Only the list moves, and only as far as it takes to see what was opened, under the headings.
+      const L = li.getBoundingClientRect(), hd = li.querySelector('thead'), h = hd ? hd.offsetHeight : 0, a = n.getBoundingClientRect(), det = teamOpen ? n.nextElementSibling.getBoundingClientRect() : a;
+      if (det.bottom > L.bottom) li.scrollTop += Math.min(det.bottom - L.bottom, a.top - L.top - h); else if (a.top < L.top + h) li.scrollTop -= L.top + h - a.top; };
+  }
+  /* What the words mean: it was a paragraph under the table. */
+  function teamWhat() {
+    const d = teamData || {}, p = (b, t) => '<p style="margin:0 0 10px"><b>' + b + '</b>' + t + '</p>';
+    const w = openSheet('<h2>What these mean</h2>' + (teamView === 'week' ?
+      p('Pay', ' is processing, skinning' + (d.door ? ', the door' : '') + ' and the close-out. Nobody is paid by the hour.') +
+      p('$/hr', ' is that pay divided by the hours clocked.') +
+      p('Minimum-wage top-up (required by law): ', 'what\'s owed to bring the week up to minimum wage for every hour clocked.') +
+      p('Overtime (required by law): ', 'hours over 40.') +
+      p('Unchecked: ', 'hours closed automatically, waiting for a manager. They are not counted for overtime until checked.') +
+      p('Other time with taps: ', 'Other time with processing taps in it. A manager has to check it.') + p('', 'The full split is on the Processor Totals tab.')
+      : p('Donated', ' is donated deer finished.') + p('', 'A deer a crew worked on together is split between them, so a count can end in a part of a deer.') + p('Yield', ' is the average venison yield.')) +
+      '<button class="btn" id="teamok" style="width:100%">Got it</button>');
+    w.dataset.sheet = 'teamwhat'; elOr('teamok').onclick = () => closeSheet();
+  }
+  window.addEventListener('resize', () => { if (current === 'team') teamFit(); });
   async function showTeam(wk) {
-    if (typeof wk === 'string') teamWeek = wk;
-    frame('team', 'Team numbers', numTabs('team') + '<div id="team"><p class="status">Loading…</p></div>'); numTabsWire();   // v183
+    if (typeof wk === 'string') { teamWeek = wk; teamOpen = ''; }
+    // The quiet refresh behind a saved answer draws this screen again: the list stays where it was, and who is open stays open.
+    const was = document.getElementById('teamlist'), keep = current === 'team' && typeof wk !== 'string' && was ? was.scrollTop : 0;
+    teamCss();
+    if (current !== 'team') { teamOpen = ''; teamRest = false; teamView = teamViewSaved(); }
+    teamData = null;
+    frame('team', 'Team numbers', numTabs('team') + '<div id="team"><p class="status">Getting everybody’s numbers…</p></div>'); numTabsWire();   // v183
     const box = document.getElementById('team');
     try {
-      const out = await call(Object.assign({ action: 'team' }, teamWeek ? { week: teamWeek } : {})), t = out.totals;   // v219: any week
+      const out = await call(Object.assign({ action: 'team' }, teamWeek ? { week: teamWeek } : {}));   // v219: any week
       if (current !== 'team') return;
-      const wt = out.week || {};
-      // v182 (backend 159): the week's door column only while the door pays, or somebody's week still has intake pay on it.
-      const door = Number(nz(S().intakeFee, 10)) > 0 || (out.people || []).some(p => p.week && p.week.intakePay);
-      box.innerHTML = weekPickHtml('teamweek', out.weeks, teamWeek) +   // v219
-        (wt.label ? '<div class="status" data-teamweek style="margin:0 0 8px">The Week columns are <b>' + esc(wt.label) + '</b> (' + esc(wt.range || '') + ')' + weekStateHtml(wt) + '</div>' : '') +
-        '<div class="card"><b>Facility, season so far</b><div class="tiles">' + tile(t.deer, 'Deer processed') + tile(t.donated, 'Donated deer') +
-        tile(fmt(t.packagedLb), 'lb packaged') + tile(fmt(t.groundVenisonLb), 'lb ground venison') + '</div><div class="status">' + fmt(t.porkFatLb) + ' lb pork fat used · ' + fmt(t.carcassLb) + ' lb carcass weight in</div></div>' +
-        '<div class="card scroll"><table><thead><tr><th>Processor</th><th>Deer</th><th>Skinned</th><th>At the door</th><th>Turned away</th><th>Donated deer finished</th><th>lb packaged</th><th>lb ground venison</th><th>Yield</th><th>Week: deer</th><th>Week: skinned</th>' + (door ? '<th data-teamdoor>Week: door</th>' : '') + '<th>Week: hours</th><th>Week: management h</th><th>Week: processing h</th><th>Week: close-out</th><th>Week: pay</th><th>Week: $/hr</th><th>Minimum-wage top-up (required by law)</th><th>Overtime (required by law)</th><th>Unchecked h</th><th>Other h with taps</th></tr></thead><tbody>' +
-        out.people.map(p => '<tr><td><b>' + esc(p.name) + '</b><br><span class="status">' + esc(p.number) + '</span></td><td>' + p.season.deer + '</td><td>' + (p.season.skinned || 0) + '</td><td>' + (p.season.checkedIn || 0) + '</td><td>' + (p.season.turnedAway || 0) + '</td><td>' + p.season.donated + '</td><td>' + fmt(p.season.packagedLb) +
-          '</td><td>' + fmt(p.season.groundVenisonLb) + '</td><td>' + (p.season.avgYield ? p.season.avgYield + '%' : '—') + '</td><td>' + p.week.deer + '</td><td>' + (p.week.skinned || 0) + (door ? '</td><td>' + (p.week.intakes || 0) : '') + '</td><td>' + fmt(p.week.hours) +
-          // v179: a manager's week, split: management (Other time) and processing (skinning included)
-          '</td><td data-teammgmt>' + (/manager/i.test(p.role || '') ? hrsTxt(p.week.mgmtHours != null ? p.week.mgmtHours : p.week.otherHours) : '') +
-          '</td><td data-teamproc>' + (/manager/i.test(p.role || '') ? hrsTxt(p.week.floorHours != null ? p.week.floorHours : (Number(p.week.procHours) || 0) + (Number(p.week.skinHours) || 0)) : '') +
-          '</td><td data-teamclose>' + (p.week.closePay ? usd(p.week.closePay) : '') +   // v175: the close-out, as its own column
-          '</td><td>' + usd(p.week.total === undefined ? p.week.pay : p.week.total) +
-          '</td><td>' + (p.week.hours ? '$' + fmt(p.week.perHour) : '—') + '</td><td' + (p.week.topUp ? ' class="warn"' : '') + '>' + (p.week.topUp ? '$' + fmt(p.week.topUp) : '') +
-          '</td><td' + (p.week.overtime ? ' class="warn"' : '') + '>' +
-          (p.week.overtime ? fmt(p.week.overtime) + (p.week.overtimePay ? '<br><span class="status">$' + fmt(p.week.overtimePay) + '</span>' : '') : '') + '</td>' +
-          '<td' + (p.week.uncheckedHours ? ' class="warn"' : '') + '>' + (p.week.uncheckedHours ? one(p.week.uncheckedHours) : '') + '</td>' +
-          '<td' + (p.week.otherTapHours ? ' class="warn"' : '') + '>' + (p.week.otherTapHours ? one(p.week.otherTapHours) : '') + '</td></tr>').join('') +
-        '</tbody></table></div><p class="status">Week: pay is processing, skinning' + (door ? ', the door' : '') + ' and the close-out. Nobody is paid by the hour. Minimum-wage top-up (required by law): what\'s owed to bring the week up to minimum wage for every hour clocked. Overtime (required by law): hours over 40. The full split is on the Processor Totals tab.</p>';
-      const pk = document.getElementById('teamweek'); if (pk) pk.onchange = () => showTeam(pk.value);   // v219
+      // v182 (backend 159): the week's door count only while the door pays, or somebody's week still has intake pay on it.
+      const door = Number(nz(S().intakeFee, 10)) > 0 || (out.people || []).some(p => p.week && p.week.intakePay), now = !teamWeek;
+      teamData = { people: out.people || [], totals: out.totals || {}, week: out.week || {}, weeks: out.weeks || [], door: door, now: now, when: now ? 'this week' : (out.week || {}).label === 'Last week' ? 'last week' : 'that week' };
+      teamDraw(); if (keep) elOr('teamlist').scrollTop = keep;
     } catch (e) { if (teamWeek) { teamWeek = ''; return showTeam(); } box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : e.message) + '</div>'; }
   }
 
