@@ -10905,6 +10905,34 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* A week's state in words: Paid, or Not paid yet, and Pay not final while questions are open. */
   const weekStateHtml = w => w.paid === undefined ? '' : w.paid ? ' <span class="ok u-fw-700" data-weekpaid>Paid</span>'
     : ' <span class="u-fw-700" data-weeknotpaid>Not paid yet</span>' + (w.payOpen || w.closePend ? ' <span class="warn u-fw-700" data-weeknotfinal>· Pay not final</span>' : '');
+  /* ---------- v261 (backend 230): the weekly production bonus ----------
+     Every figure is the backend's; nothing is worked out here but how many more to the next step. One's own count only. */
+  const pbnUsd = n => usd(n).replace(/\.00$/, '');                                                  // no cents on a whole dollar
+  const pbnOne = n => String(Math.floor(Math.round((Number(n) || 0) * 1e4) / 1e3) / 10);             // rounded down: never a step before it is reached
+  const pbnSkin = n => Number(n) === 0.5 ? 'half a deer' : Number(n) === 1 ? 'one deer' : esc(n) + ' of a deer';
+  /* Home's copy of the week, all there is with no signal, is without the bonus. This device remembers that there is one, so that it can say so. */
+  function pbnOn(v) {
+    try { if (v === undefined) return localStorage.getItem('hg-prodbonus') === '1'; if (v) localStorage.setItem('hg-prodbonus', '1'); else localStorage.removeItem('hg-prodbonus'); } catch (e) { /* not remembered: no line, that is all */ }
+    return !!v;
+  }
+  function pbnHtml(p) {
+    if (!p) return '';
+    if (p.mgr) return '<div class="card" data-prodbonus="pool"><b>Crew deer this week: ' + esc(pbnOne(p.deer)) + '. Pool so far: ' + esc(pbnUsd(p.pot)) + '</b></div>';
+    const top = p.count >= p.s2, goal = p.count >= p.s1 ? p.s2 : p.s1, amt = p.count >= p.s1 ? p.b2 : p.b1, more = Math.ceil(Math.round((goal - p.count) * 1e4) / 1e4), pct = top ? 100 : Math.max(0, Math.min(100, Math.round(p.count / goal * 100)));
+    const why = (p.blocked || []).join('; ');
+    return '<div class="card" data-prodbonus="' + (top ? 'top' : p.count >= p.s1 ? '2' : '1') + '"><b>This week: ' + esc(pbnOne(p.count)) + (top ? '' : ' of ' + esc(pbnOne(goal))) + '</b>' +
+      '<div class="pbnbar" role="img" aria-label="' + (top ? 'Top step reached' : pct + '% of the way') + '"><i style="width:' + pct + '%"></i></div>' +
+      (why ? '<div class="warn u-fw-700" data-prodheld>No production bonus this week: ' + esc(why) + '. If that is not right, talk to a manager.</div>'
+        : '<div data-prodmore>' + (top ? 'Top step this week' : more + ' more to ' + esc(pbnUsd(amt)) + ' extra on every deer this week') + '</div>') +
+      '<div class="status">A skin counts as ' + pbnSkin(p.skin) + '. It starts over every Sunday.</div></div>';
+  }
+  /* The Cup's introduction, in the amounts on Settings. */
+  function pbnOfferHtml(x) {
+    if (!x) return '';
+    const half = Math.abs(x.k1 * 2 - x.b1) < 0.005 && Math.abs(x.k2 * 2 - x.b2) < 0.005;
+    return '<p id="cupextra">Show up, get paid more: break down ' + esc(pbnOne(x.s1)) + ' deer in a week and every one pays ' + esc(pbnUsd(x.b1)) + ' extra. Reach ' + esc(pbnOne(x.s2)) + ' and it’s ' + esc(pbnUsd(x.b2)) + '. A skin counts as ' + pbnSkin(x.skin) +
+      ' and pays ' + (half ? 'half the extra' : esc(pbnUsd(x.k1)) + ' extra, then ' + esc(pbnUsd(x.k2))) + '. It starts over every Sunday, and you don’t need a team to earn it.</p>';
+  }
   function weekHtml(w) {
     const s = S();
     const row = (label, val, note, cls) => '<div class="trow' + (cls ? ' ' + cls : '') + '"><div><b>' + esc(label) + '</b>' + (note ? '<div class="status">' + esc(note) + '</div>' : '') + '</div><div class="tval">' + esc(val) + '</div></div>';
@@ -10936,6 +10964,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (w.standbyPay ? row('On call', usd(w.standbyPay), w.standbySay || '', 'standbyrow') : '') +
       (w.closePay || w.closeDays ? row('Close-out', usd(w.closePay), (w.closeDays || 0) + ' day' + (w.closeDays === 1 ? '' : 's') + ' paid on the close-out crew') : '') +   // v175: its own line; the weekly wage no longer leaves anybody unpaid
       (w.wagePay ? row('Weekly wage', usd(w.wagePay), 'paid by the week') : '') +
+      (w.bonus && (w.bonusPay || w.bonus.open || w.bonus.gross) ? row('Production bonus', usd(w.bonusPay), (w.bonus.open ? 'so far · ' : '') + w.bonus.say, 'prodrow') : '') +   // v261 (backend 230)
+      (w.noBonus ? '<div class="status u-m-2_0_6" data-prodoff>The production bonus is not in these figures' + (w.noBonus === 'bad' ? ' right now. The rest is right.' : ': it needs signal.') + '</div>' : '') +
       (!w.pay && w.deer > 0 ? '<div class="status u-m-2_0_6" data-nopiece>No piece or skinning pay is earned on this number (Settings “No piece pay for”).</div>' : '') +   // v176
       (w.adjustPay || (w.adjustments || []).length ? (w.adjustments && w.adjustments.length ? w.adjustments : [{ amount: w.adjustPay, reason: '' }]).map(a => row('Adjustment', usd(a.amount), (a.reason || 'Pay adjustments') + (a.date ? ' · ' + a.date : ''))).join('') : '') +
       row(w.current === false ? 'Week total' : 'This week', usd(total + (w.adjustPay || 0)), '') +
@@ -11734,12 +11764,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let out;
     try { out = await call(Object.assign({ action: 'stats' }, numWeek ? { week: numWeek } : {})); }
     catch (e) { if (numWeek) { numWeek = ''; return showNumbers(); }
-      out = { mine: st.home.mine, week: st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; } }
+      out = { mine: st.home.mine, week: st.home.week && pbnOn() ? Object.assign({ noBonus: true }, st.home.week) : st.home.week }; if (!out.mine) { box.innerHTML = '<div class="note bad">' + esc(e.offline ? 'Needs signal. Move to where your phone has signal, then try again.' : errSay(e)) + '</div>'; return; } }
     if (current !== 'numbers') return;
+    if (!numWeek && !(out.week || {}).noBonus) pbnOn(!!out.prod);   // v261
     const m = out.mine, s = S(), wsun = numWeek && out.week && out.week.weekOf ? out.week.weekOf : '';
     box.innerHTML = '<button class="seasonline" id="mhlink" data-go="myhours"><span><b>My hours</b>: any day this season, each shift and how it ended</span><span class="ch">›</span></button>' +   // v200
       weekPickHtml('numweek', out.weeks, numWeek) +   // v219
-      ydNumHtml(wsun) + weekHtml(out.week) +   // v186: Your day, any day of the week picked (v219)
+      pbnHtml(out.prod) + ydNumHtml(wsun) + weekHtml(out.week) +   // v186: Your day, any day of the week picked (v219)
       coFailsHtml(out.coFails) +   // v221 (backend 195): own close-out fails
       '<div class="card"><b>Season so far</b><div class="tiles">' +
       tile(m.deer, 'Deer processed') + tile(m.skinned === undefined ? '—' : m.skinned, 'Deer skinned') +
@@ -11844,7 +11875,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       /* A person opened, and the line at the foot. */
       '.tcols tr.tdet{display:block;padding:2px 10px 10px 8px;background:var(--ok-bg);cursor:default}.tdet h3{margin:6px 0 2px;font-size:14px;line-height:18px;color:var(--green-dark)}' +
       '.tdet dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17em),1fr));gap:0 24px}.tdet dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:3px 0;border-top:1px solid var(--line)}' +
-      '.tdet dt{font-weight:400}.tdet dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}.tdet .warn dd{color:var(--warn)}' +
+      '.tdet dt{font-weight:400}.tdet dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}.tdet .warn dd{color:var(--warn)}.tdet dd .btn{min-height:48px;padding:6px 16px;width:auto}' +
       '.tnone{padding:14px 12px;margin:0}.tfold{flex:none;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 12px;border:0;border-top:1px solid var(--line);background:var(--card);color:var(--green-dark);font:inherit;font-size:16px;font-weight:700;text-align:left;cursor:pointer}.tfold span{flex:1}' +
       '@media (max-width:599px){.tpick .tnp{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}' +   /* a phone: "Pay not final" says it is not paid */
       '.sronly{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}' +
@@ -11878,6 +11909,30 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const tenths = raw.some(q => q[i] !== '—' && Math.round((Number(q[i]) || 0) * 10) % 10 !== 0);
       return (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: tenths ? 1 : 0, maximumFractionDigits: tenths ? 1 : 0 }) + (C[2] || ''); }));
   }
+  /* v261 (backend 230): the production bonus of the week shown: what it pays, how, what took it away, and Clear. */
+  function teamBonusHtml(p) {
+    const w = p.week, x = w.bonus; if (!x) return '';
+    const line = (label, v, warn, hook) => '<div' + (warn ? ' class="warn"' : '') + (hook ? ' ' + hook : '') + '><dt>' + label + '</dt><dd>' + v + '</dd></div>';
+    return line('Production bonus' + (x.open ? ' so far' : ''), usd(w.bonusPay), false, 'data-teambonus') +
+      (x.mgr ? line('Managers’ pool', esc(pbnOne(x.deer) + ' crew deer, ' + pbnUsd(x.pot)) + (x.inWeek ? '' : ', no clock-in'), false, 'data-teampool')
+        : x.count != null ? line('Week count', esc(pbnOne(x.count) + ' (' + pbnOne(x.b) + ' broken down, ' + pbnOne(x.k) + ' skinned)'), false, 'data-teamcount') : '') +
+      (x.late || []).map(l => line('Late credit, in the bonus above', esc('week of ' + dayShort_(l.from) + ', ' + usd(l.amount)), false, 'data-teambonuslate')).join('') +
+      (x.reasons || []).map((r, i) => r.cleared ? line('Cleared: ' + esc(r.text), esc('by ' + r.cleared.by + ': ' + r.cleared.why), false, 'data-teamcleared')
+        : line('No bonus: ' + esc(r.text), p.number === st.number ? 'Another manager clears it' : '<button type="button" class="btn ghost" data-teamclear="' + i + '" data-who="' + esc(p.number) + '">Clear</button>', true, 'data-teamheld')).join('') +
+      (x.lower ? line('Paid ' + usd(x.lower.paid) + '; after a correction it comes to', usd(x.lower.now) + ', nothing changed', true, 'data-teamlower') : '');
+  }
+  const dayShort_ = iso => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? Number(m[1]) + '/' + Number(m[2]) : String(iso || ''); };
+  function teamClear(who, i) {
+    const p = teamData.people.find(x => x.number === who), r = p && ((p.week.bonus || {}).reasons || [])[i]; if (!r) return;
+    const wk = (teamData.week || {}).weekOf || p.week.since;
+    const w = openSheet('<h2 id="pbch">Clear this for ' + esc(p.name) + '?</h2><p class="u-fs-18 u-m-0_0_10">' + esc(capFirst(r.text)) + '. Cleared, it no longer takes away the production bonus for that week. Your name and reason go on the record.</p>' +
+      '<label for="pbcwhy">Reason</label><input id="pbcwhy" type="text" maxlength="300" autocomplete="off"><div class="err" id="pbcerr" role="alert"></div>' +
+      '<div class="actions u-mt-12"><div class="pair"><button class="btn" id="pbcok">Clear it</button><button class="btn ghost" id="pbcno">Cancel</button></div></div>');
+    w.dataset.sheet = 'bonusclear'; const q = k => qsOr(w, '#' + k); q('pbcno').onclick = () => closeSheet();
+    q('pbcok').onclick = async () => { const why = q('pbcwhy').value.trim(); if (!why) { q('pbcerr').textContent = 'Say why. The reason is the record.'; return; }
+      try { await call({ action: 'bonusclear', staff: who, week: wk, key: r.key, reason: why }); closeSheet(); if (current === 'team') showTeam(); }
+      catch (e) { q('pbcerr').textContent = e.offline ? 'This needs signal. Nothing was cleared.' : errSay(e, 'production bonus'); } };
+  }
   function teamMoreHtml(p, d) {
     const w = p.week, s = p.season, mgr = /manager/i.test(p.role || ''), wt = d.week || {};
     const li = (label, v, hook, warn) => '<div' + (warn ? ' class="warn"' : '') + '><dt>' + label + '</dt><dd' + (hook ? ' ' + hook : '') + '>' + esc(v) + '</dd></div>', hrs = teamH;
@@ -11885,7 +11940,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       // v179: a manager's week, split: management (Other time) and processing (skinning included)
       (mgr ? li('Management hours', hrs(w.mgmtHours != null ? w.mgmtHours : w.otherHours), 'data-teammgmt') +
         li('Processing hours', hrs(w.floorHours != null ? w.floorHours : (Number(w.procHours) || 0) + (Number(w.skinHours) || 0)), 'data-teamproc') : '') +
-      li('Close-out', w.closePay ? usd(w.closePay) : 'None', 'data-teamclose') + (d.door ? li('The door', String(w.intakes || 0), 'data-teamdoor') : '') +
+      li('Close-out', w.closePay ? usd(w.closePay) : 'None', 'data-teamclose') + teamBonusHtml(p) + (d.door ? li('The door', String(w.intakes || 0), 'data-teamdoor') : '') +
       li('Minimum-wage top-up (required by law)', w.topUp ? usd(w.topUp) : 'None', 'data-teamtopup', w.topUp) +
       li('Overtime (required by law)', w.overtime ? hrs(w.overtime) + (w.overtimePay ? ', ' + usd(w.overtimePay) : '') : 'None', 'data-teamot', w.overtime) +
       li('Unchecked hours', w.uncheckedHours ? hrs(w.uncheckedHours) : 'None', 'data-teamunchecked', w.uncheckedHours) +
@@ -11969,7 +12024,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     elOr('teamwhat').onclick = () => teamWhat();
     const rs = document.getElementById('teamrest'); if (rs) rs.onclick = () => { teamRest = !teamRest; teamDraw(); const f = document.getElementById('teamrest'), l = document.getElementById('teamlist'); if (f) f.focus({ preventScroll: true }); if (l && teamRest) l.scrollTop = l.scrollHeight; };
     const li = document.getElementById('teamlist');
-    li.onclick = e => { const r = e.target.closest && e.target.closest('tr[data-teamp]'); if (!r) return;
+    li.onclick = e => { const k = e.target.closest && e.target.closest('[data-teamclear]'); if (k) { teamClear(k.dataset.who, Number(k.dataset.teamclear)); return; }   // v261
+      const r = e.target.closest && e.target.closest('tr[data-teamp]'); if (!r) return;
       teamOpen = teamOpen === r.dataset.teamp ? '' : r.dataset.teamp; const was = r.dataset.teamp; teamFit();
       const n = [...li.querySelectorAll('tr[data-teamp]')].find(x => x.dataset.teamp === was); if (!n) return;
       n.querySelector('.tnm').focus({ preventScroll: true });
@@ -11981,7 +12037,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function teamWhat() {
     const d = teamData || {}, p = (b, t) => '<p class="u-m-0_0_10"><b>' + b + '</b>' + t + '</p>';
     const w = openSheet('<h2>What these mean</h2>' + (teamView === 'week' ?
-      p('Pay', ' is processing, skinning' + (d.door ? ', the door' : '') + ' and the close-out. Nobody is paid by the hour.') +
+      p('Pay', ' is processing, skinning' + (d.door ? ', the door' : '') + ((d.people || []).some(x => x.week && x.week.bonus) ? ', the close-out and the production bonus' : ' and the close-out') + '. Nobody is paid by the hour.') +
       p('$/hr', ' is that pay divided by the hours clocked.') +
       p('Minimum-wage top-up (required by law): ', 'what\'s owed to bring the week up to minimum wage for every hour clocked.') +
       p('Overtime (required by law): ', 'hours over 40.') +
@@ -15635,7 +15691,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     L.forEach(l => { const k = band(l.band || '') || '~' + groups.length; if (!at[k]) { at[k] = []; groups.push(at[k]); } at[k].push(l); });
     const teams = ydcTeams(dy), tot = ydcTotal(dy), cel = ydcCelebrates(dy);
     if (!L.length && !(dy.close || dy.closePending)) return '<div class="ydthanks" data-ydthanks>Thanks for coming in today</div>' +
-      '<p class="status u-ta-center" data-ydhours>' + esc(one(dy.hours) + ' hours') + '</p>' + ydcFootHtml(c);
+      '<p class="status u-ta-center" data-ydhours>' + esc(one(dy.hours) + ' hours') + '</p>' + pbnHtml(dy.prod) + ydcFootHtml(c);
     return (cel && ydcReduced() ? '<div class="ydstill" data-ydstill>' + ydcDeerSvg({ pile: true }) + '</div>' : '') +
       '<div data-ydtasks>' + groups.map(gp => '<div class="yddeer" data-yddeer>' + gp.map(l => ydcTaskHtml(l, dy)).join('') + '</div>').join('') + '</div>' +
       ydcCloseHtml(dy) +
@@ -15645,6 +15701,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         (cel && ydcReduced() ? '<span class="ydstar" data-ydstar aria-hidden="true">★</span>' : '') +
         (cel && ydcBest(dy) ? '<div><span class="ydpb" data-ydpb' + (c.landed ? '' : ' hidden') + '>New personal best!</span></div>' : '') + '</div>' +
       ydcOwnNote(dy) +   // v208
+      pbnHtml(dy.prod) +   // v261
       ydcFootHtml(c);
   }
   const ydcFootHtml = c => '<p class="ydfoot" data-ydfoot>Minimum-wage top-up and overtime are worked out for the week on payday.</p>' +
@@ -18050,13 +18107,13 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let b = '';
     if (tab === 'about') b = '<div class="card cupintro"><p><b>The Yield Cup.</b> Every pound we save feeds somebody on this island. This winter, let’s see which team does it best.</p>' +
       '<p>Pick your team: ' + v.min + ' or ' + v.max + ' people and a name. Changed your mind? Switch freely until sign-ups close.</p>' +
-      '<p>Cut clean, not fast: the Cup goes to the best team yield, not the most deer.</p>' +
+      '<p>Cut clean, not fast: the Cup goes to the best team yield, not the most deer.</p>' + pbnOfferHtml(v.extra) +   // v261
       (S1.captains ? '<p id="cupcapt">Every team has a captain: whoever starts it, or anyone the team chooses. The captain fills the spots, helps newer people, and sees that weights and close-outs get done.</p>' : '') +
       (S1.jacket ? '<p id="cupjkt">There’s a jacket too, for the member with the best score of their own: typical yield plus food safety points, with at least ' + S1.jacket.need + ' deer. Only the winner’s name is shown, never a score.</p>' : '') +
       (v.food ? '<p id="cupfood">Know your food safety: right answers on the daily question add up to ' + cupPl(S1.most, 'point') + ' to your team’s score.</p>' : '') +
       '<p>Everyone starts at zero on ' + esc(start) + '. New to the knife? Most Improved could be yours.</p>' +
       '<p>Safety beats yield: always trim wounds generously. Shot-damaged deer won’t count against you.</p><p>We’re on the honor system. Weigh it right, call it straight.</p>' +
-      '<p>Your numbers stay yours: standings show teams, never individuals.</p><p>Joining is optional and never affects your pay or shifts.</p></div>' +
+      '<p>Your numbers stay yours: standings show teams, never individuals.</p><p>Joining a team is optional. Your team’s place in the standings never affects your pay or shifts.</p></div>' +
       (v.prize ? '<div class="cupprize" id="cupprize"><b>The prize:</b> ' + esc(v.prize) + '</div>' : '') + invites +
       (open && v.closes ? '<p class="status" id="cupcloses">Sign-ups close ' + esc(cupDate(v.closes)) + '.</p>' : '') +
       (v.team ? '<p class="status">You’re on ' + esc(v.team.name) + '.</p>' : v.house ? '<p class="status">You are The House: your deer show on the standings, for information only.</p>' : may ? btns + (v.notNow || !((st.home || {}).cup || {}).intro ? '' : '<button class="plain" id="cupnn">Not now</button>') : v.closed ? '<p class="status">Sign-ups have closed. A manager can add you to a team.</p>' : '');
