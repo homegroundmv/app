@@ -1265,7 +1265,7 @@
      server had it. */
   function outboxRemove(it, why) {
     const f = it.fields || {}, by = it.by ? it.by + ' ' + (it.by === st.number && st.staff ? st.staff.name : staffName(it.by)) : '';
-    st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); landedIds.add(it.clientId); pendForget(it.clientId);
+    st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); landedIds.add(it.clientId); pendForget(it.clientId); phDrop(x => x.id === it.clientId);   // v265
     if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; const e = new Error('Removed from this phone.'); e.fatal = true; w.rej(e); }
     nsClose(it.clientId);
     queue('outboxremove', { id: it.clientId, band: f.band || '', label: it.label || it.action, what: it.action, queued: it.at || '', by: by,
@@ -1303,6 +1303,7 @@
     try { if (it.action === 'start') startedLocal(it.fields || {}, it.at); if (it.action === 'lugweights') weighedLocal(it.fields || {}, it.at); if (it.action === 'bddone') brokenLocal(it.fields || {}, it.at); doneLocal(it); } catch (e) { /* the next Home answer has it */ }
     if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res({ ok: true, confirmed: true }); return; }
     ycLate(it);   // v242
+    phLate(it);   // v265
     if (doneSay) { nsClose(it.clientId); toast('Saved: ' + (it.label || it.action) + ' is already on the record (' + doneSay + '). Nothing more to do.', true); }
     else if (it.saidOk) landedLate(it);
     else toast('Saved: ' + (it.label || it.action) + '.', true);
@@ -1311,7 +1312,7 @@
      cleared, and said so in green at the top until somebody taps OK. */
   function superNote(it, say) {
     outDone[it.clientId] = 1;   // v250
-    nsClose(it.clientId);
+    nsClose(it.clientId); phDrop(x => x.id === it.clientId);   // v265
     const x = { id: it.clientId, label: it.label || it.action, tapped: it.at ? t12(hhmm(it.at)) : '', say: String(say || 'Superseded'), at: Date.now() };
     st.supers = (st.supers || []).filter(y => y.id !== x.id && Date.now() - (y.at || 0) < 12 * 36e5).concat(x);
     toast(x.label + ': ' + x.say + '. Nothing to put right.', true);
@@ -1434,13 +1435,13 @@
           busyN = 0; failed = 0;
           try { if (it.action === 'closeout') ydcSent(it.clientId, out); } catch (x) { /* the card's own */ }   // v222: the day card, at once
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
-          else { if (it.saidOk && !landedIds.has(it.clientId)) landedLate(it);   // v184: confirmed after the form had moved on; v191: not twice
+          else { phLate(it); if (it.saidOk && !landedIds.has(it.clientId)) landedLate(it);   // v184: confirmed after the form had moved on; v191: not twice
             ycLate(it, out); }   // v242
         } catch (e) {
           if (landedIds.has(it.clientId)) continue;   // v191: already confirmed saved by asking the server
           if (e.fatal) {
             // v175 (backend 152): a second Start on a deer already being processed is nothing to put right. It leaves the queue.
-            if (e.already && !waiters[it.clientId]) { outDone[it.clientId] = 1; st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); alreadyLocal(e.already); toast(alreadyText(e.already), true); save(); continue; }
+            if (e.already && !waiters[it.clientId]) { outDone[it.clientId] = 1; st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); alreadyLocal(e.already); toast(alreadyText(e.already), true); if (!e.already.mine) phDrop(x => x.id === it.clientId); save(); continue; }
             // v187 (backend 164): something later did what this asked. Out of the outbox, the red card down, a green line instead.
             if (e.superseded) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); superNote(it, e.superseded);
               if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.rej(e); } save(); continue; }
@@ -3208,6 +3209,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function frame(name, title, body, noBack, ident) {
     stopThread();
     setTimeout(boardResume, 0);   // v183: a board card not yet tapped
+    phFrame(name, name + (ident == null ? '' : '|' + ident) === frameKey);   // v265
     const key = name + (ident == null ? '' : '|' + ident);
     const sameScreen = key === frameKey, wtSame = wtKeep(key);   // v243
     if (name === 'home') unitOk = {};   // v221: a pre-filled unit is confirmed again on each visit to the form (Home, a signed form, sign-out and 20 minutes end one)
@@ -3272,7 +3274,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v169: "Signing out must clear all saved data for that person": Home, the saved screens, the
      hunter list, the alerts already seen and the camera. The queue of unsent work stays: it is
      records waiting for signal, each marked with who entered it, and losing it loses deer. */
-  function signOut(msg) { try { ycClose(); fsClose(); cupV = null; cupTab = ''; } catch (e) { /* its own */ } ckDraft = {}; unitOk = {}; leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
+  function signOut(msg) { try { phClear(); ycClose(); fsClose(); cupV = null; cupTab = ''; } catch (e) { /* its own */ } ckDraft = {}; unitOk = {}; leanHeld = null; st.pin = ''; st.staff = null; st.home = {}; st.deskCache = null; st.screens = {}; st.msgs = {}; st.slow = null;
     st.hunters = { at: 0, list: [] }; st.synced = ''; qd = null; scanSeen = []; try { stopScan(); } catch (e) {} try { localStorage.removeItem('hg-fac-seen'); } catch (e) {}
     homeSig = ''; save(); showLogin(msg);
     badgeShown = 0; appBadge(0); }   // v143: nobody is signed in, so the app's icon carries no number
@@ -4015,7 +4017,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       st.home.clockedIn = out_ ? '' : stamp(atMs ? new Date(atMs) : undefined);
       save(); showHome();
       try {
-        const out = await call(body);
+        const out = await call(body), since = (st.clockUndo || {}).clockedIn;
         clockPending = ''; delete st.clockUndo;
         st.home.clockedIn = out.clockedIn; st.home.week = out.week;
         st.home.clockKind = out.kind || ''; st.home.clockReason = out.reason || '';
@@ -4025,6 +4027,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         // v177: when this shift ended, for the next picker; and an entered time is said once.
         if (out_) fsClear(); else if (out.clockedIn) fsTake(out.safety, true);   // v245 (backend 219): the food safety question that came with this clock-in
         if (out_) st.home.lastOut = (out.picked && out.picked.at) || stamp();
+        if (out_) phClockOut(since); else if (out.clockedIn) phClockIn(false);   // v265
         if (out_) setTimeout(() => yourDayLanded(out), 0);   // v192: the card has its numbers (v186: "Your day")
         if (out_) celClockOut('h:' + ((out.picked && out.picked.at) || stamp()));   // v204: saved, so "OK LUV YA, BYE!"
         if (out_) sharedAfter('clockout');   // v216: a shared device signs out after a clock-out
@@ -4466,6 +4469,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (st.home && st.home.packs && st.home.packs.grinder && band(st.home.packs.grinder.band) === b && /^(grind|finish|start)$/.test(step)) st.home.packs = Object.assign({}, st.home.packs, { grinder: null });
       st.outbox = (st.outbox || []).filter(x => !(x && x.fields && band(x.fields.band || '') === b && UNDO_DROPS.indexOf(x.action) >= 0));
       if (lastSaved && lastSaved.band === b) lastSaved = null;
+      if (step === 'start') phDrop(x => x.band === b);   // v265
       startedFor = null; nextUpFor = null;
       save(); saveOutbox(); status();
       redrawNow();
@@ -5819,7 +5823,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const cnErr = box.querySelector('#cnerr');   // v226: this box's own line (the app error at app.js:4812, v224)
       elOr('cnin').onclick = async e => {
         e.target.disabled = true;
-        try { await clockInNow(); if (box.isConnected) act(kind, d, box, after); }
+        try { await clockInNow(); phClockIn(kind === 'start'); if (box.isConnected) act(kind, d, box, after); }
         catch (x) { e.target.disabled = false; if (cnErr) cnErr.textContent = x.offline ? 'Clocking in needs signal. Carry on without and tell Joe the time.' : errSay(x); }
       };
       return;
@@ -6826,6 +6830,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         : kind === 'finish' && !(after && after.closeOut) ? () => { showDeer(d.Band, false, 'packed'); setTimeout(() => { if (document.getElementById('packedcard')) window.scrollTo(0, 0); }, 80); }   // v251: into the freezer, and the next deer. Never the release
         : (after || showBoard);
       const go = boardFor ? () => { go0(); boardShow(boardFor); } : go0;   // v183: the board card goes up over the screen it lands on
+      if (kind === 'start') phStart([{ band: d.Band, id: sent[sent.length - 1] }], !!H);   // v265: "Wipe your phone", after the board card
       const ycO = kind === 'weigh' && firstW ? ycTap(d, sent[sent.length - 1], ycPct) : null;   // v242
       if (!H) { if (kind === 'finish') bpLastDeer(d); return go(); }   // v211
       /* v210 (Joe, 12/16/2026): queued on this phone, so the stage is celebrated now, not when the
@@ -6836,6 +6841,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       let moved = false;
       const moveOn = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false);
         if (stillOn(fmk)) go(); else if (boardFor) boardShow(boardFor);   // v226: never pulled back to this deer from another
+        if (kind === 'start') phReady();   // v265
         if (['start', 'weigh', 'finish'].indexOf(kind) < 0 && !bdJust) setTimeout(() => stepNext(d.Band), 60); };   // v194: the next step on the card, in view
       /* v184 (backend 161, Joe 12/9/2026): Start processing, the Lugs form, the lug weights and
          Finish packaging count as saved only when the server says so. The last thing queued carries
@@ -6855,7 +6861,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const pendWord = kind === 'finish' ? 'Band ' + band(d.Band) + ': packages not saved yet, retrying. Keep the lug tag with the packages.'
         : 'Band ' + band(d.Band) + ': ' + (kind === 'bddone' ? 'done breaking down' : 'lug weights') + ' not saved yet, retrying. Keep the lug tag with the lug.';
       // Off the form, and nothing says it was saved: that comes when it lands. It keeps trying by itself.
-      const offForm = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); if (stillOn(fmk)) (after || showBoard)(); pendKick(); };   // v226
+      const offForm = () => { if (moved) return; moved = true; sent.forEach(id => { delete waiters[id]; }); pressOff(H, false); if (stillOn(fmk)) (after || showBoard)(); pendKick(); if (kind === 'start') phReady(); };   // v226; v265
       let tries = 0, checking = false, cycled = false, nsT = null;
       const nsUp = async () => {
         cycled = true;
@@ -6900,7 +6906,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (moved) return; moved = true; nsClose();
         celStop();   // v210: celebrated on the queue; refused, so it goes and the reason shows
         // Refused: nothing was saved. Take it out of the queue and put the button back, with the reason beside it.
-        st.outbox = st.outbox.filter(x => sent.indexOf(x.clientId) < 0); save(); status();
+        st.outbox = st.outbox.filter(x => sent.indexOf(x.clientId) < 0); save(); status(); phDrop(x => sent.indexOf(x.id) >= 0);   // v265
         sent.forEach(id => { delete waiters[id]; });
         pressOff(H, false);
         weighPhotoAfter = null;
@@ -13625,7 +13631,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function weighCardShow() {
     try {
       const list = ((st.home || {}).weighCards || []).filter(x => x && x.id);
-      if (!list.length || weighCardOpen || current !== 'home' || isViewer() || fsUp() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
+      if (!list.length || weighCardOpen || current !== 'home' || isViewer() || fsUp() || phOwed() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
       weighCardOpen = true;
       const line = x => 'Your lug weight for deer <b>' + esc(x.band) + '</b>' + (x.lugs ? ' (lug ' + esc(x.lugs) + ')' : '') + ' was <b>' + esc(x.was) + ' lb</b>; packaging showed <b>' + esc(x.now) + ' lb</b>.';
       const w = openSheet('<h2 id="wcardh">Check the lug scale</h2>' + list.map(x => '<p class="wcard" data-wcard="' + esc(x.id) + '" style="font-size:17px;margin:0 0 10px">' + line(x) + '</p>').join('') +
@@ -13942,7 +13948,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (ahead.length && !window.confirm(ahead.length + ' deer ' + (ahead.length === 1 ? 'is' : 'are') + ' ahead of these in the queue:\n\n' + ahead.slice(0, 4).map(x =>
         '  ' + x.Band + ' — ' + rankName(rankOf(x)) + ', ' + Math.round(hoursHung(x)) + ' h' + (urgentDeer(x) ? ' (near the maximum hold)' : '')).join('\n') +
         (ahead.length > 4 ? '\n  …and ' + (ahead.length - 4) + ' more' : '') + '\n\nStart these ' + jobs.length + ' anyway? This is recorded.')) return err('Start ' + ahead[0].Band + ' first, or confirm the override.');
-    if (!st.home.clockedIn && window.confirm('You’re not clocked in. Clock in now and carry on?')) { try { await clockInNow(); } catch (x) { /* carries on without, as a single start may */ } }
+    if (!st.home.clockedIn && window.confirm('You’re not clocked in. Clock in now and carry on?')) { try { await clockInNow(); phClockIn(true); } catch (x) { /* carries on without, as a single start may */ } }
     const btn = document.getElementById('smgo'); if (btn) { btn.disabled = true; btn.textContent = 'Starting ' + jobs.length + ' deer…'; }
     const batchId = uid(), me = st.staff.number, at = stamp();
     sm.crewSent = crew.slice();
@@ -13972,6 +13978,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     { const nb = items.filter(x => x.board && !x.boarded);
       if (nb.length) { nb.forEach(x => { x.boarded = true; });
         boardShow(nb.map(x => boardEntry(deerList().filter(y => band(y.Band) === x.band).pop() || { Band: x.band, 'Hunter name': x.hunter }, x.lugs, x.fields.crew, 'start'))); } }
+    { const np = items.filter(x => x.state === 'ok' && !x.phoned); np.forEach(x => { x.phoned = true; }); if (np.length) phStart(np.map(x => ({ band: x.band, id: x.id })), false); }   // v265: one card for them all
     // v175: one deer, started, and nothing else to read: straight to its processing view.
     const all = (sm && sm.results) || [];
     if (current === 'startmany' && all.length === 1 && all[0].state === 'ok') { const b1 = all[0].band; sm = null; return showDeer(b1, false, 'started'); }
@@ -15746,7 +15753,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
      Its own element (#hgcel), never the clock-out card. Drawn here, sounds made here. A tap ends it;
      it waits for nothing and nothing waits for it. See app-v201-celebrations.py. */
   const CEL_FS = { fsbubbles: 'Right!', fspass: 'Right!', fshero: 'Right!', fssuds: 'Not quite', fsballoon: 'Not quite', fswhistle: 'Not quite' };   // v245 (backend 219): the food safety card's six
-  const CEL_KINDS = { skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1, clockin: 1, best: 1, fsbubbles: 1, fspass: 1, fshero: 1, fssuds: 1, fsballoon: 1, fswhistle: 1 };   // v209: clockin; v242: best
+  // v265: after "My phone is wiped" at a breakdown. PH_VIDEOS: the ones there are (cel-<name>.webm, .mp4, .gif). None: the tap only closes the card.
+  const CEL_PH = { phshine: 'Squeaky clean!', phspa: 'Fresh face!', phgerm: 'Party’s over!', phdraw: 'Fastest wipe on the Island!', phpit: 'Clean and go!' };
+  const PH_VIDEOS = CFG.PHONE_VIDEOS || ['phshine', 'phspa', 'phgerm', 'phdraw', 'phpit'];
+  const CEL_KINDS = { phshine: 1, phspa: 1, phgerm: 1, phdraw: 1, phpit: 1, skin: 1, breakdown: 1, packaging: 1, closeout: 1, clockout: 1, clockin: 1, best: 1, fsbubbles: 1, fspass: 1, fshero: 1, fssuds: 1, fsballoon: 1, fswhistle: 1 };   // v209: clockin; v242: best
   const CEL_PRIME = { skin: 1, bddone: 1, lugweights: 1, finish: 1, closeout: 1, clockout: 1, clockin: 1 };
   const celLast = {};
   let celT = null, celTimers = [], celAC = null, celBus = null;
@@ -15780,7 +15790,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     celEnd();
   }
   const celSet = () => (S() || {}).celebrate || {};
-  const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && (CEL_FS[k] ? !!(S().foodCard || {}).anim : celSet()[k] !== false);   // v243 (backend 216): a best has a switch of its own
+  const celOn = k => CFG.CELEBRATE !== false && !!CEL_KINDS[k] && (CEL_PH[k] ? CFG.PHONE_CARD !== false && PH_VIDEOS.indexOf(k) >= 0 && celSet().breakdown !== false : CEL_FS[k] ? !!(S().foodCard || {}).anim : celSet()[k] !== false);   // v243 (backend 216): a best has a switch of its own
   const celReduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
   const celSoundOn = () => celSet().sound !== false && !stationOn() && !celReduced();
   function celCtx() {
@@ -15923,6 +15933,29 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       } else if (name === 'fswhistle') {   // a pea whistle twice, then "wah-wah"
         [[.3, .3], [.75, .75]].forEach(x => { for (let r = 0; r < x[1]; r += .05) celTone(ac, 2300 + (Math.round(r / .05) % 2) * 260, t + x[0] + r, .055, 'square', .05); celNoise(ac, t + x[0], x[1], .04, 'bandpass', 2600); });
         [[2.1, 311.13, .5], [2.75, 233.08, .9]].forEach(x => celBrass(ac, x[1], t + x[0], x[2], .07));
+      }
+      /* v265: "Wipe your phone": our own, all five. */
+      else if (name === 'phshine') { celSound('squeak', (at || 0) + .1, { dur: .5 }); celSound('squeak', (at || 0) + .85, { dur: .5 });   // two squeaky wipes, a ding, a happy tune
+        [2093, 3136].forEach((f, i) => celTone(ac, f, t + 1.75 + i * .02, .9, 'sine', .2 - i * .1));
+        [[2.1, 'C5', .13], [2.26, 'E5', .13], [2.42, 'G5', .13], [2.58, 'E5', .13], [2.74, 'G5', .13], [2.9, 'C6', .8, ['E5', 'G5']]].forEach(x => { celBrass(ac, CEL_HZ[x[1]], t + x[0], x[2], .045); (x[3] || []).forEach(h => celBrass(ac, CEL_HZ[h], t + x[0], x[2], .028)); });
+      } else if (name === 'phspa') {   // slow soft notes, then a long "ahhh"
+        [[0, 261.63], [.4, 392], [.8, 493.88], [1.2, 587.33], [1.6, 493.88], [2, 392], [2.4, 523.25], [3, 659.25]].forEach(x => { celTone(ac, x[1], t + x[0], 1.5, 'sine', .11); celTone(ac, x[1] * 2, t + x[0], .8, 'sine', .025); });
+        const o2 = ac.createOscillator(), g = ac.createGain(); o2.type = 'sawtooth'; o2.frequency.setValueAtTime(330, t + 2.3); o2.frequency.exponentialRampToValueAtTime(215, t + 3.9);
+        g.gain.setValueAtTime(.0001, t + 2.3); g.gain.exponentialRampToValueAtTime(.12, t + 2.6); g.gain.exponentialRampToValueAtTime(.0001, t + 3.9);
+        [800, 1200].forEach(f => { const b = ac.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = 6; o2.connect(b); b.connect(g); }); g.connect(celBus); o2.start(t + 2.3); o2.stop(t + 3.95);
+      } else if (name === 'phgerm') {   // a beach party, a record scratch, tiny "eek!"s
+        for (let i = 0; i < 6; i++) { const b = t + i * .25; if (i % 2 === 0) celTone(ac, 150, b, .18, 'sine', .45, 45); celNoise(ac, b + .12, .04, .07, 'highpass', 7000); celTone(ac, [523.25, 659.25, 783.99, 659.25, 880, 783.99][i], b, .16, 'square', .045); }
+        [[1.5, 500, 3200], [1.62, 3200, 400], [1.74, 600, 2600]].forEach(x => { celNoise(ac, t + x[0], .12, .3, 'bandpass', (x[1] + x[2]) / 2); celTone(ac, x[1], t + x[0], .11, 'sawtooth', .07, x[2]); });
+        [2, 2.2, 2.35, 2.6, 2.75, 3, 3.3].forEach((d, i) => celTone(ac, 1500 + i % 3 * 260, t + d, .13, 'sine', .11, 2500 + i % 3 * 300));
+      } else if (name === 'phdraw') {   // a lonely whistle, a whip-crack, a ding
+        [[0, 880, .28], [.32, 1174.66, .28], [.64, 1046.5, .2], [.88, 880, .6]].forEach(x => { celTone(ac, x[1], t + x[0], x[2], 'sine', .16, x[1] * 1.015); celNoise(ac, t + x[0], x[2], .01, 'bandpass', x[1]); });
+        celTone(ac, 500, t + 1.75, .12, 'sine', .1, 2400); celNoise(ac, t + 1.88, .07, .7, 'highpass', 1800); celNoise(ac, t + 1.9, .22, .14, 'bandpass', 900);
+        [1568, 2349.3].forEach((f, i) => celTone(ac, f, t + 2.4, 1.2, 'sine', .22 - i * .11));
+      } else if (name === 'phpit') {   // an engine and its brakes, air wrenches, the crowd, and away
+        const eng = (a, d, f1, f2) => { celTone(ac, f1, t + a, d, 'sawtooth', .16, f2); celTone(ac, f1 * 1.5, t + a, d, 'square', .05, f2 * 1.5); };
+        eng(0, .5, 210, 95); celTone(ac, 1900, t + .35, .3, 'sawtooth', .05, 1500); eng(.65, 1.9, 60, 62);
+        [.85, 1.2, 1.55, 1.9].forEach(d => { for (let r = 0; r < .24; r += .03) { celNoise(ac, t + d + r, .025, .16, 'bandpass', 2600); celTone(ac, 420, t + d + r, .02, 'square', .06); } });
+        eng(2.55, 1.2, 80, 360); celNoise(ac, t + 2.5, 1.5, .1, 'bandpass', 1500); for (let k = 0; k < 4; k++) celWoo(ac, t + 2.5 + k * .16, .6, 340 + k * 45);
       }
       else if (name.indexOf('fanfare-') === 0) celFanfare(ac, t, name.slice(8));   // v208
       else if (name === 'applause' || name === 'applause-big') celApplause(ac, t, name === 'applause-big');
@@ -16076,16 +16109,16 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (celSeq === 'closeout' && kind === 'clockout') { celQ = info; return 'after the close-out'; }
       if (celSeq === 'clockout') return 'busy: clockout';
       if (kind === 'clockin' && (CFG.CEL_MEDIA === false || celReduced() || info.art)) return 'none';   // v209: Joe's animation or nothing
-      const now = Date.now(), short = !info.art && kind !== 'clockin' && !CEL_SEQ[kind] && !CEL_FS[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
+      const now = Date.now(), short = !info.art && kind !== 'clockin' && !CEL_SEQ[kind] && !CEL_FS[kind] && !CEL_PH[kind] && !!celLast[kind] && now - celLast[kind] < 60000, still = celReduced();   // v208: the drawing a failed animation falls back to is never the short one
       celLast[kind] = now;
       const lugs = (info.lugs || []).map(celP2);
       const oz = Number(S().mealOz) > 0 ? Number(S().mealOz) : 4;
       const meals = kind === 'packaging' && info.donated && info.lb > 0 ? Math.round(info.lb * 16 / oz) : 0;
-      const cap = CEL_FS[kind] ? CEL_FS[kind] : kind === 'best' ? 'Personal best!' : kind === 'skin' ? 'SKINNED!'
+      const cap = CEL_PH[kind] || CEL_FS[kind] ? CEL_PH[kind] || CEL_FS[kind] : kind === 'best' ? 'Personal best!' : kind === 'skin' ? 'SKINNED!'
         : kind === 'breakdown' ? (lugs.length > 1 && (short || still) ? 'LUGS ' + lugs.join(', ') + ' LOADED' : 'LUG ' + (lugs[0] || '') + ' LOADED').replace('LUG  ', 'LUG ')
         : kind === 'packaging' ? (info.n || 0) + (info.n === 1 ? ' PACKAGE' : ' PACKAGES')
         : 'Close-out signed. Nice work, crew.';
-      const sub = CEL_FS[kind] ? '' : kind === 'best' ? (info.subs || []).join(' · ') : kind === 'skin' ? (info.band ? 'Band ' + band(info.band) : '')
+      const sub = CEL_PH[kind] || CEL_FS[kind] ? '' : kind === 'best' ? (info.subs || []).join(' · ') : kind === 'skin' ? (info.band ? 'Band ' + band(info.band) : '')
         : kind === 'packaging' ? (meals ? '+' + meals + ' meals' : '')
         : kind === 'closeout' ? (normArea(info.unit) ? normArea(info.unit) + ' closed' : '') : '';   // v232: or the area
       const sound = !still && celSoundOn() && !(kind === 'clockout' && info.door && ydcSetting() !== 'on');   // v204: the door station's own row
@@ -16097,7 +16130,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (md) { celMedia(kind, info, md, sound, now); return 'played'; }
       const segs = kind === 'breakdown' && !short && !still ? Math.max(1, lugs.length) : 1;
       const seg = segs > 1 ? Math.max(1000, Math.round(3000 / segs)) : 3000;
-      const ms = still ? 1500 : short ? 1000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 6000 : 3000;   // v204: the lights-out is 6 seconds
+      const ms = still ? 1500 : short ? 1000 : CEL_PH[kind] ? 4000 : kind === 'breakdown' ? seg * segs : kind === 'closeout' ? 6000 : 3000;   // v204: the lights-out is 6 seconds
       const names = (info.crew || []).map(x => String(staffName(x) || '').trim().split(/\s+/)[0]).filter(Boolean);
       const art = still || short ? '' : CEL_FS[kind] ? celFsArt(kind) : kind === 'best' ? celBellArt() : kind === 'skin' ? celSkinArt() : kind === 'breakdown' ? celCutArt(seg)
         : kind === 'packaging' ? celSealArt(Math.max(1, Math.min(8, info.n || 1))) : celNightArt();
@@ -16105,7 +16138,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       w.id = 'hgcel'; w.className = still ? 'still' : short ? 'short' : 'full';
       w.dataset.kind = kind; w.dataset.short = short ? '1' : '0'; w.dataset.still = still ? '1' : '0';
       w.setAttribute('role', 'status'); w.setAttribute('aria-live', 'polite');
-      w.innerHTML = '<div id="hgcelart">' + art + '</div><div id="hgcelcap"' + (kind === 'closeout' ? ' class="small"' : '') + '>' + esc(cap) + '</div>' +
+      w.innerHTML = '<div id="hgcelart">' + art + '</div><div id="hgcelcap"' + (kind === 'closeout' || kind === 'phdraw' ? ' class="small"' : '') + '>' + esc(cap) + '</div>' +
         '<div id="hgcelsub">' + esc(kind === 'packaging' && meals && !short && !still ? '+0 meals' : sub) + '</div>' +
         (kind === 'closeout' && names.length && !short && !still ? '<div class="celcredits"><div class="celroll" style="--rd:' + Math.max(1.6, 0.45 * names.length + 1).toFixed(2) + 's">' + names.map(esc).join('<br>') + '</div></div>' : '') +
         '<div class="celhint">Tap to close</div>';
@@ -16114,10 +16147,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (CEL_SEQ[kind]) celSeq = kind;
       celT = setTimeout(celFin, ms);   // v204: the lights-out's own end starts the clock-out card, if one is waiting
       (window.__hgCel = window.__hgCel || []).push({ kind, short, still, sound, caption: cap, sub, ms, names, at: now });
+      if (CEL_PH[kind]) phSaw(kind);   // v265
       if (still) return;
       if (short) { if (sound) celSound(kind === 'packaging' ? 'thunk' : kind === 'closeout' ? 'click' : kind === 'breakdown' || kind === 'best' ? 'chime' : 'pop', 0); return; }
       if (kind === 'best') { if (sound) celSound('bells', 0); }
-      if (CEL_FS[kind] && sound) celSound(kind, 0);   // v245
+      if ((CEL_FS[kind] || CEL_PH[kind]) && sound) celSound(kind, 0);   // v245; v265
       if (kind === 'skin') { if (sound) celSound('beat', 0); }
       if (kind === 'breakdown') {
         for (let i = 0; i < segs; i++) {
@@ -16260,6 +16294,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     fshero: { file: 'cel-fshero', line: 'Right!', ms: 4000, sound: 'fshero', quiet: true }, fssuds: { file: 'cel-fssuds', line: 'Not quite', ms: 4000, sound: 'fssuds', quiet: true },
     fsballoon: { file: 'cel-fsballoon', line: 'Not quite', ms: 4000, sound: 'fsballoon', quiet: true }, fswhistle: { file: 'cel-fswhistle', line: 'Not quite', ms: 4000, sound: 'fswhistle', quiet: true },
     clockin: { file: 'cel-clockin', line: 'Clocked in!', sub: 'Let’s get to work.', ms: 4000, tune: 'clockin', quiet: true } };   // v209: no applause
+  PH_VIDEOS.forEach(k => { CEL_MEDIA[k] = { file: 'cel-' + k, line: CEL_PH[k], ms: 4000, sound: k, quiet: true }; });   // v265
   const CEL_HOLD = 1100, CEL_WAIT = 2500;
   const CEL_ACT_KIND = { skin: 'skin', skindone: 'skin', bddone: 'breakdown', finish: 'packaging', closeout: 'closeout', clockin: 'clockin' };
   const celBlob = {}, celBlobP = {};
@@ -16320,7 +16355,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (p.url) { try { URL.revokeObjectURL(p.url); } catch (e) { /* gone */ } } }
   function celPreTake(kind, ext) { const p = celPre; if (!p || p.kind !== kind || p.ext !== ext || !p.v) return null; celPre = null; return p; }
   window.__hgCelPre = () => celPre ? { kind: celPre.kind, ext: celPre.ext, ready: celPre.ready, state: celPre.v ? celPre.v.readyState : -1 } : null;   // for tests
-  setTimeout(() => { try { if (st.staff && CFG.CELEBRATE !== false) Object.keys(CEL_MEDIA).filter(k => !CEL_FS[k]).forEach(k => celWarm(k, true)); } catch (e) { /* later, then */ } }, 8000);
+  setTimeout(() => { try { if (st.staff && CFG.CELEBRATE !== false) Object.keys(CEL_MEDIA).filter(k => !CEL_FS[k] && !CEL_PH[k]).forEach(k => celWarm(k, true)); } catch (e) { /* later, then */ } }, 8000);
   /* ---------- v243 (backend 216, Joe 12/25/2026): the gold-coin deer on a long wait ----------
      A wait is { t0, h } (a save: h is the press) or { t0, key } (a screen drawn; whether it is still loading is looked at only when it is
      due). wtU is the one on screen: { x, w, rec, up }. Nothing in the app waits for any of this. */
@@ -16362,7 +16397,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   // Something that comes first: no signal, a camera, a celebration, the yield card, Your day, NOT SAVED, a stop, a question, a sheet that is not the save's own.
   function wtNo(x) {
     if (navigator.onLine === false || document.hidden || streamLive() || celUp() || celWaits.best || yc || ydc) return true;
-    if (['notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsink', 'awayq', 'alsoq', 'hgnotice', 'hgbook', 'hgunit'].some(id => document.getElementById(id))) return true;
+    if (['notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsink', 'hgphone', 'awayq', 'alsoq', 'hgnotice', 'hgbook', 'hgunit'].some(id => document.getElementById(id))) return true;
     const sh = document.getElementById('hgsheet'); if (sh) return !(x.h && sh.contains(x.h.btn));
     const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);   // and anything else that covers the page
     return !!e && e !== document.body && e !== document.documentElement && !$app.contains(e) && !e.closest('#pendnote,#toast,#printbar,#swbar');
@@ -16453,12 +16488,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (sound && !md.quiet) celSound(kind === 'closeout' ? 'applause-big' : 'applause', 0);
       clearTimeout(celT); celT = setTimeout(celFin, CEL_HOLD); };
     const go = how => { if (started || !alive()) return false; started = true;
-      w.dataset.media = rec.media = how; w.dataset.phase = 'play'; rec.startAt = Date.now();
+      w.dataset.media = rec.media = how; w.dataset.phase = 'play'; rec.startAt = Date.now(); if (CEL_PH[kind]) phSaw(kind);   // v265
       if (sound) celSound(md.sound || 'fanfare-' + md.tune, 0);
       clearTimeout(celT); celT = setTimeout(line, md.ms + 1500);   // an end that never comes: the line anyway
       return true; };
     const art = why => { if (started || !alive()) return; started = true; rec.media = 'fallback'; rec.why = why;
-      if (kind === 'clockin') { celEnd(); return; }   // v209: no drawing for the clock-in: nothing
+      if (kind === 'clockin' || CEL_PH[kind]) { celEnd(); return; }   // v209: no drawing for the clock-in: nothing; v265: nor for these
       const q = celQ; celEnd(); celPlay(kind, Object.assign({}, info, { art: true })); if (q && celSeq === 'closeout') celQ = q; else if (q) celPlay('clockout', q); };
     celT = setTimeout(() => art('slow'), CEL_WAIT);
     const tryGif = () => celMediaGet(kind, 'gif').then(b => { if (started || !alive()) return;
@@ -16559,7 +16594,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (u && !(u.dataset.kind === 'breakdown' && (u.dataset.phase === 'wait' || u.dataset.phase === 'play'))) celAfter('best', play); else play();
   }
   // Up once nothing else is: the celebration, the best still to come, a card that asks something, NOT SAVED.
-  const ycBusy = () => celUp() || !!celWaits.best || !!ydc || ['notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsheet', 'awayq', 'alsoq', 'hgfs'].some(id => document.getElementById(id));
+  const ycBusy = () => celUp() || !!celWaits.best || !!ydc || phOwed() || ['notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsheet', 'awayq', 'alsoq', 'hgfs'].some(id => document.getElementById(id));
   function ycWait() {
     clearTimeout(ycT); ycT = null; if (!yc) return;
     if (!ycOurs(yc.o) || Date.now() - yc.at > 90000) return ycClose();
@@ -16840,7 +16875,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     try {
       if (schedFresh()) return;
       if (!st.staff || !st.pin || isViewer() || current !== 'home' || !(st.home || {}).sched) return;
-      if (new Date().getHours() < 4 || schedSeen('am') || document.getElementById('hgsched') || fsUp() || ydc || document.getElementById('hgcel')) return;
+      if (new Date().getHours() < 4 || schedSeen('am') || document.getElementById('hgsched') || fsUp() || phOwed() || ydc || document.getElementById('hgcel')) return;
       const p = schedPlan('today'); if (p) schedOpen('today', p);
     } catch (e) { /* never in the way */ }
   }
@@ -18059,6 +18094,130 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       try { const o = await call({ action: 'safetydone', id: b.dataset.sfdone, note: (document.getElementById('sfn-' + b.dataset.sfdone) || {}).value || '', clientId: uid() }); st.home.safetyGo = (o.goOver || []).length; save(); showSafety(who, 'Marked done, with your name and today’s date.'); }
       catch (e) { b.disabled = false; (document.getElementById('sferr') || {}).textContent = e.offline ? 'This needs signal. Try again in a moment.' : errSay(e); } }; });
   }
+
+  /* ---------- v265 (Joe, 12/29/2026): "Wipe your phone" ----------
+     st.phoneDue is the one card owed on this phone: { by, why: 'start' or 'clockin', at, deer: [{ band, id }], clocked, cin, wait, hold }. It is owed until
+     its button is tapped, so a reload brings it back. `wait`: the start is still on its way. `hold`: clocked in from the "You're not clocked in" prompt
+     while starting a deer; the start's card takes its place, or it comes at the next Home. Nothing is sent, and nothing in the app waits for it. */
+  const PH_FIRST = ['hgcel', 'notsaved', 'hgstop', 'hgboard', 'hgbp', 'hgsheet', 'awayq', 'awaytold', 'alsoq', 'hgsink', 'hgnotice', 'hgbook', 'hgunit', 'hgsched', 'hgyc', 'hgyd', 'hgfs'];
+  const PH_BOOT = Date.now();
+  let phT = null, phMo = null, phUi = null, phAsked = 0;
+  if (st.phoneDue) { delete st.phoneDue.wait; (st.phoneDue.deer || []).forEach(x => { delete x.hang; delete x.sure; }); }
+  const phOn = () => CFG.PHONE_CARD !== false && !!st.pin && !!st.staff && !isViewer();
+  const phMine = () => (st.phoneDue && st.phoneDue.by === st.number ? st.phoneDue : null);
+  const phOwed = () => { const d = phMine(); return !!d && !d.hold && phOn(); };
+  const phUp = () => !!document.getElementById('hgphone');
+  const phSent = x => st.outbox.find(y => y.clientId === x.id);
+  const phKick = () => { setTimeout(phWait, 0); };
+  function phStart(deer, wait) {
+    if (!phOn()) return; const was = phMine(), d = was && was.why === 'start' ? was : { by: st.number, why: 'start', at: 0, deer: [], clocked: !!(st.home || {}).clockedIn, cin: !!was };
+    d.at = Date.now(); deer.forEach(x => { if (!d.deer.some(y => y.id === x.id)) d.deer.push({ band: band(x.band), id: x.id }); });
+    if (wait) d.wait = 1; else delete d.wait;
+    st.phoneDue = d; save(); if (phUp() && was !== d) phClose(); phKick();
+  }
+  function phReady() { const d = phMine(); if (d && d.wait) { delete d.wait; save(); } phKick(); }
+  // A start sent later, or put right after a refusal: its card, unless it has had one.
+  function phLate(it) { if (it.action === 'start' && !it.phoned) phStart([{ band: (it.fields || {}).band, id: it.clientId }], false); }
+  // Refused, undone or taken off this phone. None left: the card goes, and the clock-in's own, if this one took its place, is owed again.
+  function phDrop(gone) {
+    const d = phMine(); if (!d || d.why !== 'start') return; const l = d.deer.filter(x => !gone(x)); if (l.length === d.deer.length) return;
+    d.deer = l; if (!l.length) { phClose(); if (d.cin) st.phoneDue = { by: d.by, why: 'clockin', at: d.at, clocked: true, hold: 1 }; else delete st.phoneDue; } save();
+  }
+  function phClear() { st.outbox.forEach(x => { if (x.action === 'start' && (!x.by || x.by === st.number)) x.phoned = 1; }); delete st.phoneDue; phClose(); save(); }
+  const phToday = (m, day) => { const o = {}; Object.keys(m || {}).forEach(k => { if ((m[k].day || m[k]) === day) o[k] = m[k]; }); return o; };
+  /* The first clock-in of the work day: none seen on this phone, and none clocked out of today on another. */
+  function phClockIn(hold) {
+    if (!phOn()) return; const day = workDayIso(), out = parse((st.home || {}).lastOut || ''), old = st.phoneOld && st.phoneOld.by === st.number && st.phoneOld.day === day;
+    const had = (st.phoneIn || {})[st.number] === day || (!!out && !old && workDayIso(out) === day);
+    st.phoneIn = phToday(st.phoneIn, day); st.phoneIn[st.number] = day;
+    if (!had && !phMine()) st.phoneDue = Object.assign({ by: st.number, why: 'clockin', at: Date.now(), clocked: true }, hold ? { hold: 1 } : {});
+    save(); phKick();
+  }
+  function phClockOut(since) {   // a shift from the work day before that ends today is not today's first
+    phClear(); const t = parse(since || ''); if (t && workDayIso(t) !== workDayIso()) { st.phoneOld = { by: st.number, day: workDayIso() }; save(); }
+  }
+  function phFrame(name, same) { const d = phMine(); if (!d) return; if (d.hold && name === 'home' && !same) { delete d.hold; save(); } phKick(); }
+  /* False when it is not owed any more. A deer is hanging again: undone, but only once a Home answer asked for after that says so too. */
+  function phTrim(d) {
+    if (Date.now() - d.at > 12 * 36e5 || (d.clocked && !clockPending && !(st.home || {}).clockedIn)) { delete st.phoneDue; save(); phClose(); return false; }
+    if (d.why !== 'start') return true;
+    const list = (st.home || {}).deer || [];
+    phDrop(x => { const it = phSent(x); if (it) return !!it.error; const r = list.filter(y => band(y.Band) === x.band).pop(); if (!r) return false;
+      if (r.Status !== 'Hanging') { x.seen = 1; delete x.hang; delete x.sure; return false; }
+      if (x.sure) return true;
+      if (x.seen && !x.hang) { x.hang = 1; setTimeout(() => { const h = st.home; refresh(true).then(() => { if (st.home !== h) x.sure = 1; else delete x.hang; phKick(); }); }, 1500); }
+      return false; });
+    return phMine() === d;
+  }
+  function phBusy(d) {
+    if (ydc || clockPending || (CFG.BOARD_CARD !== false && (st.boardDue || []).length) || PH_FIRST.some(id => document.getElementById(id))) return true;
+    if (Date.now() - PH_BOOT < 5000 && navigator.onLine !== false && (d.deer || []).some(x => { const it = phSent(x); return it && it.board && !it.tries; })) return true;   // opened again with the start on its way: the board card comes with it
+    const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2); return !!e && e !== document.body && e !== document.documentElement && !$app.contains(e) && !e.closest('#pendnote,#toast,#printbar,#swbar');
+  }
+  function phWait() {
+    clearTimeout(phT); phT = null; const d = phMine();
+    if (!d || d.wait || d.hold || !phOn()) { if (phMo) { phMo.disconnect(); phMo = null; } if (!d || !phOn()) phClose(); return; }
+    if (!phTrim(d)) return phKick();
+    if (!phMo) { phMo = new MutationObserver(phWait); phMo.observe(document.body, { childList: true }); }   // up as the last thing before it goes: no flash of the screen under it
+    if (phUp()) { if (Date.now() - phAsked > 60000 && navigator.onLine !== false) { phAsked = Date.now(); refresh(true); } phT = setTimeout(phWait, 1000); return; }   // left up: is the deer still started?
+    if (phBusy(d)) { phT = setTimeout(phWait, 250); return; }
+    phOpen(d);
+  }
+  function phClose() { const u = phUi; phUi = null; if (u) { clearInterval(u.fit); document.removeEventListener('keydown', u.key, true); } const w = document.getElementById('hgphone'); if (w) w.remove(); }
+  const PH_ART = '<svg viewBox="0 0 104 104" aria-hidden="true"><rect x="30" y="8" width="44" height="86" rx="9" fill="#fff"/><rect x="35" y="17" width="34" height="62" rx="2" fill="#1F2613"/><circle cx="52" cy="86.5" r="3.4" fill="#1F2613"/>' +
+    '<g fill="#A9B08F"><ellipse class="hgph-sm" cx="45" cy="28" rx="6" ry="4"/><ellipse class="hgph-sm hgph-sm2" cx="58" cy="44" rx="7" ry="4.5"/><ellipse class="hgph-sm hgph-sm3" cx="46" cy="63" rx="7" ry="5"/></g>' +
+    '<path class="hgph-gl" d="M40 48 L56 22 M46 56 L64 27" stroke="#fff" stroke-width="3" stroke-linecap="round"/>' +
+    '<g class="hgph-wp"><g transform="translate(52 50) scale(.72) translate(-56 -64)"><path d="M22 66 L66 36 Q74 32 80 39 L92 56 Q95 62 89 66 L48 92 Q40 96 35 89 L21 74 Q18 70 22 66Z" fill="#FFD24A" stroke="#B98A00" stroke-width="2"/><path d="M36 72 L74 47 M43 81 L81 56" stroke="#B98A00" stroke-width="3" stroke-linecap="round" fill="none"/></g></g>' +
+    '<g stroke="#fff" stroke-width="4" stroke-linecap="round"><path class="hgph-sp" d="M16 20 v14 M9 27 h14"/><path class="hgph-sp hgph-sp2" d="M89 14 v12 M83 20 h12"/><path class="hgph-sp hgph-sp3" d="M14 66 v10 M9 71 h10"/></g></svg>';
+  function phCss() {
+    if (document.getElementById('hgphcss')) return; const c = document.createElement('style'); c.id = 'hgphcss';
+    c.textContent = '.hgphone{position:fixed;top:0;right:0;bottom:0;left:0;z-index:935;background:#EBA85D;color:#1F2613;display:flex;flex-direction:column;box-sizing:border-box}' +
+      '.hgphone .phmain{flex:1 1 0%;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:18px 18px 8px}.hgphone .phin{max-width:560px;margin:0 auto}' +
+      '.hgphone .phdraw{text-align:center}.hgphone .phdraw svg{width:150px;height:150px;overflow:visible}' +
+      '.hgphone h2{color:#1F2613;font-size:38px;font-weight:900;line-height:1.05;margin:8px 0 6px;text-align:center}.hgphone .phsub{font-size:20px;font-weight:700;line-height:1.3;margin:0 0 14px;text-align:center}' +
+      '.hgphone ol{list-style:none;margin:0;padding:0}.hgphone li{display:flex;align-items:center;background:#fff;border-radius:14px;padding:12px 14px;margin:0 0 10px;font-size:20px;font-weight:700;line-height:1.25}' +
+      '.hgphone li b{flex:0 0 auto;width:36px;height:36px;line-height:36px;border-radius:50%;background:#1F2613;color:#fff;text-align:center;margin:0 12px 0 0}' +
+      '.hgphone .phfoot{flex:0 0 auto;padding:8px 18px 14px}.hgphone .phfoot button{display:block;width:100%;max-width:560px;min-height:68px;margin:0 auto;padding:14px;font:inherit;font-size:24px;font-weight:800;border:0;border-radius:16px;background:#1F2613;color:#fff;cursor:pointer;touch-action:manipulation}' +
+      '.hgphone .phfoot button:focus{outline:none}.hgphone .phfoot button:focus-visible{outline:3px solid #fff;outline-offset:-8px}' +
+      '@supports (padding:env(safe-area-inset-top)){.hgphone{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}}' +
+      '@media (max-height:700px){.hgphone .phmain{padding-top:10px}.hgphone .phdraw svg{width:104px;height:104px}.hgphone h2{font-size:32px;margin-top:4px}.hgphone .phsub{font-size:18px;margin-bottom:10px}.hgphone li{font-size:18px;padding:9px 12px;margin-bottom:8px}}' +
+      '@media (max-height:480px) and (orientation:landscape){.hgphone .phin{max-width:900px;display:flex;align-items:center}.hgphone .phdraw{flex:0 0 150px;margin:0 16px 0 0}.hgphone .phdraw svg{width:140px;height:140px}.hgphone .phsay{flex:1 1 0%;min-width:0}.hgphone h2,.hgphone .phsub{text-align:left}.hgphone h2{font-size:26px;margin:0}.hgphone .phsub{font-size:16px;margin-bottom:6px}' +
+        '.hgphone li{font-size:16px;padding:5px 12px;margin-bottom:5px}.hgphone li b{width:28px;height:28px;line-height:28px}.hgphone .phfoot{padding:4px 18px 8px}.hgphone .phfoot button{min-height:54px;padding:8px;font-size:21px}}' +
+      '.hgphone svg *{transform-box:view-box}.hgph-wp{animation:hgph-wp 3.6s ease-in-out infinite}.hgph-sm{opacity:.85;animation:hgph-s1 3.6s linear infinite}.hgph-sm2{animation-name:hgph-s2}.hgph-sm3{animation-name:hgph-s3}.hgph-gl{opacity:0;animation:hgph-gl 3.6s linear infinite}' +
+      '.hgphone svg .hgph-sp{transform-box:fill-box;transform-origin:center;animation:hgph-sp 3.6s ease-out infinite both}.hgphone svg .hgph-sp2{animation-delay:.12s}.hgphone svg .hgph-sp3{animation-delay:.24s}' +
+      '@keyframes hgph-wp{0%{transform:translate(-14px,-28px)}12%{transform:translate(12px,-26px)}24%{transform:translate(-13px,-10px)}36%{transform:translate(12px,-7px)}48%{transform:translate(-13px,10px)}60%{transform:translate(12px,16px)}72%,92%{transform:translate(38px,26px) rotate(0deg)}100%{transform:translate(-14px,-28px)}}' +
+      '@keyframes hgph-s1{0%,8%{opacity:.85}14%,95%{opacity:0}100%{opacity:.85}}@keyframes hgph-s2{0%,27%{opacity:.85}35%,95%{opacity:0}100%{opacity:.85}}@keyframes hgph-s3{0%,44%{opacity:.85}52%,95%{opacity:0}100%{opacity:.85}}' +
+      '@keyframes hgph-gl{0%,64%{opacity:0}72%,88%{opacity:.75}94%,100%{opacity:0}}@keyframes hgph-sp{0%,62%{transform:scale(0)}72%{transform:scale(1.25)}78%,88%{transform:scale(1)}94%,100%{transform:scale(0)}}' +
+      '@media (prefers-reduced-motion:reduce){.hgph-wp,.hgph-sm,.hgph-gl,.hgphone svg .hgph-sp{animation:none}.hgph-wp{transform:translate(38px,26px)}.hgph-sm{opacity:0}.hgph-gl{opacity:.75}}';
+    document.head.appendChild(c);
+  }
+  function phOpen(d) {
+    phClose(); phCss(); const w = document.createElement('div'); w.id = 'hgphone'; w.className = 'hgphone'; w.dataset.why = d.why;
+    w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-labelledby', 'phhead'); w.setAttribute('aria-describedby', 'phsub');
+    w.innerHTML = '<div class="phmain"><div class="phin"><div class="phdraw">' + PH_ART + '</div><div class="phsay"><h2 id="phhead">Wipe your phone</h2>' +
+      '<p class="phsub" id="phsub">' + (d.why === 'start' ? 'Everyone on this deer: do this before you put on gloves.' : 'Do this before you put on gloves.') + '</p>' +
+      '<ol><li><b>1</b><span>Wipe the front, back, sides and case with a food-safe sanitizing wipe.</span></li><li><b>2</b><span>Let it air dry.</span></li><li><b>3</b><span>Wash your hands, then put on clean gloves.</span></li></ol></div></div></div>' +
+      '<div class="phfoot"><button type="button" id="phok">My phone is wiped</button></div>';
+    document.body.appendChild(w); phAsked = Date.now();
+    const ok = w.querySelector('#phok'), foot = w.querySelector('.phfoot'), u = phUi = { at: Date.now(), anim: '', ok: celReduced() };
+    const fit = () => { const q = document.getElementById('pendnote'); foot.style.marginBottom = (q ? Math.round(innerHeight - q.getBoundingClientRect().top) : 0) + 'px'; }; fit(); u.fit = setInterval(fit, 400);   // clear of the yellow notice
+    u.key = e => { if (PH_FIRST.some(id => document.getElementById(id))) return; if (e.key === 'Tab' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ok.focus(); } };   // the button is the only way out
+    document.addEventListener('keydown', u.key, true);
+    ok.onclick = () => { if (Date.now() - u.at > 350) phDone(); };   // not the second half of a double tap on what was there before
+    try { ok.focus({ preventScroll: true }); } catch (e) { /* it can still be tapped */ }
+    if (d.why === 'start') { u.anim = phNext(); if (u.anim && CEL_MEDIA[u.anim] && celMediaOk(u.anim)) celMediaGet(u.anim, celVids()[0] || 'gif').then(() => { u.ok = true; }, () => { /* none this time */ }); }   // only the one needed next
+    phT = setTimeout(phWait, 1000);
+  }
+  // The video only when it is already on the phone: never a dark screen that waits for one.
+  function phDone() {
+    const d = phMine(), u = phUi || {}; ((d || {}).deer || []).forEach(x => { const it = phSent(x); if (it) it.phoned = 1; });
+    delete st.phoneDue; save(); phClose(); phKick();
+    if (d && d.why === 'start') { try { if (u.anim && u.ok) celPlay(u.anim, {}); } catch (e) { celEnd(); } } else if (current === 'home') showHome();   // what waited for it
+  }
+  /* The videos, each once before any comes again in a work day; a new round never starts with the one just played. Counted when it plays. */
+  function phSeen() { const day = workDayIso(), s = (st.phSeen || {})[st.number]; return s && s.day === day ? s : { day: day, had: [], last: '' }; }
+  function phNext() { const all = Object.keys(CEL_PH).filter(k => celOn(k)), s = phSeen(); let l = all.filter(k => s.had.indexOf(k) < 0); if (!l.length) l = all.filter(k => k !== s.last); return l[Math.floor(Math.random() * l.length)] || ''; }
+  function phSaw(k) { const s = phSeen(); if (Object.keys(CEL_PH).filter(k2 => celOn(k2)).every(x => s.had.indexOf(x) >= 0)) s.had = []; s.had.push(k); s.last = k; st.phSeen = phToday(st.phSeen, s.day); st.phSeen[st.number] = s; save(); }
 
   /* ================= v245 (backend 219): the Yield Cup =================
      cupV is the server's answer; every change is sent at once and its answer is the page. No one person's yield or answers are ever sent here. */
@@ -19593,7 +19752,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   function picAskShow() {
     try {
       const a = ((st.home || {}).boh || {}).picAsk;
-      if (!a || picAskSeen === a.version || current !== 'home' || isViewer() || fsUp() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
+      if (!a || picAskSeen === a.version || current !== 'home' || isViewer() || fsUp() || phOwed() || document.getElementById('hgsheet') || document.getElementById('hgcel') || document.getElementById('hgsched')) return;
       picAskSeen = a.version;
       const w = openSheet('<h2 id="picaskh">' + esc(first(a.owner)) + ' has named you a person in charge designee. Read and accept.</h2>' +
         '<div style="white-space:pre-wrap;font-size:16px;line-height:1.4;max-height:50vh;overflow:auto;border:1px solid var(--line);padding:8px;margin:0 0 10px">' + esc(a.text) + '</div>' +
