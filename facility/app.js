@@ -10019,12 +10019,29 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const p = { cid: 'rx-' + uid(), body: e, react: ref, state: 'sending', at: Date.now() };
       pend.push(p); fire(p);
     };
+    /* v263: the reply box, its emoji and Send are the same ones for as long as the conversation is open:
+       a new box in their place loses the keyboard, and what is typed next goes nowhere. */
+    const replyInUse = () => { const b = document.getElementById('dtbody'); return b && (b.value || document.activeElement === b) ? b : null; };
+    const holdStill = fn => { const b = replyInUse(), y = b ? b.getBoundingClientRect().top : 0; fn(); if (b && b.isConnected) window.scrollBy(0, b.getBoundingClientRect().top - y); };
+    const swapAround = (was, now, keep) => {   // `was` gets the children of `now`, but for the pairs in `keep`: [the one that stays, the one it stands for]
+      Array.from(was.childNodes).forEach(n => { if (!keep.some(k => k[0] === n)) n.remove(); });
+      let at = was.firstChild;
+      Array.from(now.childNodes).forEach(n => { if (at && keep.some(k => k[1] === n)) at = at.nextSibling; else was.insertBefore(n, at); });
+    };
+    const putHtml = html => {
+      const tp = document.createElement('template'), KEEP = ['#dtbody', '.empick', '#dtsend']; tp.innerHTML = html;
+      const a = document.getElementById('dtbody'), b = tp.content.querySelector('#dtbody');
+      if (!a || !b) { box.innerHTML = html; return; }
+      const ca = a.parentNode, cb = b.parentNode; a.maxLength = b.maxLength;
+      swapAround(ca, cb, KEEP.map(q => [ca.querySelector(q), cb.querySelector(q)]));
+      swapAround(box, tp.content, [[ca, cb]]);
+    };
     const draw = (t, said) => {
-      const who = t.hunter || t.phone || 'the hunter';
+      const who = t.hunter || t.phone || 'the hunter', using = !!replyInUse();
       cur = t;   // v207
       if (byPhone) { const tt = document.getElementById('dttitle'); if (tt) tt.textContent = t.title || t.hunter || 'Message from a hunter'; }   // v224
       shown = sig(t);
-      box.innerHTML = '<div class="card"><b>' + esc(who) + '</b>' + (deerBack ? ' <span class="status">· band ' + esc(t.band || id) + '</span>' : '') + (t.hunter && t.phone ? ' · <a href="tel:' + esc(t.phone.replace(/[^\d+]/g, '')) + '">' + esc(t.phone) + '</a>' : '') +
+      const html = '<div class="card"><b>' + esc(who) + '</b>' + (deerBack ? ' <span class="status">· band ' + esc(t.band || id) + '</span>' : '') + (t.hunter && t.phone ? ' · <a href="tel:' + esc(t.phone.replace(/[^\d+]/g, '')) + '">' + esc(t.phone) + '</a>' : '') +
         /* v135 (Joe, 22 November): a conversation belongs to whoever started it. Said here, so
            nobody wonders why his texts are not reaching everyone. */
         (t.owner ? '<div class="status" id="dtowner">' + (t.mine ? 'This conversation is yours. Their texts come to you alone.'
@@ -10056,6 +10073,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
             '<button class="btn u-w-full" id="dtsend">Send text</button></div>'
           : '<div class="note warn" id="dtwhy">' + esc(t.why || 'A text cannot be sent to this hunter.') + '</div>') +
         '<button class="btn ghost u-w-full u-mt-8" id="dtback">Back</button>';
+      holdStill(() => putHtml(html));   // v263
       elOr('dtback').onclick = back;
       const ro = document.getElementById('dtremopen'); if (ro) ro.onclick = () => { remOpen = true; remHint = ''; draw(t, ''); };
       const rn = document.getElementById('dtremno'); if (rn) rn.onclick = () => { remOpen = false; draw(t, ''); };
@@ -10111,6 +10129,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       ta.oninput = () => { const c = textCount(ta.value, t.max || 300, t.optOut), w = document.getElementById('dtwarn');
         (document.getElementById('dtcount') || {}).textContent = c.say;
         if (w) { w.hidden = !(ta.value.length > (t.warnAt || 480)); w.textContent = 'This will send as ' + c.parts + ' texts.'; } };
+      if (ta.value) ta.oninput();   // v263: kept, so counted again
       /* v207: in the conversation at once, and the box emptied for the next one. One id per text
          typed, kept for its retry, so a text that went after all is never sent twice. */
       send.onclick = () => {
@@ -10122,7 +10141,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         ta.value = ''; ta.oninput(); er.textContent = '';
         fire(p);
       };
-      const list = document.getElementById('dtlist'); if (list && list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
+      const list = document.getElementById('dtlist'); if (!using && list && list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
     };
     { const kept = tHave && tHave.list ? Object.assign({}, tHave.out, { texts: tHave.list }) : null;
       if (kept) { t = kept; draw(t, note || ''); updMsg('dtupd', 'Updating…'); }   // v203: at once
@@ -10130,12 +10149,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         const fresh = await ask();
         if (readEnt) { optimDone(readEnt, lastRaw); readEnt = null; }   // v224: read, by the server's own count
         if (!box.isConnected) return;
-        updMsg('dtupd', '');
-        // A reply already being typed into the saved copy is left alone: only the list is redrawn.
-        const ta0 = document.getElementById('dtbody'), l0 = document.getElementById('dtlist');
         t = fresh;
-        if (kept && ta0 && ta0.value && l0) { cur = t; shown = sig(t); l0.innerHTML = listHtml(t); }   // v207: cur
-        else draw(t, note || '');
+        holdStill(() => { updMsg('dtupd', ''); draw(t, note || ''); });   // v263: a reply being typed stays, wherever it has got to
       } catch (e) {
         if (readEnt) { optimDrop(readEnt); readEnt = null; if (row0) { row0.fresh = readWas; save(); } }   // v224: not read after all
         if (!box.isConnected) return;
