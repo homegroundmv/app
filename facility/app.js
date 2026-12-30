@@ -7249,9 +7249,10 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<label class="choice"><input id="nocam" type="checkbox"> The camera isn\u2019t working</label>' +
         '<div id="nocambox" hidden><label for="nocamwhy">Why is there no photo? <span class="hint">optional</span></label><input id="nocamwhy" type="text">' +
           '<p class="status">The deer is checked in without one. Add it from the deer\u2019s card when you can.</p></div>' +
-      '</div>' +
+      '</div></div>' +
+      // v264: after the card, not in it: a button that stays at the foot of the screen cannot leave its card, and what is above the card can be long.
       '<div class="err" id="err"></div><button class="submit" id="save">Check in and print band</button>' +
-      '<button class="btn ghost u-w-full" id="away">Turn this deer away instead</button><div id="awaybox"></div></div>');
+      '<button class="btn ghost u-w-full" id="away">Turn this deer away instead</button><div id="awaybox"></div>');
     const v = id => document.getElementById(id).value.trim();
     /* Every deer: ID = the day it is CHECKED IN (MMDDYYYY) + a two-digit count for that day, e.g.
        0908202601. v148 (Joe, 26 November): it was built from the date of the shot, so a deer shot
