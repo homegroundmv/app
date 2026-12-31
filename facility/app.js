@@ -420,9 +420,15 @@
   const roomDay = iso => { const f = st.home && st.home.settings && st.home.settings.roomsFrom; return !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
   const roomsOn = () => roomDay(workDayIso());
   const roomOf = v => { const a = normArea(v); return AREAS_ALL.indexOf(a) >= 0 ? a : ''; };
+  /* v266 (backend 232, Joe 12/31/2026): from Settings "One MHU-2 pre-op from" MHU-2 has ONE pre-op with a section for each room. The close-outs
+     and the operational records stay one for each room. */
+  const MHU2 = 'MHU-2', SECS = [AREA_CUT, AREA_PACK], SEC_SAY = { [AREA_CUT]: 'cutting room', [AREA_PACK]: 'packaging room' };
+  const oneDay = iso => { const f = st.home && st.home.settings && st.home.settings.oneFrom; return roomDay(iso) && !!f && /^\d{4}-/.test(String(f)) && String(iso) >= String(f); };
+  const oneOn = () => oneDay(workDayIso());
+  const poRooms = () => oneOn() ? ['MHU-1', MHU2] : AREAS_ALL.slice();   // the pre-ops of today
   const roomSay = r => String((((st.home || {}).settings || {}).roomSay || {})[r] || '');
   const devRooms = () => { const u = devUnit(); return u ? AREAS_ALL.filter(r => areaUnit(r) === u) : AREAS_ALL.slice(); };
-  const roomFor = (kind, u) => normU(u) === 'MHU-1' ? 'MHU-1' : kind === 'grind' || kind === 'finish' ? AREA_PACK : AREA_CUT;
+  const roomFor = (kind, u) => normU(u) === 'MHU-1' ? 'MHU-1' : kind === 'grind' || kind === 'finish' || kind === 'weigh' ? AREA_PACK : AREA_CUT;   // v266: weighing the lugs starts the packaging
   const UNIT_ACTS = ['skinbegin', 'skin', 'start', 'bddone', 'lugweights', 'grind', 'finish'];
   const UNIT_KINDS = ['skin', 'skindone', 'start', 'bddone', 'weigh', 'grind', 'finish'];   // v197: the card's taps that send them
   const unitNeed = () => unitsOn() && unitDay(workDayIso()) && !isViewer();
@@ -1065,6 +1071,7 @@
       if (out.needShift) { e.needShift = true; setTimeout(() => bookBlockShow(out.error), 0); }   // v225 (backend 199): no approved shift: Book a shift
       if (out.needFloor) { e.needFloor = out.needFloor; setTimeout(() => floorRefused(out), 0); }   // v235 (backend 208): hygiene or HACCP missing; any notice is in the same message
       else if (out.needNotice) { e.needNotice = out.needNotice; setTimeout(() => noticeRefused(out.needNotice, out.error), 0); }   // v233 (backend 206): a notice to read first
+      if (out.needFloorCheck) e.needFloorCheck = true;   // v266 (backend 232): the packaging room's floor again first
       if (out.needClose) e.needClose = out.needClose;   // v228 (backend 202): the close-out to sign before clocking in
       if (out.needBehalf) e.needBehalf = true;
       if (out.stop) { e.stop = stopInfo(body, out); stopRaise(e.stop); }
@@ -1419,6 +1426,7 @@
         if (it.by && it.by !== st.number) continue;   // someone else's entry (or demo vs real): it waits for them to sign in here again
         const hk = band((it.fields || {}).band) || it.action;
         if (held[hk]) continue;   // v217: something earlier for the same deer did not get through: this waits behind it, nothing else does
+        if (held.preop && it.action === 'lugweights' && oneOn()) continue;   // v266: a floor check signed here goes first
         if (it.goBy && it.goBy !== WIN && Date.now() - (it.goAt || 0) < OB_GO_MS) { held[hk] = 1; elsewhere = true; continue; }   // v250: on its way from another window
         it.goBy = WIN; it.goAt = Date.now(); saveOutbox();
         try {
@@ -1433,6 +1441,7 @@
           outDone[it.clientId] = it.action === 'intake' && out && out.band ? String(out.band) : 1;   // v250
           st.outbox = st.outbox.filter(x => x.clientId !== it.clientId);
           busyN = 0; failed = 0;
+          if (it.action === 'preop' && (it.fields || {}).floor) st.outbox.forEach(x => { if (x.error && x.needFloor) { delete x.error; delete x.needFloor; x.retry = true; setTimeout(flush, 0); } });   // v266: what was waiting for it
           try { if (it.action === 'closeout') ydcSent(it.clientId, out); } catch (x) { /* the card's own */ }   // v222: the day card, at once
           if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.res(out); }   // v149
           else { phLate(it); if (it.saidOk && !landedIds.has(it.clientId)) landedLate(it);   // v184: confirmed after the form had moved on; v191: not twice
@@ -1445,7 +1454,7 @@
             // v187 (backend 164): something later did what this asked. Out of the outbox, the red card down, a green line instead.
             if (e.superseded) { st.outbox = st.outbox.filter(x => x.clientId !== it.clientId); superNote(it, e.superseded);
               if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; w.rej(e); } save(); continue; }
-            it.error = e.message; delete it.retry; delete it.goBy; delete it.goAt;
+            it.error = e.message; delete it.retry; delete it.goBy; delete it.goAt; if (e.needFloorCheck) it.needFloor = 1;   // v266
             if (e.again && !waiters[it.clientId]) { save(); continue; }   // v187: refused before; marked again, quietly
             // v149: a form is waiting on this one and shows the refusal itself, where the finger is.
             if (waiters[it.clientId]) { const w = waiters[it.clientId]; delete waiters[it.clientId]; save(); w.rej(e); continue; }
@@ -1504,8 +1513,9 @@
   async function pTx(mode, fn) {
     const db = await pdb();
     return new Promise((ok, no) => {
-      const t = db.transaction('q', mode), out = fn(t.objectStore('q'));
-      t.oncomplete = () => ok(out && out.result); t.onerror = () => no(t.error); t.onabort = () => no(t.error);   // v249: a full phone aborts
+      const t = db.transaction('q', mode), out = fn(t.objectStore('q')), shut = () => { try { db.close(); } catch (e) { /* closed */ } };
+      setTimeout(() => { no(new Error('The phone\u2019s photo storage did not answer.')); shut(); }, CFG.PDB_MS || 15000);   // v266: a phone back from sleep can leave this unanswered for good
+      t.oncomplete = () => { ok(out && out.result); shut(); }; t.onerror = () => no(t.error); t.onabort = () => no(t.error);   // v249: a full phone aborts
     });
   }
   let pRead = false;   // v249: the last look at the phone's storage worked
@@ -1533,7 +1543,10 @@
     flushPhotos();
   }
   const pendingPhoto = (b, kind) => photoQ.find(x => x.band === band(b) && x.kind === kind && !x.error);
-  let photoFlushing = false;
+  /* v266 (Joe, 12/31/2026: photos must not wait for the app to be opened again). A pass that stalled kept
+     every later one out until then. It is given up after PHOTO_STUCK_MS, and what is left is tried again by the clock while the app is open. */
+  let photoFlushing = false, photoAt = 0, photoGen = 0;
+  const PHOTO_STUCK_MS = CFG.PHOTO_STUCK_MS || 90000;   // a request gives up by itself at 60 seconds
   /* A refused photo used to be refused for good: marked with the error, never sent again, and
      shown nowhere. From 14 to 20 November the server refused every one of them (it could not
      reach Google Drive), so every photo taken in those days is still sitting on the phone that
@@ -1542,12 +1555,14 @@
      the answer is the same refusal as last time. */
   const photoRetried = new Set();
   async function flushPhotos() {
-    if (photoFlushing || !st.pin) return;
-    photoFlushing = true;
+    if (!st.pin || (photoFlushing && Date.now() - photoAt < PHOTO_STUCK_MS)) return;
+    photoFlushing = true; photoAt = Date.now(); const gen = ++photoGen;
     try {
-      photoQ = await pAll();
+      const all = await pAll(); if (gen !== photoGen) return;   // v266: a newer pass has it
+      photoQ = all;
       ppBack();   // v249
       for (const it of photoQ.slice().sort((a, b) => a.created - b.created)) {
+        if (gen !== photoGen) return; photoAt = Date.now();   // v266
         if (it.kind === 'preop') { if (await ppSend(it) === false) break; continue; }   // v249: whoever is signed in: it belongs to the record, not to a sign-in
         if (it.by && it.by !== st.number) continue;
         const before = it.error || '';
@@ -1593,8 +1608,23 @@
           if (errSay(e) !== before) toast('The tag photo for band ' + it.band + ' did not save: ' + errSay(e));
         }
       }
-    } finally { photoFlushing = false; }
+    } finally { if (gen === photoGen) { photoFlushing = false; ppAgain(); ppPaint(); } }
   }
+  /* v266: signed photos still on this phone: tried again after 10 seconds, then 20, 40, up to 2 minutes, on any screen; the bar says so. */
+  let ppTimer = null, ppTry = 0;
+  function ppAgain() { clearTimeout(ppTimer); if (!st.pin || !ppLeft()) { ppTry = 0; return; } ppTimer = setTimeout(flush, Math.min(120000, (CFG.PP_RETRY_MS || 10000) * Math.pow(2, Math.min(ppTry++, 4)))); }
+  function ppWake() { ppTry = 0; if (ppLeft()) flushPhotos(); }
+  function ppPaint() {
+    const box = document.getElementById('ppbar'); if (!box) return;
+    const n = st.pin ? ppLeft() : 0, was = box.dataset.n || '0', on = navigator.onLine !== false, key = n ? n + '|' + on : '0';
+    if (was === key) return; box.dataset.n = key;
+    box.innerHTML = !n ? '' : '<div class="note warn" data-ppleft="' + n + '"><b>' + n + ' pre-op photo' + (n === 1 ? ' is' : 's are') + ' still to send from this phone.</b> ' +
+      (on ? 'Keep the app open until this message goes away.' : 'There is no signal. Open the app once you have signal and ' + (n === 1 ? 'it goes' : 'they go') + ' by ' + (n === 1 ? 'itself' : 'themselves') + '.') +
+      ' <button type="button" class="plain" data-ppnow>Send now</button></div>';
+    const b = box.querySelector('[data-ppnow]'); if (b) b.onclick = () => { ppTry = 0; b.textContent = 'Sending\u2026'; box.dataset.n = ''; ppRelSave(Object.keys(ppRel()).reduce((a, k) => { a[k] = Object.assign({}, ppRel()[k], { next: 0 }); return a; }, {})); flush(); };
+  }
+  window.addEventListener('online', () => { ppPaint(); ppWake(); });
+  window.addEventListener('offline', ppPaint);
   /* ---------- v249 (backend 223): photos of what a pre-op marked Unacceptable ----------
      A photo is stored on the phone the moment it is taken, by its own ID, and the form keeps the IDs. Nothing is sent until the
      pre-op is signed: signing writes down which record each photo belongs to (ppRel), and from then on it goes by itself, after its
@@ -1605,7 +1635,7 @@
   let ppMem = {}, ppOff = false;
   function ppRel() { if (ppOff) return ppMem; try { return JSON.parse(localStorage.getItem(PP_KEY) || '{}') || {}; } catch (e) { return ppMem; } }
   function ppRelSave(rel) { ppMem = rel; if (ppOff) return; try { localStorage.setItem(PP_KEY, JSON.stringify(rel)); } catch (e) { ppOff = true; } }
-  const ppLeft = room => { const r = ppRel(); return Object.keys(r).filter(k => !room || r[k].room === room).length; };
+  const ppLeft = room => { const r = ppRel(); return Object.keys(r).filter(k => !room || r[k].room === room || (room === MHU2 && areaUnit(r[k].room) === MHU2)).length; };
   async function ppAdd(item, data) {
     const it = { id: uid(), band: '', kind: 'preop', item: item, data: data, by: st.number, created: Date.now() };
     ppKeep[it.id] = it; ppImg[it.id] = data; photoQ = photoQ.concat(it);
@@ -1624,7 +1654,7 @@
     const rel = ppRel();
     Object.keys(items || {}).forEach(k => (items[k].status === 'U' ? items[k].pics || [] : []).forEach(id => { rel[id] = { form: String(cid).slice(0, 14), cid: cid, item: preopLabel(k), room: room, at: Date.now() };
       const it = photoQ.find(x => x.id === id); if (it) { it.rel = rel[id]; if (!ppKeep[id]) pPut(it); } }));
-    ppRelSave(rel);
+    ppRelSave(rel); ppTry = 0; ppPaint();
   }
   function ppBack() {
     Object.keys(ppKeep).forEach(k => { if (!photoQ.some(x => x.id === k)) photoQ.push(ppKeep[k]); });
@@ -1634,21 +1664,22 @@
     if (pRead) Object.keys(rel).forEach(k => { if (Date.now() - (rel[k].at || 0) > 5 * 60000 && !photoQ.some(x => x.id === k)) { delete rel[k]; gone++; } });
     if (gone) ppRelSave(rel);
   }
-  function ppGone(it) { const rel = ppRel(); delete rel[it.id]; ppRelSave(rel); ppDrop([it.id]); if (current === 'home') redraw(true); }
+  function ppGone(it) { const rel = ppRel(); delete rel[it.id]; ppRelSave(rel); ppDrop([it.id]); ppTry = 0; ppPaint(); if (current === 'home') redraw(true); }
   /** One photo on its way. false: no signal, so nothing else is tried either. */
   async function ppSend(it) {
     const r = ppRel()[it.id] || it.rel;
     if (!r) { if (Date.now() - it.created > 36 * 36e5) ppDrop([it.id]); return true; }
     if (st.outbox.some(x => x.clientId === r.cid) || (r.next || 0) > Date.now()) return true;   // its record first
-    if (it.error) { if (photoRetried.has(it.id)) return true; photoRetried.add(it.id); }
     try { await call({ action: 'preopphoto', pid: it.id, form: r.form, item: r.item, data: it.data }); ppGone(it); }
     catch (e) {
-      if (e.offline || e.busy) { photoRetried.delete(it.id); return false; }
+      if (e.offline || e.busy) return false;
       if (/ yet\./.test(e.message)) {   // the record was taken off this phone, or is still landing: asked again now and then, for a week
         if (Date.now() - r.at > 7 * 864e5) ppGone(it); else { const rel = ppRel(); rel[it.id] = Object.assign({}, r, { next: Date.now() + (Date.now() - r.at > 10 * 60000 ? 20 * 60000 : 15000) }); ppRelSave(rel); }
         return true;
       }
-      const was = it.error || ''; it.error = errSay(e); photoRetried.add(it.id); await pPut(it);
+      const was = it.error || ''; it.error = errSay(e); await pPut(it);
+      /* v266: refused (Drive down, say): again after 1 minute, then 2, 4, up to 30, for a week. It used to wait until the app was opened again. */
+      { const rel = ppRel(), k = (r.no || 0) + 1; if (Date.now() - r.at > 7 * 864e5) { ppGone(it); return true; } rel[it.id] = Object.assign({}, r, { no: k, next: Date.now() + Math.min(30, Math.pow(2, k - 1)) * 60000 }); ppRelSave(rel); }
       if (errSay(e) !== was) toast('A pre-op photo (' + r.item + ') did not save yet: ' + errSay(e));
     }
     return true;
@@ -2587,6 +2618,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* The counts wait for a conversation being read, which is what marks its new messages read; never more than 4 seconds. */
   const chatSettled = async () => { for (let i = 0; i < 2 && chatNow && chatNow.out && chatNow.run; i++) await Promise.race([chatNow.run, new Promise(r => setTimeout(r, 2000))]); };
   const backAgain = () => { if (document.hidden || !st.pin || !st.staff) return;
+    ppWake();   // v266: at once, whatever screen this is
     Promise.resolve(flush()).catch(() => {}).then(() => { if (current === 'home' || current === 'board') return refresh(true); return freshCounts(); }).catch(() => {}); };
   document.addEventListener('visibilitychange', backAgain);
   window.addEventListener('pageshow', e => { if (e.persisted) backAgain(); });
@@ -2889,7 +2921,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   let anchorT = null;
   function status() {
     pendDraw(true);   // v217: whatever took an item out of the queue, the notice follows
-    paintMsgIcons();
+    paintMsgIcons(); ppPaint();   // v266
     const el = document.getElementById('sync');
     if (!el) return;
     const waiting = st.outbox.filter(x => !x.error), bad = st.outbox.filter(x => x.error);
@@ -3190,7 +3222,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     scan: ['Hold the band flat in the square, about 4 to 6 inches away.', 'The deer opens by itself. There is no button to press.', 'Not reading? Tap “Take a photo” or “Type the number”.'],
     lugs: ['The top line says how many lugs are in use and how many are empty.', 'Each lug shows the deer in it. An empty lug says “Empty”.', 'Tap a deer to open it.'],
     intake: ['Start at the top: where the deer came from, and what is happening to it.', 'Fill in the hunter and the deer. Anything missing is marked when you finish.', 'Last, photograph the tag. Then tap “Check in and print band”.'],
-    preop: () => roomsOn() ? ['If it asks, tap the room you are checking.', 'Walk the room. Mark each line A (acceptable) or U (unacceptable). A U line opens the camera and asks what was wrong.', 'Tap “Sign and save the record”.']
+    preop: () => oneOn() ? ['MHU-2 has one pre-op for the cutting room and the packaging room. Walk both, even if only one will be used.', 'Mark each line A (acceptable) or U (unacceptable). A U line opens the camera and asks what was wrong.', 'Tap “Sign and save the record”.']
+      : roomsOn() ? ['If it asks, tap the room you are checking.', 'Walk the room. Mark each line A (acceptable) or U (unacceptable). A U line opens the camera and asks what was wrong.', 'Tap “Sign and save the record”.']
       : ['If it asks, tap the unit: MHU-1 or MHU-2.', 'Walk the room. Mark each line A (acceptable) or U (unacceptable). A U line asks what was wrong.', 'Tap “Sign and save the record”.'],
     opssop: ['Walk the floor. Mark each line C (compliant), N (noncompliant) or N/A (does not apply).', 'An N line asks what you found.', 'Tap “Sign and save the record”.'],
     closeout: ['If it asks, pick which close-out this is.', 'Do each job, then mark it Done, No or N/A. A No needs a reason.', 'Tick who did the close-out. Then tap “Sign and close out”.'],
@@ -3238,7 +3271,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '<button type="button" class="helpq" id="helpq" aria-label="Help: how this screen works">?</button></div>'   // v239
         : title ? '<h1>' + title + '</h1>' : '') +
       (st.staff && st.staff.demo ? '<div class="note warn"><b>Demo sign-in.</b> Practice data: nothing here goes into the real Facility Log.</div>' : '') +
-      '<div id="sync" class="status"></div><div id="msg"></div>' + body;
+      '<div id="sync" class="status"></div><div id="ppbar"></div><div id="msg"></div>' + body;   // v266: ppbar
     wireDropLine();
     { const uc = document.getElementById('unitchange'); if (uc) uc.onclick = () => unitSheet(true); }   // v196; v197: anybody, from a small link
     { const hq = document.getElementById('helpq'); if (hq) hq.onclick = () => showScreenHelp(name); }   // v239
@@ -3667,7 +3700,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     // Unsigned pre-op moves to the top of Now and out of Today, so it is never below the work it
     // has to come before. A held line is a different problem and stays where it is, in red.
     const rooms3 = roomsOn(), myRooms = devRooms(), allRooms = myRooms.concat(AREAS_ALL.filter(r => myRooms.indexOf(r) < 0));   // v249: this device's rooms first
-    const preopFirst = rooms3 ? !myRooms.some(r => preRoom(r).done) : !preop.done && !held;
+    const allPo = !oneOn() ? allRooms : devUnit() === MHU2 ? [MHU2, 'MHU-1'] : ['MHU-1', MHU2], myPo = !oneOn() ? myRooms : devUnit() ? [devUnit()] : allPo;   // v266
+    const preopFirst = rooms3 ? !myPo.some(r => r === MHU2 ? preOne().done : preRoom(r).done) : !preop.done && !held;
     const od = opsDuty();
     const preopSub = preop.done
       ? (preop.unit ? preop.unit + ': ' : '') + (held ? held + ' line' + (held === 1 ? '' : 's') + ' still not released — do not use it' : 'Signed ' + esc(preop.time || '') + ' by ' + esc(preop.initials || ''))
@@ -3823,7 +3857,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        day, and a processor knocking off at two in the afternoon should not think it is theirs. Each row opens the form
        it always opened. */
     const cmToday = ((h.closeMissing || []).filter(x => x.iso === workDayIso() && !(h.closeOwed || []).some(o => o.iso === x.iso && (o.unit || '') === (x.unit || ''))))[0] || null;
-    const rows = rooms3 ? allRooms.map(r => Object.assign({ go: 'preop', key: 'preop|' + r, room: r, name: 'Pre-op: ' + r }, preRoomRow(r)))   // v249: each room's own
+    const rows = rooms3 ? allPo.map(r => Object.assign({ go: 'preop', key: 'preop|' + r, room: r, name: 'Pre-op: ' + r }, preRoomRow(r)))   // v249: each room's own
       : [{ go: 'preop', name: 'Pre-op sanitation', state: held ? 'fix' : preop.done ? 'done' : 'due', line: preopSub }];
     /* When the duty is on this person the row has to say so before they meet it as a block at the bench. */
     if (rooms3) { const used = allRooms.filter(r => opRoom(r).used);
@@ -3874,7 +3908,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (nl.length || fl.length) nextStep = nsCard('read', nl.length ? 'Read ' + noticeSay(nl) + (nl.some(x => x.hold !== false) ? ' before you start floor work.' : ' when you get a minute.')
         : (fl[0] === 'hygiene' ? 'Read the Employee Hygiene Program' : 'Tick that you had your HACCP training') + (floorHold().indexOf(fl[0]) >= 0 ? ' before any floor work.' : '.'),
         nsBtn('id="nsread"', nl.length || fl[0] === 'hygiene' ? 'Read it now' : 'Open it'));
-      else if (preopFirst && rooms3) { const one = myRooms.length === 1 ? myRooms[0] : '';
+      else if (preopFirst && rooms3) { const one = myPo.length === 1 ? myPo[0] : '';
         nextStep = nsCard('preop', processing ? 'A deer is on the table. Sign ' + (one ? 'the ' + one + ' pre-op' : 'that room’s pre-op') + ' now.' : 'Sign ' + (one ? 'the ' + one + ' pre-op' : 'your room’s pre-op') + ' before the first deer.',
           nsBtn('data-go="preop"' + (one ? ' data-room="' + one + '"' : ''), 'Sign the pre-op check'), processing); }
       else if (preopFirst) nextStep = nsCard('preop', processing ? 'A deer is on the table. Sign the pre-op check now.' : 'Sign the pre-op check before the first deer.', nsBtn('data-go="preop"', 'Sign the pre-op check'), processing);
@@ -5628,7 +5662,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /* v249 (backend 223): today, one room at a time. A record signed on this phone counts at once, before there is signal to send
      it: nobody waits at the bench for a signature already given. The server's own word replaces it as soon as it comes, and
      one it refused does not count. Home left over from an earlier work day says nothing about today. */
-  const signedHere = (action, room) => st.outbox.filter(x => x.action === action && !x.error && roomOf((x.fields || {}).unit) === room && workDayIso(x.created) === workDayIso());
+  /** The lines of one room in a form this phone signed: a room's own form has "|Walls", the one MHU-2 form "MHU-2 packaging|Walls". */
+  const itemsIn = (f, room) => { const own = roomOf((f || {}).unit), out = {}; Object.keys((f || {}).items || {}).forEach(k => { if ((roomOf(String(k).split('|')[0]) || own) === room) out[preopLabel(k)] = f.items[k]; }); return out; };
+  const signedHere = (action, room) => st.outbox.filter(x => x.action === action && !x.error && (action === 'preop' ? Object.keys(itemsIn(x.fields, room)).length > 0 : roomOf((x.fields || {}).unit) === room) && workDayIso(x.created) === workDayIso());
   const refusedHere = o => !!(o && o.local && st.outbox.some(x => x.clientId === o.local && x.error));
   const homeToday = () => { const t = parse(st.synced); return !t || workDayIso(t.getTime()) === workDayIso(); };
   const clockSay = t => /^\d{1,2}:\d{2}$/.test(String(t || '')) ? t12(t) : String(t || '');
@@ -5636,11 +5672,56 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     let b = (homeToday() && (preopState().rooms || {})[room]) || {};
     if (refusedHere(b)) b = b.was || {};
     b = Object.assign({ room: room, done: false, missing: ((S().roomLines || {})[room] || []).slice(), unacceptable: [], held: [], time: '', initials: '' }, b);
-    signedHere('preop', room).forEach(x => { const f = x.fields, a = {}; Object.keys(f.items || {}).forEach(k => { a[preopLabel(k)] = f.items[k]; });
+    signedHere('preop', room).forEach(x => { const f = x.fields, a = itemsIn(f, room);   // v266
       const rest = l => (l || []).filter(k => !a[k]), bad = Object.keys(a).filter(k => a[k].status === 'U');
-      b = Object.assign({}, b, { done: true, time: f.time || b.time, initials: f.initials || b.initials, missing: rest(b.missing), unacceptable: rest(b.unacceptable).concat(bad), held: rest(b.held).concat(bad.filter(k => !a[k].released)) }); });
+      b = Object.assign({}, b, f.floor ? {} : { done: true, time: f.time || b.time, initials: f.initials || b.initials }, { missing: rest(b.missing), unacceptable: rest(b.unacceptable).concat(bad), held: rest(b.held).concat(bad.filter(k => !a[k].released)) }); });
     b.complete = b.done && !b.missing.length; b.ready = b.complete && !b.held.length;
     return b;
+  }
+  /* ---- v266: MHU-2 as one ---- */
+  const floorLines = room => ((S().floorLines || {})[room] || []);
+  const secLines = (room, l) => (l || []).map(x => x + ' (' + SEC_SAY[room] + ')');
+  /** When today's pre-op was signed, for the floor check: the phone's own signature, or the time on Home. */
+  function oneSince() {
+    const mine = SECS.reduce((a, r) => a.concat(signedHere('preop', r)), []).filter(x => !x.fields.floor).map(x => x.created), here = Math.max(0, ...mine, ...SECS.map(r => (((homeToday() && preopState().rooms) || {})[r] || {}).localAt || 0));
+    if (here) return here;
+    const o = (homeToday() && preopState().one) || {}, t = o.time ? parse(stamp().split(' ')[0] + ' ' + o.time) : null; if (!t) return 0;
+    return t.getTime() > Date.now() + 60000 ? t.getTime() - 864e5 : t.getTime();
+  }
+  function oneFloor(ready) {
+    let f = (homeToday() && (preopState().one || {}).floor) || {}; if (refusedHere(f)) f = f.was || {};
+    const s0 = signedHere('preop', AREA_PACK).filter(x => x.fields.floor).pop(), lines = floorLines(AREA_PACK);
+    if (s0) return { lines: lines, done: true, due: false, time: s0.fields.time, initials: s0.fields.initials };
+    if (f.done || !lines.length || !ready) return Object.assign({}, f, { lines: lines, due: false });
+    const since = oneSince(), at = x => { const t = parse(x); return t ? t.getTime() : 0; };
+    const cut = since > 0 && ((st.home || {}).deer || []).some(d => normU(d['Broken down in'] || d.Location) === MHU2 && [d['Processing started'], d['Breakdown finished']].some(x => at(x) >= since - 59000 && at(x) <= Date.now() + 60000));   // a time on a record has no seconds
+    const again = SECS.some(r => signedHere('preop', r).some(x => !x.fields.floor));   // signed again here since Home was read
+    return Object.assign({}, f, { lines: lines, due: cut || (!!f.due && !again) });
+  }
+  function preOne() {
+    const c = preRoom(AREA_CUT), p = preRoom(AREA_PACK), by = { [AREA_CUT]: c, [AREA_PACK]: p }, l = [c, p], due = SECS.filter(r => !by[r].done || !by[r].complete), o = (homeToday() && preopState().one) || {}, mins = b => { const m = /^(\d{1,2}):(\d{2})/.exec(b.time || ''); return m ? ((+m[1] + 20) % 24) * 60 + +m[2] : -1; };   // the work day starts at 4
+    const last = l.filter(b => b.done).sort((a, b) => mins(a) - mins(b)).pop() || {};
+    return { by: by, any: l.some(b => b.done), done: !due.length, due: due, time: last.time || o.time || '', initials: last.initials || o.initials || '',
+      held: secLines(AREA_CUT, c.held).concat(secLines(AREA_PACK, p.held)), floor: oneFloor(!due.length) };
+  }
+  /** Why a job in one MHU-2 room has to wait. The same words as the backend's oneGate_. */
+  function oneWhy(room) {
+    const o = preOne(), other = room === AREA_CUT ? AREA_PACK : AREA_CUT, none = SECS.filter(r => !o.by[r].done);
+    if (none.length === 2) return 'No pre-op sanitation record has been signed today for MHU-2.';
+    if (none.length) return 'The MHU-2 pre-op is not finished: its ' + SEC_SAY[none[0]] + ' section is still to do.';
+    if (o.by[room].held.length) return room + ': ' + few(o.by[room].held) + ' is still not released, so nothing should be using it.';
+    const fl = o.by[other].held.filter(x => floorLines(other).indexOf(x) >= 0);
+    if (fl.length) return other + ': ' + few(fl) + ' is still not released, and a floor line holds up both MHU-2 rooms.';
+    const miss = secLines(AREA_CUT, o.by[AREA_CUT].missing).concat(secLines(AREA_PACK, o.by[AREA_PACK].missing));
+    return miss.length ? 'The MHU-2 pre-op is not finished \u2014 ' + few(miss) + ' still unanswered.' : '';
+  }
+  function oneRow() {
+    const o = preOne(), dr = o.done ? null : poMarked(MHU2), left = ppLeft(MHU2), k = o.held.length;
+    return { state: k ? 'fix' : o.done ? 'done' : 'due', line: 'Cutting and packaging rooms · ' + (k ? 'NOT RELEASED: ' + few(o.held) + '. Do not use ' + (k === 1 ? 'it' : 'them')
+      : o.done ? 'Signed ' + clockSay(o.time) + ' by ' + o.initials + (o.floor.done ? ' · packaging floor checked again ' + clockSay(o.floor.time) : o.floor.due ? ' · check the packaging floor again before any grinding or packaging' : '')
+      : dr ? 'Started on this device: ' + dr.n + ' of ' + dr.of + ' marked. Open it to finish'
+      : o.any ? 'Not finished: the ' + o.due.map(r => SEC_SAY[r]).join(' and the ') + ' still to do' : 'Sign it before any breakdown, grinding or packaging in MHU-2') +
+      (left ? ' · ' + left + ' photo' + (left === 1 ? '' : 's') + ' still to send from this device' : '') };
   }
   function opRoom(room) {
     let o = (homeToday() && ((st.home.opsDuty || {}).rooms || {})[room]) || {};
@@ -5652,6 +5733,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const roomLine = (room, t) => (roomSay(room) ? roomSay(room) + ' · ' : '') + t;
   /** A room's pre-op on Home and on the list of rooms: due, signed, or not released. */
   function preRoomRow(room) {
+    if (room === MHU2) return oneRow();   // v266
     const b = preRoom(room), dr = b.done ? null : poMarked(room), left = ppLeft(room);
     return { state: b.held.length ? 'fix' : b.done && b.complete ? 'done' : 'due', line: roomLine(room,
       b.held.length ? 'NOT RELEASED: ' + few(b.held) + '. Do not use ' + (b.held.length === 1 ? 'it' : 'them')
@@ -5665,7 +5747,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       : mine && o.active ? 'Yours today, since ' + t12(o.from || '') + '. No deer starts until it is signed' : mine ? 'Yours today, from ' + t12(o.from || '')
       : o.used ? 'Mid shift' + (o.name ? ' · with ' + o.name + ' today' : ' · used today, so it needs one') : 'Not used today: no record needed') };
   }
-  const roomWhy = room => { const b = preRoom(room);
+  const roomWhy = room => { if (oneOn() && isArea(room)) return oneWhy(room);   // v266
+    const b = preRoom(room);
     return !b.done ? 'No pre-op sanitation record has been signed today for ' + room + '.'
       : b.held.length ? room + ': ' + few(b.held) + ' is still not released, so nothing should be using it.'
       : !b.complete ? room + '\u2019s pre-op is not finished \u2014 ' + few(b.missing) + ' still unanswered.' : ''; };
@@ -5702,7 +5785,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   const preopBlock = (kind, d) => {
     if (roomsOn()) {   // v249: the room the job is done in, and no other
       const room = roomFor(kind, devUnit() || (placeOf(d) === 'MHU-2' || kind !== 'start' ? 'MHU-2' : 'MHU-1')), why = roomWhy(room), other = room === 'MHU-1' ? AREA_CUT : 'MHU-1';
-      return why ? { unit: room, room: room, other: other, why: why, stale: !devUnit() && kind === 'start' && preRoom(other).ready } : null;
+      const po = oneOn() ? areaUnit(room) : room;   // v266
+      return why ? { unit: po, room: po, other: oneOn() ? areaUnit(other) : other, why: why, stale: !devUnit() && kind === 'start' && (oneOn() ? !roomWhy(other) : preRoom(other).ready) } : null;
     }
     const need = unitsNeeded(kind, d).filter(u => !unitReady(u));
     if (!need.length) return null;
@@ -5796,7 +5880,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (kind === 'grind' && d && !d['First pack #'] && lateAsk('grind', d, () => act(kind, d, box, after))) return;   // v237: the facility's hours
     // v171: one lug, one deer. v183: the dry-erase board is checked and ticked before package numbers or the finish form open.
     // v249 (backend 223): grinding and packaging wait for the packaging room's pre-op (MHU-1's on a device there).
-    if ((kind === 'grind' || kind === 'finish') && roomsOn() && !isViewer() && (devUnit() || !unitNeed())) { const g = preopBlock(kind, d); if (g) return preopStop(g, d, box, after); }
+    if ((kind === 'grind' || kind === 'finish' || (kind === 'weigh' && oneOn() && devUnit() !== 'MHU-1')) && roomsOn() && !isViewer() && (devUnit() || !unitNeed())) { const g = preopBlock(kind, d); if (g) return preopStop(g, d, box, after);
+      if (oneOn() && devUnit() !== 'MHU-1' && d && !d['First pack #'] && preOne().floor.due) return floorGo(d, kind); }   // v266: a deer was broken down since the pre-op
     if ((kind === 'grind' || kind === 'finish') && !isViewer() && !packGate(kind, d, box, after)) return;
     // v175: Start on a deer that is already being processed (a card drawn before it was) shows who has it.
     if (kind === 'start' && d) { const live = deerList().filter(x => band(x.Band) === band(d.Band)).pop(); if (live && live.Status === 'Processing') return showDeer(d.Band, false, 'already'); }
@@ -6906,10 +6991,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (moved) return; moved = true; nsClose();
         celStop();   // v210: celebrated on the queue; refused, so it goes and the reason shows
         // Refused: nothing was saved. Take it out of the queue and put the button back, with the reason beside it.
+        const kept = e.needFloorCheck ? st.outbox.filter(x => sent.indexOf(x.clientId) >= 0).map(x => ({ action: x.action, fields: x.fields, label: x.label })) : [], keptPic = weighPhotoAfter;   // v266
         st.outbox = st.outbox.filter(x => sent.indexOf(x.clientId) < 0); save(); status(); phDrop(x => sent.indexOf(x.id) >= 0);   // v265
         sent.forEach(id => { delete waiters[id]; });
         pressOff(H, false);
         weighPhotoAfter = null;
+        if (e.needFloorCheck) return floorGo(d, kind, kept, keptPic);   // v266: the weights typed go in once the floor is checked
         if (kind === 'bddone') { const gone = photoQ.filter(x => x.kind === 'shot' && x.band === band(d.Band)); photoQ = photoQ.filter(x => gone.indexOf(x) < 0); gone.forEach(x => pDel(x.id)); }   // v245: the form still has it
         // v226 (backend 200): the server's range asked for a re-weigh the phone's did not: weigh again, typed fresh.
         if (kind === 'weigh' && (e.ask === 'reweigh' || e.ask === 'reweighwhy')) {
@@ -9071,6 +9158,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const gmk = navMark();   // v226
     cid = cid || uid(); tries = tries || 0;   // v191: one client ID for every try
     grindAt = grindAt.cid === cid ? grindAt : { cid: cid, at: stamp() };   // v237: judged by the first tap
+    if (oneOn() && st.outbox.some(x => x.action === 'preop' && !x.error)) box.innerHTML = '<p class="status">Sending the pre-op first\u2026</p>';
+    for (let i = 0; i < 20 && oneOn() && navigator.onLine !== false && st.outbox.some(x => x.action === 'preop' && !x.error && (!x.by || x.by === st.number)); i++) { flush(); await new Promise(r => setTimeout(r, 500)); }   // v266: signed a moment ago on this phone
     box.innerHTML = '<p class="status">Getting package numbers…</p>' +
       '<button class="btn ghost u-mt-10" id="gx">Cancel</button>';
     { const x = document.getElementById('gx'); if (x) x.onclick = back; }
@@ -9091,6 +9180,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         await new Promise(r => setTimeout(r, Math.min(PEND_MS, 3000)));
         if (box.isConnected) return grind(d, box, after, crew, cid, tries + 1);
       }
+      if (e.needFloorCheck && box.isConnected) return floorGo(d, 'grind');   // v266
       // The backend names the blocking deer in its message; pull the band back out of it so the
       // way to that deer can be one tap rather than a hunt through the board.
       const m = /Band (\d{10}) is on the grinder/.exec(e.message || '');
@@ -12185,7 +12275,12 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     return '<p class="status">As of ' + esc(when(x.at)) + (stale ? ' (last loaded)' : '') + ' · <button class="plain" id="fs-refresh" style="padding:0">Refresh</button></p>' +
       (x.openHelp ? '<div class="note bad"><b>' + x.openHelp + ' open help request' + (x.openHelp > 1 ? 's' : '') + '.</b> See Home.</div>' : '') +
       (x.ssop ? '<div class="card' + (!x.ssop.preop.done || (x.ssop.preop.held || []).length ? ' red' : '') + '"><b>Sanitation records, today</b>' +
-        (x.ssop.preop.rooms ? AREAS_ALL.map(k => { const b = x.ssop.preop.rooms[k] || {}, l = b.held || [];   // v249: each room's own
+        (x.ssop.preop.one && x.ssop.preop.rooms ? (o => '<div data-stroom="MHU-2" class="' + (o.done && !SECS.some(k => ((x.ssop.preop.rooms[k] || {}).held || []).length) ? 'status' : 'note bad') + '"><b>MHU-2:</b> ' +   // v266: one, with its two sections
+            (!o.any ? 'no pre-op signed today. Nothing starts there until it is.' : (o.done ? 'pre-op signed ' + esc(clockSay(o.time)) + ' by ' + esc(o.initials || '') : 'pre-op not finished') +
+              SECS.map(k => { const b = x.ssop.preop.rooms[k] || {}, l = b.held || [], n = (b.unacceptable || []).length; return '<div data-stsec="' + esc(k) + '">' + esc(SEC_SAY[k].charAt(0).toUpperCase() + SEC_SAY[k].slice(1)) + ': ' + (!b.done ? 'still to do' : l.length ? '<b>not released: ' + esc(l.join(', ')) + '.</b> Nothing should be using it' :
+                !b.complete ? 'not finished: ' + esc(few(b.missing)) + ' still to mark' : n ? n + ' line' + (n === 1 ? '' : 's') + ' unacceptable, released' : 'all lines acceptable') + '</div>'; }).join('') +
+              (o.floor && o.floor.done ? '<div>Packaging floor checked again ' + esc(clockSay(o.floor.time)) + ' by ' + esc(o.floor.initials || '') + '</div>' : o.floor && o.floor.due ? '<div>Packaging floor: to be checked again before any grinding or packaging</div>' : '')) + '</div>')(x.ssop.preop.one) : '') +
+        (x.ssop.preop.rooms ? (x.ssop.preop.one ? ['MHU-1'] : AREAS_ALL).map(k => { const b = x.ssop.preop.rooms[k] || {}, l = b.held || [];   // v249: each room's own
             return '<div class="' + (b.done && !l.length ? 'status' : 'note bad') + '" data-stroom="' + esc(k) + '"><b>' + esc(k) + ':</b> ' + (!b.done ? 'no pre-op signed today. Nothing starts there until it is.' :
               'pre-op signed ' + esc(clockSay(b.time)) + ' by ' + esc(b.initials || '') + (l.length ? '. <b>Not released: ' + esc(l.join(', ')) + '.</b> Nothing should be using it.' :
               !b.complete ? ', not finished: ' + esc(few(b.missing)) + ' still to mark' : (b.unacceptable || []).length ? ' · ' + b.unacceptable.length + ' line(s) unacceptable, all released' : ' · all lines acceptable')) + '</div>'; }).join('')
@@ -17069,7 +17164,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const names = l => (l || []).map(x => esc(x.name)).join(', ') || 'nobody', lines = l => '<ul class="u-pl-18 u-m-4_0">' + l + '</ul>';
     const head = k => '<b class="u-fs-18">' + esc(k.unit + ' close-out of ' + k.date) + '</b><div data-ckscore>The next pre-op scored it <b>' + esc(k.score) + '%</b> <span class="status">' + esc('pre-op ' + k.preDate + (k.preBy ? ' by ' + k.preBy : '')) + '</span></div>';
     const facts = k => (k.wasSigned ? '' : '<div class="note warn" data-ckunsigned>Nobody signed this close-out before the pre-op' + (k.signed ? '. ' + esc(k.signedBy) + ' signed it late, ' + esc(when(k.signedAt)) + '.' : '. It pays its crew only once somebody signs it.') + '</div>') +
-      '<div class="u-mt-8" data-ckbad><b>What the pre-op marked unacceptable (' + k.badLines.length + ')</b>' + (k.badLines.length ? lines(k.badLines.map(x => '<li>' + esc(x.item) + (x.note ? ': ' + esc(x.note) : '') + '</li>').join('')) : '<div class="status">None: it failed because nobody had signed it.</div>') + '</div>' +
+      '<div class="u-mt-8" data-ckbad><b>What the pre-op marked unacceptable (' + k.badLines.length + ')</b>' + (k.badLines.length ? lines(k.badLines.map(x => '<li>' + esc(x.item) + (isArea(x.unit) && (k.badLines.some(y => normArea(y.unit) !== normArea(k.unit)) || oneDay(isoDate(parse(k.preDate) || new Date(0)))) ? ' <span class="status" data-ckroom>(' + SEC_SAY[normArea(x.unit)] + ')</span>' : '') + (x.note ? ': ' + esc(x.note) : '') + '</li>').join('')) : '<div class="status">None: it failed because nobody had signed it.</div>') + '</div>' +
       (k.closeLines.length ? '<details data-cklines><summary>The close-out as signed (' + k.closeLines.length + ' lines' + (k.signedBy ? ', ' + esc(k.signedBy) : '') + ')</summary>' + lines(k.closeLines.map(x => '<li>' + esc(x.item) + ': <b>' + esc(x.status) + '</b>' + (x.note ? ' · ' + esc(x.note) : '') + '</li>').join('')) + '</details>' : '') +
       '<div class="u-mt-8" data-ckcrews><div><b>Close-out crew:</b> ' + names(k.crew) + '</div><div><b>Pre-op crew:</b> ' + names(k.preCrew) + '</div><div><b>Pool:</b> ' + usd(k.pool) + '</div></div>';
     const open = k => { const d = ckDraft[k.id] || (ckDraft[k.id] = { note: '', photos: [] });
@@ -18437,8 +18532,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
    * The lines come from Settings, so a line can be added or reworded without a new app version.
    */
   const PREOP_FALLBACK = ['Trolleys', 'Splitting saw', 'Sinks', 'S-hooks', 'Knives', 'Hand saw', 'Utensils',
-    'Switches and controls', 'Knife sanitizer', 'Aprons', 'Boots', 'Employee clothing', 'Walls', 'Floor and ceiling',
-    'Cooler', 'Sanitizer temp'];
+    'Switches and controls', 'Knife sanitizer', 'Aprons', 'Walls', 'Floor and ceiling', 'Floor drain & grates', 'Floor squeegeed',
+    'Cooler', 'Sanitizer temp'];   // v266: Joe's list of 12/31/2026
   const OP_FALLBACK = ['Employee clothing', 'Hand soap and towels', 'Hand washing procedures', 'Equipment',
     'Condensation', 'Floors', 'Walls', 'Ceilings', 'Knife sanitizer temp', 'Saw sanitizer temp',
     'Knives', 'Aprons', 'Boots', 'Garbage bins', 'Water pooling', 'Bleeding area', 'Insect control'];
@@ -18524,7 +18619,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
        A record that wants sections supplies label() and group(): the pre-op one does, because the
        two units hold different equipment; the operational one does not and renders exactly as
        before. */
-    const label = cfg.label || (it => it);
+    const label = cfg.label || (it => it), sayIt = cfg.say || label;   // v266: the line with its room, where two rooms are on one form
     const groupOf = cfg.group || (() => '');
     items.forEach(it => { state[it] = Object.assign({ status: '', note: '' }, cfg.pics ? { pics: [] } : {}); FIXES.forEach(f => { state[it][f[0]] = false; }); });
     const lugLine = cfg.lugs ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';   // v214: the panel goes under it
@@ -18533,7 +18628,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const lugBox = () => boardOn ? closeBoardHtml(cfg.forDate, cfg.lugs) : cfg.lugs ? cfg.lugs.html() : '';
     const boxLine = (cfg.lugs || boardOn) ? (items.find(it => LUG_LINE_RE.test(label(it))) || '') : '';
     const row = (it, i) => (groupOf(it) && groupOf(it) !== (i ? groupOf(items[i - 1]) : null)
-        ? '<div class="grp" style="margin-top:' + (i ? '18px' : '2px') + '">' + esc(groupOf(it)) + '</div>' : '') +
+        ? '<div class="grp" style="margin-top:' + (i ? '18px' : '2px') + '">' + esc(groupOf(it)) + '</div>' + (cfg.groupAll ? '<button type="button" class="btn ghost u-w-full" data-allin="' + esc(groupOf(it)) + '">Mark every ' + esc(groupOf(it).toLowerCase()) + ' line A</button>' : '') : '') +
       '<div class="line" data-q data-it="' + esc(it) + '"><div class="nm">' + esc(label(it)) + '</div>' +
       '<div class="seg">' + cfg.choices.map(ch => '<button type="button" data-set="' + ch[0] + '" class="' + ch[2] + '">' + esc(ch[1]) + '</button>').join('') + '</div></div>' +
       '<div class="fix" data-fix="' + esc(it) + '" hidden>' + cfg.fixHtml(it, i) + '</div>' + (boxLine && it === boxLine ? lugBox() : '');   // v216
@@ -18543,8 +18638,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       (cfg.crew ? SIDE_HTML : '') +   // v233
       '<label for="sin">Your initials</label><input id="sin" type="text" maxlength="4" autocapitalize="characters" value="' + esc(myInitials()) + '" autocorrect="off" autocomplete="off" spellcheck="false">' +
       '<p class="status">' + cfg.intro + '</p></div>' +
-      '<div class="card" data-seq><button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>' +
-      '<p class="status u-mt-8">Walk the room first. Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
+      '<div class="card" data-seq>' + (cfg.groupAll ? '' : '<button class="btn ghost" id="allgood" style="width:100%">' + esc(cfg.allLabel) + '</button>') +
+      '<p class="status u-mt-8">' + (cfg.walk || 'Walk the room first.') + ' Your initials go on this record: ' + esc(cfg.allWhy) + '</p>' +
       '<div class="u-mt-10">' + items.map(row).join('') + '</div>' +
       // v171 (backend 148): who did the close-out. v175: nobody ticked; whoever said Yes at clock-out and whoever is still here are listed.
       ((cfg.lugs || boardOn) && !boxLine ? lugBox() : '') +   // v214: no line names the lugs, so the panel comes before the crew; v216: the board list
@@ -18596,6 +18691,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       items.forEach(it => { if (!state[it].status && !(wait && it === lugLine)) { state[it].status = cfg.goodValue; paint(it); } });
       if (wait && !state[lugLine].status) cfg.lugs.block(true);
     };
+    box.querySelectorAll('[data-allin]').forEach(b => b.onclick = () => { items.forEach(it => { if (groupOf(it) === b.dataset.allin && !state[it].status) { state[it].status = cfg.goodValue; paint(it); } }); });   // v266: a room at a time
     /* v214: the form as it was before "Packaged: finish it now" or "Empty: free it". */
     const readDraft = () => ({ state: JSON.parse(JSON.stringify(state)), initials: (document.getElementById('sin') || {}).value || '', time: (document.getElementById('stm') || {}).value || '',
       crew: crewRead(crewId), lb: ((($app.querySelector('[data-lb].on') || {}).dataset) || {}).lb || '', lbnote: (document.getElementById('lbnote') || {}).value || '',
@@ -18630,7 +18726,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       if (!initials) return err('Put your initials on the record.');
       const blank = items.filter(it => !state[it].status);
       // Names, not keys — the key carries the unit prefix and nobody should ever see it.
-      if (blank.length) return err('Still to mark: ' + blank.slice(0, 4).map(label).join(', ') + (blank.length > 4 ? ' and ' + (blank.length - 4) + ' more' : '') + '.');
+      if (blank.length) return err('Still to mark: ' + blank.slice(0, 4).map(sayIt).join(', ') + (blank.length > 4 ? ' and ' + (blank.length - 4) + ' more' : '') + '.');
       const bad = items.filter(it => state[it].status === cfg.badValue);
       const held = bad.filter(it => cfg.heldTest(state[it]));
       // A record can want more than "every line marked" — the close-out wants a reason on any line
@@ -18647,7 +18743,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       // v222 (Joe, 12/17/2026): the celebration first, on the tap, before anything is sent; what it did goes on the record.
       const celWhy = cfg.name === 'closeout' ? (celPlay('closeout', { crew: cfg.crew ? crewRead('ccrew') : [], unit: cfg.unit || '' }) || 'not played') : '';
       const sendF = Object.assign({ initials, time: document.getElementById('stm').value, items: state }, cfg.crew ? { crew: crewRead('ccrew') } : {}, cfg.pcrew ? { crew: crewRead('pcrew') } : {},
-        cfg.unit ? { unit: cfg.unit } : {}, cfg.boh ? { boh: 1 } : {}, cfg.pics ? { photos: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}, celWhy ? { cel: celWhy } : {});   // v214: lug; v222: the celebrations
+        cfg.unit ? { unit: cfg.unit } : {}, cfg.more || {}, cfg.boh ? { boh: 1 } : {}, cfg.pics ? { photos: 1 } : {}, cfg.forDate ? { forDate: cfg.forDate } : {}, cfg.closeDay ? { day: cfg.closeDay } : {}, ext, cfg.lugs && cfg.lugs.send().length ? { lugs: cfg.lugs.send() } : {}, celWhy ? { cel: celWhy } : {});   // v214: lug; v222: the celebrations
       if (cfg.send) return cfg.send(sendF, err, bad.map(label));   // v228: the close-out asked at clock-in is sent at once, so the clock-in can follow it
       const qid = queue(cfg.action, sendF, cfg.title);
       if (cfg.signed) cfg.signed(qid, sendF);   // v249
@@ -18665,7 +18761,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       // The callback writes a message a person reads, so it gets names rather than keys.
       if (cfg.name === 'closeout') { sharedAfter('closeout'); coDraftClear(); }   // v216: a shared device signs out after a close-out; v217: signed, so no draft
       unitOk = {};   // v221: signed, so the next form asks for its unit again
-      cfg.done(bad.map(label), held.map(label), crewNow, items.length);   // v221: and how many lines were answered
+      cfg.done(bad.map(sayIt), held.map(sayIt), crewNow, items.length);   // v221: and how many lines were answered
     };
     if (cfg.unitReq && cfg.landUnit) unitLand(cfg.crew ? 'counit' : 'pounit');   // v221
   }
@@ -18708,15 +18804,15 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   }
   /* v249: which room. This device's own (two in MHU-2), or all three when it has no unit or somebody taps "Different unit". */
   function roomPickHtml(kind, all) {
-    const list = all ? AREAS_ALL : devRooms();
-    return '<div class="card" id="roompick" data-kind="' + kind + '"><b class="u-fs-18">Which room is this ' + (kind === 'preop' ? 'pre-op' : 'record') + ' for?</b>' +
+    const po = kind === 'preop' && oneOn(), list = po ? poRooms() : all ? AREAS_ALL : devRooms();   // v266
+    return '<div class="card" id="roompick" data-kind="' + kind + '"><b class="u-fs-18">Which ' + (po ? 'unit' : 'room') + ' is this ' + (kind === 'preop' ? 'pre-op' : 'record') + ' for?</b>' +
       list.map(r => { const x = kind === 'preop' ? preRoomRow(r) : opRoomRow(r); return '<button type="button" class="btn alt roomgo" data-roomgo="' + esc(r) + '" data-chk="' + x.state + '"><b>' + esc(r) + (x.state === 'done' ? ' ✓' : '') + '</b><small>' + esc(x.line) + '</small></button>'; }).join('') +
-      (devUnit() && !all ? '<p style="margin:12px 0 0"><button type="button" class="plain" data-roomall>Different unit</button></p>' : '') + '</div>';
+      (devUnit() && !all && !po ? '<p style="margin:12px 0 0"><button type="button" class="plain" data-roomall>Different unit</button></p>' : '') + '</div>';
   }
   const roomTopHtml = (kind, room) => { const b = kind === 'preop' ? preRoom(room) : opRoom(room);
     return '<div class="card" id="roomtop"><b class="u-fs-20">' + esc(room) + '</b>' + (roomSay(room) ? '<div class="status u-m-0">' + esc(roomSay(room)) + '</div>' : '') +
       (b.done ? '<p class="status u-m-6_0_0" data-roomagain>Signed today at ' + esc(clockSay(b.time)) + ' by ' + esc(b.initials || '') + '. Signing again adds a second record' + (kind === 'preop' ? ', and the latest answer to each line counts' : '') + '.</p>' : '') +
-      '<button type="button" class="plain" data-roomother style="padding:8px 0 0">' + (devUnit() === 'MHU-1' ? 'Different unit' : 'Different room') + '</button></div>'; };
+      '<button type="button" class="plain" data-roomother style="padding:8px 0 0">' + (devUnit() === 'MHU-1' || (kind === 'preop' && oneOn()) ? 'Different unit' : 'Different room') + '</button></div>'; };
   function roomWire(kind) {
     const go = kind === 'preop' ? showPreop : showOpSsop;
     $app.querySelectorAll('[data-roomgo]').forEach(b => b.onclick = () => go(b.dataset.roomgo));
@@ -18725,32 +18821,83 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     $app.querySelectorAll('[data-backlog]').forEach(b => b.onclick = () => showLugs());
   }
   let poArgs = null, opArgs = null;   // what a redraw of the screen keeps
-  function showPreopRoom(room, all, own) {
-    room = roomOf(room) || (!all && devRooms().length === 1 ? devRooms()[0] : '');
-    poArgs = { room: room, all: all, own: own };
-    if (!room) { ssopCss(); frame('preop', '', roomPickHtml('preop', all && !own) + backlogCard()); return roomWire('preop'); }
-    tagCss();
-    const lines = ((S().roomLines || {})[room]) || [], was = { a: preRoom(room) };
-    lineRecord({ unit: room, pcrew: true, boh: true, pics: S().preopPics || 3, draftKey: poKey(room), draft: poDraftFor(room),
-      top: roomTopHtml('preop', room) + backlogCard(), wire: () => roomWire('preop'),
-      name: 'preop', title: 'Pre-op sanitation, ' + room, formTitle: 'Pre-Operational Sanitation Record, ' + room, action: 'preop',
-      items: () => lines.map(k => '|' + k), label: preopLabel,
+  /* v266: what every pre-op form of a room has: A or U, a photo and a note for U, the four steps. `say` names a line in a message. */
+  const poCfg = say => ({ name: 'preop', action: 'preop', pics: S().preopPics || 3, label: preopLabel,
       choices: [['A', 'A', 'good'], ['U', 'U', 'bad']],
       goodValue: 'A', badValue: 'U', badWord: 'unacceptable', heldWord: 'not released',
       heldTest: x => !x.released,
-      intro: 'Before any deer is touched in this room. A = acceptable, U = unacceptable. A line marked U needs a photo and what was wrong. It has to be recleaned, resanitized, reinspected and released before it is used.',
       allLabel: 'Mark every line A', allWhy: 'change any line you found a problem with.',
       saveLabel: 'Sign and save the record',
       fixHtml: (it, i) => ppBoxHtml(it, i, S().preopPics || 3) + '<input type="text" data-note placeholder="What was wrong?" aria-label="What was wrong?" maxlength="200">' +
         '<div style="margin-top:10px"><b>Actions for rejected equipment</b></div><div class="fl">' + FIXES.map(f => '<label><input type="checkbox" data-f="' + f[0] + '"> ' + f[1] + '</label>').join('') + '</div>',
       extraCheck: (items, state) => { const bad = items.filter(k => state[k].status === 'U'), np = bad.filter(k => !state[k].pics.length), nn = bad.filter(k => !String(state[k].note || '').trim()), at = np[0] || nn[0];
-        if (at) { const l = $app.querySelector('[data-it="' + CSS.escape(at) + '"]'); if (l) l.scrollIntoView({ block: 'center' }); toast((np.length ? 'Take a photo of ' : 'Say what was wrong with ') + few((np.length ? np : nn).map(preopLabel)) + '.'); }
-        return [np.length ? 'Take a photo of ' + few(np.map(preopLabel)) + '.' : '', nn.length ? 'Say what was wrong with ' + few(nn.map(preopLabel)) + '.' : ''].filter(String).join(' '); },
-      signed: (cid, f) => {
-        ppSigned(cid, room, f.items); poLive = null; poDraftPut(poKey(room), null); poArgs = null;
-        const p = st.home.preopToday = st.home.preopToday || {}; p.rooms = Object.assign({}, p.rooms); p.rooms[room] = Object.assign(preRoom(room), { local: cid, was: was.a }); p.done = true; save();
-      },
-      done: (bad, held, crew, total) => showHome(preopDone(room, bad, held, total, bad.length ? ppLeft(room) : 0)) });
+        if (at) { const l = $app.querySelector('[data-it="' + CSS.escape(at) + '"]'); if (l) l.scrollIntoView({ block: 'center' }); toast((np.length ? 'Take a photo of ' : 'Say what was wrong with ') + few((np.length ? np : nn).map(say)) + '.'); }
+        return [np.length ? 'Take a photo of ' + few(np.map(say)) + '.' : '', nn.length ? 'Say what was wrong with ' + few(nn.map(say)) + '.' : ''].filter(String).join(' '); } });
+  const secSay = k => { const r = roomOf(String(k).split('|')[0]); return preopLabel(k) + (SEC_SAY[r] ? ' (' + SEC_SAY[r] + ')' : ''); };
+  /** Signed here: counted for each of its rooms before it is sent; a refusal puts back what was there. */
+  const poLocal = (cid, rooms, was) => { const p = st.home.preopToday = st.home.preopToday || {}; p.rooms = Object.assign({}, p.rooms); rooms.forEach(r => { p.rooms[r] = Object.assign(preRoom(r), { local: cid, was: was[r] }); }); return p; };
+  /** The one MHU-2 pre-op: both sections, or the one an older phone left. */
+  function showPreopOne() {
+    tagCss();
+    const o = preOne(), secs = o.due.length === 1 ? o.due : SECS.slice(), was = { [AREA_CUT]: o.by[AREA_CUT], [AREA_PACK]: o.by[AREA_PACK] }, first = !o.any;
+    lineRecord(Object.assign(poCfg(secSay), { unit: MHU2, pcrew: true, boh: true, more: { one: 1 }, draftKey: poKey(MHU2), draft: poDraftFor(MHU2), say: secSay, groupAll: true,
+      top: '<div class="card" id="roomtop"><b class="u-fs-20">MHU-2</b><div class="status u-m-0">' + (secs.length === 2 ? 'One pre-op for both rooms: the cutting room and the packaging room.' : 'The ' + SEC_SAY[secs[0]] + ' section is still to do. The other one is signed.') + '</div>' +
+        (o.done ? '<p class="status u-m-6_0_0" data-roomagain>Signed today at ' + esc(clockSay(o.time)) + ' by ' + esc(o.initials) + '. Signing again adds a second record, and the latest answer to each line counts.</p>' : '') +
+        (o.floor.due ? '<button type="button" class="btn alt" data-floorgo style="margin-top:8px">Check the packaging floor only</button>' : '') +
+        '<button type="button" class="plain" data-roomother style="padding:8px 0 0">Different unit</button></div>' + backlogCard(),
+      wire: () => { roomWire('preop'); $app.querySelectorAll('[data-floorgo]').forEach(b => b.onclick = () => floorGo(null, '')); },
+      walk: secs.length === 2 ? 'Walk both rooms first.' : '',
+      title: 'Pre-op sanitation, MHU-2', formTitle: 'Pre-Operational Sanitation Record, MHU-2',
+      items: () => secs.reduce((a, r) => a.concat(((S().roomLines || {})[r] || []).map(k => r + '|' + k)), []),
+      group: k => SEC_SAY[String(k).split('|')[0]].replace(/^./, m => m.toUpperCase()),
+      intro: 'Before any breakdown, grinding or packaging in MHU-2. Check both rooms, even if only one will be used. A = acceptable, U = unacceptable. A line marked U needs a photo and what was wrong. It has to be recleaned, resanitized, reinspected and released before it is used. A floor line that is not released holds up both rooms.',
+      signed: (cid, f) => { ppSigned(cid, MHU2, f.items); poLive = null; poDraftPut(poKey(MHU2), null); poArgs = null; const p = poLocal(cid, secs, was); secs.forEach(r => { p.rooms[r].localAt = Date.now(); }); p.done = true; save(); showPreopOne.f = f; },
+      done: (bad, held) => showHome(oneScoreHtml(showPreopOne.f, secs, first) + preopDone('', bad, held, 0, bad.length ? ppLeft(MHU2) : 0).replace(/^Pre-op record/, 'MHU-2 pre-op record')) }));
+  }
+  /* What each room's lines came to. Which close-out it counts for is worked out by the backend, once, and shows on Close-outs. */
+  function oneScoreHtml(f, secs, first) {
+    if (!S().preopMove || !f) return '';
+    return '<b data-onescore>' + secs.map(r => { const a = itemsIn(f, r), k = Object.keys(a), ok = k.filter(x => a[x].status === 'A').length; return SEC_SAY[r].replace(/^./, m => m.toUpperCase()) + ': ' + ok + ' of ' + k.length + ' acceptable'; }).join('. ') + '.</b> ' +
+      (first ? 'Each section scores that room’s last close-out, once. Close-outs shows which lines counted. ' : 'The first pre-op after a close-out scored it; this one does not score it again. ');
+  }
+  /* The packaging room's floor lines again, when a deer was broken down since the pre-op. Then back to the deer it was asked for. */
+  let floorBack = null;
+  function floorGo(d, kind, again, pic) { floorBack = d ? { band: band(d.Band), kind: kind, again: again || [], pic: pic || null } : null; showPreop('floor'); }
+  function showFloorCheck() {
+    tagCss();
+    const lines = floorLines(AREA_PACK), was = { [AREA_PACK]: preRoom(AREA_PACK) }, fw = preOne().floor, key = poKey('floor');
+    if (!lines.length) return showHome();
+    lineRecord(Object.assign(poCfg(preopLabel), { unit: AREA_PACK, more: { floor: 1 }, draftKey: key, draft: poDraftFor('floor'),
+      top: '<div class="card" id="roomtop" data-floorcheck><b class="u-fs-20">Packaging room floor</b><div class="status u-m-0">Deer have been broken down in MHU-2 since the pre-op was signed, and meat can be tracked in. Check the packaging room’s floor before any grinding or packaging.' +
+        (floorBack ? ' Then band ' + esc(floorBack.band) + ' carries on.' : '') + '</div></div>',
+      title: 'Packaging floor check', formTitle: 'Packaging Floor Check, MHU-2 packaging',
+      items: () => lines.map(k => AREA_PACK + '|' + k),
+      intro: 'A = acceptable, U = unacceptable. A line marked U needs a photo and what was wrong, and nothing starts in either MHU-2 room until it is released. This is part of today’s sanitation record. It does not score a close-out.',
+      signed: (cid, f) => { ppSigned(cid, MHU2, f.items); poLive = null; poDraftPut(key, null); poArgs = null; const p = poLocal(cid, [AREA_PACK], was); p.one = Object.assign({}, p.one, { floor: { lines: lines, done: true, due: false, time: f.time, initials: f.initials, local: cid, was: Object.assign({}, fw, { due: true }) } }); save(); },
+      done: (bad, held) => { const b = floorBack; floorBack = null;
+        if (held.length || !b) return showHome((bad.length ? '' : 'Packaging floor check signed. Nothing unacceptable.') + (bad.length ? preopDone('', bad, held, 0, ppLeft(MHU2)) : '') + (held.length && b && b.again.length ? ' <b>Band ' + esc(b.band) + ' was not saved: enter it again once the floor is released.</b>' : ''));
+        b.again.forEach((x, i) => { const id = queue(x.action, x.fields, x.label);
+          if (!i && b.pic) whenLanded(id).then(() => call({ action: 'weighphoto', band: b.pic.band, data: b.pic.data })).catch(e => toast('Band ' + b.band + ': ' + errSay(e))); });
+        showDeer(b.band); toast('Packaging floor checked. ' + (b.again.length ? 'Band ' + b.band + ' is saved.' : 'Carry on with band ' + b.band + '.'), true); } }));
+  }
+  function showPreopRoom(room, all, own) {
+    if (oneOn()) {   // v266 (backend 232)
+      room = room === 'floor' ? room : areaUnit(room) || (!all ? devUnit() : '');
+      if (room === 'floor' || room === MHU2) { poArgs = { room: room, all: all, own: own }; return room === MHU2 ? showPreopOne() : showFloorCheck(); }
+      if (!room) all = true;
+    }
+    room = roomOf(room) || (!all && devRooms().length === 1 ? devRooms()[0] : '');
+    poArgs = { room: room, all: all, own: own };
+    if (!room) { ssopCss(); frame('preop', '', roomPickHtml('preop', all && !own) + backlogCard()); return roomWire('preop'); }
+    tagCss();
+    const lines = ((S().roomLines || {})[room]) || [], was = { a: preRoom(room) };
+    lineRecord(Object.assign(poCfg(preopLabel), { unit: room, pcrew: true, boh: true, draftKey: poKey(room), draft: poDraftFor(room),
+      top: roomTopHtml('preop', room) + backlogCard(), wire: () => roomWire('preop'),
+      title: 'Pre-op sanitation, ' + room, formTitle: 'Pre-Operational Sanitation Record, ' + room,
+      items: () => lines.map(k => '|' + k),
+      intro: 'Before any deer is touched in this room. A = acceptable, U = unacceptable. A line marked U needs a photo and what was wrong. It has to be recleaned, resanitized, reinspected and released before it is used.',
+      signed: (cid, f) => { ppSigned(cid, room, f.items); poLive = null; poDraftPut(poKey(room), null); poArgs = null; poLocal(cid, [room], { [room]: was.a }).done = true; save(); },
+      done: (bad, held, crew, total) => showHome(preopDone(room, bad, held, total, bad.length ? ppLeft(room) : 0)) }));
   }
   const preopDone = (U, bad, held, total, photos) => preopScoreHtml(U, total, bad.length) + (!bad.length ? (U ? U + ' p' : 'P') + 're-op record signed. Nothing unacceptable.'
     : held.length ? 'Record saved. <b>' + held.length + ' line' + (held.length === 1 ? '' : 's') + ' not released yet: ' + esc(held.join(', ')) +
@@ -18920,7 +19067,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       '<div class="u-mt-6" data-cocrewlist>Crew (' + c.crew.length + '): ' + c.crew.map(x => '<span data-cop="' + esc(x.number) + '"><b>' + esc(x.name) + '</b>' + (c.pool ? ' ' + coMoney(x.share) : '') + '</span>').join(' · ') + '</div>' +
       '<div class="status" data-copool>' + (c.pool ? 'Pool ' + coMoney(c.pool) + ': ' + esc(c.how) + '. ' + (c.moved ? '' : coMoney(c.share) + ' each.') : 'Pool: ' + esc(c.how) + '.') + '</div>' +
       (c.grade ? '<div data-cograde="' + (c.grade.check && c.grade.check.state === 'waiting' ? 'waiting' : c.grade.fail ? 'fail' : 'pass') + '" style="margin-top:4px"><b' + (c.grade.fail ? ' style="color:var(--bad, #b3261e)"' : '') + '>' + esc(c.grade.say) + '</b>' +
-        ' <span class="status">pre-op ' + esc(c.grade.preopDay) + (c.grade.by ? ' by ' + esc(c.grade.by) : '') + '</span>' + (c.grade.check && coBoss() ? ' <button type="button" class="plain" data-cockgo>Open the check</button>' : '') + '</div>' : '') +   // v221 (backend 195); v233
+        ' <span class="status">pre-op ' + esc(c.grade.preopDay) + (c.grade.by ? ' by ' + esc(c.grade.by) : '') + '</span>' + (c.grade.check && coBoss() ? ' <button type="button" class="plain" data-cockgo>Open the check</button>' : '') +
+        (c.grade.counted || []).map(p => '<div class="status" data-cocounted="' + esc(p.room) + '">' + esc((SEC_SAY[p.room] || p.room).replace(/^./, m => m.toUpperCase()) + (p.floor ? ', floor lines' : '') + ': ' + p.ok + ' of ' + p.of + ' acceptable' + (p.bad.length ? '. Unacceptable: ' + p.bad.join(', ') : '')) + '</div>').join('') +   // v266 (backend 232)
+        '</div>' : '') +   // v221 (backend 195); v233
       (c.moved ? '<div class="note warn u-mt-4" data-comoved>' + esc(c.moved.say) + ' ' + c.moved.crew.map(x => esc(x.name) + ' ' + coMoney(x.share)).join(' · ') + '</div>' : '') +
       (c.original ? '<div class="status" data-coorig>As signed: ' + esc(c.original.map(x => x.name).join(', ')) + '</div>' : '') +
       (c.changes || []).map(x => '<div class="status" data-cochange>Changed ' + esc(x.when) + ' by ' + esc(x.by) + ': ' + esc(x.was.join(', ')) + ' → ' + esc(x.now.join(', ')) + '. Why: ' + esc(x.reason) + '</div>').join('') +
@@ -19859,9 +20008,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     if (r.wound) out.push(page('Wound check at breakdown, every deer', cols(r.wound, ['When', 'Band', 'Check', 'Confirmed', 'By'])));
     out.push(page('Scheduled checks: cooler floor, junctures, storage, pest control', cols(r.checks || [], ['When', 'Check', 'Area', 'Result', 'Sanitizer', 'Concentration (ppm)', 'Dead pests removed', 'Done by', 'Initials', 'Note']) +
       (r.checks || []).filter(x => imgs['c' + x.ID]).map(x => '<h3>' + e(x.Area + ', ' + x.When + ': ' + x.Result) + '</h3><img src="' + imgs['c' + x.ID] + '">').join('')));
-    const recs = (list, title) => list.map(f => '<h3>' + e(title + (f.room ? ' · ' + f.room : '') + ' · ' + (f.time || '') + ' · ' + (f.initials || '') + ' · ' + bohWho(f.staff)) + '</h3>' +
-      bohTable(['Line', 'Status', 'Note'], f.lines.map(l => [e(l.item), e(l.status), e([l.note, l.released === true ? 'released' : ''].filter(Boolean).join('; '))])) +
-      f.lines.filter(l => (l.photos || []).length).map(l => '<p><b>' + e(l.item) + '</b>' + (l.note ? ': ' + e(l.note) : '') + '</p>' + l.photos.map(p => imgs['p' + p.id] ? '<img style="max-height:3in;margin-right:6pt" src="' + imgs['p' + p.id] + '">' : '<p>(' + (p.in ? 'photo on file' : 'photo not received') + ')</p>').join('')).join('') +   // v249
+    const tbl = l => bohTable(['Line', 'Status', 'Note'], l.map(x => [e(x.item), e(x.status), e([x.note, x.released === true ? 'released' : ''].filter(Boolean).join('; '))]));
+    const secT = k => (SEC_SAY[k] || k).replace(/^./, m => m.toUpperCase());   // v266
+    const recs = (list, title) => list.map(f => '<h3>' + e((f.kind === 'floor' ? 'Packaging floor check' : title) + (f.room ? ' · ' + f.room : '') + ' · ' + (f.time || '') + ' · ' + (f.initials || '') + ' · ' + bohWho(f.staff)) + '</h3>' +
+      ((f.sections || []).length ? f.sections.map(k => '<h4>' + e(secT(k)) + '</h4>' + tbl(f.lines.filter(l => l.room === k))).join('') : tbl(f.lines)) +
+      f.lines.filter(l => (l.photos || []).length).map(l => '<p><b>' + e(l.item + ((f.sections || []).length && l.room ? ' (' + (SEC_SAY[l.room] || l.room) + ')' : '')) + '</b>' + (l.note ? ': ' + e(l.note) : '') + '</p>' + l.photos.map(p => imgs['p' + p.id] ? '<img style="max-height:3in;margin-right:6pt" src="' + imgs['p' + p.id] + '">' : '<p>(' + (p.in ? 'photo on file' : 'photo not received') + ')</p>').join('')).join('') +   // v249
       (f.report && f.report.pdf ? '<p>A photo report (PDF) is kept with this record' + (f.report.at ? ', emailed ' + e(when(f.report.at)) : '') + '.</p>' : '')).join('');
     out.push(page('Pre-op and operational sanitation records', (r.ssop || []).length ? (r.ssop || []).map(d => '<h2>' + e(d.date) + '</h2>' + recs(d.preop || [], 'Pre-op') + recs(d.op || [], 'Operational')).join('') : none));
     out.push(page('Corrective actions', cols(r.corrective || [], ['Form date', 'Form time', 'Staff', 'Kind', 'What was found', 'What was done', 'Status'])));
@@ -20006,6 +20157,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
   /** The day's records under a heading for each room. `none(room)`: what to say for a room with no record. */
   const byRoomHtml = (list, form, none) => AREAS_ALL.map(k => { const l = list.filter(f => roomOf(f.room) === k); return '<div class="grp" data-recroom="' + esc(k) + '" style="margin-top:14px">' + esc(k + (roomSay(k) ? ' · ' + roomSay(k) : '')) + '</div>' + (l.length ? l.map(form).join('') : none(k)); }).join('') +
     list.filter(f => !roomOf(f.room)).map(f => '<div class="grp u-mt-14">' + esc(normU(f.room) === 'MHU-2' ? 'MHU-2, both rooms' : f.room || 'Whole building') + '</div>' + form(f)).join('');
+  /** v266: today's pre-ops where MHU-2 has one: MHU-1, then MHU-2 with the floor check under it. */
+  const byUnitHtml = (list, form, none) => ['MHU-1', MHU2].map(u => { const l = list.filter(f => areaUnit(f.room) === u); return '<div class="grp" data-recroom="' + esc(u) + '" style="margin-top:14px">' + esc(u === MHU2 ? 'MHU-2 · cutting and packaging rooms' : u + (roomSay(u) ? ' · ' + roomSay(u) : '')) + '</div>' + (l.some(f => f.kind !== 'floor') ? '' : none) + l.map(form).join(''); }).join('') +
+    list.filter(f => !areaUnit(f.room)).map(f => '<div class="grp u-mt-14">' + esc(f.room || 'Whole building') + '</div>' + form(f)).join('');
   async function showRecords() {
     ssopCss();
     frame('records', 'Sanitation records', '<div id="rc"><p class="status">Loading…</p></div>');
@@ -20015,8 +20169,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     const lines = (f, showFix) => f.lines.map(l => '<div class="ln' + (/^(U|N|No)$/.test(l.status) ? ' n' : '') + '">' +
       esc(l.status) + ' · ' + esc(l.item) + (l.note ? ' — ' + esc(l.note) : '') +
       (showFix && /^U$/.test(l.status) ? ' [' + FIXES.filter(x => l[x[0]]).map(x => x[1]).join(', ') + (l.released ? '' : ' — NOT RELEASED') + ']' : '') + '</div>' + ((l.photos || []).length ? '<div>' + ppLinks(l) + '</div>' : '')).join('');   // v249
-    const form = (f, showFix) => '<div class="rec"><b>' + esc(f.time || '') + ' · ' + esc(f.initials) + '</b>' +
-      '<div class="status">' + esc(f.staff) + '</div>' + lines(f, showFix) + ppReport(f) + '</div>';
+    // v266: the one MHU-2 pre-op under its two rooms; the floor check, and a room's own form from an older phone, by name
+    const body = (f, showFix) => (f.sections || []).length ? f.sections.map(k => '<div data-recsec="' + esc(k) + '"><b>' + esc((SEC_SAY[k] || k).replace(/^./, m => m.toUpperCase())) + '</b>' + lines({ lines: f.lines.filter(l => l.room === k) }, showFix) + '</div>').join('') : lines(f, showFix);
+    const form = (f, showFix) => '<div class="rec"' + (f.kind ? ' data-reckind="' + esc(f.kind) + '"' : '') + '><b>' + (f.kind === 'floor' ? 'Packaging floor check · ' : showFix && oneRec && isArea(f.room) ? esc(SEC_SAY[normArea(f.room)].replace(/^./, m => m.toUpperCase())) + ' only · ' : '') + esc(f.time || '') + ' · ' + esc(f.initials) + '</b>' +
+      '<div class="status">' + esc(f.staff) + '</div>' + body(f, showFix) + ppReport(f) + '</div>';
+    const oneRec = oneDay(isoDate(parse(out.date) || new Date()));
     const rm = roomDay(isoDate(parse(out.date) || new Date()));   // v249: three rooms
     const corr = c => '<div class="rec"><b>' + esc(c.time) + ' · Part ' + esc(c.parts) + ' · ' + esc(c.initials) + '</b>' +
       (c.found ? '<div class="ln n">Found: ' + esc(c.found) + '</div>' : '') +
@@ -20025,7 +20182,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     (document.getElementById('rc') || {}).innerHTML =
       '<p class="status">' + esc(out.date) + '</p>' +
       '<div class="card">' + masthead('Pre-Operational Sanitation Record') +
-      (rm ? byRoomHtml(out.preop, f => form(f, true), k => normArea(k) !== 'MHU-1' && out.preop.some(f => normArea(f.room) === 'MHU-2') ? '' : '<div class="note bad">No pre-op signed today. Nothing starts in this room until there is one.</div>') :
+      (oneRec ? byUnitHtml(out.preop, f => form(f, true), '<div class="note bad">No pre-op signed today. Nothing starts in this unit until there is one.</div>') : rm ? byRoomHtml(out.preop, f => form(f, true), k => normArea(k) !== 'MHU-1' && out.preop.some(f => normArea(f.room) === 'MHU-2') ? '' : '<div class="note bad">No pre-op signed today. Nothing starts in this room until there is one.</div>') :
       out.preop.length ? out.preop.map(f => form(f, true)).join('') : '<div class="note bad">No pre-op record today. Nothing should be on the table until there is one.</div>') + '</div>' +
       '<div class="card">' + masthead('Processing Operational Sanitation Record') +
       (rm ? byRoomHtml(out.op, f => form(f, false), k => '<p class="status">' + (opRoom(k).used ? 'No record yet today. This room has been used, so it needs one.' : 'Not used today, so no record is needed.') + '</p>') :
