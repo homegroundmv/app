@@ -17045,7 +17045,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         '. These replace the pool above for MHU-2; they are not added to it. Each has its base only on a day it did its own stage, and is split evenly among that close-out’s signed crew. MHU-1 keeps the pool above.') : '') +   // v232 (backend 205)
       /* v233 (Joe, 12/23/2026) */
       ((S().preopMove || {}).checkFrom ? li('poolrule', '<b>Close-out pay is earned when the area passes the next pre-op.</b> At ' + esc(S().preopMove.failAt) + '% or less, a manager who isn’t on either crew checks it with photos before any pay moves. ' +
-        'If the work wasn’t done, the pool goes to the pre-op crew. If it was, the close-out crew is paid as usual. A close-out nobody signed before the next pre-op is checked the same way.') : '') +
+        'If the work wasn’t done, the pool goes to the pre-op crew. If it was, the close-out crew is paid as usual. A close-out nobody signed before the next pre-op is checked the same way. ' +
+        'If the MHU-2 packaging room wasn’t used that day, its three floor lines count toward the cutting close-out’s score' +
+        (S().trackFrom ? ', from ' + esc(usDate(S().trackFrom)) + '.' : '. That part has not started yet: its start date will show here.')) : '') +   // v267 (backend 233)
       '<li class="u-m-4_0 u-c-bad u-fw-800" data-pbrate="side">Sign only for the side you cleaned.</li>' +
       li('min', '<b>Minimum-wage guarantee</b>: if a week’s pay is under ' + pbMoney(c.minWage) + ' × hours worked, a top-up makes up the difference on payday.') +
       li('ot', '<b>Overtime</b>: hours over ' + esc(c.otHours || 40) + ' earn an extra half of the week’s regular rate.') +
