@@ -17958,14 +17958,17 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           '<div class="yn u-mt-8" id="camode"><button type="button" data-v="off">Not in use that day</button><button type="button" data-v="none">No reading was taken</button></div>' +
           '<div id="cawhybox" hidden><label for="cadone" id="cadonel">What was done about it?</label><textarea id="cadone" maxlength="300"></textarea>' +
           '<div id="caaffbox"><label>Was product affected?</label>' + yn + '</div></div>'
-        : '<label for="cadone">What was done?</label><textarea id="cadone" maxlength="300" placeholder="The door was propped open during loading. Closed it and checked the product."></textarea>' +
+        : (x.draft ? '<div class="note ok" id="cadraft"><b>Filled in from the sensor’s readings.</b> They fit an auto-defrost, but a door or a probe being handled can look the same. Check it, and change it if that is what happened. Nothing is on the log until you save.</div>'
+            : x.why ? '<div class="note" id="cawhy"><b>Not filled in.</b> ' + esc(x.why) + '</div>' : '') +   // v268 (backend 235)
+          '<label for="cadone">What was done?</label><textarea id="cadone" maxlength="600"' + (x.draft ? ' rows="5"' : '') + ' placeholder="The door was propped open during loading. Closed it and checked the product.">' + esc(x.draft || '') + '</textarea>' +
           '<label>Was product affected?</label>' + yn) +
       '<label for="cain">Your initials</label><input id="cain" type="text" maxlength="4" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" value="' + esc(myInitials()) + '">' +
       '<div class="err" id="caerr"></div><button class="submit" id="casave">Save to the log</button></div>');
     let aff = '', mode = '';
     const err = m => { (document.getElementById('caerr') || {}).textContent = m; };
-    $app.querySelectorAll('#caaff [data-v]').forEach(bt => bt.onclick = () => { aff = aff === bt.dataset.v ? '' : bt.dataset.v;
-      $app.querySelectorAll('#caaff [data-v]').forEach(o => o.classList.toggle('on', o.dataset.v === aff)); });
+    const affPaint = () => $app.querySelectorAll('#caaff [data-v]').forEach(o => o.classList.toggle('on', o.dataset.v === aff));
+    $app.querySelectorAll('#caaff [data-v]').forEach(bt => bt.onclick = () => { aff = aff === bt.dataset.v ? '' : bt.dataset.v; affPaint(); });
+    if (!man && x.draft) { aff = 'No'; affPaint(); }   // v268: as the filled-in answer says; it is sent only by Save
     const paint = () => {
       if (!man) return;
       const f = elOr('caf'), v = Number(f.value), over = !mode && String(f.value).trim() !== '' && isFinite(v) && isFinite(lim) && v > lim;
@@ -18088,7 +18091,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       'Each space is read by its Temp Stick sensor all day; the freezers by the probe inside. A manual reading is entered only for a day the sensor was offline or its probe gave no reading.</p>' +
       bohTable(['Space', 'Limit', 'Low', 'High', 'Average', 'Time over', 'Longest run over', 'Manual reading', 'In range', 'Recorded by', 'Initials'],
         daily.map(r => [esc(r.unit), f(r.limit), f(r.low), f(r.high), f(r.avg), man(r) || r.minsOver === '' || r.minsOver == null ? '' : minsTxt(r.minsOver), man(r) || r.runOver === '' || r.runOver == null ? '' : minsTxt(r.runOver), man(r) ? f(r.reading) : '',
-          esc(r.inRange || (man(r) ? 'Not entered yet' : '')), esc((man(r) ? r.by : 'Temp Stick (automatic)') + (r.fix ? ', corrected' : '')), esc(r.initials)])) +
+          esc(r.inRange || (man(r) ? 'Not entered yet' : '')), esc((man(r) ? r.by : 'Temp Stick (automatic)') + (/(^|\| )Corrected /.test(r.fix || '') ? ', corrected' : '')), esc(r.initials)])) +
       '<h2>Corrective actions</h2>' + (cas.length ? '<ul>' + cas.map(r => '<li>' + esc(r.unit + (r.inRange === 'No' ? ' over ' + r.limit + '°F' + (Number(r.minsOver) > 0 ? ' for ' + minsTxt(r.minsOver) : '') +
         (r.high || r.reading ? ' (high ' + (r.high || r.reading) + '°F)' : '') : r.inRange ? ' (' + r.inRange.toLowerCase() + ')' : '') + ': ' + (r.ca || 'not recorded yet') +
         (r.affected ? ' Product affected: ' + r.affected + '.' : '') + (r.initials ? ' (' + r.initials + (r.enteredBy ? ', ' + bohWho(r.enteredBy) : '') + ')' : '')) + '</li>').join('') + '</ul>' : '<p>None.</p>') +
@@ -20017,7 +20020,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       f.lines.filter(l => (l.photos || []).length).map(l => '<p><b>' + e(l.item + ((f.sections || []).length && l.room ? ' (' + (SEC_SAY[l.room] || l.room) + ')' : '')) + '</b>' + (l.note ? ': ' + e(l.note) : '') + '</p>' + l.photos.map(p => imgs['p' + p.id] ? '<img style="max-height:3in;margin-right:6pt" src="' + imgs['p' + p.id] + '">' : '<p>(' + (p.in ? 'photo on file' : 'photo not received') + ')</p>').join('')).join('') +   // v249
       (f.report && f.report.pdf ? '<p>A photo report (PDF) is kept with this record' + (f.report.at ? ', emailed ' + e(when(f.report.at)) : '') + '.</p>' : '')).join('');
     out.push(page('Pre-op and operational sanitation records', (r.ssop || []).length ? (r.ssop || []).map(d => '<h2>' + e(d.date) + '</h2>' + recs(d.preop || [], 'Pre-op') + recs(d.op || [], 'Operational')).join('') : none));
-    out.push(page('Corrective actions', cols(r.corrective || [], ['Form date', 'Form time', 'Staff', 'Kind', 'What was found', 'What was done', 'Status'])));
+    out.push(page('Corrective actions', cols(r.corrective || [], ['Form date', 'Form time', 'Staff', 'Kind', 'What was found', 'What was done', 'Status'].concat((r.corrective || []).some(x => x.Correction) ? ['Correction'] : []))));   // v268
     // v245 (backend 219): sent only while the card is on, or once somebody has answered.
     if (r.cards) out.push(page('Daily food safety questions', '<p>Ongoing refresher questions. Signed hygiene and HACCP training records are listed separately.</p>' + (r.cards.length ?
       bohTable(['Date', 'Name', 'Question', 'First answer', 'Right or wrong', 'Correction shown', 'Source', 'Manager follow-up'], r.cards.map(x => { const right = /^right/i.test(x['First try']); return [e(x.When), e(x.Name), e(x.Question), e(x['Answer picked']),
