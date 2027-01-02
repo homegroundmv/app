@@ -691,10 +691,104 @@
   const kbdUp = () => { const v = viewBox(); return layoutH() - (v.bottom - v.top) > 120; };
   let typeMoved = false, typeLift = null, typeT = null, typePad = false;
   const fixedOf = el => { for (let p = el; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return p; return null; };
-  function typeDrop() { if (typePad) { typePad = false; $app.style.marginBottom = ''; } const l = typeLift; typeLift = null; if (l) { l.el.style.top = l.top; l.el.style.bottom = l.bottom; } }
-  function typeShow(el) {
+  function typeDrop() { if (typePad) { typePad = false; $app.style.marginBottom = ''; } const l = typeLift; typeLift = null; if (l) { l.el.style.top = l.top; l.el.style.bottom = l.bottom; } sideDrop(); }
+  /* v269 (1/1/2027): on an iPad held sideways a tap in a box made the screen jump and hid what was typed. The keyboard leaves about 300
+     points there. iPadOS scrolls the box into view by itself; the app, measuring halfway through that, scrolled as well to make room for the
+     emoji buttons and Send, and the two added up. So, sideways on a tablet with the keyboard up, and nowhere else:
+     - the app waits until the screen has stood still, and moves it only if the line being typed is hidden; then it looks again (sideWatch);
+     - Send of a conversation stands beside its box, so no room is needed under it;
+     - a list that grows above the box does not move the box (sideHold). */
+  const padSide = () => { const c = window.screen || {}, m = Math.min(c.width || 0, c.height || 0), h = layoutH(); return m >= 740 && h >= 560 && h < m && kbdUp(); };   // the shorter side of a phone is under 500
+  const SIDE_SEND = { dtbody: 'dtsend', 'msg-text': 'send' };
+  let sideT = null, sideS = null, sideFit = null, sideNote = null, sideRo = null, sideDown = false, sideLate = false, sideY = 0;
+  const sideAt = () => { const v = viewBox(); return Math.round(scrollY) + ' ' + Math.round(v.top) + ' ' + Math.round(v.bottom); };
+  function sidePlace() { const q = sideS; if (q && q.el.isConnected) Object.assign(q.b.style, { top: q.el.offsetTop + 'px', left: (q.el.offsetLeft + q.el.offsetWidth + 12) + 'px', height: q.el.offsetHeight + 'px' }); }
+  function sideSend(el) {
+    if (sideS && (sideS.el !== el || !sideS.b.isConnected)) sideBack();
+    const b = SIDE_SEND[el.id] ? document.getElementById(SIDE_SEND[el.id]) : null, p = el.parentNode;
+    if (sideS || !b || b.parentNode !== p) return;
+    const cs = getComputedStyle(b), room = b.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+    sideS = { el: el, b: b, p: p, was: [el.style.width, b.style.cssText, p.style.position, p.style.paddingBottom] };
+    p.style.paddingBottom = (parseFloat(getComputedStyle(p).paddingBottom) || 0) + room + 'px';   // the page stays as long as it was
+    if (getComputedStyle(p).position === 'static') p.style.position = 'relative';
+    el.style.width = 'calc(100% - 132px)'; b.style.cssText += ';position:absolute;width:120px;margin:0;bottom:auto;right:auto;z-index:1'; sidePlace();
+    if (window.ResizeObserver) { sideRo = new ResizeObserver(() => { sidePlace(); sideWatch(); }); sideRo.observe(p); sideRo.observe(el); }
+  }
+  function sideBack() {
+    if (sideDown) { sideLate = true; return; }   // a finger is down, maybe on Send: it stays under the finger
+    const q = sideS; sideS = null; if (sideRo) { sideRo.disconnect(); sideRo = null; }
+    if (q) { q.el.style.width = q.was[0]; q.b.style.cssText = q.was[1]; q.p.style.position = q.was[2]; q.p.style.paddingBottom = q.was[3]; }
+  }
+  function sideDrop() {
+    clearInterval(sideT); sideT = null; sideBack();
+    if (sideNote) { sideNote.style.visibility = ''; sideNote = null; }
+    if (sideFit) { sideFit.el.style.maxHeight = sideFit.h; sideFit.el.style.overflowY = sideFit.o; sideFit = null; }
+  }
+  function sideWatch() {
+    if (sideT || !typeBox() || !padSide()) return;
+    let was = '', still = 0, tries = 0; const t0 = Date.now(), stop = () => { clearInterval(sideT); sideT = null; };
+    sideT = setInterval(() => {
+      const a = typeBox(); if (!a || typeMoved || !padSide() || Date.now() - t0 > 4000) return stop();
+      const now = sideAt(); if (now !== was) { was = now; still = 0; return; }
+      if (++still < 3) return;
+      typeShow(a, true); if (sideAt() === now || ++tries > 3) return stop();
+      was = sideAt(); still = 0;
+    }, 40);
+  }
+  const sideTyping = id => { const a = typeBox(); return a && (!id || a.id === id) && padSide() ? a : null; };
+  /** What changes above the box does not move it. False: not typing sideways, and nothing was done. */
+  function sideHold(id, fn) { const a = sideTyping(id); if (!a) return false; const y = a.getBoundingClientRect().top; fn(); const d = a.isConnected ? a.getBoundingClientRect().top - y : 0; if (Math.abs(d) > 1) window.scrollBy(0, d); sideWatch(); return true; }
+  /** The line the cursor is on, in a box too tall for what is left: looked up in a copy of the box. */
+  function sideLine(el) {
+    const r = el.getBoundingClientRect(); if (el.tagName !== 'TEXTAREA') return r;
+    const cs = getComputedStyle(el), d = document.createElement('div'), m = document.createElement('span');
+    ['font', 'letterSpacing', 'padding', 'border', 'boxSizing', 'textIndent', 'textTransform'].forEach(k => { d.style[k] = cs[k]; });
+    d.style.cssText += ';position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;height:auto;width:' + el.offsetWidth + 'px';
+    d.textContent = el.value.slice(0, el.selectionEnd); m.textContent = '|'; d.appendChild(m); document.body.appendChild(d);
+    const a = m.getBoundingClientRect(), top = r.top + a.top - d.getBoundingClientRect().top - el.scrollTop, h = a.height; d.remove();
+    return { top: Math.max(r.top, Math.min(top, r.bottom - h)), bottom: Math.min(r.bottom, Math.max(top, r.top) + h) };
+  }
+  function sideShow(el, fx) {
+    sideSend(el);
+    if (fx) {   // a pop-up's own panel is fitted to what the keyboard leaves, and scrolls
+      let k = el; while (k.parentElement && k.parentElement !== fx) k = k.parentElement;
+      const cs = getComputedStyle(fx), room = fx.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+      if (k !== el && !/auto|scroll/.test(cs.overflowY) && room > 120) {
+        if (!sideFit && k.getBoundingClientRect().height > room + 1) { sideFit = { el: k, h: k.style.maxHeight, o: k.style.overflowY }; k.style.overflowY = 'auto'; }
+        if (sideFit && sideFit.el === k) k.style.maxHeight = room + 'px';
+      } else if (k === el || /auto|scroll/.test(cs.overflowY) === false) { if (!sideFit) { sideFit = { el: fx, h: fx.style.maxHeight, o: fx.style.overflowY }; fx.style.overflowY = 'auto'; } }
+    }
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {   // from the inside out
+      if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 1) { const v = viewBox(), b = p.getBoundingClientRect(); sideMove(el, Math.max(v.top, b.top), Math.min(v.bottom, b.bottom), d => { p.scrollTop += d; }); }
+      if (p === fx) return;
+    }
+    if (fx) return;
+    const v = viewBox(); let top = v.top, bottom = v.bottom;
+    const nav = $app.querySelector('.navrow'); if (nav) { const b = nav.getBoundingClientRect(); if (b.top <= v.top + 2) top = Math.max(top, b.bottom); }
+    const need = Math.min(el.offsetHeight, 110) + 18;
+    document.querySelectorAll('#pendnote, #swbar, #toast .note').forEach(n => { const b = n.getBoundingClientRect(); if (!b.height || b.top >= bottom || b.bottom <= top || getComputedStyle(n).visibility === 'hidden') return;
+      if (n.id === 'pendnote' && b.top - top < need) { sideNote = n; n.style.visibility = 'hidden'; return; }   // no room for both: back when the keyboard goes
+      bottom = Math.min(bottom, Math.max(b.top, top + need)); });
+    sideMove(el, top, bottom, d => typeBy(null, d));
+  }
+  function sideMove(el, top, bottom, by) {
+    const room = bottom - top - 12; let r = el.getBoundingClientRect(); if (r.height > room) r = sideLine(el);
+    top += 6; bottom -= 6;
+    const dy = r.top < top ? r.top - top : r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : 0;
+    if (Math.abs(dy) > 1) by(dy);
+  }
+  document.addEventListener('pointerdown', () => { sideDown = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, () => setTimeout(() => { sideDown = false; if (sideLate) { sideLate = false; if (!sideTyping()) sideBack(); } }, 120), true));
+  const sideSeen = () => { if (!typeMoved && typeBox()) sideWatch(); };
+  window.addEventListener('scroll', sideSeen, { passive: true });
+  if (window.visualViewport) window.visualViewport.addEventListener('scroll', sideSeen);
+  document.addEventListener('input', () => { if (sideTyping()) { typeMoved = false; sideWatch(); } }, true);   // scrolled away, and typing again: back to the line
+  document.addEventListener('touchstart', () => { sideY = scrollY + viewBox().top; }, { capture: true, passive: true });
+  function typeShow(el, settled) {
     if (!el || !el.isConnected || !shown(el) || typeMoved) return;
     if (!kbdUp()) return typeDrop();   // no keyboard on the screen: nothing is hidden, and the next-step helper has the view
+    const side = padSide(); if (side && !settled) { sideSend(el); return sideWatch(); }   // v269
+    if (!side && (sideS || sideFit || sideNote)) sideDrop();
     const v = viewBox(), fx = fixedOf(el);
     /* A pop-up is pinned to the whole screen, keyboard included: it is fitted to what the keyboard leaves. */
     if (typeLift && typeLift.el !== fx) typeDrop();
@@ -703,6 +797,7 @@
       if (typeLift.full) fx.style.top = v.top + 'px';
       fx.style.bottom = Math.max(0, layoutH() - v.bottom) + 'px';
     }
+    if (side) return sideShow(el, fx);   // v269
     let sc = null; for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) { if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 1) { sc = p; break; } if (p === fx) break; }
     if (fx && !sc) return;
     let top = v.top, bottom = v.bottom;
@@ -738,11 +833,11 @@
   document.addEventListener('focusin', e => { typeMoved = false; if (e.target === typeBox()) typeSoon(320); });   // the keyboard is on its way up
   document.addEventListener('focusout', () => setTimeout(() => { if (!typeBox()) typeDrop(); }, 60));
   if (window.visualViewport) window.visualViewport.addEventListener('resize', () => typeSoon(60));
-  document.addEventListener('touchmove', e => { const a = typeBox(); if (a && e.target !== a) typeMoved = true; }, { capture: true, passive: true });
+  document.addEventListener('touchmove', e => { const a = typeBox(); if (a && (e.target !== a || (padSide() && Math.abs(scrollY + viewBox().top - sideY) > 8))) typeMoved = true; }, { capture: true, passive: true });
   document.addEventListener('wheel', () => { typeMoved = true; }, { capture: true, passive: true });
   /* A box the next-step helper put the cursor in is the person's own once they tap it or type in it. */
   ['pointerdown', 'keydown', 'input'].forEach(ev => document.addEventListener(ev, e => { if (e.isTrusted && autoFocus && e.target === autoFocus) autoFocus = null; }, true));
-  window.__hgType = { show: typeShow, view: viewBox, up: kbdUp };   // for the tests
+  window.__hgType = { show: typeShow, view: viewBox, up: kbdUp, side: padSide };   // for the tests
   const typedFocus = () => { const a = document.querySelector('input:focus, select:focus, textarea:focus'); return a && (a !== autoFocus || (typeBox() && kbdUp())) ? a : null; };
   const FORM_SCREENS = ['intake', 'quick', 'corrective'];
   const firstForm = () => [$app, ...$app.querySelectorAll('.form, [data-seq]')].find(x => x.matches('.form, [data-seq]') && openQ(x));
@@ -9643,7 +9738,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
       const box = document.getElementById('msgs'); if (!box) return;
       // v207 (backend 182): only the last 30 days are read; the rest is one tap away.
       const older = lastOut && lastOut.older && !olderDone ? '<p class="center u-m-0_0_8"><button class="plain" id="msgolder" style="padding:6px 10px">Load older messages</button></p>' : '';
-      box.innerHTML = older + ((lastHtml || pending.length) ? lastHtml + pendHtml() : '<span class="status">No messages yet. Messages show here as they are sent.</span>');
+      const fill = () => { box.innerHTML = older + ((lastHtml || pending.length) ? lastHtml + pendHtml() : '<span class="status">No messages yet. Messages show here as they are sent.</span>'); };
+      if (!sideHold('msg-text', fill)) fill();   // v269
       const ob = document.getElementById('msgolder');
       if (ob) ob.onclick = async () => {
         ob.disabled = true; ob.textContent = 'Loading older messages…';
@@ -10063,7 +10159,8 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
     /* v207: the list alone, so a reply being typed is never lost. */
     const relist = () => {
       const l = document.getElementById('dtlist'); if (!l || !cur) return;
-      shown = sig(cur); l.innerHTML = listHtml(cur);
+      shown = sig(cur); if (sideHold('dtbody', () => { l.innerHTML = listHtml(cur); })) return;   // v269
+      l.innerHTML = listHtml(cur);
       if (l.lastElementChild) l.lastElementChild.scrollIntoView({ block: 'nearest' });
     };
     const relistStill = () => { const l = document.getElementById('dtlist'); if (l && cur) { shown = sig(cur); l.innerHTML = listHtml(cur); } };   // v224: no jump
@@ -10104,8 +10201,9 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           if (box.isConnected && document.getElementById('dtlist')) relistStill();
           toast('Your ' + p.body + ' was NOT sent. ' + p.err); return;
         }
+        const away = !!sideTyping('dtbody');   // v269: the list, where it says so, is off the screen
         if (box.isConnected && document.getElementById('dtlist')) relist();
-        else toast('Your text to the hunter was NOT sent: "' + p.body.slice(0, 50) + (p.body.length > 50 ? '…' : '') + '". Open the conversation to send it again.');
+        if (away || !(box.isConnected && document.getElementById('dtlist'))) toast('Your text to the hunter was NOT sent: "' + p.body.slice(0, 50) + (p.body.length > 50 ? '…' : '') + '". Open the conversation to send it again.');
       }
     };
     const retry = cid => { const p = pend.find(x => x.cid === cid); if (p && p.state === 'failed') fire(p); };
@@ -10157,7 +10255,7 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
           esc(t.owner || 'The owner') + ' is told</small></button>' : '') +
         /* v183 (backend 160): the two quick replies; v246 (backend 220): to any hunter with a mobile number. */
         (t.canReply && t.quick && t.quick.ok ? '<div class="card" id="dtquick"><b>Quick replies</b><div class="status">One tap sends it from ' + esc(t.line || 'the Home Ground line') + '.</div>' +
-            '<button class="btn alt u-w-full u-m-8_0_0" data-quick="dropoff">Drop-off: text 30 min ahead<small class="u-d-block u-fw-400">' + esc(t.quick.dropoff) + '</small></button>' +
+            '<button class="btn alt u-w-full u-m-8_0_0" data-quick="dropoff">Drop-off: text ahead<small class="u-d-block u-fw-400" style="white-space:pre-line">' + esc(t.quick.dropoff) + '</small></button>' +
             '<button class="btn alt u-w-full u-m-8_0_0" data-quick="pickup">Pickup: text 30 min ahead<small class="u-d-block u-fw-400">' + esc(t.quick.pickup) + '</small></button>' +
             '<div class="err" id="dtqerr"></div></div>'
           : t.quick && t.quick.why && t.canReply ? '<div class="status u-m-0_0_8" id="dtquickwhy">Quick replies: ' + esc(t.quick.why) + '</div>' : '') +
@@ -10300,8 +10398,11 @@ const nameIs_ = (a, b) => a.f === b.f && a.l === b.l && a.s === b.s && a.m.join(
         if (chatNow !== pace || !list || sig(now) === shown) return;
         if ((now.texts || []).length !== was) chatWarm();   // v244: a new one
         cur = now;   // v207
-        shown = sig(now); list.innerHTML = listHtml(now);
-        if (list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
+        shown = sig(now);
+        if (!sideHold('dtbody', () => { list.innerHTML = listHtml(now); })) {   // v269
+          list.innerHTML = listHtml(now);
+          if (list.lastElementChild) list.lastElementChild.scrollIntoView({ block: 'nearest' });
+        }
         // A text from him changes whether we may answer; draw the whole thing if nothing is typed.
         const ta = document.getElementById('dtbody');
         if (((now.texts || []).slice(-1)[0] || {}).dir === 'in') marked = false;   // he wrote again
